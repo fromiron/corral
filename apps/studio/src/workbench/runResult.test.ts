@@ -133,7 +133,7 @@ it('says a run with a copy was not checked, and says nothing of checks without o
   ).toBe(true);
 });
 
-it('reads automatic checks still waiting or running on the end content before a pass, and a skipped one as not checked', () => {
+it('reads automatic checks still waiting or running on the end content before a pass, and a skipped one as unconfirmed', () => {
   const queued = (
     state: 'waiting' | 'running' | 'skipped',
     reason: 'run_live' | 'slots_held' | 'direct_mode' | null = null,
@@ -142,7 +142,7 @@ it('reads automatic checks still waiting or running on the end content before a 
     resultSummary(resultBundle(more)).checks;
   expect(checks({ checkQueue: [queued('waiting', 'run_live'), queued('waiting')] })).toEqual({
     tone: 'waiting',
-    count: 2,
+    count: 1,
   });
   expect(checks({ checkQueue: [queued('waiting', 'slots_held'), queued('running')] })).toEqual({
     tone: 'running',
@@ -154,7 +154,10 @@ it('reads automatic checks still waiting or running on the end content before a 
   expect(
     checks({ checks: [bundleCheck('lint', 'fail')], checkQueue: [queued('waiting', 'run_live')] }),
   ).toEqual({ tone: 'fail', count: 1 });
-  expect(checks({ checkQueue: [queued('skipped', 'direct_mode')] })).toBe('none');
+  expect(checks({ checkQueue: [queued('skipped', 'direct_mode')] })).toEqual({
+    tone: 'open',
+    count: 1,
+  });
 });
 
 it('keeps what was written apart from what was not, and from what is not known', () => {

@@ -224,6 +224,22 @@ it('separates older-only checks from checks on the end tree and leaves the compa
   expect(container.textContent).toContain('RunVerdict.sinceCheck');
   expect(workspaces.changesSinceCheck).not.toHaveBeenCalled();
 });
+it('retains the earlier comparison when the final check of the same command cannot start', async () => {
+  const workspaces = {
+    ...server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run', unconfirmed: 1 } },
+        checks: [earlier],
+        checkQueue: [skipped('payment', 'untrusted_content')],
+      }),
+    ),
+    changesSinceCheck: vi.fn(),
+  };
+  const { container } = await mount(workspaces);
+  expect(line(container)?.textContent).toContain('RunVerdict.earlierOnly{"count":1}');
+  expect(line(container)?.textContent).toContain('RunResult.checks.unconfirmed{"count":1}');
+  expect(container.textContent).toContain('RunVerdict.sinceCheck');
+});
 it('a later check of the same command on the end tree replaces the earlier-only warning', async () => {
   const { container } = await mount(
     server(async () =>
@@ -246,7 +262,9 @@ it('keeps a cancelled recheck visible even though the last completed check passe
       }),
     ),
   );
-  expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
+  expect(line(container)?.textContent).toContain(
+    'RunResult.checks.unconfirmed{"count":1} — payment: CheckQueue.reason.cancelled',
+  );
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
 it('names a missing command once, on the result line, and says which check was skipped', async () => {
@@ -268,13 +286,108 @@ it('names a missing command once, on the result line, and says which check was s
     ),
   );
   expect(line(container)?.textContent).toContain(
-    'MeetingsHandoff.checksMissing{"commands":"node"}',
+    'RunResult.checks.unconfirmed{"count":1} — Unit: CheckQueue.commandMissing{"command":"node"}',
   );
   await open(container);
   expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
     'CheckQueue.reason.command_not_found',
   );
   expect(container.textContent?.match(/node/g)).toHaveLength(1);
+});
+
+const skipped = (
+  name: string,
+  reason: RunResultBundle['checkQueue'][number]['reason'],
+): RunResultBundle['checkQueue'][number] => ({
+  commandId: `command_${name}`,
+  name,
+  state: 'skipped',
+  reason,
+  attempts: 1,
+});
+
+it('preserves incomplete checks alongside passes and failures in a result without a verdict', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [bundleCheck('lint', 'pass'), bundleCheck('build', 'fail')],
+        checkQueue: [skipped('unit', null)],
+      }),
+    ),
+  );
+  const summary = line(container)?.textContent;
+  expect.soft(summary).toContain('RunResult.checks.fail{"count":1}');
+  expect.soft(summary).toContain('RunResult.checks.unconfirmed{"count":1} — unit');
+  expect.soft(summary).toContain('RunResult.checks.pass{"count":1}');
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
+    'unitCompare.verdict.none',
+  );
+});
+
+it('says beside a pass that another check never started, and why', async () => {
+  const { container, onOpenPanel } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        checks: [bundleCheck('lint', 'pass')],
+        checkQueue: [skipped('unit', 'start_failed'), skipped('types', 'untrusted_content')],
+      }),
+    ),
+  );
+  const said = line(container);
+  expect(said?.textContent).toContain('RunResult.checks.pass{"count":1}');
+  expect(said?.textContent).not.toContain('RunVerdict.passed');
+  expect(said?.querySelector('.text-warning')?.textContent).toBe(
+    ' · RunResult.checks.unconfirmed{"count":2} — unit: CheckQueue.reason.start_failed +1',
+  );
+  const show = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'RunVerdict.openChecks',
+  );
+  await act(async () => show?.click());
+  expect(onOpenPanel).toHaveBeenCalledWith('checks');
+  await open(container);
+  expect(
+    [...container.querySelectorAll('[data-testid="run-result-checks"] li')].map(
+      (check) => check.textContent,
+    ),
+  ).toEqual([
+    'lintRunResult.tone.pass',
+    'unitCheckQueue.skipped{"reason":"CheckQueue.reason.start_failed"}',
+    'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
+  ]);
+});
+
+it('drops what was not confirmed once the same check passes on the same files', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: evaluated,
+        checks: [bundleCheck('unit', 'pass')],
+        checkQueue: [skipped('unit', 'start_failed')],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunVerdict.passed');
+  expect(line(container)?.textContent).not.toContain('unconfirmed');
+});
+
+it('keeps a check unconfirmed when only its earlier settings passed', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checks: [bundleCheck('unit', 'pass', { matchesQueue: false })],
+        checkQueue: [skipped('unit', 'start_failed')],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain('RunResult.checks.unconfirmed{"count":1}');
+  expect(line(container)?.textContent).not.toContain('checks.pass');
+  await open(container);
+  const listed = container.querySelector('[data-testid="run-result-checks"]')?.textContent;
+  expect(listed).toContain('unitRunResult.tone.passRunResult.earlierSettings');
+  expect(listed).toContain('unitCheckQueue.skipped');
 });
 
 it('names a check that failed before the work without counting it as a failure', async () => {

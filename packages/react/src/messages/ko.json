@@ -1430,6 +1430,7 @@
       "pass": "통과",
       "fail": "실패",
       "inconclusive": "판정 불가",
+      "unconfirmed": "미확인",
       "none": "검사 안 함"
     },
     "checkLink": "{check}: {verdict}, 검사 열기",
@@ -2118,6 +2119,7 @@
     "ownerUnconfirmed": "쓰기 미확인",
     "checks": {
       "fail": "검사 {count, number}개 실패",
+      "unconfirmed": "검사 {count, number}개 미확인",
       "open": "검사 {count, number}개 판정 못 함",
       "running": "검사 중",
       "pass": "검사 {count, number}개 통과",
@@ -2179,6 +2181,7 @@
       "waiting": "대기"
     },
     "earlier": "끝나기 전 내용",
+    "earlierSettings": "이번 집계에서 제외",
     "required": "필수 지적 {count, number}개",
     "advisory": "참고 지적 {count, number}개",
     "before": "{name} 전",
@@ -6316,8 +6319,13 @@
     "checksRunning": "검사 중",
     "checksWaiting": "검사 대기 중",
     "checksNone": "검사 기록 없음",
-    "checksMissing": "{commands} 명령이 없어 검사하지 못함",
-    "checksUnjudged": "확인하지 못한 검사 {count, number}개",
+    "requiredChecksPassed": "필수 검사 {count, number}개 통과",
+    "requiredChecksFailed": "필수 검사 {count, number}개 중 {failed, number}개 실패",
+    "checksUnconfirmed": "검사 {count, number}개 미확인 — {detail}",
+    "additionalChecksUnconfirmed": "추가 검사 {count, number}개 미확인 — {detail}",
+    "checksUnjudged": "검사 {count, number}개 미확인",
+    "requiredChecksUnjudged": "필수 검사 {count, number}개 미확인",
+    "additionalCheck": "추가 검사 · {reason}",
     "checksAlreadyFailing": "작업 전부터 실패",
     "checksNoBaseline": "실패, 작업 전 결과는 확인하지 못함",
     "checksUnread": "검사 기록을 읽지 못함",
@@ -8267,6 +8275,9 @@
     "skipped": "검사 안 함 · {reason}",
     "passed": "통과 {passed, number}/{total, number}",
     "failed": "실패 {count, number}",
+    "unconfirmed": "미확인 {count, number}",
+    "attemptsUnconfirmed": "시도 {count, number}개에 미확인 검사 있음",
+    "commandMissing": "{command} 명령 없음",
     "reason": {
       "run_live": "다른 자동 검사가 끝나기를 기다림",
       "slots_held": "검사 자리가 비기를 기다림",
@@ -8275,7 +8286,12 @@
       "fingerprint_unavailable": "검사 환경을 읽지 못함",
       "direct_mode": "원본 폴더에서 일함",
       "copy_unavailable": "검사할 사본을 만들지 못함",
-      "start_failed": "시작하지 못함"
+      "start_failed": "시작하지 못함",
+      "cancelled": "취소됨",
+      "error": "검사 중 오류",
+      "inconclusive": "판정 불가",
+      "not_evaluated": "판정 없음",
+      "unavailable": "결과를 확인하지 못함"
     }
   },
   "Claims": {
@@ -8287,6 +8303,27 @@
     "missing": "보고 없음",
     "unavailable": "보고를 읽지 못함",
     "notOffered": "보고 도구 없음",
+    "citations": "{total, plural, =0 {인용 없음} other {인용 {confirmed, number}/{total, number} 확인}}",
+    "viewUncited": "주장 보기 · 인용 없음",
+    "record": "인용 항목",
+    "file": "파일",
+    "status": {
+      "backed": "근거 있음",
+      "unbacked": "뒷받침할 근거 없음",
+      "contradicted": "근거와 어긋남",
+      "not_checkable": "확인할 수 없음"
+    },
+    "outcome": {
+      "pass_end": "확인",
+      "fail_end": "주장과 어긋남",
+      "earlier_snapshot": "이전 버전의 결과",
+      "no_verdict": "판정 없음",
+      "pending": "아직 끝나지 않음",
+      "no_end": "최종 버전 기록 없음",
+      "not_found": "찾지 못함",
+      "wrong_kind": "이 주장의 근거가 아님",
+      "lines": "인용한 줄을 찾지 못함"
+    },
     "kind": {
       "tests": "테스트",
       "build": "빌드",
@@ -8331,7 +8368,6 @@
   },
   "RunVerdict": {
     "earlierOnly": "이전 버전만 확인한 검사 {count}개",
-    "incomplete": "취소·오류로 미완료 {count}개",
     "sinceCheck": "검사 뒤 변경 보기",
     "openChecks": "검사 열기",
     "compareCheck": "검사 뒤 바뀐 내용",

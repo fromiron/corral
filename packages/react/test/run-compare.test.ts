@@ -9,6 +9,7 @@ import {
   attemptOrder,
   attemptRepeats,
   attemptUsage,
+  checkLinesOf,
   compareRuns,
   foundAttempts,
   runCheckLines,
@@ -152,6 +153,46 @@ const record = (
   state: 'completed' | 'cancelled' | 'error' = 'completed',
 ) => ({ commandId, name: `old ${commandId}`, tree, report: { state, verdict } });
 
+it('keeps the same skipped, advised and rechecked commands in the side-by-side evidence', () => {
+  const changes = { kind: 'snapshot' as const, from: 'a', to: 'b', files: [] };
+  const old = {
+    commandId: 'lint',
+    name: 'Lint',
+    advisory: 'already_failing',
+    state: 'completed',
+    tree: 'b',
+    verdict: 'fail',
+    matchesFinalTree: true,
+  } as RunResultBundle['checks'][number];
+  const unit = {
+    commandId: 'test',
+    name: 'Unit',
+    state: 'skipped',
+    reason: 'start_failed',
+    attempts: 0,
+  } as const;
+  const data = { changes, checks: [old], checkQueue: [unit] };
+  expect(checkLinesOf([], data)).toEqual([
+    { id: 'lint', name: 'Lint', verdict: 'fail', advisory: 'already_failing' },
+    {
+      id: 'test',
+      name: 'Unit',
+      verdict: 'inconclusive',
+      unconfirmed: { commandId: 'test', name: 'Unit', reason: 'start_failed' },
+    },
+  ]);
+  const pass = {
+    ...old,
+    commandId: 'test',
+    name: 'Unit',
+    advisory: undefined,
+    verdict: 'pass' as const,
+  };
+  expect(checkLinesOf([], { ...data, checks: [pass] })).toEqual([
+    { id: 'test', name: 'Unit', verdict: 'pass' },
+  ]);
+});
+
 it('gives a run only the verdicts recorded on the contents it ended with', () => {
   const end = 'a'.repeat(40);
   const later = 'b'.repeat(40);
@@ -267,6 +308,44 @@ describe('the attempts table', () => {
     ]);
   });
 
+  it.each(['start_failed', 'command_not_found', 'untrusted_content'] as const)(
+    'keeps a skipped check without a command name beside the evaluated ones (%s)',
+    (reason) => {
+      const lint = {
+        commandId: 'lint',
+        name: 'Lint',
+        state: 'completed',
+        verdict: 'pass',
+        matchesFinalTree: true,
+      } as const;
+      const skipped = {
+        commandId: 'test',
+        name: 'Test',
+        state: 'skipped',
+        attempts: 1,
+        reason,
+      } as const;
+      const source = {
+        changes: { kind: 'snapshot' },
+        checks: [lint, { ...lint, commandId: 'test', matchesFinalTree: false }],
+        checkQueue: [skipped],
+      } as const;
+      expect(attemptChecks(source, false)).toMatchObject({
+        kind: 'counts',
+        passed: 1,
+        total: 1,
+        failed: [],
+        unconfirmed: [{ commandId: 'test', reason }],
+      });
+      expect(
+        attemptChecks(
+          { ...source, checks: [...source.checks, { ...lint, commandId: 'test' }] },
+          false,
+        ),
+      ).toEqual({ kind: 'counts', passed: 2, total: 2, failed: [] });
+    },
+  );
+
   it('counts only the verdicts on the tree the run ended with, and waits while a check of it is queued', () => {
     const check = (name: string, verdict: 'pass' | 'fail', matchesFinalTree: boolean) =>
       ({
@@ -294,11 +373,19 @@ describe('the attempts table', () => {
         check('e2e', 'pass', false),
       ],
     };
-    expect(attemptChecks(ended, false)).toEqual({
+    expect(attemptChecks({ ...ended, checks: ended.checks.slice(0, 5) }, false)).toEqual({
       kind: 'counts',
       passed: 1,
       failed: ['lint'],
       total: 2,
+    });
+    const unconfirmed = [{ commandId: 'lint', name: 'lint', reason: 'cancelled' }];
+    expect(attemptChecks(ended, false)).toEqual({
+      kind: 'counts',
+      passed: 1,
+      failed: [],
+      total: 1,
+      unconfirmed,
     });
     expect(
       attemptChecks(
@@ -310,7 +397,7 @@ describe('the attempts table', () => {
         },
         false,
       ),
-    ).toEqual({ kind: 'waiting' });
+    ).toEqual({ kind: 'waiting', unconfirmed });
     expect(attemptChecks(null, true)).toEqual({ kind: 'waiting' });
     expect(
       attemptChecks(
@@ -329,7 +416,11 @@ describe('the attempts table', () => {
         },
         false,
       ),
-    ).toEqual({ kind: 'skipped', reason: 'direct_mode' });
+    ).toEqual({
+      kind: 'skipped',
+      reason: 'direct_mode',
+      unconfirmed: [{ commandId: 'unit', name: 'unit', reason: 'direct_mode' }],
+    });
     expect(
       attemptChecks(
         {

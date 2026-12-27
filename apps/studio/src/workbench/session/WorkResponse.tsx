@@ -6,7 +6,7 @@ import {
   type WorkRequest,
   type WorkReview,
 } from '@corral/contracts';
-import type { RunSummary } from '@corral/core';
+import { type RunSummary, summarizeChecks } from '@corral/core';
 import { useAgentName } from '@corral/react';
 import {
   AgentCard,
@@ -29,7 +29,6 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { type OutcomeWord, useCheckVerdict, useWorkWords } from '../handoffOutcome.tsx';
 import { useReading } from '../reading.ts';
-import { missingCheckCommands } from '../runResult.ts';
 
 export type ResultActions = {
   revise: (
@@ -309,15 +308,17 @@ export function useWorkOutcome({
   const failedNames =
     failedChecks.length &&
     `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`;
-  const missing = bundle ? missingCheckCommands(bundle) : [];
-  const unfound = missing.filter(({ id }) => latest.some((check) => check.commandId === id));
+  const unconfirmed =
+    bundle && checks.length ? summarizeChecks(bundle.checks, bundle.checkQueue).unconfirmed : [];
   const aside = [
     ...say.advised(
       latest.flatMap(({ advisory, commandId, name = commandId }) =>
-        advisory && !unfound.some(({ id }) => id === commandId) ? [{ advisory, name }] : [],
+        advisory && !unconfirmed.some((entry) => entry.commandId === commandId)
+          ? [{ advisory, name }]
+          : [],
       ),
     ),
-    ...say.missing([...new Set(unfound.map(({ command }) => command))]),
+    ...say.unconfirmed(unconfirmed),
   ];
   const own = latest.filter((check) => !check.advisory);
   const [only] = own;

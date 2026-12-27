@@ -11,7 +11,6 @@ import { fontWeights } from '../lib/font-weight.ts';
 import {
   attemptCost,
   attemptUsage,
-  type CheckVerdict,
   type CompareKey,
   compareRuns,
   comparisonSlots,
@@ -46,6 +45,7 @@ import { LineDiff } from './LineDiff.tsx';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
+import { useUnconfirmedChecks } from './UnconfirmedChecks.tsx';
 
 type ComparedFile = Pick<ChangedFile, 'path' | 'status'> & Partial<ChangedFile>;
 
@@ -74,6 +74,9 @@ const VERDICT_COLOR = {
   pass: 'green',
   fail: 'red',
   inconclusive: 'amber',
+  unconfirmed: 'amber',
+  baseline_unavailable: 'amber',
+  already_failing: 'gray',
   none: 'gray',
   waiting: 'gray',
 } as const;
@@ -317,6 +320,8 @@ function RunPair({
   const t = useTranslations('Compare');
   const permissions = useTranslations('Composer.permissionMode');
   const tq = useTranslations('CheckQueue');
+  const tm = useTranslations('MeetingsHandoff');
+  const unconfirmedChecks = useUnconfirmedChecks();
   const tr = useTranslations('Reasoning');
   const to = useTranslations('Observation');
   const tStatus = usePresenceWord();
@@ -408,15 +413,37 @@ function RunPair({
   const verdict = (run: ComparedRun, id: string, name: string) => {
     const lines = run.evidence?.checks;
     if (!lines) return <span className="text-muted-foreground">{unread(run)}</span>;
-    const found: CheckVerdict = lines.find((line) => line.id === id)?.verdict ?? 'none';
-    const word = found === 'waiting' ? tq('waiting') : t(`verdict.${found}`);
-    return checkAs(
-      run,
-      <Badge variant="dot" color={VERDICT_COLOR[found]} data-verdict={found}>
-        {word}
-      </Badge>,
-      t('checkLink', { check: name, verdict: word }),
-      id,
+    const line = lines.find((item) => item.id === id);
+    const { unconfirmed, advisory } = line ?? {};
+    const found = unconfirmed ? 'unconfirmed' : (advisory ?? line?.verdict ?? 'none');
+    const word =
+      found === 'waiting'
+        ? tq('waiting')
+        : found === 'already_failing'
+          ? tm('checksAlreadyFailing')
+          : found === 'baseline_unavailable'
+            ? tm('checksNoBaseline')
+            : t(`verdict.${found}`);
+    const reason = unconfirmed && unconfirmedChecks.reason(unconfirmed);
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-0.5 max-md:items-end max-md:text-right">
+        {checkAs(
+          run,
+          <Badge
+            variant="dot"
+            color={VERDICT_COLOR[found]}
+            data-verdict={found}
+            className={advisory && 'h-auto min-h-6 whitespace-normal py-0.5'}
+          >
+            {word}
+          </Badge>,
+          t('checkLink', { check: name, verdict: word }),
+          id,
+        )}
+        {reason ? (
+          <span className="text-caption text-muted-foreground wrap-anywhere">{reason}</span>
+        ) : null}
+      </div>
     );
   };
 

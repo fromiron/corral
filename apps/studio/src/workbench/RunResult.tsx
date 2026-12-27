@@ -1,4 +1,5 @@
 import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
+import { summarizeChecks } from '@corral/core';
 import {
   Button,
   Collapse,
@@ -9,6 +10,7 @@ import {
   fontWeights,
   MetaDot,
   TextAction,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import {
   Activity,
@@ -32,7 +34,6 @@ import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
-  advisedChecks,
   type BundleCheck,
   type CheckTone,
   checkCoverage,
@@ -235,7 +236,7 @@ export function RunResult({
     />
   ) : (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <Summary bundle={bundle} />
+      <Summary bundle={bundle} coverage={coverage} />
     </span>
   );
   return (
@@ -269,8 +270,7 @@ export function RunResult({
             />
           ) : !checksAbove &&
             (coverage.fail ||
-              coverage.inconclusive ||
-              coverage.incomplete ||
+              coverage.unconfirmed.length ||
               coverage.advised.some(({ advisory }) => advisory !== 'already_failing')) ? (
             <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
               {verdictLabel('openChecks')}
@@ -337,12 +337,12 @@ export function RunResult({
             ) : null}
             {bundle.verdict ? (
               <div className="flex flex-wrap items-center gap-x-1.5 empty:hidden">
-                <Summary bundle={bundle} />
+                <Summary bundle={bundle} coverage={coverage} />
               </div>
             ) : null}
             <Changes bundle={bundle} onOpenChanges={onOpenChanges} />
             <Captures bundle={bundle} />
-            <Checks
+            <RunResultChecks
               checks={bundle.checks.filter((row) => !outcome?.checkIds.includes(row.commandId))}
               queue={bundle.checkQueue.filter((row) => !outcome?.checkIds.includes(row.commandId))}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
@@ -393,12 +393,19 @@ export function RunResult({
   );
 }
 
-function Summary({ bundle }: { bundle: RunResultBundle }) {
+function Summary({
+  bundle,
+  coverage,
+}: {
+  bundle: RunResultBundle;
+  coverage: ReturnType<typeof checkCoverage>;
+}) {
   const t = useTranslations('RunResult');
   const tw = useTranslations('Workbench');
   const ts = useTranslations('Sessions');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
+  const { detail } = useUnconfirmedChecks();
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
@@ -437,7 +444,23 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
       key: 'ownerUnconfirmed',
       node: <span className="text-warning">{t('ownerUnconfirmed')}</span>,
     });
-  if (summary.checks === 'none') {
+  if (!bundle.verdict && coverage.unconfirmed.length) {
+    const { fail, unconfirmed, pass } = coverage;
+    if (fail)
+      parts.push({
+        key: 'failed',
+        node: <span className="text-destructive">{t('checks.fail', { count: fail })}</span>,
+      });
+    parts.push({
+      key: 'unconfirmed',
+      node: (
+        <span className="text-warning">
+          {t('checks.unconfirmed', { count: unconfirmed.length })} — {detail(unconfirmed)}
+        </span>
+      ),
+    });
+    if (pass) parts.push({ key: 'passed', node: t('checks.pass', { count: pass }) });
+  } else if (summary.checks === 'none') {
     if (!bundle.verdict) parts.push({ key: 'checks', node: ts('notChecked') });
   } else if (summary.checks && !bundle.verdict)
     parts.push({
@@ -496,7 +519,14 @@ function Summary({ bundle }: { bundle: RunResultBundle }) {
   return parts.map((part, index) => (
     <Fragment key={part.key}>
       {index ? <MetaDot /> : null}
-      <span className="inline-flex items-center gap-1 whitespace-nowrap">{part.node}</span>
+      <span
+        className={cn(
+          'inline-flex items-center gap-1',
+          part.key === 'unconfirmed' ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap',
+        )}
+      >
+        {part.node}
+      </span>
     </Fragment>
   ));
 }
@@ -629,7 +659,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
   );
 }
 
-function Checks({
+export function RunResultChecks({
   checks,
   queue,
   commandSaid,
@@ -641,14 +671,17 @@ function Checks({
   const t = useTranslations('RunResult');
   const tk = useTranslations('Checks');
   const tq = useTranslations('CheckQueue');
-  const errors = useTranslations('Errors');
+  const compare = useTranslations('Compare');
   const word = useCheckVerdict();
+  const { reason } = useUnconfirmedChecks();
   const rows = latestChecks(checks);
-  const advised = new Map(
-    advisedChecks({ checks, checkQueue: queue }).map((check) => [check.commandId, check.advisory]),
-  );
+  const { unconfirmed: open, advised: advisories } = summarizeChecks(checks, queue);
+  const unconfirmed = new Map(open.map((check) => [check.commandId, check]));
+  const advised = new Map(advisories.map((check) => [check.commandId, check.advisory]));
   const judged = new Set(rows.filter((row) => row.matchesFinalTree).map((row) => row.commandId));
-  const queued = queue.filter((entry) => !judged.has(entry.commandId));
+  const queued = queue.filter((entry) =>
+    entry.state === 'skipped' ? unconfirmed.has(entry.commandId) : !judged.has(entry.commandId),
+  );
   if (!rows.length && !queued.length) return null;
   return (
     <ul
@@ -659,52 +692,52 @@ function Checks({
       {rows.map((check) => {
         const tone = checkTone(check);
         const advisory = advised.get(check.commandId);
+        const current = check.matchesFinalTree && check.matchesQueue !== false;
+        const why = tone === 'open' ? unconfirmed.get(check.commandId) : undefined;
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
-            <ToneMark
-              tone={
-                advisory ? 'waiting' : !check.matchesFinalTree && tone === 'pass' ? 'open' : tone
-              }
-            />
+            <ToneMark tone={advisory ? 'waiting' : !current && tone === 'pass' ? 'open' : tone} />
             <span className="min-w-0 break-words">{check.name}</span>
             <span
               className={cn(
                 advisory
                   ? 'text-muted-foreground'
                   : tone === 'pass'
-                    ? check.matchesFinalTree
+                    ? current
                       ? 'sr-only'
                       : 'text-muted-foreground'
                     : toneClass[tone],
               )}
             >
-              {advisory ? word(advisory) : t(`tone.${tone}`)}
+              {why ? reason(why) : advisory ? word(advisory) : t(`tone.${tone}`)}
             </span>
-            {check.matchesFinalTree ? null : (
-              <span className="text-muted-foreground">{t('earlier')}</span>
+            {current ? null : (
+              <span className="text-muted-foreground">
+                {t(check.matchesFinalTree ? 'earlierSettings' : 'earlier')}
+              </span>
             )}
           </li>
         );
       })}
       {queued.map((entry) => {
         const tone = entry.state === 'running' ? 'running' : 'waiting';
-        const reason =
-          entry.missingCommand && !commandSaid
-            ? errors('checkCommandNotFound', { command: entry.missingCommand })
-            : entry.reason
-              ? tq(`reason.${entry.reason}`)
-              : undefined;
+        const why = unconfirmed.get(entry.commandId);
+        const saidAbove = commandSaid && entry.commandId === open[0]?.commandId;
+        const because =
+          why && !saidAbove ? reason(why) : entry.reason ? tq(`reason.${entry.reason}`) : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}
-            title={entry.state === 'skipped' ? undefined : reason}
+            title={entry.state === 'skipped' ? undefined : (because ?? undefined)}
             className="inline-flex min-w-0 items-center gap-1"
           >
             <ToneMark tone={tone} />
             <span className="min-w-0 break-words">{entry.name}</span>
             <span className={toneClass[tone]}>
               {entry.state === 'skipped'
-                ? tq('skipped', { reason: reason ?? '' })
+                ? because
+                  ? tq('skipped', { reason: because })
+                  : compare('verdict.none')
                 : t(`tone.${tone}`)}
             </span>
           </li>

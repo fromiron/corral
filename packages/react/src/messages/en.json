@@ -1430,6 +1430,7 @@
       "pass": "Passed",
       "fail": "Failed",
       "inconclusive": "Inconclusive",
+      "unconfirmed": "Not confirmed",
       "none": "Not checked"
     },
     "checkLink": "{check}: {verdict}, open checks",
@@ -2118,6 +2119,7 @@
     "ownerUnconfirmed": "Write unconfirmed",
     "checks": {
       "fail": "{count, plural, one {# check failed} other {# checks failed}}",
+      "unconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed",
       "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
       "running": "Checking",
       "pass": "{count, plural, one {# check passed} other {# checks passed}}",
@@ -2179,6 +2181,7 @@
       "waiting": "Waiting"
     },
     "earlier": "Earlier content",
+    "earlierSettings": "Excluded from this count",
     "required": "{count, number} required",
     "advisory": "{count, number} advisory",
     "before": "{name}, before",
@@ -6315,8 +6318,13 @@
     "automaticFixes": "{count, plural, one {# automatic fix} other {# automatic fixes}}",
     "checksRunning": "Checks running",
     "checksWaiting": "Checks waiting to start",
-    "checksMissing": "Not checked: {commands} not found",
+    "requiredChecksPassed": "{count, plural, one {# required check} other {# required checks}} passed",
+    "requiredChecksFailed": "{failed, number} of {count, plural, one {# required check} other {# required checks}} failed",
+    "checksUnconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed — {detail}",
+    "additionalChecksUnconfirmed": "{count, plural, one {# additional check} other {# additional checks}} not confirmed — {detail}",
     "checksUnjudged": "{count, plural, one {# check} other {# checks}} not confirmed",
+    "requiredChecksUnjudged": "{count, plural, one {# required check} other {# required checks}} not confirmed",
+    "additionalCheck": "Additional check · {reason}",
     "checksAlreadyFailing": "Already failing before the work",
     "checksNoBaseline": "Failed, earlier result unknown",
     "checksNone": "No checks recorded",
@@ -8267,6 +8275,9 @@
     "skipped": "Not checked · {reason}",
     "passed": "{passed, number}/{total, number} passed",
     "failed": "{count, number} failed",
+    "unconfirmed": "{count, number} not confirmed",
+    "attemptsUnconfirmed": "{count, plural, one {# attempt has} other {# attempts have}} unconfirmed checks",
+    "commandMissing": "{command} not found",
     "reason": {
       "run_live": "waiting for another automatic check to finish",
       "slots_held": "waiting for a check slot",
@@ -8275,7 +8286,12 @@
       "fingerprint_unavailable": "environment could not be read",
       "direct_mode": "works in the source folder",
       "copy_unavailable": "no copy to check in",
-      "start_failed": "could not start"
+      "start_failed": "could not start",
+      "cancelled": "cancelled",
+      "error": "check error",
+      "inconclusive": "inconclusive",
+      "not_evaluated": "no verdict",
+      "unavailable": "result unavailable"
     }
   },
   "Claims": {
@@ -8287,6 +8303,27 @@
     "missing": "No report",
     "unavailable": "Report unreadable",
     "notOffered": "No report tool",
+    "citations": "{total, plural, =0 {No citations} one {{confirmed, number}/{total, number} citation confirmed} other {{confirmed, number}/{total, number} citations confirmed}}",
+    "viewUncited": "View claims · No citations",
+    "record": "Cited reference",
+    "file": "File",
+    "status": {
+      "backed": "Backed",
+      "unbacked": "Nothing backs it",
+      "contradicted": "Evidence contradicts it",
+      "not_checkable": "Can’t be checked"
+    },
+    "outcome": {
+      "pass_end": "Confirmed",
+      "fail_end": "Contradicts the claim",
+      "earlier_snapshot": "From an earlier version",
+      "no_verdict": "No verdict",
+      "pending": "Still in progress",
+      "no_end": "No record of the final version",
+      "not_found": "Not found",
+      "wrong_kind": "Not evidence for this claim",
+      "lines": "Cited lines not found"
+    },
     "kind": {
       "tests": "Tests",
       "build": "Build",
@@ -8331,7 +8368,6 @@
   },
   "RunVerdict": {
     "earlierOnly": "{count, plural, one {# check on earlier files only} other {# checks on earlier files only}}",
-    "incomplete": "{count, plural, one {# check cancelled or interrupted} other {# checks cancelled or interrupted}}",
     "sinceCheck": "Changes since check",
     "openChecks": "Open checks",
     "compareCheck": "What changed after the check",

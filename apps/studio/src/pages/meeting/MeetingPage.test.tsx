@@ -2873,6 +2873,7 @@ describe('the outline of a meeting', () => {
         { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
         { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
       ],
+      additionalChecks: [{ name: 'Browser', reason: 'start_failed' }],
     } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
     const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
     await mount(
@@ -2885,10 +2886,11 @@ describe('the outline of a meeting', () => {
     const words = [...card.querySelectorAll('[data-outcome]')].map((word) => word.textContent);
     expect(words).toEqual([
       'needs_revision',
-      'checksFailed: Checkout',
+      'requiredChecksFailed: Checkout',
       'checksNoBaseline: Types',
       'checksAlreadyFailing: Lint',
-      'checksUnjudged: Smoke',
+      'requiredChecksUnjudged: Smoke',
+      'additionalChecksUnconfirmed',
       'automaticFixes',
     ]);
     expect(card.textContent).toContain('One service stays.');

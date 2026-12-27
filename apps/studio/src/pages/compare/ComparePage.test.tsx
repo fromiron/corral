@@ -340,8 +340,7 @@ it('lists three runs as attempts with the failed one first, keeps it through a s
   expect(row('run_one')?.textContent).toContain('1/1 passed');
   expect(row('run_bad')?.textContent).toContain('1 failed');
   expect(row('run_bad')?.textContent).toContain('Contradicted 1');
-  expect(row('run_bad')?.textContent).toContain('pnpm');
-  expect(row('run_bad')?.textContent).not.toContain('command_id');
+  expect(row('run_bad')?.textContent).toContain('0/1 citation confirmed');
   expect(row('run_bad')?.textContent).not.toContain('private model claim');
   expect(row('run_one')?.textContent).toContain(messages.Claims.missing);
   expect(row('run_two')?.textContent).toContain(messages.Claims.empty);
