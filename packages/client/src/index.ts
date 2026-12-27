@@ -300,7 +300,12 @@ export interface HttpOptions {
 
 const RECEIPT_TIMEOUT_MS = 30_000;
 
-type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
+type ApiErrorCode =
+  | ErrorCode
+  | 'CHECK_COMMAND_NOT_FOUND'
+  | 'SHARED_CONFIG_READ_ONLY'
+  | 'WORKTREE_REQUIRED'
+  | 'UNKNOWN';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ApiErrorCode;

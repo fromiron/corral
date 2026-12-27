@@ -1,8 +1,18 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import { access, open, realpath, stat } from 'node:fs/promises';
-import { delimiter, isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import {
+  basename,
+  delimiter,
+  isAbsolute,
+  join,
+  normalize,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import { canonicalJson, type RegisteredCheck } from '@corral/contracts';
+import { redactPortableText } from '@corral/core';
 import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
 import { git } from './git.ts';
@@ -46,7 +56,16 @@ export async function fileHash(path: string, maxBytes = 256 * 1024 * 1024) {
   }
 }
 
-export class ExecutableMissing extends Error {}
+export class ExecutableMissing extends Error {
+  readonly command: string;
+  constructor(program: string) {
+    super('registered executable is unavailable');
+    this.command = redactPortableText(basename(program.replaceAll('\\', '/'))).replace(
+      /[\r\n]/g,
+      ' ',
+    );
+  }
+}
 
 export async function executablePath(
   command: string,
@@ -78,7 +97,7 @@ export async function executablePath(
       if (!missing(error) && (error as NodeJS.ErrnoException).code !== 'EACCES') throw error;
     }
   }
-  if (onlyMissing) throw new ExecutableMissing('registered executable is unavailable');
+  if (onlyMissing) throw new ExecutableMissing(command);
   throw new Error('registered executable is unavailable');
 }
 
@@ -195,8 +214,7 @@ export async function treeLaunchFingerprint(
     ...(inTree(program) ? [program] : []),
   ]);
   const inside = found.get(program);
-  if (inTree(program) && inside === null)
-    throw new ExecutableMissing('registered executable is unavailable');
+  if (inTree(program) && inside === null) throw new ExecutableMissing(program);
   if (inTree(program) && inside?.mode !== '100755')
     throw new Error('registered executable is unavailable');
   const executable = inTree(program)
