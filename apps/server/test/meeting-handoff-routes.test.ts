@@ -1158,23 +1158,74 @@ it('keeps an existing target in its own mode and honors permission and explicit 
   await f.handoffs.cancel(f.id, 'ask');
 }, 15000);
 
-it('cancels while git creates a new copy without ever starting its setup or agent', async () => {
-  const f = await gitMeeting('echo ready >> ready');
+function pauseCopyCreation(afterCreation: boolean) {
   const gate = new Gate();
   const original = WorkspaceService.prototype.createWorktree;
   const paused = vi
     .spyOn(WorkspaceService.prototype, 'createWorktree')
     .mockImplementationOnce(async function (this: WorkspaceService, ...args) {
-      await gate.wait();
-      return original.apply(this, args);
+      if (!afterCreation) await gate.wait();
+      const copy = await original.apply(this, args);
+      if (afterCreation) await gate.wait();
+      return copy;
     });
+  cleanups.push(() => {
+    paused.mockRestore();
+  });
+  return gate;
+}
+
+it.each(['before creation', 'before setup', 'during setup'])(
+  'prepares the copy for the second saved handoff when the first is cancelled %s',
+  async (stage) => {
+    const f = await gitMeeting(
+      stage === 'during setup'
+        ? 'if test -f once; then echo ready >> ready; else touch once; sleep 15; fi'
+        : 'echo ready >> ready',
+    );
+    const { handoff: first } = await f.handoffs.send(f.id, { ...f.request, action: 'draft' });
+    const copy = f.target(first.targetSessionId);
+    const { handoff: second } = await f.handoffs.send(f.id, {
+      ...f.request,
+      commandId: 'second',
+      action: 'draft',
+      target: { kind: 'existing', sessionId: first.targetSessionId },
+    });
+    const gate = stage === 'during setup' ? null : pauseCopyCreation(stage === 'before setup');
+    try {
+      await f.handoffs.start(f.id, first.commandId, { commandId: 'start1', targetHasDraft: false });
+      await vi.waitFor(
+        () => expect(gate ? gate.waiting === 1 : existsSync(join(copy, 'once'))).toBe(true),
+        WAIT,
+      );
+      await f.handoffs.cancel(f.id, first.commandId);
+    } finally {
+      gate?.open();
+    }
+    expect((await f.waitFor('cancelled')).runId).toBeNull();
+    const { handoffs, server, workspaces } = await f.restart();
+    await handoffs.start(f.id, second.commandId, { commandId: 'start2', targetHasDraft: false });
+    const started = await f.waitFor('started', second.commandId);
+    await vi.waitFor(
+      () => expect(server.coordinator.hasPendingWork(started.targetSessionId)).toBe(false),
+      WAIT,
+    );
+    expect(f.replies).toEqual([{ ready: true, writable: true, revision: '' }]);
+    expect((await workspaces.worktree(started.targetSessionId))?.setup?.state).toBe('succeeded');
+    expect(readFileSync(join(copy, 'ready'), 'utf8')).toBe('ready\n');
+  },
+  15000,
+);
+
+it('cancels while git creates a new copy without ever starting its setup or agent', async () => {
+  const f = await gitMeeting('echo ready >> ready');
+  const gate = pauseCopyCreation(false);
   const sent = f.handoffs.send(f.id, f.request);
   try {
     await vi.waitFor(() => expect(gate.waiting).toBe(1), WAIT);
     await f.handoffs.cancel(f.id, 'handoff');
   } finally {
     gate.open();
-    paused.mockRestore();
   }
   expect((await sent).handoff.state).toBe('starting');
   const handoff = await f.waitFor('cancelled');

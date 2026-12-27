@@ -96,7 +96,6 @@ interface HandoffWorkspace {
     | 'startSetup'
     | 'sessionFiles'
     | 'commandMissing'
-    | 'sessionLinked'
   >;
   harnesses: Pick<
     HarnessService,
@@ -403,26 +402,21 @@ export class MeetingHandoffService {
   }
 
   private otherWork(target: WorkSession, ownEntryId?: string) {
-    let newTarget = false;
-    const busy = target.entries.some((entry) => {
+    return target.entries.some((entry) => {
       if (entry.entryId === ownEntryId) return false;
       if (entry.state !== 'undelivered') return entry.state === 'queued';
       const origin = entry.meetingHandoff;
       if (!origin || origin.targetSessionId !== target.sessionId) return true;
       const sibling = this.stored(origin.sourceSessionId, origin.commandId);
-      if (
+      return (
         !sibling ||
         sibling.receipt.state !== 'drafted' ||
         sibling.receipt.targetSessionId !== target.sessionId ||
         sibling.receipt.entryId !== entry.entryId ||
         sibling.receipt.startCommandId !== entry.commandId ||
         sibling.receipt.decisionVersionId !== origin.decisionVersionId
-      )
-        return true;
-      newTarget ||= !!sibling.newTarget;
-      return false;
+      );
     });
-    return { busy, newTarget };
   }
 
   private availableTarget(stored: Stored) {
@@ -437,8 +431,24 @@ export class MeetingHandoffService {
       this.deps.activeRun(target.sessionId)
     )
       return null;
-    const { busy, newTarget } = this.otherWork(target, stored.receipt.entryId);
-    return busy ? null : { target, newTarget };
+    return this.otherWork(target, stored.receipt.entryId) ? null : target;
+  }
+
+  private needsCopy(target: WorkSession) {
+    const files = this.deps.workspace?.files;
+    if (!files) return false;
+    const binding = this.db
+      .prepare<[string, string], { hasSetup: number }>(
+        `SELECT setup_command IS NOT NULL AS hasSetup FROM workspace_bindings
+         WHERE project_id=? AND EXISTS (
+           SELECT 1 FROM meeting_handoffs
+           WHERE target_session_id=? AND json_extract(payload_json,'$.newTarget')=1
+         )`,
+      )
+      .get(target.projectId, target.sessionId);
+    if (!binding) return false;
+    const copy = files.worktreeView(target.sessionId);
+    return !copy || copy.missing || (!!binding.hasSetup && copy.setup?.state !== 'succeeded');
   }
 
   private begin(stored: Stored, resume = false) {
@@ -448,18 +458,10 @@ export class MeetingHandoffService {
       this.save(stored);
     }
     const key = stored.start.commandId;
-    const available = this.availableTarget(stored);
-    if (available?.newTarget && !stored.newTarget) {
-      const copy = this.deps.workspace?.files.worktreeView(stored.start.sessionId);
-      if (!copy || (copy.setup && copy.setup.state !== 'succeeded')) {
-        stored.newTarget = true;
-        this.save(stored);
-      }
-    }
-    const background =
-      resume ||
-      Boolean(stored.newTarget && this.deps.workspace?.files.sessionLinked(stored.start.sessionId));
-    const work = this.dispatch(stored, available);
+    const target = this.availableTarget(stored);
+    const prepare = !!target && this.needsCopy(target);
+    const background = resume || prepare;
+    const work = this.dispatch(stored, target, prepare);
     this.pending.set(key, { work, background });
     const clear = () => this.pending.delete(key);
     void work.then(clear, (error: unknown) => {
@@ -499,11 +501,12 @@ export class MeetingHandoffService {
 
   private async dispatch(
     stored: Stored,
-    available = this.availableTarget(stored),
+    target = this.availableTarget(stored),
+    prepare = false,
   ): Promise<MeetingHandoffReceipt> {
     const { sourceSessionId, commandId } = stored.receipt;
     this.requireCurrentDecision(stored);
-    if (!available) {
+    if (!target) {
       stored.receipt.state = 'drafted';
       explain(
         stored,
@@ -513,20 +516,13 @@ export class MeetingHandoffService {
       this.save(stored);
       return this.view(stored);
     }
-    const { target } = available;
     const workspace = this.deps.workspace;
-    if (workspace && stored.newTarget) {
+    if (workspace && prepare) {
       const controller = new AbortController();
       this.preparing.set(stored.start.commandId, controller);
       let failed: 'worktree_failed' | 'setup_failed' | null = null;
       try {
-        await this.prepareCopy(
-          workspace.files,
-          target.projectId,
-          stored,
-          controller.signal,
-          Boolean(stored.launch || available.newTarget),
-        );
+        await this.prepareCopy(workspace.files, target.projectId, stored, controller.signal);
       } catch {
         failed = workspace.files.worktreeView(target.sessionId)
           ? 'setup_failed'
@@ -559,7 +555,7 @@ export class MeetingHandoffService {
         this.updateEntry(latest);
         return this.view(latest);
       }
-      delete latest.newTarget;
+      this.save(latest);
       return this.dispatch(latest);
     }
     const execution = await handoffExecution(workspace, target.projectId, stored.start);
@@ -578,7 +574,6 @@ export class MeetingHandoffService {
       delete stored.start.meetingHandoff.automaticChecks;
       delete stored.receipt.automaticChecks;
     }
-    delete stored.newTarget;
     this.save(stored);
     let result: StartResult | null;
     try {
@@ -606,7 +601,6 @@ export class MeetingHandoffService {
     projectId: string,
     stored: Stored,
     signal: AbortSignal,
-    retrySetup: boolean,
   ) {
     const { sessionId } = stored.start;
     let copy = files.worktreeView(sessionId);
@@ -636,7 +630,7 @@ export class MeetingHandoffService {
     else if (
       copy.setup.reason === 'interrupted' ||
       (copy.setup.state === 'cancelled' && stored.setupId === copy.setup.operationId) ||
-      (retrySetup && ['failed', 'cancelled'].includes(copy.setup.state))
+      ((stored.launch || !stored.newTarget) && ['failed', 'cancelled'].includes(copy.setup.state))
     ) {
       const { target } = files.setupDetail(sessionId, copy.setup.operationId);
       setup = await files.startSetup(sessionId, {
@@ -770,7 +764,7 @@ export class MeetingHandoffService {
           ...lineage,
         };
         const active = this.deps.activeRun(target.sessionId);
-        const pending = this.otherWork(target).busy;
+        const pending = this.otherWork(target);
         const held = request.targetHasDraft
           ? 'draft_open'
           : active
@@ -891,7 +885,7 @@ export class MeetingHandoffService {
     }
     try {
       const files = this.deps.workspace?.files;
-      if (stored.newTarget && files && state !== 'drafted') {
+      if (files && (stored.creating || stored.setupId) && state !== 'drafted') {
         const id = stored.start.sessionId;
         if (stored.creating && !files.worktreeView(id))
           await files.discardUnregisteredCopy(stored.creating);
@@ -1078,7 +1072,9 @@ export class MeetingHandoffService {
             },
           }
         : {}),
-      ...(stored.newTarget && stored.receipt.state === 'starting' ? { preparingCopy: true } : {}),
+      ...(stored.receipt.state === 'starting' && this.preparing.has(stored.start.commandId)
+        ? { preparingCopy: true }
+        : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(targetTitle ? { targetTitle } : {}),
       criteria: stored.start.criteria,
