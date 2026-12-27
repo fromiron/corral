@@ -118,7 +118,9 @@ test('the isolated demo starts from one message and sends no provider request', 
     timeline.getByRole('button', { name: /^Round 1 finished .*1 check failed$/ }),
   ).toBeVisible();
   await expect(
-    timeline.getByRole('button', { name: /^Request completed · 2 files changed/ }),
+    timeline.getByRole('button', {
+      name: /^Request completed Sign in after logout passed · 1 worktree file changed/,
+    }),
   ).toBeVisible();
   await expect(page.getByTestId('chat-timeline')).not.toContainText('Checks not configured');
   await expect(page.getByTestId('chat-timeline')).toContainText('Cleared the previous session');

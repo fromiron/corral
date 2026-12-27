@@ -112,9 +112,11 @@ export const loginFix = {
   path: 'src/logout.ts',
   text: 'export const logout = () => ({ session: null });\n',
 };
+const LOGIN_BUG = 'export const logout = (session: string) => ({ session });\n';
 const EXAMPLE_FOLDER: [string, string][] = [
   ['README.md', '# Release notes\n\nNotes for each version live in `notes/`.\n'],
   ['notes/1.3.md', '# 1.3\n\n- Faster start\n- Fixed the export dialog\n'],
+  [loginFix.path, LOGIN_BUG],
   ['src/version.ts', "export const VERSION = '1.3.0';\n"],
 ];
 
@@ -551,7 +553,7 @@ export class DemoWorkspace implements FileTools {
       throw new ToolRefusal('CAPABILITY_DENIED', 'No demo login check');
     return {
       commandId: input.commandId,
-      name: this.korean ? '모의 검사 · 로그아웃 후 재로그인' : 'Demo · Sign in after logout',
+      name: this.korean ? '로그아웃 후 재로그인' : 'Sign in after logout',
       argv: ['demo-login'],
       timeoutMs: 1000,
       configRevision: 1,
