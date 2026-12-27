@@ -204,7 +204,6 @@
     "apps/studio/src/workbench/useCorralChat.ts": 3,
     "apps/studio/src/workbench/useImageProfiles.ts": 2,
     "apps/studio/src/workbench/useMentionSearch.ts": 1,
-    "apps/studio/src/workbench/useModels.ts": 2,
     "apps/studio/src/workbench/useSessionRuns.ts": 1,
     "apps/studio/src/workbench/useSettledPresence.ts": 3,
     "apps/studio/src/workbench/useSkillLabel.ts": 2,

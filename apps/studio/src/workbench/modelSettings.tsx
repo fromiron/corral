@@ -44,7 +44,7 @@ export function useModelSettings(api: ModelsApi | null) {
           catalogVersion: request,
           config: value.config ?? before.config,
         }));
-        modelsChanged();
+        modelsChanged(api, value.profiles, value.providers);
         setError(false);
         setLoaded(true);
       }
