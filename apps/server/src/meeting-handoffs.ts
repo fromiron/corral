@@ -68,7 +68,7 @@ function resultConditions(
       return {
         ...(check?.name ? { name: check.name } : {}),
         verdict: check?.verdict ?? 'not run',
-        ...(check?.reason ? { reason: check.reason } : {}),
+        ...(check?.reason || check?.advisory ? { reason: check.reason ?? check.advisory } : {}),
       };
     }),
     ...(review || work.options.reviewer
@@ -302,23 +302,28 @@ export class MeetingHandoffService {
     this.deps = deps;
   }
 
-  resume() {
+  async resume() {
     const rows = this.db
       .prepare<[], string>(
-        "SELECT payload_json FROM meeting_handoffs WHERE json_extract(payload_json,'$.receipt.state')='starting'",
+        `SELECT payload_json FROM meeting_handoffs
+         WHERE json_extract(payload_json,'$.receipt.state')='starting'
+           OR (json_extract(payload_json,'$.receipt.state')='uncertain'
+               AND json_extract(payload_json,'$.receipt.reason')='unconfirmed')
+           OR (json_extract(payload_json,'$.cancelRequested')=1
+               AND json_extract(payload_json,'$.receipt.state')<>'cancelled')`,
       )
       .pluck()
       .all();
     for (const row of rows) {
       const stored = this.reconcile(readHandoff(row));
-      if (
-        stored.receipt.state !== 'starting' ||
-        stored.cancelRequested ||
-        this.pending.has(stored.start.commandId)
-      )
-        continue;
-      if (!stored.newTarget) this.unconfirmed(stored);
-      else this.begin(stored, true);
+      if (this.pending.has(stored.start.commandId)) continue;
+      const { state, sourceSessionId, commandId } = stored.receipt;
+      if (stored.cancelRequested) {
+        if (state !== 'cancelled')
+          await this.cancel(sourceSessionId, commandId).catch((error) => {
+            if (!(error instanceof MeetingHandoffError)) throw error;
+          });
+      } else if (state === 'starting' || state === 'uncertain') this.begin(stored, true);
     }
   }
 
@@ -357,8 +362,8 @@ export class MeetingHandoffService {
       this.save(stored);
       this.updateEntry(stored);
     }
-    if (stored.receipt.state === 'uncertain') this.requireCurrentDecision(stored);
-    if (stored.receipt.state !== 'starting') return this.view(stored);
+    if (stored.receipt.reason === 'unconfirmed') this.requireCurrentDecision(stored);
+    else if (stored.receipt.state !== 'starting') return this.view(stored);
     return this.begin(stored);
   }
 
@@ -381,7 +386,19 @@ export class MeetingHandoffService {
     }
     const pending = this.pending.get(stored.start.commandId);
     if (pending) return pending.background ? this.view(stored) : pending.work;
-    if (stored.receipt.state !== 'drafted' || parsed.data.targetHasDraft) return this.view(stored);
+    if (parsed.data.targetHasDraft) {
+      if (stored.receipt.state === 'drafted' && !stored.receipt.reason) {
+        explain(stored, HELD.draft_open, 'draft_open');
+        this.save(stored);
+        this.updateEntry(stored);
+      }
+      return this.view(stored);
+    }
+    if (stored.receipt.state === 'starting' || stored.receipt.reason === 'unconfirmed') {
+      this.requireCurrentDecision(stored);
+      return this.begin(stored);
+    }
+    if (stored.receipt.state !== 'drafted') return this.view(stored);
     this.requireCurrentDecision(stored);
     stored.launch = parsed.data;
     stored.receipt.state = 'starting';
@@ -392,6 +409,11 @@ export class MeetingHandoffService {
   }
 
   private begin(stored: Stored, resume = false) {
+    if (stored.receipt.state === 'uncertain') {
+      stored.receipt.state = 'starting';
+      explain(stored, null);
+      this.save(stored);
+    }
     const key = stored.start.commandId;
     const background =
       resume ||
@@ -405,7 +427,7 @@ export class MeetingHandoffService {
       const { sourceSessionId, commandId } = stored.receipt;
       const latest = this.stored(sourceSessionId, commandId);
       if (!latest || latest.receipt.state !== 'starting') return;
-      if (error instanceof MeetingHandoffError && latest.newTarget) {
+      if (error instanceof MeetingHandoffError) {
         latest.receipt.state = 'drafted';
         explain(latest, error.message);
         this.save(latest);
@@ -504,6 +526,13 @@ export class MeetingHandoffService {
     }
     const execution = handoffExecution(workspace, target.projectId, stored.start);
     stored.receipt.execution = execution;
+    if (!stored.start.execution.checkIds && execution.checkIds?.length) {
+      stored.start.meetingHandoff.automaticChecks = true;
+      stored.receipt.automaticChecks = true;
+    } else {
+      delete stored.start.meetingHandoff.automaticChecks;
+      delete stored.receipt.automaticChecks;
+    }
     delete stored.newTarget;
     this.save(stored);
     let result: StartResult | null;

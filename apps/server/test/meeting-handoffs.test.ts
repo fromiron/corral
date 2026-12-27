@@ -525,7 +525,8 @@ it('explicit draft launch still preserves active work and unsent inputs', async 
       commandId: 'launch_1',
       targetHasDraft: true,
     }),
-  ).toMatchObject({ state: 'drafted' });
+  ).toMatchObject({ state: 'drafted', reason: 'draft_open' });
+  expect(f.service.receipt(f.source.sessionId, f.request.commandId)?.reason).toBe('draft_open');
   f.activeRun.mockReturnValue(true);
   expect(
     await f.service.startDraft(f.source.sessionId, f.request.commandId, {
@@ -628,6 +629,31 @@ it('reopens a persisted draft receipt and starts the original target and entry',
     entryId: draft.entryId,
   });
   expect((await repository.getSession(draft.targetSessionId))?.entries).toHaveLength(1);
+});
+
+it('starts a registered proof scenario without criteria while guarding explicit selections', async () => {
+  const f = await setup();
+  f.deps.registeredScenarioIds = () => ['proof'];
+  const session = f.repository.session(f.source.sessionId)!;
+  await f.repository.updateSession(session.sessionId, {
+    expectedRevision: session.revision,
+    meeting: {
+      ...session.meeting!,
+      decisions: [{ ...decision, content: { ...decision.content, acceptanceCriteria: [] } }],
+    },
+  });
+  const request = { ...f.request, planOptions: { proofScenarioId: 'proof' } };
+  await expect(
+    f.service.send(session.sessionId, {
+      ...request,
+      planOptions: { ...request.planOptions, selectedCriterionIds: [] },
+    }),
+  ).rejects.toThrow('PLAN_CONFLICT');
+  expect(await f.service.send(session.sessionId, request)).toMatchObject({
+    state: 'started',
+    planOptions: request.planOptions,
+    criteria: [],
+  });
 });
 
 it('keeps all full criteria even when together they exceed the normal composer limit', async () => {

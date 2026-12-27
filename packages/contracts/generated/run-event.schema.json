@@ -4281,6 +4281,10 @@
             "meetingHandoff": {
               "type": "object",
               "properties": {
+                "automaticChecks": {
+                  "type": "boolean",
+                  "const": true
+                },
                 "criteriaItemMap": {
                   "maxItems": 100,
                   "type": "array",

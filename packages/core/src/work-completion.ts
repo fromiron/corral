@@ -56,7 +56,7 @@ export function checkFeedback(
 ) {
   if (!work.checks || !failedCheckOutput) return '';
   const excerpts = work.checks.flatMap((check) => {
-    if (check.runId !== work.currentRunId || check.verdict !== 'fail') return [];
+    if (check.runId !== work.currentRunId || check.verdict !== 'fail' || check.advisory) return [];
     const output = failedCheckOutput(check)?.trim();
     return output ? [{ commandId: check.commandId, output }] : [];
   });
@@ -160,6 +160,7 @@ export function reviewRecord(
 }
 
 export interface CompletionDeps {
+  compareChecks?(work: WorkRequest): WorkOperation<Map<string, 'pass' | 'fail'>>;
   review?(work: WorkRequest, attempt: WorkReview): WorkOperation<ReviewResult>;
   goals?: ConversationGoals;
   judge?(work: WorkRequest): WorkOperation<GoalResult> | undefined;
@@ -182,27 +183,58 @@ export class WorkCompletion {
     this.deps = deps;
   }
 
-  afterRun(work: WorkRequest, checks: WorkCheck[] = []): WorkRequest {
+  afterRun(work: WorkRequest, checks: WorkCheck[] = [], automatic = false): WorkRequest {
     const conditions = work.options;
     if (conditions.checkIds?.length) {
+      if (automatic)
+        checks = checks.map((check) =>
+          check.verdict === 'unverified' ? { ...check, advisory: 'unavailable' } : check,
+        );
       work = { ...work, checks: [...(work.checks ?? []), ...checks] };
-      const unknown = checks.find((check) => check.verdict === 'unverified');
-      if (unknown || !conditions.checkIds.every((id) => checks.some((c) => c.commandId === id))) {
+      if (automatic && checks.some((check) => check.verdict === 'fail')) return work;
+      const unknown = checks.find((check) => check.verdict === 'unverified' && !check.advisory);
+      if (
+        unknown ||
+        (!automatic && !conditions.checkIds.every((id) => checks.some((c) => c.commandId === id)))
+      ) {
         const reason = unknown?.reason ?? 'not_run';
         this.closeGoal(work, 'work_failed', reason);
         return { ...work, phase: 'unverified', reason };
       }
-      if (checks.some((check) => check.verdict === 'fail'))
-        return this.failure(
-          work,
-          'checks',
-          'Failed checks: ' +
-            checks
-              .filter((c) => c.verdict === 'fail')
-              .map((c) => c.commandId)
-              .join(', '),
-        );
     }
+    return this.afterChecks(work);
+  }
+
+  private compareChecks(work: WorkRequest) {
+    const operation = this.deps.compareChecks?.(work) ?? {
+      result: Promise.resolve(new Map<string, 'pass' | 'fail'>()),
+      cancel() {},
+    };
+    this.runOperation(work, operation, (now, baseline) => {
+      const checks = now.checks?.map((check): WorkCheck => {
+        if (check.runId !== now.currentRunId || check.verdict !== 'fail') return check;
+        const verdict = baseline.get(check.commandId);
+        if (verdict === 'pass') return check;
+        return {
+          ...check,
+          advisory: verdict === 'fail' ? 'already_failing' : 'baseline_unavailable',
+        };
+      });
+      return this.afterChecks({ ...now, checks });
+    });
+  }
+
+  private afterChecks(work: WorkRequest): WorkRequest {
+    const conditions = work.options;
+    const failed = work.checks?.filter(
+      (check) => check.runId === work.currentRunId && check.verdict === 'fail' && !check.advisory,
+    );
+    if (failed?.length)
+      return this.failure(
+        work,
+        'checks',
+        'Failed checks: ' + failed.map((c) => c.commandId).join(', '),
+      );
     if (conditions.reviewer) {
       const run = this.deps.store.getRun(work.currentRunId)!;
       const criteriaVersionId = run.projection.currentCriteriaVersionId;
@@ -494,7 +526,8 @@ export class WorkCompletion {
       if (work.phase === 'stopping') cancel();
       return;
     }
-    if (work.phase === 'reviewing') this.review(work);
+    if (work.phase === 'checking') this.compareChecks(work);
+    else if (work.phase === 'reviewing') this.review(work);
     else if (work.phase === 'judging') this.judge(work);
     else if (work.phase === 'revising')
       void this.revise(work).catch(() => this.unavailable(work, 'revision_unavailable'));

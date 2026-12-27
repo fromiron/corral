@@ -8598,10 +8598,15 @@ export class WorkspaceService implements FileTools {
       return { skip: 'command_not_found', missingCommand: launch.command };
     if (!launch) return { skip: 'fingerprint_unavailable' };
     const finished = this.db
-      .prepare<[string, string, string, string, number], { id: string }>(
-        `SELECT id FROM verifications WHERE session_id=? AND command_id=? AND tree=?
+      .prepare<[string, string, string, string, number, string], { id: string }>(
+        `SELECT id FROM verifications v WHERE session_id=? AND command_id=? AND tree=?
           AND json_extract(report_json,'$.fingerprint')=? AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR ?=1)
-          AND json_extract(report_json,'$.state')='completed' ORDER BY rowid DESC LIMIT 1`,
+          AND (json_extract(report_json,'$.state')='completed' OR
+            (json_extract(report_json,'$.state')='error' AND json_extract(report_json,'$.owner.kind')='execution'
+             AND EXISTS (SELECT 1 FROM runs r, json_each(r.snapshot_json,'$.checks.checkIds') c
+               WHERE r.id=? AND r.id=json_extract(v.report_json,'$.owner.runId')
+                 AND json_type(r.snapshot_json,'$.meetingHandoff')='object' AND c.value=v.command_id)))
+          ORDER BY rowid DESC LIMIT 1`,
       )
       .get(
         entry.sessionId,
@@ -8609,6 +8614,7 @@ export class WorkspaceService implements FileTools {
         entry.tree,
         launch.fingerprint,
         Number(Boolean(entry.baseFor)),
+        entry.runId,
       );
     if (finished) return { fingerprint: launch.fingerprint, reuse: finished.id };
     const owner = { operationId: entry.id + '_' + entry.attempt };

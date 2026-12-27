@@ -99,6 +99,7 @@ export const WorkCheck = z.strictObject({
     .optional(),
   tree: WorkTarget.shape.tree,
   verdict: z.enum(['pass', 'fail', 'unverified']),
+  advisory: z.enum(['already_failing', 'baseline_unavailable', 'unavailable']).optional(),
   reason: z.string().optional(),
 });
 export type WorkCheck = z.infer<typeof WorkCheck>;

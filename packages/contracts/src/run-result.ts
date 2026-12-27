@@ -13,7 +13,7 @@ import type {
 } from './proof-brief.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
-import type { ReviewSubmission } from './work-request.ts';
+import type { ReviewSubmission, WorkCheck } from './work-request.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
 export const WholeCopyApply = z.strictObject({
@@ -215,6 +215,7 @@ export interface RunResultBundle {
   > & {
     name: string;
     match: 'run' | 'end_tree';
+    advisory?: WorkCheck['advisory'];
     matchesFinalTree: boolean;
     qualifiesForRunEnd: boolean;
   })[];

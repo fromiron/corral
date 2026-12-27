@@ -53,7 +53,8 @@ export function selectMeetingCriteria(input: MeetingCriteriaInput) {
   )
     return conflict('editedCriteria', 'invalid_selection');
   const selected = ids.map((id) => edited.get(id) ?? source.get(id)!);
-  if (!selected.length) return conflict('selectedCriterionIds', 'at_least_one_required');
+  if (!selected.length && (criteria.length || options.selectedCriterionIds))
+    return conflict('selectedCriterionIds', 'at_least_one_required');
   return {
     ok: true as const,
     selectedCriteria: selected,

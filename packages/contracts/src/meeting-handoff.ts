@@ -22,6 +22,7 @@ export const MeetingHandoffExecution = WorkOptions.pick({
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 
 const Lineage = {
+  automaticChecks: z.literal(true).optional(),
   criteriaItemMap: z
     .array(
       z.strictObject({

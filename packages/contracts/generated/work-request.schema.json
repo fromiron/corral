@@ -673,6 +673,14 @@
               "unverified"
             ]
           },
+          "advisory": {
+            "type": "string",
+            "enum": [
+              "already_failing",
+              "baseline_unavailable",
+              "unavailable"
+            ]
+          },
           "reason": {
             "type": "string"
           }
