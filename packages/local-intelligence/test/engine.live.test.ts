@@ -151,12 +151,51 @@ describe.skipIf(!live)('local embedding engine with the real model', () => {
         history: turns,
       });
       expect(longClosing?.needsReply).toBe(0);
+      for (const message of [
+        '이제 충분해. 이만 나갈게.',
+        '나머지는 제가 정리해 둘게요. 고맙습니다.',
+      ]) {
+        expect(
+          (await selector.select({ participants, message, history: turns }))?.needsReply,
+          message,
+        ).toBe(0);
+      }
       const trap = await selector.select({
         participants,
         message: '수고하셨어요. 이 안을 적용했을 때 기존 사용자한테 생길 위험도 짚어 주세요.',
         history: turns,
       });
       expect(trap?.needsReply).not.toBe(0);
+      for (const message of [
+        '남은 이견을 한 줄로 정리해. 고마워요.',
+        '감사합니다. 리스크만 따로 알려줘.',
+        '변경된 비용 설명 바랍니다. 수고하셨어요.',
+        'Thank you. Please outline the risks. 감사합니다.',
+      ]) {
+        const result = await selector.select({ participants, history: turns, message });
+        expect(result, message).not.toBeNull();
+        expect(result?.needsReply, message).not.toBe(0);
+      }
+      const english = [
+        { participantId: 'a', text: 'Hand out tickets at the entrance.' },
+        { participantId: 'b', text: 'Put clear signs by the exit.' },
+      ];
+      for (const history of [english, english.toReversed()]) {
+        for (const [message, expected] of [
+          ['Could the other participant respond to the last speaker?', history[0]],
+          ['I would like to hear from someone else.', history[0]],
+          ['Last speaker, suggest another option. Thanks.', history[1]],
+          ['Last speaker, please sit this one out. What does someone else think?', history[0]],
+          ['마지막에 말씀하신 분이 다른 쪽의 반론을 설명해 주세요.', history[1]],
+          ['Could you explain what the other speaker meant?', history[1]],
+        ] as const) {
+          const result = await selector.select({ participants, message, history });
+          expect(
+            result?.scores.toSorted((a, b) => b.score - a.score)[0]?.participantId,
+            message,
+          ).toBe(expected?.participantId);
+        }
+      }
     } finally {
       await instance.close();
     }

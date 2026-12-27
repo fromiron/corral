@@ -15,6 +15,10 @@ describe('ending an ongoing discussion', () => {
     '나 먼저 나간다.',
     '다음에 얘기하자.',
     '오늘은 이쯤에서 마칠게.',
+    'That’s all for today. Thanks, everyone!',
+    "Thanks. Let's call it a day.",
+    'I have all I need. Have a good evening.',
+    'That answered my question. See you next time!',
   ])('finishes without another turn for %s', (text) => {
     expect(isClosing(text)).toBe(true);
   });
@@ -28,6 +32,11 @@ describe('ending an ongoing discussion', () => {
     '그럼 이만 정리해 줘',
     '네, 확인했습니다.',
     '발언하신 분은 여기까지 듣고 듣던 분이 이어주세요.',
+    'Thanks. Can the other person weigh in?',
+    'Before we call it a day, outline the main risks. Thank you.',
+    'That’s all for now. Please send me the figures.',
+    'That answered my question. Add the figures before we finish. See you next time!',
+    'Thanks for the update. Explain the new estimate.',
   ])('passes requests and ambiguous acknowledgements through for %s', (text) => {
     expect(isClosing(text)).toBe(false);
   });

@@ -3416,6 +3416,78 @@ it('chooses one alternative for the whole group, reopens it, and ungroups withou
 
 describe('secretary live notes', () => {
   const ref = (roundId: string, participantId: string) => ({ roundId, participantId });
+  it('recognizes a readback of the same cited report even when the secretary paraphrased it', async () => {
+    const reports = [
+      ['tester', 'The reported cancellation rate is 1.5%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['builder', 'The reported cancellation rate is 15%.'],
+    ] as const;
+    let statement = '';
+    const judged: string[] = [];
+    const f = await fixture({
+      persistent: true,
+      reply: () => statement,
+      judgeNotes: async (request) => {
+        judged.push(request.roundId);
+        return { action: 'unverifiedFacts', remote: true };
+      },
+      takeNotes: async ({ roundId, answers }) =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [
+            {
+              text: 'Check cancellations at ' + (statement.includes('1.5') ? '1.5%' : '15%'),
+              sources: [ref(roundId, answers.at(-1)!.participantId)],
+            },
+          ],
+        }),
+    });
+    for (const [i, [speaker, text]] of reports.entries()) {
+      statement = text;
+      await f.send(`readback_${i}`, 'Read the latest figure.', [speaker]);
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(judged).toEqual(['round_1', 'round_2', 'round_4']);
+    expect(view.liveNotes?.readings[2]).toMatchObject({ action: 'skip', cardIds: [], error: null });
+    expect(view.board?.cards).toHaveLength(2);
+  });
+
+  it('keeps numerical corrections on the board while collapsing punctuation-only repeats', async () => {
+    const reports = [
+      '성장률은 +5%입니다.',
+      '성장률은 −5%입니다.',
+      '성장률은 -5%입니다!',
+      'The rate is 1.5%.',
+      'The rate is 15%.',
+      'Alarm if x < 10',
+      'Alarm if x > 10',
+      'ALARM if x > 10.',
+    ];
+    let report = '';
+    const f = await fixture({
+      persistent: true,
+      reply: () => report,
+      takeNotes: async () =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [{ text: report }],
+        }),
+    });
+    const expected = reports.filter((_, i) => i !== 2 && i !== 7);
+    for (const [i, line] of reports.entries()) {
+      report = line;
+      await f.send(`report_${i}`, 'What changed?', ['tester']);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect((await viewOf(f)).board?.cards.map((card) => card.text)).toEqual(expected);
+  });
+
   it('requires two different successful speakers for an agreement, even across several replies', async () => {
     const takeNotes = async (request: MeetingNotesRequest) =>
       JSON.stringify({
