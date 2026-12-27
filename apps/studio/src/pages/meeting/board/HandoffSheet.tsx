@@ -590,7 +590,7 @@ const emptied = (lines: Omit<MeetingDecisionContent, 'goal'>) =>
   Object.fromEntries(Object.keys(lines).map((field) => [field, []]));
 
 const inPlace =
-  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-md transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
+  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
 
 const dot = (
   <span className="mt-1.5 ms-1.5 me-1 block size-1.5 rounded-full bg-muted-foreground/60" />
@@ -623,7 +623,7 @@ function Criteria({
           id="handoff-criteria"
           ref={focusAtEnd}
           unstyled
-          className={inPlace}
+          className={cn(inPlace, '-my-0.75 leading-6.5 [&_textarea]:py-0 [&_textarea]:ps-7')}
           rows={2}
           placeholder={t('criteriaPlaceholder')}
           value={text}
@@ -636,7 +636,7 @@ function Criteria({
       <Button
         type="button"
         variant="ghost"
-        size="compact"
+        size="row"
         leadingIcon={Plus}
         data-edit-criteria
         className="-ms-2 self-start"
@@ -654,7 +654,7 @@ function Criteria({
           aria-label={t('editCriteria')}
           title={t('editCriteria')}
           className={cn(
-            'absolute inset-0 flex cursor-text justify-end rounded-md px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground motion-reduce:transition-none',
+            'absolute inset-0 flex cursor-text justify-end rounded-lg px-1 py-1 text-muted-foreground transition-colors hover:bg-hover hover:text-foreground motion-reduce:transition-none',
             focusRing,
           )}
           onClick={() => setEditing(true)}
