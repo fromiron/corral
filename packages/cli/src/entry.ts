@@ -29,6 +29,7 @@ export const usage = [
   '  corral local-ai install|status [--data-dir <dir>]',
   '  corral exec (--input <file> | --text <brief>) [--session <id>] [--model-profile <id>] [--effort <level>] [--answers <file>] [--studio <bootstrap-link>] [--demo] [--json]',
   '  corral exec --text "/goal [criteria|clear]" [--session <id>] [--workspace <dir>]',
+  '  corral exec --goal --session <id> [--workspace <dir>]',
   '  corral eval <suite.json> [--demo] [--out <file>]',
   '  corral eval <coding-suite.json> --hashline-binary <fixture-driver> [--out <file>]',
 ].join('\n');
@@ -49,6 +50,7 @@ function parseCli(args: string[]) {
       input: { type: 'string' },
       text: { type: 'string' },
       answers: { type: 'string' },
+      goal: { type: 'boolean' },
       session: { type: 'string' },
       studio: { type: 'string' },
       'model-profile': { type: 'string' },
@@ -81,6 +83,11 @@ export async function runCli(args: string[], io: CliIO): Promise<number> {
     if (values.help || !command) {
       io.write(usage);
       return 0;
+    }
+    if (values.goal) {
+      if (command !== 'exec' || values.text !== undefined || values.input !== undefined)
+        throw new CliError('Use corral exec --goal --session <id> without --text or --input.');
+      values.text = '/goal';
     }
     if (
       !extra &&
