@@ -82,7 +82,8 @@ export function useHandoffChecks(sessionId: string, runId: string | null, phase:
     async () => (workspaces && runId ? readHandoffChecks(workspaces, sessionId, runId) : null),
     (checks) => {
       if (!windowFocused()) return false;
-      if (checks?.kind === 'evaluated') return ++idleTicks.current % 3 === 0;
+      if (checks?.kind === 'evaluated' || checks?.advised?.length)
+        return ++idleTicks.current % 3 === 0;
       return checks?.kind === 'running' || checks?.kind === 'waiting';
     },
   );

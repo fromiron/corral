@@ -472,6 +472,29 @@ describe('what became of a handoff', () => {
     expect(f.container.textContent).toContain('filesChanged');
   });
 
+  it('notices a pass after an advisory-only result without polling an empty handoff', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    cleanup.push(async () => {
+      vi.useRealTimers();
+    });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    const empty = await show([ended()], evidence({ checks: [] }));
+    const f = await show(
+      [ended()],
+      evidence({ checks: [check({ verdict: 'fail', advisory: 'already_failing' })] }),
+    );
+    expect(f.said[0]).toContain('checksAlreadyFailing: unit');
+    f.workspaces.runResultBundle.mockImplementation(evidence().runResultBundle);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(empty.workspaces.runResultBundle).toHaveBeenCalledOnce();
+    expect(f.container.textContent).toContain('checksPassed');
+    expect(f.container.textContent).not.toContain('checksAlreadyFailing');
+    expect(f.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
+  });
+
   it('does not call the files changed when there is no working copy to compare', async () => {
     for (const worktree of [null, { missing: true, removedAt: null }]) {
       const f = await show([ended()], evidence({ stale: true, worktree }));
