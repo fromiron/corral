@@ -27,6 +27,7 @@ import { startCorralServer } from '../src/app.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
 import { systemTimers } from '../src/runtime.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
 
@@ -1467,6 +1468,7 @@ it('shows the exact ACP and Pi attempts when drafting a PR from the ACP comparis
   expect((await f.finish({ ...b, receipt: {} })).status).toBe('succeeded');
   const tree = await commitPrHead(b.sessionId, b.runId, copy);
   await f.files().configure('default', {
+    ...checkVersion(await f.files().binding('default')),
     verifyCommands: [
       {
         id: 'pr-evidence-check',

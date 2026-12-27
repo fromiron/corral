@@ -320,6 +320,12 @@ describe('renderPrBlock', () => {
     const pending = `${PR_BLOCK_START}\nCorral evidence pending · head 9c41e0a\n${PR_BLOCK_END}`;
     const extra = { ...fullInput(), prompt: `the request text ${TOKEN}` };
     expect(renderPrBlock(extra, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
+    const local = {
+      ...fullInput(),
+      observedCommands: [{ display: 'pnpm run private:check', exitCode: 0 }],
+    };
+    expect(PrBlockInput.safeParse(local).success).toBe(false);
+    expect(renderPrBlock(local, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
     expect(renderPrBlock(null, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
     expect(renderPrBlock(null, ALL_OFF, options())).toBeNull();
     expect(

@@ -1,9 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { WorkspacesApi } from '@corral/client';
 import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterAll, afterEach, expect, test, vi } from 'vitest';
+import { startCorralServer } from '../src/index.ts';
 import { inspectConfig } from '../src/repo-config/inspect.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
 
@@ -305,5 +307,106 @@ test('reopening preserves active, superseded and revoked content decisions', () 
     expect(shared.status('default', root)).toEqual(active);
   } finally {
     db.close();
+  }
+});
+
+test('discovers checks without a session and rejects concurrent or rebound saves before changing setup', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'project-checks-'));
+  const source = join(home, 'source');
+  mkdirSync(source);
+  writeFileSync(
+    join(source, 'package.json'),
+    JSON.stringify({ packageManager: 'pnpm@12.2.0', scripts: { test: 'node --test' } }),
+  );
+  const server = await startCorralServer({
+    workspace: join(home, 'workspace'),
+    port: 0,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+  });
+  try {
+    const base = `${server.url}/api/v1`;
+    const login = await fetch(`${base}/session`, {
+      method: 'POST',
+      headers: { origin: server.url, 'content-type': 'application/json' },
+      body: JSON.stringify({ token: server.bootstrapUrl.split('#bootstrap=')[1] }),
+    });
+    const call: typeof fetch = (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set('origin', server.url);
+      headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
+      headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+      return fetch(url, { ...init, headers });
+    };
+    const api = new WorkspacesApi({ baseUrl: server.url, fetch: call });
+    const initial = await api.bind('default', source);
+    const path = `${base}/projects/default/workspace`;
+    const discovery = await call(`${path}/check-candidates`);
+    expect(discovery.status).toBe(200);
+    const candidate = { name: 'test', argv: ['pnpm', 'run', 'test'] };
+    expect(await discovery.json()).toEqual({
+      bindingId: initial.bindingId,
+      checksRevision: 0,
+      packageManager: 'pnpm',
+      candidates: [candidate],
+    });
+    expect(await api.binding('default')).toMatchObject({ checksRevision: 0, verifyCommands: [] });
+    for (const fields of [
+      {},
+      { expectedChecksRevision: 0 },
+      { expectedBindingId: initial.bindingId },
+    ]) {
+      const response = await call(path, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...fields, verifyCommands: [] }),
+      });
+      expect(response.status).toBe(400);
+    }
+    const expected = {
+      expectedChecksRevision: initial.checksRevision,
+      expectedBindingId: initial.bindingId,
+    };
+    const check = {
+      ...candidate,
+      id: 'unit',
+      timeoutMs: 45000,
+      preparation: 'pnpm_frozen' as const,
+    };
+    const results = await Promise.allSettled(
+      ['first', 'second'].map((name) =>
+        api.configure('default', { ...expected, verifyCommands: [{ ...check, name }] }),
+      ),
+    );
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: { status: 409, code: 'REVISION_CONFLICT' },
+    });
+    const saved = await api.binding('default');
+    if (!saved) throw new Error('missing workspace after registration');
+    expect(saved).toMatchObject({
+      checksRevision: 1,
+      verifyCommands: [{ ...check, name: expect.any(String) }],
+    });
+    const setup = { setupRevision: saved.setupRevision, setupCommand: 'node --version' };
+    await expect(
+      api.configure('default', { ...setup, ...expected, verifyCommands: [] }),
+    ).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT' });
+    expect(await api.configure('default', setup)).toMatchObject({
+      checksRevision: 1,
+      verifyCommands: saved.verifyCommands,
+    });
+    await api.unbind('default');
+    const rebound = await api.bind('default', source);
+    await expect(
+      api.configure('default', {
+        ...expected,
+        expectedChecksRevision: rebound.checksRevision,
+        verifyCommands: [],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT' });
+    expect(await api.binding('default')).toEqual(rebound);
+  } finally {
+    await server.close();
+    rmSync(home, { recursive: true, force: true });
   }
 });

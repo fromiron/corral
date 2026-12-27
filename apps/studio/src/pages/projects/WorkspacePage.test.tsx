@@ -96,6 +96,7 @@ const binding: WorkspaceBindingView = {
   path: '/work/alpha',
   isGit: true,
   verifyCommands: [],
+  checksRevision: 0,
   setupCommand: null,
   setupRevision: 0,
   lastSetupMs: null,

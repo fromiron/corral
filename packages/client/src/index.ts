@@ -2618,6 +2618,7 @@ export interface WorkspaceBindingView {
   path: string;
   isGit: boolean;
   verifyCommands: VerifyCommand[];
+  checksRevision: number;
   setupCommand: string | null;
   setupRevision: number;
   lastSetupMs: number | null;
@@ -3840,14 +3841,12 @@ export class WorkspacesApi {
       })
     ).binding;
   }
+  checkCandidates(projectId: string): Promise<import('@corral/contracts').ProjectCheckCandidates> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/workspace/check-candidates`);
+  }
   async configure(
     projectId: string,
-    change: {
-      verifyCommands?: VerifyCommand[];
-      setupCommand?: string | null;
-      setupRevision?: number;
-      expectedHash?: string;
-    },
+    change: import('@corral/contracts').WorkspaceConfiguration,
   ): Promise<WorkspaceBindingView> {
     const p = encodeURIComponent(projectId);
     return (

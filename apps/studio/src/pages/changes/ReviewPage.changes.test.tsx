@@ -2006,6 +2006,7 @@ it('reads the changes of a conversation that works in the source folder, without
       path: '/workspace/source',
       isGit: true,
       verifyCommands: [],
+      checksRevision: 0,
       setupCommand: null,
       setupRevision: 0,
       lastSetupMs: null,

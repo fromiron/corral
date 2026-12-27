@@ -88,7 +88,9 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   const { workspaces, mode } = useServices();
   const { binding, failed, reload } = useBinding(projectId);
   const [path, setPath] = useState(mode === 'browser' ? 'demo://example-repo' : '');
-  const [checks, setChecks] = useState<string | null>(null);
+  const [checks, setChecks] = useState<{ draft: string; binding: WorkspaceBindingView } | null>(
+    null,
+  );
   const [setup, setSetup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -227,14 +229,21 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             </div>
           </SettingsGroup>
           <ChecksEditor
-            saved={binding.verifyCommands}
-            draft={checks}
+            saved={(checks?.binding ?? binding).verifyCommands}
+            draft={checks?.draft ?? null}
             pending={pending}
             preparable={mode === 'server'}
-            onChange={setChecks}
+            onChange={(draft) =>
+              setChecks((current) => ({ draft, binding: current?.binding ?? binding }))
+            }
             onSave={(verifyCommands) =>
               void act(async () => {
-                await workspaces.configure(projectId, { verifyCommands });
+                if (!checks) return;
+                await workspaces.configure(projectId, {
+                  verifyCommands,
+                  expectedChecksRevision: checks.binding.checksRevision,
+                  expectedBindingId: checks.binding.bindingId,
+                });
                 readSharedConfigAgain();
                 setChecks((current) => (current === checks ? null : current));
               })

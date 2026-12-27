@@ -20,6 +20,7 @@ import {
 import { checkNamespaceGone, isolatedCheckLaunch } from './check-isolation.ts';
 import { CheckOutput } from './check-output.ts';
 import {
+  PreparationRefusal,
   PreparationRuntimeUnavailable,
   preparationInputs,
   privateInstallation,
@@ -305,8 +306,8 @@ export class VerificationRunner {
       ensureActive();
       if (input.isolation && command.preparation) {
         failure = 'isolation_unconfirmed';
-        throw new ToolRefusal(
-          'CAPABILITY_DENIED',
+        throw new PreparationRefusal(
+          'preparation_isolation_unsupported',
           'Frozen installation is unavailable with Linux network isolation.',
         );
       }

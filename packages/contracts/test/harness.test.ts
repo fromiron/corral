@@ -240,3 +240,56 @@ it('limits frozen installation to local checks with a host-selected plan and dea
   expect(CheckPlan.safeParse(lsp).success).toBe(false);
   expect(CheckPlan.safeParse({ ...lsp, preparation: undefined }).success).toBe(true);
 });
+
+it('bounds registration candidates to a single editable check and keeps observed commands private', async () => {
+  const { CheckRegistrationCandidate, ObservedRunCommand } = await import('../src/index.ts');
+  const candidate = { name: 'test:ci', argv: ['pnpm', 'run', 'test:ci'] };
+  expect(CheckRegistrationCandidate.parse(candidate)).toEqual(candidate);
+  for (const invalid of [
+    { name: 'a=b' },
+    { name: 'x\n' },
+    { name: '\tname' },
+    { name: 'a\u2028b' },
+    { name: 'x'.repeat(81) },
+    { argv: ['a\rb'] },
+    { argv: ['a\u2029b'] },
+    { argv: ['\x1b'] },
+    { argv: ['x'.repeat(501)] },
+    { argv: Array(31).fill('x') },
+    { argv: [] },
+    { preparation: 'pnpm_frozen' },
+  ])
+    expect(CheckRegistrationCandidate.safeParse({ ...candidate, ...invalid }).success).toBe(false);
+  const fact = {
+    operationId: 'op',
+    outcome: 'exited',
+    exitCode: 1,
+    signal: null,
+    endedAt: '2026-12-01T00:00:00Z',
+    durationMs: null,
+    changedDuring: false,
+    differsFromEnd: null,
+  };
+  const summary = {
+    ...fact,
+    display: 'pnpm run test:ci',
+    cwd: '.',
+    kind: 'test',
+    registrationCandidate: candidate,
+    earlier: [fact],
+    truncated: false,
+  };
+  expect(ObservedRunCommand.parse(summary)).toEqual(summary);
+  for (const invalid of [
+    { argv: candidate.argv },
+    { output: 'log' },
+    { env: {} },
+    { executable: '/bin/sh' },
+    { display: 'x'.repeat(513) },
+    { cwd: '../repo' },
+    { earlier: Array(4).fill(fact) },
+    { earlier: [{ ...fact, display: 'extra' }] },
+    { endedAt: 'yesterday' },
+  ])
+    expect(ObservedRunCommand.safeParse({ ...summary, ...invalid }).success).toBe(false);
+});

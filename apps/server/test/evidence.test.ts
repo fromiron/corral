@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -765,4 +765,39 @@ it('prunes only idle sessions, oldest first, without run events, and keeps the l
   ]);
   expect(recorder.read('run_old', [])?.retention.tierB).toBe('released');
   expect(events()).toBe(before);
+});
+
+it('distinguishes missing command captures and failed diffs from a confirmed empty change set', async () => {
+  const s = await serve((_input, host) => answer(host));
+  const runId = await s.start();
+  await s.ended(runId);
+  s.command(runId, 1);
+  const read = async () => (await s.evidence(runId)).commands[0]?.changedFiles;
+  expect(await read()).toBe(0);
+  const copy = s.db
+    .prepare<[string], { worktree_path: string }>(
+      'SELECT worktree_path FROM session_worktrees WHERE session_id=?',
+    )
+    .get(s.sessionId);
+  assert(copy);
+  const root = copy.worktree_path;
+  renameSync(join(root, '.git'), join(root, '.unavailable'));
+  try {
+    expect(await read()).toBeNull();
+  } finally {
+    renameSync(join(root, '.unavailable'), join(root, '.git'));
+  }
+  const after = s.db.prepare('UPDATE command_operations SET after_tree=? WHERE run_id=?');
+  after.run(null, runId);
+  expect(await read()).toBeNull();
+  after.run('b'.repeat(40), runId);
+  expect(await read()).toBeNull();
+  s.db
+    .prepare(
+      "UPDATE command_operations SET owner_json=json_set(owner_json,'$.directChanges',json('[]')) WHERE run_id=?",
+    )
+    .run(runId);
+  expect(await read()).toBe(0);
+  s.db.prepare('UPDATE command_operations SET after_tree=NULL WHERE run_id=?').run(runId);
+  expect(await read()).toBeNull();
 });

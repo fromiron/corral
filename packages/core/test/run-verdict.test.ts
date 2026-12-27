@@ -122,3 +122,23 @@ it.each(['timed_out', 'setup_failed', 'setup_changed_tree'] as const)(
     });
   },
 );
+
+it('a successful run_command does not satisfy a registered check or clear an earlier failed tool', () => {
+  const projection = emptyProjection('run');
+  projection.status = 'succeeded';
+  const call = {
+    executionId: 'exec',
+    name: 'run_command',
+    status: 'requested' as const,
+    reason: null,
+  };
+  projection.toolCalls = {
+    first: { ...call, toolCallId: 'first', phase: 'failed' },
+    retry: { ...call, toolCallId: 'retry', phase: 'finished' },
+  };
+  expect(runVerdict(projection, { checks: runChecks([], [], true) })).toMatchObject({
+    checks: { kind: 'not_run' },
+    unresolvedToolFailures: 1,
+    nextAction: 'inspect_failure',
+  });
+});

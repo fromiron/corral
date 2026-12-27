@@ -123,6 +123,7 @@ import {
   type PortCandidate,
   type PreparationOutput,
   type PreviewServiceRegistration,
+  type ProjectCheckCandidates,
   ProjectToolConfig,
   type RegisteredCheck,
   type RegisteredExecutionRecord,
@@ -142,6 +143,7 @@ import {
   type VerificationOwner,
   VerificationReport,
   type WorkbenchOperation,
+  type WorkspaceConfiguration,
   type WorkspaceRef,
   type WorkspaceTarget,
   type WorktreeCandidate,
@@ -168,6 +170,7 @@ import {
 } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { type ScanTarget, scanTrees, structuralPath } from '../background-checks/scan-trees.ts';
+import { commandOperationId, evidenceCommands } from '../evidence/observed-commands.ts';
 import { PreviewCandidates } from '../preview/candidates.ts';
 import {
   backgroundProcessSlotsFree,
@@ -191,6 +194,7 @@ import { FeatureError } from '../repo-config/routes.ts';
 import { type ReviewRequest, SharedConfig } from '../repo-config/service.ts';
 import { systemTimers } from '../runtime.ts';
 import { headAt, isGitImport, listAuthoredPaths, unixSeconds } from './authored-paths.ts';
+import { discoverChecks } from './check-candidates.ts';
 import { isolatedChecksAvailable } from './check-isolation.ts';
 import { PreparationDiagnostics, redactToolText } from './check-output.ts';
 import { PreparationRuntimeUnavailable } from './check-preparation.ts';
@@ -323,6 +327,7 @@ export interface BindingView {
   path: string;
   isGit: boolean;
   verifyCommands: VerifyCommand[];
+  checksRevision: number;
   setupCommand: string | null;
   setupRevision: number;
   lastSetupMs: number | null;
@@ -353,19 +358,6 @@ export type ChangeScope =
   | { kind: 'commit'; commit: string }
   | { kind: 'branch'; baseRef: string };
 export type { FileBrowseScope } from '@corral/contracts';
-
-function commandAction(program: string, words: string[]) {
-  const prefix = words.slice(0, 3).join(' ');
-  const verbs =
-    program === 'git'
-      ? /^(?:status|log|branch|diff|show|add|commit|push|pull|fetch|ls-remote|rev-parse|switch|worktree|remote|config)\b(?= |$)/
-      : program === 'gh'
-        ? /^(?:pr (?:list|view|create|checks|status)|repo view|auth status)\b(?= |$)/
-        : ['pnpm', 'npm', 'yarn', 'bun'].includes(program)
-          ? /^(?:(?:run |exec )?(?:test|build|lint|format|typecheck|vitest(?: run)?|biome(?: check| format)?|tsc|install|dev))(?= |$)/
-          : null;
-  return verbs?.exec(prefix)?.[0];
-}
 
 interface ManagedWrite {
   hash: string | null;
@@ -748,6 +740,25 @@ async function boundedFile(
     return { bytes: size > maxBytes ? null : buffer.subarray(0, size), size };
   } finally {
     await handle.close();
+  }
+}
+
+async function readPackageManifest(root: string, purpose: 'checks' | 'tasks') {
+  const { bytes } = await boundedFile(
+    root,
+    'package.json',
+    purpose === 'checks' ? 512 * 1024 : MAX_TEXT,
+  );
+  if (!bytes) return null;
+  const text = purpose === 'checks' ? decodeText(bytes) : bytes.toString('utf8');
+  if (!text) return null;
+  try {
+    const manifest: unknown = JSON.parse(text);
+    return manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+      ? (manifest as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -1220,12 +1231,14 @@ export class WorkspaceService implements FileTools {
         status = null;
       }
     }
+    const tools = this.projectTools.latest(projectId);
     return {
       bindingId: row.id,
       projectId: row.project_id,
       path: row.root_path,
       isGit: row.is_git === 1,
-      verifyCommands: this.projectTools.latest(projectId)?.checks ?? [],
+      verifyCommands: tools?.checks ?? [],
+      checksRevision: tools?.revision ?? 0,
       setupCommand: row.setup_command,
       setupRevision: row.setup_revision,
       lastSetupMs: this.setups.lastDuration(row.id, row.setup_command),
@@ -1297,17 +1310,19 @@ export class WorkspaceService implements FileTools {
     this.db.prepare('DELETE FROM workspace_bindings WHERE id = ?').run(row.id);
   }
 
-  async configure(
-    projectId: string,
-    change: {
-      verifyCommands?: VerifyCommand[];
-      setupCommand?: string | null;
-      setupRevision?: number;
-      expectedHash?: string;
-    },
-  ): Promise<BindingView> {
-    const row = this.binding(projectId);
-    if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
+  async checkCandidates(projectId: string): Promise<ProjectCheckCandidates> {
+    const binding = this.binding(projectId);
+    if (!binding) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
+    const checksRevision = this.projectTools.latest(projectId)?.revision ?? 0;
+    const manifest = await readPackageManifest(binding.root_path, 'checks').catch(() => null);
+    const result = await discoverChecks(
+      manifest,
+      async (name) => (await assertPlainPath(binding.root_path, name)) === 'file',
+    );
+    return { bindingId: binding.id, checksRevision, ...result };
+  }
+
+  async configure(projectId: string, change: WorkspaceConfiguration): Promise<BindingView> {
     if (change.expectedHash && !change.setupCommand)
       throw new WorkspaceError(
         'SCHEMA_INVALID',
@@ -1320,10 +1335,23 @@ export class WorkspaceService implements FileTools {
         throw new WorkspaceError('SCHEMA_INVALID', 'a setup command needs some text');
     }
     this.db.transaction(() => {
+      const row = this.binding(projectId);
+      const checks = change.verifyCommands !== undefined ? change : null;
+      const previous = checks ? this.projectTools.latest(projectId) : null;
+      if (
+        checks &&
+        (row?.id !== checks.expectedBindingId ||
+          (previous?.revision ?? 0) !== checks.expectedChecksRevision)
+      )
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'the linked folder or project checks changed since they were read',
+        );
+      if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'this project has no folder');
       this.db
         .prepare('UPDATE workspace_bindings SET verify_json = ?, updated_at = ? WHERE id = ?')
         .run(
-          JSON.stringify(change.verifyCommands ?? JSON.parse(row.verify_json)),
+          checks ? JSON.stringify(checks.verifyCommands) : row.verify_json,
           this.clock.nowIso(),
           row.id,
         );
@@ -1350,16 +1378,15 @@ export class WorkspaceService implements FileTools {
             );
         }
       }
-      if (change.verifyCommands) {
-        const previous = this.projectTools.latest(projectId);
+      if (checks) {
         this.sharedConfig.registerLocalChecks(
           projectId,
-          change.verifyCommands,
+          checks.verifyCommands,
           previous?.checks ?? [],
           true,
         );
-        this.projectTools.save(projectId, previous?.revision ?? 0, {
-          checks: change.verifyCommands,
+        this.projectTools.save(projectId, checks.expectedChecksRevision, {
+          checks: checks.verifyCommands,
           lspServers: previous?.lspServers ?? [],
           ...(previous?.mcpServers ? { mcpServers: previous.mcpServers } : {}),
           ...(previous?.visualScenarios ? { visualScenarios: previous.visualScenarios } : {}),
@@ -9100,12 +9127,7 @@ export class WorkspaceService implements FileTools {
           }
         : await resolveShellCommand(request.command, request.shellId);
     const hash = (value: unknown) => sha256(Buffer.from(canonicalJson(value)));
-    const operationId = `command_${hash({
-      runId: input.runId,
-      executionId: input.executionId,
-      attemptNo: input.attemptNo,
-      effectId: input.effectId,
-    }).slice(0, 32)}`;
+    const operationId = commandOperationId(input);
     const launch = {
       ...(request.requiredSecretEnvVars
         ? {
@@ -9756,67 +9778,22 @@ export class WorkspaceService implements FileTools {
   }
 
   async runCommands(runId: string): Promise<EvidenceCommand[]> {
-    const rows = this.db
-      .prepare<
-        [string, string],
-        {
-          id: string;
-          session_id: string;
-          owner_json: string;
-          plan_json: string;
-          state: string;
-          report_json: string | null;
-          before_tree: string;
-          after_tree: string | null;
-          created_at: string;
-          updated_at: string;
-        }
-      >(`SELECT id,session_id,owner_json,plan_json,state,report_json,before_tree,after_tree,created_at,updated_at
-      FROM command_operations WHERE session_id=(SELECT session_id FROM runs WHERE id=?) AND run_id=?
-      ORDER BY created_at, rowid`)
-      .all(runId, runId);
-    return Promise.all(
-      rows.map(async (row) => {
-        const owner = JSON.parse(row.owner_json) as {
-          executionId?: string;
-          effectId?: string;
-          directChanges?: unknown[];
-        };
-        const plan = JSON.parse(row.plan_json) as CommandPlan;
-        const report = row.report_json ? (JSON.parse(row.report_json) as CommandReport) : null;
-        const words = plan.command?.trim().split(/\s+/) ?? [];
-        const start = words.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-        const program = basename(words[start] ?? plan.executable);
-        const action =
-          !plan.requiredSecretEnvVars && start !== -1
-            ? commandAction(program, words.slice(start + 1))
-            : undefined;
-        const done = row.state !== 'running' && row.state !== 'uncertain';
-        return {
-          operationId: row.id,
-          program,
-          ...(action ? { action } : {}),
-          exitCode: report?.exitCode ?? null,
-          durationMs: done ? Date.parse(row.updated_at) - Date.parse(row.created_at) : null,
-          changedFiles: Array.isArray(owner.directChanges)
-            ? owner.directChanges.length
-            : await this.commandChangedFiles(row.session_id, row.before_tree, row.after_tree),
-          executionId: owner.executionId ?? null,
-          effectId: owner.effectId ?? null,
-        };
-      }),
+    const sessionId = this.sessionOfRun(runId);
+    if (!sessionId) return [];
+    return evidenceCommands(this.db, sessionId, runId, (before, after) =>
+      this.commandChangedFiles(sessionId, before, after),
     );
   }
 
-  private async commandChangedFiles(sessionId: string, before: string, after: string | null) {
-    if (!after || after === before) return 0;
-    const key = `${before}:${after}`;
+  private async commandChangedFiles(sessionId: string, before: string, after: string) {
+    const root = this.worktree(sessionId)?.worktree_path;
+    if (!root || !existsSync(join(root, '.git'))) return null;
+    if (after === before) return 0;
+    const key = `${sessionId}:${before}:${after}`;
     const known = this.commandChanges.get(key);
     if (known !== undefined) return known;
-    const root = this.worktree(sessionId)?.worktree_path;
-    if (!root) return 0;
     const count = (await this.changedPaths(root, before, after).catch(() => null))?.length;
-    if (count === undefined) return 0;
+    if (count === undefined) return null;
     if (this.commandChanges.size >= 1000) this.commandChanges.clear();
     this.commandChanges.set(key, count);
     return count;
@@ -9992,17 +9969,7 @@ export class WorkspaceService implements FileTools {
     const root = row.worktree_path;
     if ((await assertPlainPath(root, 'package.json')) !== 'file')
       return { packageManager: null, scripts: [] };
-    const { bytes } = await boundedFile(root, 'package.json');
-    let manifest: unknown;
-    try {
-      manifest = bytes ? JSON.parse(bytes.toString('utf8')) : null;
-    } catch {
-      manifest = null;
-    }
-    const scripts =
-      manifest && typeof manifest === 'object' && 'scripts' in manifest
-        ? (manifest as { scripts: unknown }).scripts
-        : null;
+    const scripts = (await readPackageManifest(root, 'tasks'))?.scripts;
     const lock = async (name: string) => (await assertPlainPath(root, name)) === 'file';
     return {
       packageManager: (await lock('pnpm-lock.yaml'))

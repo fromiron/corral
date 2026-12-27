@@ -37,6 +37,7 @@ import {
   PreviewControlViewer,
 } from './preview-control.ts';
 import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.ts';
+import { ProjectCheckCandidates, WorkspaceConfiguration } from './project-tools.ts';
 import { ProofAuthProfile, ProofAuthSelection } from './proof-auth.ts';
 import {
   ProofBriefView,
@@ -83,7 +84,7 @@ import {
   ResumeInterruptedWork,
   SetRecoverySettings,
 } from './run-recovery.ts';
-import { WholeCopyApply } from './run-result.ts';
+import { ObservedRunCommand, WholeCopyApply } from './run-result.ts';
 import { Schedule, ScheduleDraft, ScheduledOccurrence } from './schedules.ts';
 import { CreateSessionWorktree, WorktreeSourceReason } from './user-git.ts';
 import { ReviewOnce, ReviewSubmission, WorkCommand, WorkRequest } from './work-request.ts';
@@ -97,6 +98,21 @@ import { GitWriteCommand, RewrittenPush } from './user-git.ts';
 import { ChecksRollup, RunVerdictSummary } from './verdict.ts';
 
 const SOURCES = {
+  'observed-run-command.schema.json': [
+    ObservedRunCommand,
+    'urn:corral:observed-run-command:1',
+    'ObservedRunCommand',
+  ],
+  'project-check-candidates.schema.json': [
+    ProjectCheckCandidates,
+    'urn:corral:project-check-candidates:1',
+    'ProjectCheckCandidates',
+  ],
+  'workspace-configuration.schema.json': [
+    WorkspaceConfiguration,
+    'urn:corral:workspace-configuration:1',
+    'WorkspaceConfiguration',
+  ],
   'pull-request-diff.schema.json': [
     PullRequestDiff,
     'urn:corral:pull-request-diff:1',

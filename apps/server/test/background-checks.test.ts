@@ -14,6 +14,7 @@ import { WorkspaceService } from '../src/files/service.ts';
 import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
 import { readWorkspaceStatus } from '../src/workspace-status.ts';
 import { packageManager, workspaceFiles, writeWorkspace } from './fixtures/frozen-workspace.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
 
@@ -236,8 +237,11 @@ async function setup(
     bundle,
     queue,
     reports,
-    register: (checks: RegisteredCheck[], projectId = 'default') =>
-      ws.configure(projectId, { verifyCommands: checks }),
+    register: async (checks: RegisteredCheck[], projectId = 'default') =>
+      ws.configure(projectId, {
+        ...checkVersion(await ws.binding(projectId)),
+        verifyCommands: checks,
+      }),
     async reopen(between: () => void = () => {}) {
       await server.close();
       between();
@@ -723,6 +727,7 @@ it('keeps a running check alive when another project starts a Run with its own c
   repository(second, {});
   await s.ws.bind(other.project.projectId, second);
   await s.ws.configure(other.project.projectId, {
+    ...checkVersion(await s.ws.binding(other.project.projectId)),
     verifyCommands: [
       { id: 'quick', name: 'Quick', argv: [process.execPath, '--version'], timeoutMs: 30_000 },
     ],
@@ -1222,4 +1227,14 @@ it('checks pinned dependencies after the session moves and cannot borrow Head re
   expect(await s.files.planBackgroundCheck({ ...entry, attempt: 1 })).toMatchObject({
     reuse: head.id,
   });
+});
+
+it('reports a structured preparation refusal before dispatch on unsupported frozen inputs', async () => {
+  const s = await setup({ 'package.json': '{"packageManager":"npm@11.0.0"}' });
+  await s.register([{ ...check('unit', '--version'), preparation: 'pnpm_frozen' }]);
+  await expect(s.ws.verify(s.sessionId, 'unit', 'request')).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+    reason: 'preparation_inputs_unsupported',
+  });
+  expect(s.reports()).toEqual([]);
 });

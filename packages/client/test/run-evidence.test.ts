@@ -101,3 +101,27 @@ it('asks for a call, another run, a commit and a branch by their own parameters,
     '/sessions/session_a/attempt-groups',
   ]);
 });
+
+it('keeps an unknown file count distinct from zero and reads observed history on the private bundle route', async () => {
+  const observedCommands = [
+    {
+      display: 'pnpm test',
+      changedDuring: false,
+      differsFromEnd: null,
+      earlier: [{ exitCode: 1 }],
+    },
+  ];
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ ...evidence, commands: [{ ...evidence.commands[0], changedFiles: null }] }),
+    )
+    .mockResolvedValueOnce(Response.json({ observedCommands, observedCommandsTruncated: true }));
+  const api = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  expect((await api.runEvidence('run_a')).commands[0]?.changedFiles).toBeNull();
+  expect(await api.runResultBundle?.('session_a', 'run_a')).toEqual({
+    observedCommands,
+    observedCommandsTruncated: true,
+  });
+  expect(fetcher.mock.calls[1]?.[0]).toBe('/api/v1/sessions/session_a/runs/run_a/result-bundle');
+});

@@ -712,3 +712,33 @@ it('parses explicit new goal text into the same read, clear and typed set intent
   expect(parseGoalCommand('/goals ordinary')).toBeNull();
   expect(parseGoalCommand('> /goal quoted')).toBeNull();
 });
+
+it('discovers project checks before a session and keeps the original revision on a rejected save', async () => {
+  const { WorkspacesApi } = await import('../src/index.ts');
+  const snapshot = {
+    bindingId: 'binding_a',
+    checksRevision: 3,
+    packageManager: 'bun',
+    candidates: [{ name: 'lint', argv: ['bun', 'run', 'lint'] }],
+  };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ csrfToken: 'csrf' }))
+    .mockResolvedValueOnce(
+      Response.json({ error: { code: 'REVISION_CONFLICT', message: 'stale' } }, { status: 409 }),
+    );
+  const client = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  expect(await client.checkCandidates('p/id')).toEqual(snapshot);
+  expect(fetcher.mock.calls[0]?.[0]).toBe('/api/v1/projects/p%2Fid/workspace/check-candidates');
+  const change = { verifyCommands: [], expectedBindingId: 'binding_a', expectedChecksRevision: 3 };
+  await expect(client.configure('p/id', change)).rejects.toMatchObject({
+    status: 409,
+    code: 'REVISION_CONFLICT',
+  });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[2]?.[1]).toMatchObject({
+    method: 'PATCH',
+    body: JSON.stringify(change),
+  });
+});

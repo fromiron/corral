@@ -10,19 +10,12 @@ import { SecretEnvName } from './secret-requests.ts';
 export const PROJECT_TOOL_LIMITS = { nameLength: 80, argumentLength: 500, parts: 30 } as const;
 export const WORKSPACE_CHECKS_MAX = 10;
 
+const argument = z.string().min(1).max(PROJECT_TOOL_LIMITS.argumentLength);
+const commandParts = (part: z.ZodString) => z.array(part).min(1).max(PROJECT_TOOL_LIMITS.parts);
 const Launch = {
   id: Identifier,
   name: z.string().trim().min(1).max(PROJECT_TOOL_LIMITS.nameLength),
-  argv: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .max(PROJECT_TOOL_LIMITS.argumentLength)
-        .refine((value) => !value.includes('\0'), 'NUL in argument'),
-    )
-    .min(1)
-    .max(PROJECT_TOOL_LIMITS.parts),
+  argv: commandParts(argument.refine((value) => !value.includes('\0'), 'NUL in argument')),
   timeoutMs: z
     .int()
     .min(1000)
@@ -33,6 +26,51 @@ export const RegisteredCheck = z.strictObject({
   preparation: z.literal('pnpm_frozen').optional(),
 });
 export type RegisteredCheck = z.infer<typeof RegisteredCheck>;
+export const CheckRegistrationCandidate = z.strictObject({
+  name: z
+    .string()
+    .regex(/^[^=\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u)
+    .trim()
+    .min(1)
+    .max(PROJECT_TOOL_LIMITS.nameLength),
+  argv: commandParts(argument.regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u)),
+});
+export type CheckRegistrationCandidate = z.infer<typeof CheckRegistrationCandidate>;
+
+export const ProjectCheckCandidates = z.strictObject({
+  bindingId: Identifier,
+  checksRevision: z.int().nonnegative(),
+  packageManager: z.enum(['npm', 'pnpm', 'yarn', 'bun']).nullable(),
+  candidates: z.array(CheckRegistrationCandidate).max(WORKSPACE_CHECKS_MAX),
+  reason: z.enum(['manifest_unavailable', 'manager_ambiguous']).optional(),
+});
+export type ProjectCheckCandidates = z.infer<typeof ProjectCheckCandidates>;
+
+const WorkspaceSetup = z.strictObject({
+  setupCommand: z
+    .string()
+    .min(1)
+    .max(32000)
+    .refine((value) => !value.includes('\0'), 'NUL in the setup command')
+    .nullable()
+    .optional(),
+  setupRevision: z.int().nonnegative().optional(),
+  expectedHash: ContentHash.optional(),
+});
+export const WorkspaceConfiguration = z.union([
+  WorkspaceSetup.extend({
+    verifyCommands: z.array(RegisteredCheck).max(WORKSPACE_CHECKS_MAX),
+    expectedChecksRevision: z.int().nonnegative(),
+    expectedBindingId: Identifier,
+  }),
+  WorkspaceSetup.extend({
+    verifyCommands: z.never().optional(),
+    expectedChecksRevision: z.never().optional(),
+    expectedBindingId: z.never().optional(),
+  }),
+]);
+export type WorkspaceConfiguration = z.infer<typeof WorkspaceConfiguration>;
+
 export const RegisteredLspServer = z.strictObject({
   ...Launch,
   languageIds: z

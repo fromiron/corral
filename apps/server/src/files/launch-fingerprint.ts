@@ -12,12 +12,13 @@ import {
   sep,
 } from 'node:path';
 import { canonicalJson, type RegisteredCheck } from '@corral/contracts';
-import { redactPortableText, ToolRefusal } from '@corral/core';
+import { redactPortableText } from '@corral/core';
 import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
 import {
   frozenRecipe,
   installedPnpm,
+  PreparationRefusal,
   PreparationRuntimeUnavailable,
   preparationInputs,
 } from './check-preparation.ts';
@@ -291,8 +292,8 @@ export async function checkLaunchFingerprint(
   isolation?: 'linux-bwrap',
 ) {
   if (isolation && command.preparation)
-    throw new ToolRefusal(
-      'CAPABILITY_DENIED',
+    throw new PreparationRefusal(
+      'preparation_isolation_unsupported',
       'Frozen installation is unavailable with Linux network isolation.',
     );
   const runtime = await checkPolicy(directory, command);

@@ -3,9 +3,10 @@ import type { AttemptGroupRef } from './attempt-groups.ts';
 import type { CheckpointRestore } from './checkpoints.ts';
 import type { ClaimReport, RunClaim } from './claims.ts';
 import type { RunEvidence, RunObservationLevels } from './evidence.ts';
-import { ContentHash } from './harness.ts';
+import { ContentHash, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import type { LspProposalSummary } from './lsp.ts';
+import { CheckRegistrationCandidate } from './project-tools.ts';
 import type {
   CriteriaMatrixBlock,
   MeetingCriteriaSource,
@@ -166,7 +167,39 @@ export interface SessionResultReview {
     reason: 'review' | 'remarks' | 'no_start' | null;
   } | null;
 }
+export const ObservedCommandAttempt = z.strictObject({
+  operationId: Identifier,
+  outcome: z.enum(['exited', 'signalled', 'timed_out', 'cancelled']),
+  exitCode: z.int().nullable(),
+  signal: z
+    .string()
+    .regex(/^SIG[A-Z0-9]+$/)
+    .max(32)
+    .nullable(),
+  durationMs: z.int().nonnegative().nullable(),
+  endedAt: z.iso.datetime(),
+  changedDuring: z.boolean().nullable(),
+  differsFromEnd: z.boolean().nullable(),
+});
+export type ObservedCommandAttempt = z.infer<typeof ObservedCommandAttempt>;
+export const OBSERVED_COMMAND_LIMITS = { groups: 8, earlier: 3, display: 512 } as const;
+export const ObservedRunCommand = ObservedCommandAttempt.extend({
+  display: z
+    .string()
+    .min(1)
+    .max(OBSERVED_COMMAND_LIMITS.display)
+    .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u),
+  cwd: z.union([z.literal('.'), ResourcePath]).nullable(),
+  kind: z.enum(['test', 'lint', 'typecheck', 'build', 'check']),
+  registrationCandidate: CheckRegistrationCandidate.optional(),
+  earlier: z.array(ObservedCommandAttempt).max(OBSERVED_COMMAND_LIMITS.earlier),
+  truncated: z.boolean(),
+});
+export type ObservedRunCommand = z.infer<typeof ObservedRunCommand>;
+
 export interface RunResultBundle {
+  observedCommands?: ObservedRunCommand[];
+  observedCommandsTruncated?: true;
   verdict?: RunVerdictSummary;
   sessionId: string;
   runId: string;

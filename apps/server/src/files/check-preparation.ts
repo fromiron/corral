@@ -14,7 +14,7 @@ import {
   resolve,
   sep,
 } from 'node:path';
-import { canonicalJson, ResourcePath } from '@corral/contracts';
+import { type CheckPreparationRefusalReason, canonicalJson, ResourcePath } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import { parseAllDocuments } from 'yaml';
 import { decodeText, fileLimit, readBytes, scopedPath } from '../repo-config/paths.ts';
@@ -35,17 +35,24 @@ export const frozenRecipe = {
 } as const;
 const sha256 = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
-export class PreparationRuntimeUnavailable extends ToolRefusal {
-  readonly reason = 'runtime_unavailable';
+export class PreparationRefusal extends ToolRefusal {
+  readonly reason: CheckPreparationRefusalReason;
+  constructor(reason: CheckPreparationRefusalReason, message: string) {
+    super('CAPABILITY_DENIED', message);
+    this.reason = reason;
+  }
+}
+
+export class PreparationRuntimeUnavailable extends PreparationRefusal {
   readonly command = 'pnpm';
   constructor() {
-    super('CAPABILITY_DENIED', 'The exact installed pnpm 12 runtime could not be verified.');
+    super('runtime_unavailable', 'The exact installed pnpm 12 runtime could not be verified.');
   }
 }
 
 function unsupported(): never {
-  throw new ToolRefusal(
-    'CAPABILITY_DENIED',
+  throw new PreparationRefusal(
+    'preparation_inputs_unsupported',
     'Frozen installation requires supported, tracked pnpm 12 inputs.',
   );
 }

@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
 import { recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
 const servers: CorralServer[] = [];
@@ -1726,6 +1727,7 @@ describe('work folders and file changes', () => {
 
     // An agreed check runs in the copy, without a shell, and records its result.
     await json('/projects/default/workspace', 'PATCH', {
+      ...checkVersion(linked.body.binding),
       verifyCommands: [
         {
           id: 'ok',
@@ -1778,6 +1780,7 @@ describe('work folders and file changes', () => {
     expect(testing.checks).toContainEqual({ label: 'Exists', verdict: 'passed', elsewhere: null });
     expect(testing.checks).toContainEqual({ label: 'Fails', verdict: 'failed', elsewhere: null });
     await json('/projects/default/workspace', 'PATCH', {
+      ...checkVersion((await json('/projects/default/workspace')).body.binding),
       verifyCommands: [
         {
           id: 'wait',

@@ -243,6 +243,17 @@ export function createDemoWorkspaces(
     fileEditOperation: noDocuments,
     reconcileFileEdits: noDocuments,
     binding: (projectId) => as(call('binding', projectId)),
+    checkCandidates: async (projectId) => {
+      const binding = await workspaces.binding(projectId);
+      if (!binding) throw new Error('this project has no folder');
+      return {
+        bindingId: binding.bindingId,
+        checksRevision: binding.checksRevision,
+        packageManager: null,
+        candidates: [],
+        reason: 'manifest_unavailable',
+      };
+    },
     bind: (projectId, path) => as(call('bind', projectId, path)),
     configure: (projectId, change) => as(call('configure', projectId, change)),
     unbind: (projectId) => as(call('unbind', projectId)),

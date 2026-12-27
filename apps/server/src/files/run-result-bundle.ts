@@ -14,6 +14,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
 import { readRunChecks } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
+import { observedCommands } from '../evidence/observed-commands.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
@@ -185,7 +186,11 @@ export class ResultBundles {
       pullRequest: readWatchedPullRequest(this.db, sessionId),
     };
   }
-  async read(sessionId: string, runId: string): Promise<RunResultBundle> {
+  async read(
+    sessionId: string,
+    runId: string,
+    options: { observedCommands?: boolean } = {},
+  ): Promise<RunResultBundle> {
     const run = this.selected(sessionId, runId);
     await this.files.waitRunEnd(runId)?.catch(() => null);
     const row = this.target(sessionId, runId);
@@ -347,6 +352,9 @@ export class ResultBundles {
       .all(sessionId, runId);
     const evidence = this.evidence(runId);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
+    const target = row?.target_json
+      ? (JSON.parse(row.target_json) as RunResultBundle['target'])
+      : null;
     const claimed = checkClaims({
       db: this.db,
       sessionId,
@@ -379,7 +387,10 @@ export class ResultBundles {
               : 'unobserved',
       }),
       source,
-      target: row?.target_json ? (JSON.parse(row.target_json) as RunResultBundle['target']) : null,
+      target,
+      ...(options.observedCommands && projection.runId === runId
+        ? observedCommands(this.db, sessionId, projection, row, target, tree)
+        : {}),
       lineage: row ? (JSON.parse(row.lineage_json) as BundleLineage[]) : [],
       reviewComparison: row?.comparison_json ? JSON.parse(row.comparison_json) : null,
       ownerUnconfirmed,

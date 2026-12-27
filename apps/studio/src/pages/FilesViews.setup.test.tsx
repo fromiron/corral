@@ -7,12 +7,14 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { PaddockSetupStatus } from '../workbench/PaddockSetupStatus.tsx';
-import { WorkFolderSection } from './FilesViews.tsx';
+import { WORKSPACE_CHANGED, WorkFolderSection } from './FilesViews.tsx';
 
 // features/paddock-setup.md 적기 · 화면: the setup command under the checks, and the setup's
 // state with its one action and its kept output.
 
 const fixture = vi.hoisted(() => ({
+  checksRevision: 7,
+  bindingId: 'binding_1',
   setup: null as PaddockSetup | null,
   checks: [] as VerifyCommand[],
   configure: vi.fn(async (..._args: unknown[]) => ({})),
@@ -29,7 +31,8 @@ const target = {
 vi.mock('../services.tsx', () => {
   const workspaces = {
     binding: async () => ({
-      bindingId: 'binding_1',
+      bindingId: fixture.bindingId,
+      checksRevision: fixture.checksRevision,
       projectId: 'project',
       path: '/folder',
       missing: false,
@@ -79,6 +82,8 @@ afterEach(async () => {
   unmount = null;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  fixture.checksRevision = 7;
+  fixture.bindingId = 'binding_1';
   fixture.checks = [];
 });
 
@@ -155,6 +160,8 @@ it('reports the first five bad check lines, updates as they are fixed and keeps 
   expect(alert()).toBeNull();
   await act(async () => save.click());
   expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
     verifyCommands: [
       expect.objectContaining({ id: 'check_1', argv: ['node', '-e', "console.log('a b')"] }),
       expect.objectContaining({ id: 'check_2', argv: ['runner', 'a b', "it's", '--color=off'] }),
@@ -175,6 +182,8 @@ it('keeps saved arguments, identities and timeouts when a different check is ins
   await act(async () => save.click());
   expect(alert()).toBeNull();
   expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
     verifyCommands: [
       expect.objectContaining({ name: 'Lint', id: expect.not.stringMatching(/^check_1$/) }),
       original,
@@ -196,7 +205,11 @@ it('counts nonblank checks for the list limit and selects the first excess line'
   expect(fixture.configure).not.toHaveBeenCalled();
   await edit(field, '   \n\t');
   await act(async () => save.click());
-  expect(fixture.configure).toHaveBeenCalledWith('project', { verifyCommands: [] });
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedBindingId: 'binding_1',
+    expectedChecksRevision: 7,
+    verifyCommands: [],
+  });
 });
 
 it('saves the setup command with the revision it was read at', async () => {
@@ -294,6 +307,8 @@ it('keeps opt-in with the same command after a rename and reorder and never give
   await edit(field, 'Notes = node other.cjs\nUnit = pnpm test');
   await act(async () => save.click());
   expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
     verifyCommands: [
       { id: 'check_2', name: 'Notes', argv: ['node', 'other.cjs'], timeoutMs: 600000 },
       { ...prepared, name: 'Unit' },
@@ -327,6 +342,8 @@ it('turns dependency installation on and off for one check, and omits it when of
   expect(await toggle('Types')).toBe('false');
   await act(async () => save.click());
   expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
     verifyCommands: [{ ...unit, preparation: 'pnpm_frozen' }, types],
   });
 });
@@ -339,9 +356,36 @@ it('carries an unsaved opt-in through a rename and a reorder, never to another c
   await edit(field, 'Unit = pnpm lint\nTests = pnpm test');
   await act(async () => save.click());
   expect(fixture.configure).toHaveBeenLastCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
     verifyCommands: [
       { id: 'check_2', name: 'Unit', argv: ['pnpm', 'lint'], timeoutMs: 600000 },
       { ...unit, name: 'Tests', preparation: 'pnpm_frozen' },
     ],
+  });
+});
+
+it('freezes the check IDs, preparation and revision through an external binding refresh', async () => {
+  const original = {
+    id: 'old_id',
+    name: 'Unit',
+    argv: ['pnpm', 'test'],
+    timeoutMs: 49000,
+    preparation: 'pnpm_frozen' as const,
+  };
+  fixture.checks = [original];
+  const { field, save } = await checksEditor();
+  await edit(field, `${field.value}\nLint = pnpm lint`);
+  fixture.checks = [];
+  fixture.checksRevision++;
+  fixture.bindingId = 'binding_2';
+  await act(async () => {
+    window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+  });
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenCalledWith('project', {
+    expectedChecksRevision: 7,
+    expectedBindingId: 'binding_1',
+    verifyCommands: [original, expect.objectContaining({ name: 'Lint', argv: ['pnpm', 'lint'] })],
   });
 });

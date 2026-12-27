@@ -47,6 +47,7 @@ import { SharedConfig } from '../src/repo-config/service.ts';
 import { readInbox } from '../src/session-inbox.ts';
 import { writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { stdioProgram } from './fixtures/stdio-mcp.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -162,6 +163,7 @@ it('a newly linked folder takes saved checks, a worktree and a check run with no
     await service.bind('default', original);
     expect(service.sharedConfig.projectScope('default')).not.toBeNull();
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         { id: 'ok', name: 'OK', argv: [process.execPath, '--version'], timeoutMs: 10000 },
       ],
@@ -1930,7 +1932,10 @@ describe('file broker', () => {
         lspServers: [],
         mcpServers: [mcp],
       });
-      await s.service.configure('default', { verifyCommands: [] });
+      await s.service.configure('default', {
+        ...checkVersion(await s.service.view('default')),
+        verifyCommands: [],
+      });
       expect(s.service.projectTools.latest('default')?.mcpServers).toEqual([mcp]);
     } finally {
       s.db.close();
@@ -2674,6 +2679,7 @@ describe('file broker', () => {
         ready = new Gate();
       try {
         await service.configure('default', {
+          ...checkVersion(await service.view('default')),
           verifyCommands: [
             {
               id: 'checked',
@@ -2852,6 +2858,7 @@ describe('file broker', () => {
     async (isolation) => {
       const { service, call, db } = await setup();
       await service.configure('default', {
+        ...checkVersion(await service.view('default')),
         verifyCommands: [
           {
             id: 'ok',
@@ -2961,6 +2968,7 @@ describe('file broker', () => {
       "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
     );
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         {
           id: 'copy',
@@ -3002,6 +3010,7 @@ describe('file broker', () => {
   it('manual cancellation is session scoped and shutdown drains owned checks', async () => {
     const { service } = await withCheck('setInterval(()=>{},1000)');
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         {
           id: 'wait',
@@ -3029,17 +3038,26 @@ describe('file broker', () => {
   it('existing workspace settings write immutable check revisions and read their authority', async () => {
     const { service, db } = await setup();
     const check = { id: 'types', name: 'Types', argv: ['node', 'check.mjs'], timeoutMs: 10000 };
-    await service.configure('default', { verifyCommands: [check] });
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [check],
+    });
     const store = new SqliteProjectToolStore(db, new FakeClock());
     const first = store.latest('default');
     expect(first).toMatchObject({ checks: [check] });
-    await service.configure('default', { verifyCommands: [] });
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [],
+    });
     expect(store.latest('default')?.revision).toBe((first?.revision ?? 0) + 1);
     expect(store.get('default', first?.revision ?? 0)?.checks).toEqual([check]);
     db.prepare('UPDATE workspace_bindings SET verify_json = ?').run(JSON.stringify([check]));
     expect((await service.view('default'))?.verifyCommands).toEqual([]);
     await expect(
-      service.configure('default', { verifyCommands: [{ ...check, argv: [] }] }),
+      service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [{ ...check, argv: [] }],
+      }),
     ).rejects.toThrow();
     expect(store.latest('default')?.checks).toEqual([]);
   });
@@ -3474,18 +3492,28 @@ describe('change review evidence', () => {
         timeoutMs: 10000,
       };
       const other = { ...check, id: 'other', name: 'Other' };
-      await service.configure('default', { verifyCommands: [check] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [check],
+      });
       await service.waitVerification(await service.verify('session_1', 'default', 'quick'));
       const read = async () =>
         service.verifications('session_1', await service.currentTree('session_1'))[0];
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
-      await service.configure('default', { verifyCommands: [check, other] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [check, other],
+      });
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
       await service.configure('default', {
+        ...checkVersion(await service.view('default')),
         verifyCommands: [{ ...check, argv: [process.execPath, '-v'] }, other],
       });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
-      await service.configure('default', { verifyCommands: [other] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [other],
+      });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
     } finally {
       await service.dispose();
@@ -4320,7 +4348,10 @@ it('binds frozen preparation to reviewed input, consumes one grant and refuses a
       timeoutMs: 2000,
       preparation: 'pnpm_frozen',
     };
-    await service.configure('default', { verifyCommands: [command] });
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [command],
+    });
     const config = service.projectTools.latest('default')!;
     const input = {
       runId: 'run_1',

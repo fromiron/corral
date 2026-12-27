@@ -61,7 +61,11 @@ async function studio(hold?: Gate) {
     expect(response.ok, path).toBe(true);
     return response.json() as Promise<T>;
   };
-  await send('PUT', '/projects/default/workspace', { path: source });
+  const { binding } = await send<{ binding: { bindingId: string; checksRevision: number } }>(
+    'PUT',
+    '/projects/default/workspace',
+    { path: source },
+  );
   const sessions = () => send<WorkSession[]>('GET', '/sessions?projectId=default');
   const ask = async (projectId = 'default') => {
     const { session } = await send<{ session: WorkSession }>('POST', '/sessions', {
@@ -79,7 +83,7 @@ async function studio(hold?: Gate) {
     if (!runId) throw new Error('expected a run');
     return { sessionId: session.sessionId, runId };
   };
-  return { cwd, source, root, token, close, send, sessions, ask };
+  return { cwd, source, root, token, close, send, sessions, ask, binding };
 }
 
 async function agent(root: string, cwd: string) {
@@ -227,6 +231,8 @@ it('runs every registered check once in the copy of the conversation', async () 
   await mcp.call('work_status', { workId, waitSeconds: 30 });
   expect(await mcp.refused('run_checks', { sessionId })).toContain('no registered checks');
   await s.send('PATCH', '/projects/default/workspace', {
+    expectedBindingId: s.binding.bindingId,
+    expectedChecksRevision: s.binding.checksRevision,
     verifyCommands: [
       { id: 'good', name: 'Good', argv: ['node', '-e', '0'], timeoutMs: 30_000 },
       {

@@ -21,6 +21,13 @@ export const VerificationOwner = z.discriminatedUnion('kind', [
   }),
 ]);
 export type VerificationOwner = z.infer<typeof VerificationOwner>;
+export const CheckPreparationRefusalReason = z.enum([
+  'runtime_unavailable',
+  'preparation_inputs_unsupported',
+  'preparation_isolation_unsupported',
+]);
+export type CheckPreparationRefusalReason = z.infer<typeof CheckPreparationRefusalReason>;
+
 export const VerificationReason = z.enum([
   'runtime_unavailable',
   'setup_failed',

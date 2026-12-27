@@ -19,6 +19,7 @@ import { HarnessApi, RestCorralRepository, TerminalsApi, WorkspacesApi } from '@
 import {
   type AgentHost,
   type AgentStartInput,
+  canonicalJson,
   type ReportClaimsArgs,
   type VerificationOwner,
   VerificationReport,
@@ -30,10 +31,12 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { skippedRunChecks } from '../src/background-checks/queue-read.ts';
+import { ResultBundles } from '../src/files/run-result-bundle.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
 import { recordedRuns } from '../src/pull-requests/evidence.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const io: {
   beforeMutation?: (to: string) => Promise<void>;
@@ -606,6 +609,7 @@ async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable', 
   const s = await setup();
   if (priorSkip) {
     await s.ws.configure('default', {
+      ...checkVersion(await s.ws.binding('default')),
       verifyCommands: [
         { id: 'unit', name: 'Unit', argv: ['corral-missing-unit'], timeoutMs: 5000 },
       ],
@@ -4084,4 +4088,412 @@ it('retains a cancelled manual check after the final tree moved and labels a cle
     verificationId: 'stopped',
     state: 'cancelled',
   });
+});
+
+function recordCommandEffect(
+  s: Fixture,
+  run: string,
+  executionId: string,
+  effectId: string,
+  epoch = 1,
+) {
+  const effect = {
+    scope: executionId,
+    effectId,
+    epoch,
+    kind: 'tool',
+    status: 'settled',
+    outcome: 'succeeded',
+    dispatched: false,
+  };
+  const call = {
+    toolCallId: `tool_${effectId}`,
+    executionId,
+    name: 'run_command',
+    phase: 'finished',
+    status: 'requested',
+    effectId,
+  };
+  s.db
+    .prepare(
+      'UPDATE runs SET projection_json=json_set(projection_json,?,json(?),?,json(?)) WHERE id=?',
+    )
+    .run(
+      `$.effects.${effectId}`,
+      JSON.stringify(effect),
+      `$.toolCalls.${call.toolCallId}`,
+      JSON.stringify(call),
+      run,
+    );
+}
+
+async function observedCommandRun(copy: boolean) {
+  const s = await evidenceFixture(copy);
+  writeFileSync(
+    join(s.copy, 'basic.test.cjs'),
+    "const fs=require('node:fs'); if(!fs.existsSync('flag')) { fs.writeFileSync('flag','ok'); process.exitCode=1; }",
+  );
+  const results: (number | null)[] = [];
+  const run = await s.finishRun(async () => {
+    const current = s.server.coordinator.listRuns()[0];
+    assert(current);
+    const { runId } = current;
+    const [executionId] = s.server.coordinator.getSnapshot(runId).projection.executionOrder;
+    assert(executionId);
+    const cancellation = { aborted: false, onCancel: () => () => {} };
+    for (const effectId of ['first', 'retry']) {
+      const input = {
+        runId,
+        executionId,
+        attemptNo: 1,
+        effectId,
+        request: { command: 'node --test' },
+      };
+      const plan = await s.files.planCommand(input, cancellation);
+      const report = await s.files.runCommand(input, plan, null, cancellation);
+      results.push(report.exitCode);
+    }
+    writeFileSync(join(s.copy, 'guide.md'), 'a later documentation edit');
+  });
+  expect(results).toEqual([1, 0]);
+  const [executionId] = s.server.coordinator.getSnapshot(run).projection.executionOrder;
+  assert(executionId);
+  for (const effectId of ['first', 'retry']) recordCommandEffect(s, run, executionId, effectId);
+  return { s, run };
+}
+
+it('reports a failed then successful observed command separately from registered checks and later edits', async () => {
+  const { s, run } = await observedCommandRun(true);
+  const diffs = vi.spyOn(s.files, 'changedPaths');
+  const reads = vi.spyOn(ResultBundles.prototype, 'read');
+  try {
+    assert(s.ws.runResultBundle);
+    const bundle = await s.ws.runResultBundle(s.sessionId, run);
+    expect(bundle.observedCommands).toMatchObject([
+      {
+        display: 'node --test',
+        cwd: '.',
+        kind: 'test',
+        outcome: 'exited',
+        exitCode: 0,
+        changedDuring: false,
+        differsFromEnd: true,
+        registrationCandidate: { name: 'test', argv: ['node', '--test'] },
+        truncated: false,
+        earlier: [{ outcome: 'exited', exitCode: 1, changedDuring: true, differsFromEnd: true }],
+      },
+    ]);
+    expect(bundle.observedCommandsTruncated).toBeUndefined();
+    expect(bundle.checks).toEqual([]);
+    expect(bundle.verdict?.checks).toEqual({ kind: 'unconfigured' });
+    expect(diffs).not.toHaveBeenCalled();
+    const reader = reads.mock.contexts[0];
+    assert(reader instanceof ResultBundles);
+    const { observedCommands: _local, ...shared } = bundle;
+    expect(await reader.read(s.sessionId, run)).toEqual(shared);
+    const archive = await s.post(`${s.api}/runs/${run}/export`, {});
+    expect(archive.status).toBe(200);
+    expect(await archive.text()).not.toMatch(/observedCommands|registrationCandidate/);
+  } finally {
+    diffs.mockRestore();
+    reads.mockRestore();
+  }
+});
+
+it('never equates a direct command window with a sealed copy', async () => {
+  const { s, run } = await observedCommandRun(false);
+  assert(s.ws.runResultBundle);
+  const bundle = await s.ws.runResultBundle(s.sessionId, run);
+  expect(bundle.source).toBe('direct');
+  expect(bundle.observedCommands).toMatchObject([
+    {
+      display: 'node --test',
+      changedDuring: false,
+      differsFromEnd: null,
+      earlier: [{ changedDuring: true, differsFromEnd: null }],
+    },
+  ]);
+});
+
+async function commandRows() {
+  const s = await setup();
+  const run = await s.finishRun({ 'later.md': 'docs' });
+  const projection = s.server.coordinator.getSnapshot(run).projection;
+  const [executionId] = projection.executionOrder;
+  assert(executionId);
+  const target = s.db
+    .prepare<[string], { target_json: string; copy_identity: string; end_tree: string }>(
+      'SELECT target_json,copy_identity,end_tree FROM result_run_targets WHERE run_id=?',
+    )
+    .get(run);
+  assert(target);
+  const { bindingId, copyGeneration } = JSON.parse(target.target_json);
+  let sequence = 0;
+  const add = (
+    command: string | undefined,
+    options: {
+      plan?: object;
+      owner?: object;
+      state?: string;
+      report?: object;
+      after?: string | null;
+      sessionId?: string;
+      execution?: string;
+      attemptNo?: number;
+    } = {},
+  ) => {
+    const effectId = `effect_${++sequence}`;
+    const identity = {
+      runId: run,
+      executionId: options.execution ?? executionId,
+      effectId,
+      attemptNo: options.attemptNo ?? 1,
+    };
+    const id = `command_${hash(canonicalJson(identity)).slice(0, 32)}`;
+    const state = options.state ?? 'completed';
+    const owner = { ...identity, sessionId: s.sessionId, hostId: 'local', ...options.owner };
+    const plan = {
+      operationId: id,
+      command,
+      sessionId: s.sessionId,
+      hostId: 'local',
+      workspaceBindingId: bindingId,
+      workspaceRef: { kind: 'session_paddock', sessionId: s.sessionId },
+      worktreeId: `worktree_${s.sessionId}`,
+      workspaceKind: 'worktree',
+      rootIdentity: target.copy_identity,
+      copyGeneration,
+      cwd: '.',
+      shellId: 'pwsh',
+      mode: 'foreground',
+      executable: '/local/private',
+      argv: ['-EncodedCommand', 'private_encoded_transport'],
+      ...options.plan,
+    };
+    const report = {
+      operationId: id,
+      state,
+      exitCode: 0,
+      cleanupConfirmed: true,
+      timedOut: false,
+      signal: null,
+      output: { text: 'private output' },
+      ...options.report,
+    };
+    recordCommandEffect(s, run, identity.executionId, effectId, identity.attemptNo);
+    s.db
+      .prepare(`INSERT INTO command_operations
+      (id,session_id,run_id,request_hash,owner_json,plan_json,state,report_json,before_tree,after_tree,created_at,updated_at)
+      VALUES(?,?,?,'fixture',?,?,?,?,?,?,?,?)`)
+      .run(
+        id,
+        options.sessionId ?? s.sessionId,
+        run,
+        JSON.stringify(owner),
+        JSON.stringify(plan),
+        state,
+        JSON.stringify(report),
+        target.end_tree,
+        options.after === undefined ? target.end_tree : options.after,
+        stamp,
+        stamp,
+      );
+    return id;
+  };
+  const read = s.ws.runResultBundle?.bind(s.ws, s.sessionId, run);
+  assert(read);
+  return { s, run, add, execution: projection.executions[executionId], read };
+}
+
+it('excludes secrets, non-verification work, unstarted processes and contradictory command identities', async () => {
+  const { add, read, s } = await commandRows();
+  for (const source of [
+    undefined,
+    'cd src',
+    'pnpm install',
+    'npm run dev',
+    'pnpm lint --fix',
+    'npm test --watch',
+    'pnpm test:watch',
+    'jest --watchAll',
+    'vitest watch',
+    'npm test && pwd',
+    'sh -c "npm test"',
+    'npm test --api-key leak',
+    'npm test --token=leak',
+    'npm test --authToken leak',
+    'go test TOKEN=leak',
+    'CI_TOKEN=leak pnpm test',
+    'npm test --password leak',
+    'npm test --pass leak',
+    'npm test --pwd leak',
+    'pytest --jwt leak',
+    'pnpm run check --env=leak',
+    'pnpm test C:/Users/private/test.ts',
+    'pytest\u2028echo',
+    'npm test $(pwd)',
+    'npm test; echo leak',
+    'git credential fill',
+    'pnpm test | cat',
+    'pnpm run build --write',
+  ])
+    add(source);
+  for (const plan of [
+    { mode: 'service' },
+    { shellId: 'direct' },
+    { requiredSecretEnvVars: ['TOKEN'] },
+    { sessionId: 'other' },
+    { operationId: 'op_other' },
+    { workspaceRef: { kind: 'session_paddock', sessionId: 'other' } },
+  ])
+    add('pnpm test', { plan });
+  for (const owner of [
+    { sessionId: 'other' },
+    { runId: 'another' },
+    { attemptNo: 2 },
+    { executionId: 'wrong' },
+    { effectId: 'other' },
+  ])
+    add('pnpm test', { owner });
+  const other = await s.repo.createSession({ projectId: 'default', title: 'Elsewhere' });
+  assert(other.ok);
+  add('pnpm test', { sessionId: other.session.sessionId });
+  add('pnpm test', { report: { operationId: 'other' } });
+  for (const state of ['running', 'uncertain']) add('pnpm test', { state });
+  for (const state of ['failed', 'cancelled'])
+    add('pnpm test', { state, report: { exitCode: null } });
+  add('pnpm test', { state: 'failed', report: { exitCode: -2 } });
+  const id = add('pnpm run test');
+  const bundle = await read();
+  expect(bundle.observedCommands).toEqual([
+    {
+      operationId: id,
+      outcome: 'exited',
+      exitCode: 0,
+      signal: null,
+      durationMs: 0,
+      endedAt: stamp,
+      changedDuring: false,
+      differsFromEnd: false,
+      display: 'pnpm run test',
+      cwd: '.',
+      kind: 'test',
+      registrationCandidate: { name: 'test', argv: ['pnpm', 'run', 'test'] },
+      earlier: [],
+      truncated: false,
+    },
+  ]);
+  expect(bundle.observedCommandsTruncated).toBeUndefined();
+});
+
+it('keeps unknown captures, cancellation, signals and timeout independent of end-tree comparisons', async () => {
+  const { add, read, s, run } = await commandRows();
+  add('pnpm typecheck', { after: null });
+  add('cargo check', {
+    state: 'failed',
+    report: { exitCode: null, signal: 'SIGKILL', timedOut: true },
+  });
+  add('go test ./...', { state: 'cancelled', report: { exitCode: null, signal: 'SIGTERM' } });
+  add('pytest', {
+    state: 'failed',
+    report: { exitCode: null, signal: 'SIGABRT' },
+    plan: { cwd: 'src' },
+  });
+  add('npm test', { plan: { copyGeneration: 10 } });
+  add('pnpm lint', { plan: { rootIdentity: hash('elsewhere') } });
+  add('npm run build', { report: { cleanupConfirmed: false } });
+  add('CI=1 pnpm test', { plan: { cwd: '/unsafe' } });
+  const result = await read();
+  expect(result.observedCommands).toMatchObject([
+    { cwd: null, kind: 'test' },
+    { changedDuring: null, differsFromEnd: null },
+    { changedDuring: null, differsFromEnd: null },
+    { changedDuring: null, differsFromEnd: null },
+    { outcome: 'signalled', signal: 'SIGABRT', cwd: 'src' },
+    { outcome: 'cancelled', signal: 'SIGTERM' },
+    { outcome: 'timed_out', kind: 'check' },
+    { changedDuring: null, differsFromEnd: null, kind: 'typecheck' },
+  ]);
+  assert(result.observedCommands);
+  for (const index of [0, 4, 5])
+    expect(result.observedCommands[index]?.registrationCandidate).toBeUndefined();
+  s.db.prepare('UPDATE result_run_targets SET owner_unconfirmed=1 WHERE run_id=?').run(run);
+  const unconfirmed = (await read()).observedCommands;
+  assert(unconfirmed);
+  expect(unconfirmed).toHaveLength(8);
+  expect(unconfirmed.every((row) => row.differsFromEnd === null)).toBe(true);
+});
+
+it('groups by private source and attempt and bounds both command history and group count', async () => {
+  const { add, read, s, run, execution } = await commandRows();
+  assert(execution);
+  s.db
+    .prepare(
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.executions.second',json(?)) WHERE id=?",
+    )
+    .run(JSON.stringify({ ...execution, executionId: 'second', attemptNo: 2 }), run);
+  add('pnpm test');
+  add('pnpm test', { execution: 'second', attemptNo: 2 });
+  add('vitest run /home/alice/private.spec.ts');
+  add('vitest run /home/bob/private.spec.ts');
+  const ids = Array.from({ length: 5 }, () => add('cargo test'));
+  const first = await read();
+  expect(first.observedCommands).toHaveLength(5);
+  assert(first.observedCommands);
+  const [latest, pathA, pathB] = first.observedCommands;
+  assert(latest && pathA && pathB);
+  expect(latest).toMatchObject({
+    operationId: ids[4],
+    truncated: true,
+    earlier: [3, 2, 1].map((i) => ({ operationId: ids[i] })),
+  });
+  expect(first.observedCommandsTruncated).toBeUndefined();
+  expect(latest.registrationCandidate).toBeUndefined();
+  expect(pathA.display).toEqual(pathB.display);
+  expect(pathA.registrationCandidate).toBeUndefined();
+  expect(JSON.stringify(first.observedCommands)).not.toMatch(/alice|bob|private/);
+  add('jest --ci');
+  add('npm run lint');
+  add(`pnpm test ${'x'.repeat(550)}`);
+  expect((await read()).observedCommandsTruncated).toBeUndefined();
+  add('npm run build');
+  const second = await read();
+  expect(second.observedCommands).toHaveLength(8);
+  expect(second.observedCommandsTruncated).toBe(true);
+  const clipped = second.observedCommands?.[1];
+  assert(clipped);
+  expect(clipped.display.length).toBeLessThanOrEqual(512);
+  expect(clipped.registrationCandidate).toBeUndefined();
+});
+
+it('only offers exact root literals for registration while retaining manager-run test tools and safe flags', async () => {
+  const { add, read } = await commandRows();
+  for (const source of [
+    'pnpm vitest run',
+    'pnpm exec jest --ci',
+    'CI=1 pnpm test',
+    'pnpm test --silent',
+    'npm  test',
+    'pnpm typecheck',
+    'npm test',
+    'cargo test',
+  ])
+    add(source);
+  const commands = (await read()).observedCommands;
+  assert(commands);
+  expect(commands.map((x) => x.display)).toEqual([
+    'cargo test',
+    'npm test',
+    'pnpm typecheck',
+    'npm  test',
+    'pnpm test --silent',
+    'CI=1 pnpm test',
+    'pnpm exec jest --ci',
+    'pnpm vitest run',
+  ]);
+  expect(commands.flatMap((x) => x.registrationCandidate ?? [])).toEqual([
+    { name: 'test', argv: ['cargo', 'test'] },
+    { name: 'test', argv: ['npm', 'test'] },
+    { name: 'typecheck', argv: ['pnpm', 'typecheck'] },
+  ]);
 });
