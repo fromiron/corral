@@ -119,6 +119,7 @@ export const MeetingHandoffReceipt = z.strictObject({
   brief: z.string().min(1),
   criteria: z.array(z.string()).max(100).optional(),
   state: z.enum(['drafted', 'starting', 'started', 'refused', 'cancelled', 'uncertain']),
+  preparingCopy: z.literal(true).optional(),
   detail: z.string().nullable(),
   reason: z.union([MeetingHandoffReason, ErrorCode]).optional(),
   runId: Identifier.nullable(),

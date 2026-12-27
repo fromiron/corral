@@ -195,6 +195,14 @@ it('a work session links back to its source meeting and decision', async () => {
   expect(f.container.textContent).toContain('v1');
 });
 
+it('shows preparation in the target with cancellation available and no second start', async () => {
+  const f = await mount({ ...receipt, state: 'starting', preparingCopy: true });
+  expect(f.container.textContent).toContain('preparingCopy');
+  expect(f.button('retry')).toBeUndefined();
+  await act(async () => f.button('cancel').click());
+  expect(f.api.cancel).toHaveBeenCalledWith('meeting', 'h');
+});
+
 it('starting a saved handoff checks its receipt and keeps the target draft', async () => {
   writeDraft('work', 'Still editing');
   const f = await mount();

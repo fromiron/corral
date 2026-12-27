@@ -189,11 +189,11 @@ export function HandoffSheet({
     }
   };
   const accept = async (receipt: MeetingHandoffReceipt) => {
-    if (receipt.state !== 'uncertain' && receipt.state !== 'starting') savePending(null);
+    if (receipt.state !== 'uncertain') savePending(null);
     refreshHandoffs();
     await onChange();
     if (receipt.state === 'refused') return setRefused(receipt);
-    if (receipt.state === 'uncertain' || receipt.state === 'starting') return;
+    if (receipt.state === 'uncertain') return;
     setEdit({});
     setSetAside({});
     setChosenBase(null);
@@ -269,7 +269,7 @@ export function HandoffSheet({
     attempt(async () => {
       if (!api) return;
       const { handoff } = await api.receipt(sessionId, request.commandId);
-      if (handoff && !['starting', 'uncertain'].includes(handoff.state)) return accept(handoff);
+      if (handoff && handoff.state !== 'uncertain') return accept(handoff);
       const targetId =
         handoff?.targetSessionId ??
         (request.target.kind === 'existing' ? request.target.sessionId : null);

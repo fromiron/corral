@@ -74,11 +74,13 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
   const words: OutcomeWord[] = [
     {
       key: 'state',
-      text: !result
-        ? t(`state.${receipt.state}`)
-        : result.phase === 'working'
-          ? status(result.status)
-          : phases(result.phase),
+      text: receipt.preparingCopy
+        ? t('preparingCopy')
+        : !result
+          ? t(`state.${receipt.state}`)
+          : result.phase === 'working'
+            ? status(result.status)
+            : phases(result.phase),
     },
   ];
   if (readable && phase) {

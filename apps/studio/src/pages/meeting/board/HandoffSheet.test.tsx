@@ -453,6 +453,19 @@ it('sends the chosen model, permissions and an Advisor only when it was turned o
   });
 });
 
+it('closes and clears the pending request as soon as the server accepts preparation', async () => {
+  const sheet = await mount();
+  sheet.api.send.mockResolvedValueOnce({
+    handoff: { ...receipt, state: 'starting', preparingCopy: true },
+  });
+  await sheet.press('start');
+  expect(sheet.onOpen).toHaveBeenCalledWith(false, true);
+  for (const done of cleanup.splice(0)) await done();
+  const again = await mount();
+  expect(again.button('start').disabled).toBe(false);
+  expect(again.api.send).not.toHaveBeenCalled();
+});
+
 it('a lost answer is checked first and repeated as the same command, also after coming back', async () => {
   const sheet = await mount();
   sheet.api.send.mockRejectedValueOnce(new Error('connection lost'));

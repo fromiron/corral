@@ -94,6 +94,7 @@ interface HandoffWorkspace {
     | 'setupDetail'
     | 'startSetup'
     | 'sessionFiles'
+    | 'sessionLinked'
   >;
   harnesses: Pick<
     HarnessService,
@@ -157,15 +158,21 @@ function handoffExecution(
 ) {
   const { sessionId, execution } = start;
   if (!workspace || workspace.files.sessionFiles(sessionId).mode !== 'copy') return execution;
-  const checkIds = execution.checkIds ?? allowedChecks(workspace, projectId, start);
-  if (!checkIds.length) return execution;
-  const goal = workspace.coordinator.goals?.view(sessionId).goal;
-  return {
-    ...execution,
-    checkIds,
-    maxContinuations:
-      execution.maxContinuations ?? (goal && goal.phase !== 'stopped' ? goal.maxContinuations : 1),
-  };
+  try {
+    const checkIds = execution.checkIds ?? allowedChecks(workspace, projectId, start);
+    if (!checkIds.length) return execution;
+    const goal = workspace.coordinator.goals?.view(sessionId).goal;
+    return {
+      ...execution,
+      checkIds,
+      maxContinuations:
+        execution.maxContinuations ??
+        (goal && goal.phase !== 'stopped' ? goal.maxContinuations : 1),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.name === 'SqliteError') throw error;
+    return execution;
+  }
 }
 
 export interface MeetingHandoffDeps {
@@ -281,7 +288,11 @@ function sessionOrThrow(result: SessionResult) {
 
 export class MeetingHandoffService {
   private readonly preparing = new Map<string, AbortController>();
-  private readonly pending = new Map<string, Promise<MeetingHandoffReceipt>>();
+  private readonly pending = new Map<
+    string,
+    { work: Promise<MeetingHandoffReceipt>; background: boolean }
+  >();
+  private closed = false;
   private readonly db: Db;
   private readonly repository: SqliteCorralRepository;
   private readonly deps: MeetingHandoffDeps;
@@ -291,36 +302,49 @@ export class MeetingHandoffService {
     this.deps = deps;
   }
 
-  send(sourceSessionId: string, input: MeetingHandoffRequest): Promise<MeetingHandoffReceipt> {
+  resume() {
+    const rows = this.db
+      .prepare<[], string>(
+        "SELECT payload_json FROM meeting_handoffs WHERE json_extract(payload_json,'$.receipt.state')='starting'",
+      )
+      .pluck()
+      .all();
+    for (const row of rows) {
+      const stored = this.reconcile(readHandoff(row));
+      if (
+        stored.receipt.state !== 'starting' ||
+        stored.cancelRequested ||
+        this.pending.has(stored.start.commandId)
+      )
+        continue;
+      if (!stored.newTarget) this.unconfirmed(stored);
+      else this.begin(stored, true);
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    for (const controller of this.preparing.values()) controller.abort();
+    await Promise.allSettled([...this.pending.values()].map(({ work }) => work));
+  }
+
+  async send(
+    sourceSessionId: string,
+    input: MeetingHandoffRequest,
+  ): Promise<MeetingHandoffReceipt> {
     const parsed = MeetingHandoffRequest.safeParse(input);
-    if (!parsed.success) return Promise.reject(new MeetingHandoffError('Invalid handoff fields.'));
+    if (!parsed.success) throw new MeetingHandoffError('Invalid handoff fields.');
     const request = parsed.data;
-    const key = `${sourceSessionId}:${request.commandId}`;
     const hash = createHash('sha256')
       .update(canonicalJson({ sourceSessionId, request }))
       .digest('hex');
-    const ongoing = this.pending.get(key);
-    if (ongoing)
-      return ongoing.then((receipt) => {
-        if (hash !== this.stored(sourceSessionId, request.commandId)?.hash)
-          throw new MeetingHandoffError('This handoff command already has different content.', 409);
-        return receipt;
-      });
-    const work = this.sendOnce(sourceSessionId, request, hash);
-    this.pending.set(key, work);
-    const clear = () => {
-      if (this.pending.get(key) === work) this.pending.delete(key);
-    };
-    void work.then(clear, clear);
-    return work;
-  }
-
-  private async sendOnce(sourceSessionId: string, request: MeetingHandoffRequest, hash: string) {
     let stored = this.stored(sourceSessionId, request.commandId);
     if (stored && hash !== stored.hash)
       throw new MeetingHandoffError('This handoff command already has different content.', 409);
     if (!stored) stored = this.prepare(sourceSessionId, request, hash);
     stored = this.reconcile(stored);
+    const pending = this.pending.get(stored.start.commandId);
+    if (pending) return pending.background ? this.view(stored) : pending.work;
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, request.commandId);
     if (
@@ -331,67 +355,88 @@ export class MeetingHandoffService {
       stored.receipt.state = 'starting';
       explain(stored, null);
       this.save(stored);
+      this.updateEntry(stored);
     }
-    if (!['starting', 'uncertain'].includes(stored.receipt.state)) return this.view(stored);
-    return this.dispatch(stored);
+    if (stored.receipt.state === 'uncertain') this.requireCurrentDecision(stored);
+    if (stored.receipt.state !== 'starting') return this.view(stored);
+    return this.begin(stored);
   }
 
-  startDraft(
+  async startDraft(
     sourceSessionId: string,
     commandId: string,
     input: MeetingHandoffStartRequest,
   ): Promise<MeetingHandoffReceipt> {
     const parsed = MeetingHandoffStartRequest.safeParse(input);
-    if (!parsed.success)
-      return Promise.reject(new MeetingHandoffError('Invalid draft start request.'));
-    const key = `${sourceSessionId}:${commandId}`;
-    const ongoing = this.pending.get(key);
-    if (ongoing)
-      return ongoing.then(() => this.startDraft(sourceSessionId, commandId, parsed.data));
+    if (!parsed.success) throw new MeetingHandoffError('Invalid draft start request.');
     let stored = this.stored(sourceSessionId, commandId);
-    if (!stored) return Promise.reject(new MeetingHandoffError('The handoff does not exist.', 404));
+    if (!stored) throw new MeetingHandoffError('The handoff does not exist.', 404);
     stored = this.reconcile(stored);
     if (stored.cancelRequested && stored.receipt.state !== 'cancelled')
       return this.cancel(sourceSessionId, commandId);
     if (stored.launch?.commandId === parsed.data.commandId) {
       if (stored.launch.targetHasDraft !== parsed.data.targetHasDraft)
-        return Promise.reject(
-          new MeetingHandoffError('This draft start command has different content.', 409),
-        );
-      if (stored.receipt.reason === 'setup_failed') return Promise.resolve(this.view(stored));
+        throw new MeetingHandoffError('This draft start command has different content.', 409);
+      if (stored.receipt.reason === 'setup_failed') return this.view(stored);
     }
-    if (!['drafted', 'starting', 'uncertain'].includes(stored.receipt.state))
-      return Promise.resolve(this.view(stored));
-    if (parsed.data.targetHasDraft) return Promise.resolve(this.view(stored));
-    const source = this.repository.session(sourceSessionId);
-    if (
-      !source?.meeting ||
-      !activeMeetingDecision(source.meeting, stored.receipt.decisionVersionId)
-    )
-      return Promise.reject(
-        new MeetingHandoffError('Only a current, adopted decision version can be started.'),
-      );
+    const pending = this.pending.get(stored.start.commandId);
+    if (pending) return pending.background ? this.view(stored) : pending.work;
+    if (stored.receipt.state !== 'drafted' || parsed.data.targetHasDraft) return this.view(stored);
+    this.requireCurrentDecision(stored);
     stored.launch = parsed.data;
     stored.receipt.state = 'starting';
     explain(stored, null);
     this.save(stored);
-    const work = this.dispatch(stored);
-    this.pending.set(key, work);
-    const clear = () => {
-      if (this.pending.get(key) === work) this.pending.delete(key);
-    };
-    void work.then(clear, clear);
-    return work;
+    this.updateEntry(stored);
+    return this.begin(stored);
   }
 
-  private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
-    const { sourceSessionId, commandId, entryId } = stored.receipt;
-    const source = this.repository.session(sourceSessionId);
+  private begin(stored: Stored, resume = false) {
+    const key = stored.start.commandId;
+    const background =
+      resume ||
+      Boolean(stored.newTarget && this.deps.workspace?.files.sessionLinked(stored.start.sessionId));
+    const work = this.dispatch(stored);
+    this.pending.set(key, { work, background });
+    const clear = () => this.pending.delete(key);
+    void work.then(clear, (error: unknown) => {
+      clear();
+      if (!background || this.closed) return;
+      const { sourceSessionId, commandId } = stored.receipt;
+      const latest = this.stored(sourceSessionId, commandId);
+      if (!latest || latest.receipt.state !== 'starting') return;
+      if (error instanceof MeetingHandoffError && latest.newTarget) {
+        latest.receipt.state = 'drafted';
+        explain(latest, error.message);
+        this.save(latest);
+        this.updateEntry(latest);
+      } else this.unconfirmed(latest);
+    });
+    return background ? this.view(stored) : work;
+  }
+
+  private unconfirmed(stored: Stored) {
+    stored.receipt.state = 'uncertain';
+    explain(
+      stored,
+      'The start response is unknown. Check this receipt before retrying the same command.',
+      'unconfirmed',
+    );
+    this.save(stored);
+  }
+
+  private requireCurrentDecision(stored: Stored) {
+    const source = this.repository.session(stored.receipt.sourceSessionId);
     if (
       !source?.meeting ||
       !activeMeetingDecision(source.meeting, stored.receipt.decisionVersionId)
     )
       throw new MeetingHandoffError('Only a current, adopted decision version can be started.');
+  }
+
+  private async dispatch(stored: Stored): Promise<MeetingHandoffReceipt> {
+    const { sourceSessionId, commandId, entryId } = stored.receipt;
+    this.requireCurrentDecision(stored);
     // Recheck after recovery or asynchronous configuration lookup; never enter an active target.
     const target = this.repository.session(stored.receipt.targetSessionId);
     if (
@@ -438,6 +483,7 @@ export class MeetingHandoffService {
       const latest = this.stored(sourceSessionId, commandId);
       if (!latest) throw new MeetingHandoffError('The handoff does not exist.', 404);
       if (latest.cancelRequested) return this.cancel(sourceSessionId, commandId);
+      if (this.closed) return this.view(latest);
       if (failed !== 'worktree_failed' || !stored.creating) delete latest.creating;
       delete latest.setupId;
       if (failed) {
@@ -454,11 +500,11 @@ export class MeetingHandoffService {
         return this.view(latest);
       }
       delete latest.newTarget;
-      this.save(latest);
       return this.dispatch(latest);
     }
     const execution = handoffExecution(workspace, target.projectId, stored.start);
     stored.receipt.execution = execution;
+    delete stored.newTarget;
     this.save(stored);
     let result: StartResult | null;
     try {
@@ -470,15 +516,7 @@ export class MeetingHandoffService {
     }
     stored = this.stored(sourceSessionId, commandId) ?? stored;
     if (result) this.settle(stored, result);
-    else if (!stored.cancelRequested) {
-      stored.receipt.state = 'uncertain';
-      explain(
-        stored,
-        'The start response is unknown. Check this receipt before retrying the same command.',
-        'unconfirmed',
-      );
-      this.save(stored);
-    }
+    else if (!stored.cancelRequested) this.unconfirmed(stored);
     if (stored.cancelRequested) {
       try {
         return await this.cancel(sourceSessionId, commandId);
@@ -522,6 +560,7 @@ export class MeetingHandoffService {
     if (!copy.setup) setup = await files.setupNewCopy(sessionId);
     else if (
       copy.setup.reason === 'interrupted' ||
+      (copy.setup.state === 'cancelled' && stored.setupId === copy.setup.operationId) ||
       (stored.launch && ['failed', 'cancelled'].includes(copy.setup.state))
     ) {
       const { target } = files.setupDetail(sessionId, copy.setup.operationId);
@@ -958,6 +997,7 @@ export class MeetingHandoffService {
     const targetTitle = titleOf(stored.receipt.targetTitle, stored.receipt.targetSessionId);
     return {
       ...stored.receipt,
+      ...(stored.newTarget && stored.receipt.state === 'starting' ? { preparingCopy: true } : {}),
       ...(sourceTitle ? { sourceTitle } : {}),
       ...(targetTitle ? { targetTitle } : {}),
       criteria: stored.start.criteria,
@@ -974,6 +1014,8 @@ export class MeetingHandoffService {
 }
 
 export function registerMeetingHandoffRoutes(app: FastifyInstance, service: MeetingHandoffService) {
+  app.addHook('onReady', async () => service.resume());
+  app.addHook('preClose', () => service.close());
   const fail = (error: unknown, reply: FastifyReply) => {
     if (error instanceof MeetingHandoffError)
       return reply

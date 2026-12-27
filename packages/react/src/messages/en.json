@@ -6236,6 +6236,7 @@
     "excluded": "Excluded and rejected"
   },
   "MeetingsHandoff": {
+    "preparingCopy": "Preparing the working copy",
     "decidedGoal": "Carry out what was decided: {names}",
     "workResult": "Work result",
     "resultShortened": "The meeting received an excerpt.",
