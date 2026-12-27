@@ -374,13 +374,15 @@ describe('what became of a handoff', () => {
     worktree = { missing: false, removedAt: null } as object | null,
   } = {}) => {
     const passed = checks.filter((item) => item.verdict === 'pass').length;
-    const evaluatedTotal = checks.filter((item) => item.verdict !== 'not_evaluated').length;
+    const evaluatedTotal = checks.filter(
+      (item) => item.verdict !== 'not_evaluated' && !('advisory' in item && item.advisory),
+    ).length;
     return {
       runResultBundle: vi.fn(async () => ({
         verdict: {
           checks: evaluatedTotal
             ? { kind: 'evaluated', passed, evaluatedTotal, unconfiguredSiblings: 0 }
-            : { kind: 'unconfigured' },
+            : { kind: checks.length ? 'not_run' : 'unconfigured' },
         },
         checks,
         checkQueue,

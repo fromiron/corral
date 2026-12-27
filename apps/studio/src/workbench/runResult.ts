@@ -63,19 +63,9 @@ export interface AdvisedCheck {
 export function advisedChecks(bundle: CheckRecords): AdvisedCheck[] {
   const missing = new Set(missingCheckCommands(bundle).map(({ id }) => id));
   const here = bundle.checks.filter((check) => check.matchesFinalTree);
-  const failedBefore = new Map(
-    here.flatMap(({ commandId, advisory }) =>
-      advisory && advisory !== 'unavailable' ? [[commandId, advisory] as const] : [],
-    ),
-  );
   return latestChecks(here).flatMap((check) => {
-    const { commandId, name } = check;
-    const tone = checkTone(check);
-    const advisory =
-      tone === 'pass' || tone === 'running' || missing.has(commandId)
-        ? undefined
-        : (check.advisory ?? (tone === 'fail' ? failedBefore.get(commandId) : undefined));
-    return advisory ? [{ commandId, name, advisory }] : [];
+    const { commandId, name, advisory } = check;
+    return advisory && !missing.has(commandId) ? [{ commandId, name, advisory }] : [];
   });
 }
 
