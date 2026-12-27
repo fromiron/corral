@@ -545,6 +545,50 @@ export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
   }
 }
 
+const paddock = en.Terms.paddock;
+const about = en.Terms.about.replace('{term}', paddock.name);
+const popup = (page: Page) => page.locator('[data-term-popup]');
+
+/** The term of each info icon on the screen, counted. */
+async function icons(page: Page) {
+  const all = await page
+    .locator('[data-term-hint]')
+    .evaluateAll((found) => found.map((icon) => (icon as HTMLElement).dataset.termHint ?? ''));
+  const counts: Record<string, number> = {};
+  for (const term of all) counts[term] = (counts[term] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * The icon is named for its term, reads the meaning when pressed, stands right after the title
+ * outside it, and the title's line is as tall with it as without it.
+ */
+export async function expectWorktreeHint(page: Page, title: Locator) {
+  await expect(page.getByRole('button', { name: about, exact: true })).toHaveCount(1);
+  // Located by its term, so it is found while taken out of the line too.
+  const icon = page.locator('[data-term-hint="paddock"]');
+  await expect(icon).toHaveAccessibleDescription(paddock.meaning);
+  expect(await title.evaluate((node) => node.nextElementSibling?.matches('[data-term-hint]'))).toBe(
+    true,
+  );
+  const line = title.locator('xpath=..');
+  const height = async () => (await line.boundingBox())?.height;
+  const withIcon = await height();
+  await icon.evaluate((node) => {
+    (node as HTMLElement).style.display = 'none';
+  });
+  const without = await height();
+  await icon.evaluate((node) => {
+    (node as HTMLElement).style.display = '';
+  });
+  expect(withIcon).toBe(without);
+  await icon.click();
+  await expect(popup(page).locator('[data-term-meaning]')).toHaveText(paddock.meaning);
+  await page.keyboard.press('Escape');
+  await expect(popup(page)).toHaveCount(0);
+  expect(await icons(page)).toEqual({ paddock: 1 });
+}
+
 /** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */
 export async function openChangesView(
   page: Page,
