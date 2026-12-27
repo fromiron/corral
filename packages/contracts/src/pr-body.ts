@@ -11,6 +11,11 @@ import {
 import { ContentHash, PermissionMode, ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { RunStatus } from './states.ts';
+import {
+  CheckComparisonChange,
+  CheckComparisonReason,
+  VerificationReason,
+} from './verification.ts';
 
 export const PR_BLOCK_VERSION = 1;
 export const PR_BLOCK_START =
@@ -100,7 +105,13 @@ export type PrTestingVerdict = z.infer<typeof PrTestingVerdict>;
 export const PrTesting = z.strictObject({
   tree: Tree,
   checks: z.array(
-    z.strictObject({ label: Label, verdict: PrTestingVerdict, elsewhere: Settled.nullable() }),
+    z.strictObject({
+      label: Label,
+      verdict: PrTestingVerdict,
+      elsewhere: Settled.nullable(),
+      verificationId: Identifier.optional(),
+      reason: VerificationReason.optional(),
+    }),
   ),
 });
 export type PrTesting = z.infer<typeof PrTesting>;
@@ -142,7 +153,12 @@ export const PrProofBrief = z.strictObject({
       label: Label,
       base: ProofSide,
       head: ProofSide,
-      change: z.enum(['newly_failing', 'fixed', 'unchanged', 'only_on_head', 'not_run']),
+      change: CheckComparisonChange,
+      comparisonReason: CheckComparisonReason.optional(),
+      baseReason: VerificationReason.optional(),
+      headReason: VerificationReason.optional(),
+      baseVerificationId: Identifier.optional(),
+      headVerificationId: Identifier.optional(),
     }),
   ),
   visual: z.strictObject({

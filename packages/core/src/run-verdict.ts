@@ -5,20 +5,57 @@ import {
   type RunResultBundle,
   type RunVerdictSummary,
   TERMINAL_RUN_STATUSES,
+  type VerificationReason,
+  type VerificationReport,
 } from '@corral/contracts';
 import type { RunProjection } from './projection.ts';
 import { usageTotals } from './usage.ts';
 
 type CheckRecord = Pick<
   RunResultBundle['checks'][number],
-  'commandId' | 'name' | 'state' | 'verdict' | 'matchesFinalTree' | 'matchesQueue' | 'advisory'
->;
+  | 'commandId'
+  | 'name'
+  | 'state'
+  | 'verdict'
+  | 'matchesFinalTree'
+  | 'matchesQueue'
+  | 'advisory'
+  | 'reason'
+> & { verificationId?: string };
+
+export function verificationReason(report: VerificationReport): VerificationReason | undefined {
+  if (report.reason) return report.reason;
+  if (report.state !== 'completed' && report.state !== 'error') return;
+  if (report.timedOut) return 'timed_out';
+  if (report.signal) return 'signal';
+  if (report.cleanupConfirmed === false) return 'cleanup_unconfirmed';
+  if (report.targetUnchanged === false) return 'target_changed';
+}
+
+type ComparisonInput = { report: VerificationReport; commandKey?: string };
+
+export function comparableVerifications(base: ComparisonInput, head: ComparisonInput) {
+  const a = base.report,
+    b = head.report;
+  if (
+    a.commandId !== b.commandId ||
+    a.isolation !== b.isolation ||
+    a.preparation?.method !== b.preparation?.method ||
+    base.commandKey !== head.commandKey
+  )
+    return false;
+  if (a.comparisonFingerprint && b.comparisonFingerprint)
+    return a.comparisonFingerprint === b.comparisonFingerprint;
+  return base.commandKey !== undefined || a.configRevision === b.configRevision;
+}
 
 export interface UnconfirmedCheck {
   commandId: string;
   name: string;
+  verificationId?: string;
   reason:
     | CheckQueueEntry['reason']
+    | VerificationReason
     | 'cancelled'
     | 'error'
     | 'inconclusive'
@@ -52,21 +89,25 @@ export function summarizeChecks<T extends CheckRecord>(
     ) {
       pending.push(commandId);
     } else if (
-      check?.advisory === 'already_failing' ||
-      check?.advisory === 'baseline_unavailable'
+      check?.state === 'completed' &&
+      check.verdict === 'fail' &&
+      !check.reason &&
+      (check.advisory === 'already_failing' || check.advisory === 'baseline_unavailable')
     ) {
       advised.push({ ...check, advisory: check.advisory });
     } else if (
       check?.state === 'completed' &&
+      !check.reason &&
       check.advisory !== 'unavailable' &&
       (check.verdict === 'pass' || check.verdict === 'fail')
     ) {
       (check.verdict === 'pass' ? passed : failed).push(check);
-    } else if (item) {
+    } else if (item && !check?.reason) {
       unconfirmed.push({
         commandId,
         name: item.name,
         reason: item.reason,
+        ...(item.verificationId ? { verificationId: item.verificationId } : {}),
         ...(item.missingCommand ? { missingCommand: item.missingCommand } : {}),
       });
     } else if (check) {
@@ -78,7 +119,13 @@ export function summarizeChecks<T extends CheckRecord>(
               ? 'inconclusive'
               : 'not_evaluated'
             : check.state;
-      unconfirmed.push({ commandId, name: check.name, reason });
+      unconfirmed.push({
+        commandId,
+        name: check.name,
+        reason: check.reason ?? reason,
+        ...(check.verificationId ? { verificationId: check.verificationId } : {}),
+        ...(item?.missingCommand ? { missingCommand: item.missingCommand } : {}),
+      });
     }
   }
   return { passed, failed, advised, pending, unconfirmed };

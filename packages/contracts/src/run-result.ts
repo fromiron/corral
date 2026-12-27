@@ -121,6 +121,7 @@ export interface DirectPartialWrite {
 export type DirectSnapshotReason =
   'no_command' | 'git_unavailable' | 'capture_limit' | 'not_confirmed';
 export interface CheckQueueEntry {
+  verificationId?: string;
   commandId: string;
   name: string;
   state: 'waiting' | 'running' | 'skipped';
@@ -149,6 +150,7 @@ export interface SessionResultReview {
   guideFiles?: number | null;
   check: {
     verificationId: string;
+    reason?: VerificationReport['reason'];
     name: string;
     tree: string;
     state: 'running' | 'passed' | 'failed' | 'error';
@@ -204,7 +206,14 @@ export interface RunResultBundle {
       };
   checks: (Pick<
     VerificationReport,
-    'verificationId' | 'commandId' | 'configRevision' | 'fingerprint' | 'tree' | 'state' | 'verdict'
+    | 'verificationId'
+    | 'commandId'
+    | 'configRevision'
+    | 'fingerprint'
+    | 'tree'
+    | 'state'
+    | 'verdict'
+    | 'reason'
   > & {
     name: string;
     match: 'run' | 'end_tree';

@@ -11,7 +11,7 @@ import {
   type WorkspaceRef,
   type WorkspaceTarget,
 } from '@corral/contracts';
-import type { RunProjection, RunSnapshot } from '@corral/core';
+import { type RunProjection, type RunSnapshot, verificationReason } from '@corral/core';
 import { type Db, directCheckpointDirectory } from '@corral/storage-sqlite';
 import { proofLabel } from '../proof-brief/extra-block.ts';
 import { observedFilePath } from './direct-checkpoints.ts';
@@ -257,6 +257,7 @@ export function qualifiedEndCheck(
     owner.kind !== 'execution' ||
     owner.runId !== row.run_id ||
     r.state !== 'completed' ||
+    verificationReason(r) ||
     !['pass', 'fail'].includes(r.verdict) ||
     !r.cleanupConfirmed ||
     r.targetUnchanged !== true ||
@@ -391,7 +392,13 @@ export class RunEndEvidence {
       const host = Object.values(projection.executions).findLast(
         (e) => e.purpose === 'check' && projection.tasks[e.taskId]?.checkId === commandId,
       );
-      if (host && host.status !== 'succeeded')
+      if (
+        host &&
+        host.status !== 'succeeded' &&
+        (r?.owner.kind !== 'execution' ||
+          r.owner.executionId !== host.executionId ||
+          r.owner.attemptNo !== host.attemptNo)
+      )
         return {
           ...missing,
           executionId: host.executionId,
@@ -408,9 +415,15 @@ export class RunEndEvidence {
       };
       if (r.configRevision !== selection.revision)
         return { ...result, reason: 'configuration_changed' };
-      if (!r.cleanupConfirmed) return { ...result, reason: 'cleanup_unconfirmed' };
-      if (r.timedOut) return { ...result, reason: 'timed_out' };
+      const reason = verificationReason(r);
+      if (reason) return { ...result, reason };
+      if (host && host.status !== 'succeeded')
+        return {
+          ...result,
+          reason: host.status === 'cancelled' ? 'cancelled' : (host.error ?? 'not_run'),
+        };
       if (r.state !== 'completed') return { ...result, reason: r.state };
+      if (r.verdict === 'inconclusive') return { ...result, reason: 'inconclusive' };
       if (!tree || (final && (!row?.end_confirmed || row.end_tree !== tree || !row.start_tree)))
         return { ...result, reason: 'snapshot_missing' };
       if (r.tree !== tree || !r.targetUnchanged) return { ...result, reason: 'target_changed' };

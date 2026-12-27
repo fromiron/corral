@@ -619,6 +619,21 @@
                         "inconclusive"
                       ]
                     },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "runtime_unavailable",
+                        "setup_failed",
+                        "setup_changed_tree",
+                        "start_failed",
+                        "timed_out",
+                        "signal",
+                        "target_changed",
+                        "target_unconfirmed",
+                        "isolation_unconfirmed",
+                        "cleanup_unconfirmed"
+                      ]
+                    },
                     "provenance": {
                       "oneOf": [
                         {
@@ -811,6 +826,21 @@
                   "pass",
                   "fail",
                   "inconclusive"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "runtime_unavailable",
+                  "setup_failed",
+                  "setup_changed_tree",
+                  "start_failed",
+                  "timed_out",
+                  "signal",
+                  "target_changed",
+                  "target_unconfirmed",
+                  "isolation_unconfirmed",
+                  "cleanup_unconfirmed"
                 ]
               },
               "provenance": {
@@ -1685,6 +1715,21 @@
                       "not_run"
                     ]
                   },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "runtime_unavailable",
+                      "setup_failed",
+                      "setup_changed_tree",
+                      "start_failed",
+                      "timed_out",
+                      "signal",
+                      "target_changed",
+                      "target_unconfirmed",
+                      "isolation_unconfirmed",
+                      "cleanup_unconfirmed"
+                    ]
+                  },
                   "provenance": {
                     "oneOf": [
                       {
@@ -1852,6 +1897,21 @@
                       "not_run"
                     ]
                   },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "runtime_unavailable",
+                      "setup_failed",
+                      "setup_changed_tree",
+                      "start_failed",
+                      "timed_out",
+                      "signal",
+                      "target_changed",
+                      "target_unconfirmed",
+                      "isolation_unconfirmed",
+                      "cleanup_unconfirmed"
+                    ]
+                  },
                   "provenance": {
                     "oneOf": [
                       {
@@ -2014,8 +2074,13 @@
                   "fixed",
                   "unchanged",
                   "only_on_head",
-                  "not_run"
+                  "not_run",
+                  "comparison_unavailable"
                 ]
+              },
+              "comparisonReason": {
+                "type": "string",
+                "const": "configuration_changed"
               }
             },
             "required": [

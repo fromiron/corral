@@ -201,6 +201,42 @@ const count = (text: string, needle: string) => text.split(needle).length - 1;
 const ALL_OFF = { ...DEFAULT_PR_BODY_SETTINGS, testing: false, proofBrief: false, evidence: false };
 
 describe('renderPrBlock', () => {
+  it('shows inconclusive attempts and incompatible comparisons without claiming a regression', () => {
+    const input = fullInput();
+    if (input.testing.state !== 'ready' || input.proofBrief.state !== 'ready') throw Error();
+    input.testing.value.checks = [
+      {
+        label: 'Unit',
+        verdict: 'inconclusive',
+        elsewhere: null,
+        reason: 'timed_out',
+        verificationId: 'retry',
+      },
+    ];
+    input.proofBrief.value.checks = [
+      {
+        label: 'Unit',
+        base: 'pass',
+        head: 'inconclusive',
+        change: 'comparison_unavailable',
+        headReason: 'timed_out',
+        headVerificationId: 'retry',
+      },
+      {
+        label: 'Lint',
+        base: 'pass',
+        head: 'fail',
+        change: 'comparison_unavailable',
+        comparisonReason: 'configuration_changed',
+      },
+    ];
+    const block = renderPrBlock(input, DEFAULT_PR_BODY_SETTINGS, options())!;
+    expect(block).toContain('inconclusive (timed out');
+    expect(block).toContain('retry');
+    expect(block).toContain('Comparison unavailable (configuration changed)');
+    expect(block).not.toContain('Newly failing');
+    expect(block).not.toContain('Unchanged');
+  });
   it('keeps credentials, local paths and marker text in values out of every switch combination', () => {
     const input = poisonedInput();
     const prPaths = [...paths(3), `docs/${PR_BLOCK_END}.md`];

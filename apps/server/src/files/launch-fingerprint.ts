@@ -131,16 +131,15 @@ export async function launchFingerprint(
       if (LOCKFILES.includes(name)) files[name] = null;
     }
   }
+  const toolchain = {
+    executable: await fileHash(executable),
+    ...(external.length ? { external } : {}),
+    nodeVersion: process.version,
+  };
   return {
     executable,
-    fingerprint: hash({
-      revision,
-      command,
-      executable: await fileHash(executable),
-      files,
-      ...(external.length ? { external } : {}),
-      nodeVersion: process.version,
-    }),
+    fingerprint: hash({ revision, command, files, ...toolchain }),
+    comparisonFingerprint: hash({ argv: command.argv, timeoutMs: command.timeoutMs, ...toolchain }),
   };
 }
 
@@ -240,14 +239,15 @@ export async function checkLaunchFingerprint(
   );
   if (!isolation) return launch;
   const sandbox = await isolatedCheckLaunch(directory, launch.executable, command.argv.slice(1));
+  const policy = {
+    isolation,
+    policy: 1,
+    executable: sandbox.executable,
+    args: sandbox.args.map((arg) => (arg === resolve(directory) ? '<captured-tree>' : arg)),
+  };
   return {
     ...launch,
-    fingerprint: hash({
-      launch: launch.fingerprint,
-      isolation,
-      policy: 1,
-      executable: sandbox.executable,
-      args: sandbox.args.map((arg) => (arg === resolve(directory) ? '<captured-tree>' : arg)),
-    }),
+    fingerprint: hash({ launch: launch.fingerprint, ...policy }),
+    comparisonFingerprint: hash({ launch: launch.comparisonFingerprint, ...policy }),
   };
 }

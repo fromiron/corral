@@ -316,3 +316,39 @@ it('keeps non-metric verification logs out of the reports parsed by the brief', 
     parse.mockRestore();
   }
 });
+
+it('keeps a newer error over a superseded Head failure and its measurements', async () => {
+  check('baseline', base, '');
+  check('earlier', head, JSON.stringify({ corralMetrics: [{ label: 'latency', value: 10 }] }), {
+    verdict: 'fail',
+    exitCode: 1,
+  });
+  check('retry', head, '', {
+    state: 'error',
+    verdict: 'inconclusive',
+    timedOut: true,
+    exitCode: null,
+  });
+  const brief = await view();
+  expect(brief.checksCompare.rows).toMatchObject([
+    {
+      head: { verdict: 'inconclusive', reason: 'timed_out', provenance: { sourceId: 'retry' } },
+      change: 'comparison_unavailable',
+    },
+  ]);
+  expect(brief.extraBlocks).toEqual([]);
+});
+
+it('reads the effective argv before comparing legacy reports with the same command ID', async () => {
+  check('before', base, '');
+  check('after', head, '', { verdict: 'fail', exitCode: 1 });
+  db.prepare(
+    "UPDATE verifications SET command_json=json_set(command_json,'$.argv',json_array('test',id))",
+  ).run();
+  expect((await view()).checksCompare.rows).toMatchObject([
+    {
+      change: 'comparison_unavailable',
+      comparisonReason: 'configuration_changed',
+    },
+  ]);
+});

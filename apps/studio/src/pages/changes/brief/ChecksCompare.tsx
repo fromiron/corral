@@ -25,6 +25,7 @@ const RANK: Record<Row['change'], number> = {
   newly_failing: 0,
   fixed: 1,
   unchanged: 2,
+  comparison_unavailable: 2,
   only_on_head: 2,
   not_run: 2,
 };
@@ -55,6 +56,7 @@ export function ChecksCompare({
   reports?: ReadonlyMap<string, VerificationResultView>;
 }) {
   const t = useTranslations('ProofBrief.checks');
+  const unavailable = useTranslations('ProofBrief.unavailable');
   const id = useId();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const rows = block.rows.toSorted((a, b) => RANK[a.change] - RANK[b.change]);
@@ -101,7 +103,9 @@ export function ChecksCompare({
               : 'text-muted-foreground',
         )}
       >
-        {t(`changes.${row.change}`)}
+        {row.change === 'comparison_unavailable'
+          ? unavailable('title')
+          : t(`changes.${row.change}`)}
       </span>
     ),
   });

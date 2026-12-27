@@ -265,7 +265,10 @@ function seedCheck(
   owner: VerificationOwner,
   endedAt: string | null = stamp,
   change: Partial<
-    Pick<VerificationReport, 'configRevision' | 'fingerprint' | 'state' | 'verdict' | 'exitCode'>
+    Pick<
+      VerificationReport,
+      'configRevision' | 'fingerprint' | 'state' | 'verdict' | 'exitCode' | 'reason' | 'startedAt'
+    >
   > = {},
 ) {
   const report = VerificationReport.parse({
@@ -309,7 +312,7 @@ function seedCheck(
           : report.verdict === 'pass'
             ? 'passed'
             : 'error',
-      stamp,
+      report.startedAt,
       endedAt,
       JSON.stringify(report),
     );
@@ -754,6 +757,27 @@ it('keeps a skipped test separate from a recheck of different settings or execut
   expect(after.checks.map((c) => c.qualifiesForRunEnd)).toEqual([false, false, false]);
 });
 
+it('keeps the newer error in both summaries when an earlier pass finishes late', async () => {
+  const s = await setup();
+  const runId = await s.finishRun();
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  const manual = { kind: 'manual', sessionId: s.sessionId } as const;
+  seedCheck(s, 'late_pass', tree, manual, '2026-12-01T00:00:03.000Z');
+  seedCheck(s, 'retry_error', tree, manual, '2026-12-01T00:00:02.000Z', {
+    startedAt: '2026-12-01T00:00:01.000Z',
+    state: 'error',
+    verdict: 'inconclusive',
+    exitCode: null,
+    reason: 'start_failed',
+  });
+  const result = await s.ws.runResultBundle?.(s.sessionId, runId);
+  assert(result);
+  const status = (await (await s.call(`${s.api}/assistant/status`)).json()) as WorkspaceStatus;
+  expect.soft(result.verdict?.checks).toMatchObject({ kind: 'not_run', unconfirmed: 1 });
+  expect(status.finished.rows.find((row) => row.runId === runId)?.result?.checks).toBe('partial');
+});
+
 it('keeps a running manual recheck out of skipped handoff evidence', async () => {
   const s = await setup();
   await registerChecks(s, { unit: 'process.exit(0)' });
@@ -778,6 +802,58 @@ it('ends an advisory streak when another launch passes between matching rechecks
   expect(latest.list).toBe('fail');
   expect(latest.latest?.advisory).toBeUndefined();
   expect(latest.summary).toMatchObject({ kind: 'evaluated', passed: 0, evaluatedTotal: 1 });
+});
+
+it('refreshes a stored PR comparison when the same Head gets a later error', async () => {
+  const s = await setup();
+  const runId = await s.finishRun({ 'new.txt': 'new' });
+  const { baseTree, headTree } = await s.ws.proofBrief(s.sessionId);
+  const owner = { kind: 'manual', sessionId: s.sessionId } as const;
+  seedCheck(s, 'baseline', baseTree, owner);
+  seedCheck(s, 'failure', headTree, owner, stamp, { verdict: 'fail', exitCode: 1 });
+  const views = async () =>
+    recordedRuns(
+      (await s.ws.verifications(s.sessionId)).map((view) => ({
+        ...view,
+        report: view.report ?? null,
+      })),
+    );
+  const checks = { registered: [], runsNewestFirst: await views() };
+  const inputs = new PrBlockInputs({
+    db: s.db,
+    bundle: s.ws.runResultBundle!.bind(s.ws),
+    checks: () => checks,
+    proof: (sessionId) => s.ws.proofBrief(sessionId),
+    git: async () => '',
+  });
+  await inputs.record(runId, s.sessionId);
+  const read = () => inputs.forTree(s.sessionId, headTree);
+  expect(read()?.proofBrief).toMatchObject({ value: { checks: [{ change: 'newly_failing' }] } });
+  seedCheck(s, 'retry', headTree, owner, stamp, {
+    state: 'error',
+    verdict: 'inconclusive',
+    reason: 'start_failed',
+    exitCode: null,
+  });
+  checks.runsNewestFirst = await views();
+  expect(read()).toMatchObject({
+    testing: {
+      value: {
+        checks: [{ verificationId: 'retry', verdict: 'inconclusive', reason: 'start_failed' }],
+      },
+    },
+    proofBrief: {
+      value: {
+        checks: [
+          {
+            change: 'comparison_unavailable',
+            headVerificationId: 'retry',
+            headReason: 'start_failed',
+          },
+        ],
+      },
+    },
+  });
 });
 
 it('keeps different settings out of stored and refreshed PR attempt counts', async () => {
@@ -3767,6 +3843,29 @@ it('runs a required check on the host without a second model and links its verif
   expect(Object.values(projection.executions).map((e) => e.purpose)).toEqual(['main', 'check']);
   expect(read().checks).toMatchObject([
     { runId, commandId: 'test', verificationId: result.checks[0].verificationId, verdict: 'pass' },
+  ]);
+});
+
+it('keeps a changed target unverified for required checks, without starting a repair', async () => {
+  const s = await setup();
+  await registerChecks(s, { test: "require('node:fs').writeFileSync('base.txt', 'edited')" });
+  const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 1 });
+  await vi.waitFor(() => expect(read().phase).toBe('unverified'));
+  const result = await (await s.bundle(runId)).json();
+  expect(read()).toMatchObject({
+    round: 1,
+    reason: 'target_changed',
+    checks: [
+      { verdict: 'unverified', verificationId: expect.any(String), reason: 'target_changed' },
+    ],
+  });
+  expect(result.checks).toMatchObject([
+    {
+      verificationId: read().checks![0]!.verificationId,
+      verdict: 'inconclusive',
+      reason: 'target_changed',
+      qualifiesForRunEnd: false,
+    },
   ]);
 });
 

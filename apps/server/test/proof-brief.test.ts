@@ -1,13 +1,14 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { VerificationReport, VisualScenarioConfig } from '@corral/contracts';
+import { VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
 import { PNG } from 'pngjs';
 import { expect, it } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
 import { CaptureFailure, capturePair } from '../src/proof-brief/pair-capture.ts';
-import { proofSection } from '../src/pull-requests/evidence.ts';
+import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
+import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
 
 const base = 'a'.repeat(40),
   head = 'b'.repeat(40);
@@ -26,20 +27,131 @@ it('only resolves observed provenance from the host record', () => {
   });
   expect(resolveProvenance('invented', head, [source])).toEqual({ kind: 'agent_summary' });
 });
-function report(commandId: string, tree: string, verdict: 'pass' | 'fail') {
+function report(commandId: string, tree: string, verdict: 'pass' | 'fail' | 'inconclusive') {
   const id = commandId + tree[0];
   return {
     name: commandId,
-    report: {
+    report: VerificationReport.parse({
       verificationId: id,
+      owner: { kind: 'manual', sessionId: 'session' },
+      sessionId: 'session',
       commandId,
+      configRevision: 1,
+      fingerprint: tree[0]!.repeat(64),
       tree,
       state: 'completed',
       verdict,
+      exitCode: verdict === 'pass' ? 0 : 1,
+      signal: null,
+      timedOut: false,
+      cleanupConfirmed: true,
+      durationMs: 1,
+      startedAt: source.recordedAt,
       endedAt: source.recordedAt,
-    } as VerificationReport,
+      output: { text: '', bytes: 0, hash: '0'.repeat(64), truncated: false },
+    }),
   };
 }
+it.each(['completed', 'error'] as const)(
+  'keeps the latest %s inconclusive attempt and its source instead of reviving a Head failure',
+  (state) => {
+    const before = report('unit', base, 'pass');
+    const failed = report('unit', head, 'fail');
+    const latest = report('unit', head, 'inconclusive');
+    const reason = state === 'error' ? 'timed_out' : 'target_changed';
+    Object.assign(latest.report, {
+      verificationId: 'retry',
+      state,
+      reason,
+      startedAt: '2026-01-01T00:01:00.000Z',
+      endedAt: '2026-01-01T00:01:01.000Z',
+    });
+    for (const reports of [[before, latest], [before, failed, latest], [latest]]) {
+      expect(checksCompare(base, head, [], reports).rows).toMatchObject([
+        {
+          change: 'comparison_unavailable',
+          head: { verdict: 'inconclusive', reason, provenance: { sourceId: 'retry' } },
+        },
+      ]);
+    }
+    const records = {
+      registered: [],
+      runsNewestFirst: recordedRuns(
+        [latest, failed].map((view) => ({
+          ...view,
+          tree: head,
+          commandId: 'unit',
+        })),
+      ),
+    };
+    const checks = [{ verdict: 'inconclusive', reason, verificationId: 'retry' }];
+    expect(recordedTesting(records, head)).toMatchObject({ checks });
+    expect(testingFact(records, head, [])).toMatchObject({ state: 'ready', value: { checks } });
+    const brief = {
+      sessionId: 'session',
+      baseTree: base,
+      headTree: head,
+      criteriaMatrix: criteriaMatrix([], [], null, head, [latest]),
+      checksCompare: checksCompare(base, head, [], [before, failed, latest]),
+      visualCompare: {
+        kind: 'visual_compare' as const,
+        pairs: [],
+        provenance: { kind: 'unavailable' as const, reason: 'not_run' as const },
+      },
+      extraBlocks: [],
+      latestVerdict: null,
+      overallProvenance: { kind: 'agent_summary' as const },
+    };
+    expect(proofBriefFact(brief)).toMatchObject({
+      state: 'ready',
+      value: {
+        checks: [
+          {
+            head: 'inconclusive',
+            change: 'comparison_unavailable',
+            headReason: reason,
+            headVerificationId: 'retry',
+          },
+        ],
+      },
+    });
+    const text = proofSection(brief, { base: 'main', baseTree: base, headTree: head });
+    expect(text).toContain('Comparison unavailable');
+    expect(text).toContain(reason.replaceAll('_', ' '));
+    expect(text).toContain('retry');
+    expect(text).not.toContain('Newly failing');
+  },
+);
+it('compares legacy reports and prepared checks across different input digests only when compatible', () => {
+  const before = report('unit', base, 'pass');
+  const after = report('unit', head, 'fail');
+  const compare = () => checksCompare(base, head, [], [before, after]).rows[0];
+  expect(compare()?.change).toBe('newly_failing');
+  expect(checksCompare(base, head, [], [after]).rows[0]?.change).toBe('only_on_head');
+  const fingerprint = 'c'.repeat(64);
+  before.report.comparisonFingerprint = fingerprint;
+  after.report.comparisonFingerprint = 'd'.repeat(64);
+  expect(compare()).toMatchObject({
+    change: 'comparison_unavailable',
+    comparisonReason: 'configuration_changed',
+  });
+  after.report.comparisonFingerprint = fingerprint;
+  before.report.preparation = { method: 'frozen', inputDigest: 'a'.repeat(64) };
+  after.report.preparation = { method: 'frozen', inputDigest: 'b'.repeat(64) };
+  expect(VerificationReport.parse(after.report)).toEqual(after.report);
+  expect(compare()?.change).toBe('newly_failing');
+  after.report.isolation = 'linux-bwrap';
+  expect(compare()?.change).toBe('comparison_unavailable');
+});
+it('does not call an inconclusive Base a fix or a Head-only result', () => {
+  const rows = checksCompare(
+    base,
+    head,
+    [],
+    [report('unit', base, 'inconclusive'), report('unit', head, 'pass')],
+  ).rows;
+  expect(rows[0]?.change).toBe('comparison_unavailable');
+});
 it('compares structural duplicates by occurrence and never infers fixes from partial or mismatched scans', () => {
   const side = (hashes: string[]) => ({
     verdict: 'warning' as const,

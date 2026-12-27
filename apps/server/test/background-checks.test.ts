@@ -353,6 +353,74 @@ it('keeps a reused skip tied to its revision after another run checks the same t
   }
 });
 
+it('keeps the report when the runtime disappears between planning and launch', async () => {
+  const s = await setup();
+  const runtime = join(s.root, 'fixture-node');
+  symlinkSync(process.execPath, runtime);
+  await s.register([{ ...check('unit', ''), argv: [runtime, '--version'] }]);
+  const plan = WorkspaceService.prototype.planBackgroundCheck;
+  const planned = vi
+    .spyOn(WorkspaceService.prototype, 'planBackgroundCheck')
+    .mockImplementationOnce(async function (this: WorkspaceService, entry) {
+      const result = await plan.call(this, entry);
+      rmSync(runtime);
+      return result;
+    });
+  cleanups.push(() => {
+    planned.mockRestore();
+  });
+  const run = await s.finishRun();
+  await vi.waitFor(() => expect(s.queue()[0]?.state).toBe('skipped'), WAIT);
+  const verificationId = s.reports()[0]!.id;
+  const result = await s.bundle(run);
+  expect(result.checkQueue).toMatchObject([{ verificationId, reason: 'command_not_found' }]);
+  expect(result.checks).toMatchObject([
+    { verificationId, verdict: 'inconclusive', reason: 'runtime_unavailable' },
+  ]);
+  expect(result.verdict?.checks).toEqual({ kind: 'not_run', unconfirmed: 1 });
+  expect(await s.ws.verifications(s.sessionId)).toMatchObject([{ verificationId, state: 'error' }]);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'never reuses a pass hidden by a newer errored attempt',
+  async () => {
+    const s = await setup((root) => ({
+      'check.cjs': `if (require('node:fs').existsSync(${JSON.stringify(join(root, 'signal'))})) process.kill(process.pid, 'SIGTERM')`,
+    }));
+    await s.register([check('unit', 'check.cjs')]);
+    const verify = async () =>
+      s.files.waitVerification((await s.ws.verify(s.sessionId, 'unit')).verificationId);
+    const first = await verify();
+    expect(first.verdict).toBe('pass');
+    writeFileSync(join(s.root, 'signal'), '');
+    expect((await verify()).state).toBe('error');
+    rmSync(join(s.root, 'signal'));
+    await s.finishRun();
+    await vi.waitFor(() => expect(s.queue()[0]?.state).toBe('done'), WAIT);
+    expect(s.queue()[0]?.verification_id).not.toBe(first.verificationId);
+  },
+);
+
+it('uses distinct launch fingerprints but the same comparison across lockfile edits', async () => {
+  const s = await setup({
+    'check.cjs': "process.exit(require('node:fs').existsSync('bad') ? 1 : 0)",
+    'pnpm-lock.yaml': 'old',
+  });
+  await s.register([check('unit', 'check.cjs')]);
+  await s.finishRun({ bad: 'yes', 'pnpm-lock.yaml': 'new' });
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'done' }, { state: 'done' }]),
+    WAIT,
+  );
+  const [head, base] = await Promise.all(
+    s.queue().map((row) => s.files.waitVerification(row.verification_id!)),
+  );
+  expect(head!.fingerprint).not.toBe(base!.fingerprint);
+  expect(head!.comparisonFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(head!.comparisonFingerprint).toBe(base!.comparisonFingerprint);
+  expect((await s.ws.proofBrief(s.sessionId)).checksCompare.rows[0]?.change).toBe('newly_failing');
+});
+
 it('keeps older workspace queues on one known revision without borrowing later checks', async () => {
   const s = await setup();
   const missing = (id: string) => ({ ...check(id, ''), argv: [`corral-missing-${id}`] });

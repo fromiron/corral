@@ -107,6 +107,14 @@ const TESTING_WORDS: Record<PrTesting['checks'][number]['verdict'], string> = {
   not_run: 'not run',
 };
 
+function checkText(verdict: string, reason?: string, verificationId?: string) {
+  if (verdict !== 'inconclusive') return verdict;
+  const details = [reason && words(reason), verificationId && label(verificationId)].filter(
+    Boolean,
+  );
+  return details.length ? `${verdict} (${details.join(', ')})` : verdict;
+}
+
 function testingSection(slot: PrBlockInput['testing'], head: string): string {
   if (slot.state !== 'ready') return `## Testing\n\n${capital(absent(slot))}`;
   const lines = slot.value.checks.map((check) =>
@@ -116,7 +124,7 @@ function testingSection(slot: PrBlockInput['testing'], head: string): string {
         ': not run on this commit (' +
         check.elsewhere +
         ' on different contents)'
-      : `- ${label(check.label)}: ${TESTING_WORDS[check.verdict]}`,
+      : `- ${label(check.label)}: ${checkText(TESTING_WORDS[check.verdict], check.reason, check.verificationId)}`,
   );
   return lines.length
     ? `## Testing\n\nRecorded by Corral for the contents of head ${head} (tree ${slot.value.tree.slice(0, 8)}):\n\n${lines.join('\n')}`
@@ -125,6 +133,7 @@ function testingSection(slot: PrBlockInput['testing'], head: string): string {
 
 type ProofStatus = PrProofBrief['criteria']['status'];
 const PROOF_CHANGE: Record<PrProofBrief['checks'][number]['change'], string> = {
+  comparison_unavailable: 'Comparison unavailable',
   newly_failing: 'Newly failing',
   fixed: 'Fixed',
   unchanged: 'Unchanged',
@@ -138,6 +147,24 @@ const PROOF_SIDE: Record<PrProofBrief['checks'][number]['head'], string> = {
   not_run: 'Not run',
   stale: 'Stale',
 };
+
+export function prProofCheckCells(row: PrProofBrief['checks'][number]) {
+  const stale = row.base === 'stale' || row.head === 'stale';
+  const unavailable =
+    row.change === 'comparison_unavailable' ||
+    row.head === 'inconclusive' ||
+    (row.base === 'inconclusive' && row.head !== 'not_run');
+  const reason = row.comparisonReason ? ` (${words(row.comparisonReason)})` : '';
+  return {
+    base: checkText(PROOF_SIDE[row.base], row.baseReason, row.baseVerificationId),
+    head: checkText(PROOF_SIDE[row.head], row.headReason, row.headVerificationId),
+    change: stale
+      ? 'Stale'
+      : unavailable
+        ? PROOF_CHANGE.comparison_unavailable + reason
+        : PROOF_CHANGE[row.change],
+  };
+}
 
 function proofStatus(status: ProofStatus, headTree: string): string {
   switch (status.kind) {
@@ -186,18 +213,8 @@ function proofSection(slot: PrBlockInput['proofBrief']): string {
   );
   if (checks.length) lines.push('| Check | Base | Head | Change |', '| --- | --- | --- | --- |');
   for (const row of checks) {
-    const stale = row.base === 'stale' || row.head === 'stale';
-    lines.push(
-      '| ' +
-        cell(label(row.label)) +
-        ' | ' +
-        PROOF_SIDE[row.base] +
-        ' | ' +
-        PROOF_SIDE[row.head] +
-        ' | ' +
-        (stale ? 'Stale' : PROOF_CHANGE[row.change]) +
-        ' |',
-    );
+    const { base, head, change } = prProofCheckCells(row);
+    lines.push('| ' + cell(label(row.label)) + ' | ' + base + ' | ' + head + ' | ' + change + ' |');
   }
   if (!checks.length) lines.push('Checks: Not run');
   lines.push('');

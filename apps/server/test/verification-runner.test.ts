@@ -127,6 +127,7 @@ describe('owned verification runner', { timeout: 25000 }, () => {
       expect(report).toMatchObject({
         state: 'error',
         verdict: 'inconclusive',
+        reason: 'isolation_unconfirmed',
         cleanupConfirmed: true,
       });
       expect(report.isolation).toBeUndefined();
@@ -184,7 +185,11 @@ describe('owned verification runner', { timeout: 25000 }, () => {
       spawn: ((_exe, _args, options) =>
         spawnOwnedProcess(process.execPath, ['-e', ''], options)) as typeof spawn,
     }).run({ ...f.input, isolation: 'linux-bwrap' }, cancellation().signal);
-    expect(report).toMatchObject({ state: 'error', verdict: 'inconclusive' });
+    expect(report).toMatchObject({
+      state: 'error',
+      verdict: 'inconclusive',
+      reason: 'isolation_unconfirmed',
+    });
     expect(report.isolation).toBeUndefined();
   });
   it.skipIf(process.platform !== 'linux')(
@@ -241,9 +246,35 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(report).toMatchObject({ state: 'error', verdict: 'inconclusive' });
     expect(launched).toEqual(process.platform === 'linux' ? ['/usr/bin/bwrap'] : []);
   });
+  it('keeps a real failure even when it prints module not found and exits 127', async () => {
+    const f = fixture("console.error('module not found'); process.exit(127)");
+    const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
+      f.input,
+      cancellation().signal,
+    );
+    expect(report).toMatchObject({ state: 'completed', verdict: 'fail', exitCode: 127 });
+    expect(report.output.text).toContain('module not found');
+    expect(report.reason).toBeUndefined();
+  });
+  it.skipIf(process.platform === 'win32')(
+    'distinguishes a signal from a test failure',
+    async () => {
+      const f = fixture("process.kill(process.pid, 'SIGTERM')");
+      const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
+        f.input,
+        cancellation().signal,
+      );
+      expect(report).toMatchObject({
+        state: 'error',
+        verdict: 'inconclusive',
+        reason: 'signal',
+        signal: 'SIGTERM',
+      });
+    },
+  );
   it('a check that changes its own candidate cannot establish a pass', async () => {
     const f = fixture(
-      "import fs from 'node:fs'; fs.writeFileSync('a.txt','changed during verification');",
+      "import fs from 'node:fs'; fs.writeFileSync('a.txt','changed during verification'); console.log('modified a.txt');",
     );
     const report = await new VerificationRunner({ clock: f.clock, timers: systemTimers }).run(
       f.input,
@@ -252,8 +283,10 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(report).toMatchObject({
       state: 'completed',
       verdict: 'inconclusive',
+      reason: 'target_changed',
       targetUnchanged: false,
     });
+    expect(report.output.text).toContain('modified a.txt');
     expect(readFileSync(join(f.root, 'a.txt'), 'utf8')).toBe('original');
   });
   it('a cancelled duplicate cannot remove a directory owned by a different invocation', async () => {
@@ -309,6 +342,7 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(report).toMatchObject({
       state: 'error',
       verdict: 'inconclusive',
+      reason: 'start_failed',
       cleanupConfirmed: true,
     });
     expect(updates.filter((s) => s === 'error')).toHaveLength(1);
@@ -361,6 +395,7 @@ describe('owned verification runner', { timeout: 25000 }, () => {
     expect(await runner.run(f.input, cancellation().signal)).toMatchObject({
       state: 'error',
       verdict: 'inconclusive',
+      reason: 'timed_out',
       timedOut: true,
       cleanupConfirmed: true,
     });

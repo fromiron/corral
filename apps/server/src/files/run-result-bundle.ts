@@ -146,9 +146,15 @@ export class ResultBundles {
     `)
       .get(sessionId);
     if (latest?.id !== runId) return null;
-    const check = this.db
-      .prepare<[string], NonNullable<SessionResultReview['check']>>(`
-      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state
+    const manual = this.db
+      .prepare<
+        [string],
+        NonNullable<SessionResultReview['check']> & {
+          reportReason: VerificationReport['reason'] | null;
+        }
+      >(`
+      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state,
+        json_extract(report_json,'$.reason') reportReason
       FROM verifications WHERE session_id=? AND (report_json IS NULL OR json_extract(report_json,'$.owner.kind')='manual')
       ORDER BY started_at DESC, rowid DESC LIMIT 1
     `)
@@ -165,7 +171,15 @@ export class ResultBundles {
         source === 'worktree' || source === 'pr_review'
           ? await this.guideFiles(sessionId).catch(() => null)
           : null,
-      check: check ?? null,
+      check: manual
+        ? {
+            verificationId: manual.verificationId,
+            name: manual.name,
+            tree: manual.tree,
+            state: manual.state,
+            ...(manual.reportReason ? { reason: manual.reportReason } : {}),
+          }
+        : null,
       integration: integration ?? null,
       pullRequest: readWatchedPullRequest(this.db, sessionId),
     };

@@ -7,6 +7,7 @@ import {
   RegisteredCheck,
   type Scheduler,
   VerificationOwner,
+  type VerificationReason,
   VerificationReport,
 } from '@corral/contracts';
 import { type ToolCancellation, ToolExecutionError, ToolRefusal } from '@corral/core';
@@ -19,6 +20,7 @@ import { checkNamespaceGone, isolatedCheckLaunch } from './check-isolation.ts';
 import { CheckOutput } from './check-output.ts';
 import { backgroundLaunch } from './check-priority.ts';
 import { checkGitEnvironment, git, gitText } from './git.ts';
+import { ExecutableMissing } from './launch-fingerprint.ts';
 import { killProcessGroup, processGroupGone } from './process-group.ts';
 
 export interface VerificationInput {
@@ -37,7 +39,9 @@ export interface VerificationInput {
   onSpawn?: (executable: string) => void;
   beforeDispatch?: () => Promise<void>;
   verifyContent?: () => void;
-  beforeLaunch?: (directory: string) => Promise<string | undefined>;
+  beforeLaunch?: (
+    directory: string,
+  ) => Promise<string | { executable: string; comparisonFingerprint: string } | undefined>;
 }
 
 export function disposableTreeCommit(
@@ -118,6 +122,7 @@ export class VerificationRunner {
     let startError: ToolExecutionError | undefined;
     let processClosed = true;
     let groupGone = true;
+    let failure: VerificationReason = 'start_failed';
     let executable = command.argv[0] as string;
     try {
       if (!cancellation.aborted) {
@@ -141,7 +146,11 @@ export class VerificationRunner {
           });
           copied = true;
           home = await mkdtemp(join(input.copyRoot, `${id}-home-`));
-          executable = (await input.beforeLaunch?.(directory)) ?? executable;
+          const launch = await input.beforeLaunch?.(directory);
+          if (typeof launch === 'object') {
+            executable = launch.executable;
+            report = { ...report, comparisonFingerprint: launch.comparisonFingerprint };
+          } else executable = launch ?? executable;
         }
       }
       if (cancellation.aborted) report = { ...report, state: 'cancelled' };
@@ -290,20 +299,23 @@ export class VerificationRunner {
             sandboxNamespace !== undefined &&
             (await checkNamespaceGone(sandboxPid, sandboxNamespace, this.timers));
         const cancelled = outcome.cancelled || cancellation.aborted;
-        const error =
-          outcome.failed ||
-          outcome.timedOut ||
-          !processClosed ||
-          !groupGone ||
-          (input.isolation !== undefined &&
-            (report.isolation !== input.isolation || sandboxExit !== outcome.code)) ||
-          outcome.signal !== null;
+        let reason: VerificationReason | undefined;
+        if (outcome.timedOut) reason = 'timed_out';
+        else if (outcome.failed) reason = 'start_failed';
+        else if (outcome.signal !== null) reason = 'signal';
+        else if (
+          input.isolation &&
+          (report.isolation !== input.isolation || sandboxExit !== outcome.code)
+        )
+          reason = 'isolation_unconfirmed';
+        else if (!processClosed || !groupGone) reason = 'cleanup_unconfirmed';
         report = {
           ...report,
-          state: cancelled ? 'cancelled' : error ? 'error' : 'completed',
+          ...(reason && !cancelled ? { reason } : {}),
+          state: cancelled ? 'cancelled' : reason ? 'error' : 'completed',
           verdict: cancelled
             ? 'not_evaluated'
-            : error
+            : reason
               ? 'inconclusive'
               : outcome.code === 0
                 ? 'pass'
@@ -313,6 +325,7 @@ export class VerificationRunner {
           timedOut: outcome.timedOut,
         };
         if (processClosed && groupGone && report.state === 'completed') {
+          failure = 'target_unconfirmed';
           const targetUnchanged =
             (await gitText(
               directory,
@@ -322,13 +335,16 @@ export class VerificationRunner {
           report = {
             ...report,
             targetUnchanged,
+            ...(!targetUnchanged ? { reason: 'target_changed' as const } : {}),
             verdict: targetUnchanged ? report.verdict : 'inconclusive',
           };
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ExecutableMissing) failure = 'runtime_unavailable';
       report = {
         ...report,
+        ...(!cancellation.aborted ? { reason: failure } : {}),
         state: cancellation.aborted ? 'cancelled' : 'error',
         verdict: cancellation.aborted ? 'not_evaluated' : 'inconclusive',
       };
@@ -344,6 +360,7 @@ export class VerificationRunner {
         } catch {
           report = {
             ...report,
+            reason: 'cleanup_unconfirmed',
             state: report.state === 'cancelled' ? 'cancelled' : 'error',
             verdict: report.state === 'cancelled' ? 'not_evaluated' : 'inconclusive',
           };

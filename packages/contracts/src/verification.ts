@@ -21,6 +21,28 @@ export const VerificationOwner = z.discriminatedUnion('kind', [
   }),
 ]);
 export type VerificationOwner = z.infer<typeof VerificationOwner>;
+export const VerificationReason = z.enum([
+  'runtime_unavailable',
+  'setup_failed',
+  'setup_changed_tree',
+  'start_failed',
+  'timed_out',
+  'signal',
+  'target_changed',
+  'target_unconfirmed',
+  'isolation_unconfirmed',
+  'cleanup_unconfirmed',
+]);
+export type VerificationReason = z.infer<typeof VerificationReason>;
+export const CheckComparisonChange = z.enum([
+  'newly_failing',
+  'fixed',
+  'unchanged',
+  'only_on_head',
+  'not_run',
+  'comparison_unavailable',
+]);
+export const CheckComparisonReason = z.literal('configuration_changed');
 export const CheckPlan = z
   .strictObject({
     purpose: z.literal('lsp').optional(),
@@ -57,6 +79,14 @@ export interface CheckExecution {
 }
 export const VerificationReport = z.strictObject({
   isolation: z.literal('linux-bwrap').optional(),
+  reason: VerificationReason.optional(),
+  preparation: z
+    .strictObject({
+      method: Identifier,
+      inputDigest: ContentHash,
+    })
+    .optional(),
+  comparisonFingerprint: ContentHash.optional(),
   verificationId: Identifier,
   owner: VerificationOwner,
   sessionId: Identifier,

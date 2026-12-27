@@ -7234,7 +7234,7 @@ export class WorkspaceService implements FileTools {
     const rows = this.db
       .prepare(
         `SELECT * FROM verifications WHERE session_id = ? AND ${SHOWN_VERIFICATION}
-          ORDER BY started_at DESC LIMIT 50`,
+          ORDER BY started_at DESC, rowid DESC LIMIT 50`,
       )
       .all(sessionId) as {
       id: string;
@@ -8427,7 +8427,7 @@ export class WorkspaceService implements FileTools {
             }
             revalidate?.();
             if (current.fingerprint !== fingerprint) throw new Error('launch fingerprint changed');
-            return current.executable;
+            return current;
           },
         },
         cancellation,
@@ -8607,14 +8607,16 @@ export class WorkspaceService implements FileTools {
     if (!launch) return { skip: 'fingerprint_unavailable' };
     const finished = this.db
       .prepare<[string, string, string, string, number, string], { id: string }>(
-        `SELECT id FROM verifications v WHERE session_id=? AND command_id=? AND tree=?
+        `WITH latest AS (
+          SELECT id, command_id, report_json FROM verifications WHERE session_id=? AND command_id=? AND tree=?
           AND json_extract(report_json,'$.fingerprint')=? AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR ?=1)
-          AND (json_extract(report_json,'$.state')='completed' OR
-            (json_extract(report_json,'$.state')='error' AND json_extract(report_json,'$.owner.kind')='execution'
+          AND json_extract(report_json,'$.state') IN ('completed','error')
+          ORDER BY started_at DESC, rowid DESC LIMIT 1
+        ) SELECT id FROM latest v WHERE json_extract(report_json,'$.state')='completed' OR
+            (json_extract(report_json,'$.owner.kind')='execution'
              AND EXISTS (SELECT 1 FROM runs r, json_each(r.snapshot_json,'$.checks.checkIds') c
                WHERE r.id=? AND r.id=json_extract(v.report_json,'$.owner.runId')
-                 AND json_type(r.snapshot_json,'$.meetingHandoff')='object' AND c.value=v.command_id)))
-          ORDER BY rowid DESC LIMIT 1`,
+                 AND json_type(r.snapshot_json,'$.meetingHandoff')='object' AND c.value=v.command_id))`,
       )
       .get(
         entry.sessionId,
@@ -8741,7 +8743,7 @@ export class WorkspaceService implements FileTools {
                 throw new Error('launch fingerprint changed');
               }
               accepted(directory);
-              return current.executable;
+              return current;
             },
           },
           cancellation,

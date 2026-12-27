@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { PARSER_VERSION } from '@corral/code-intelligence';
 import type { CheckQueueReason, Clock, Scheduler, WorkCheck, WorkRequest } from '@corral/contracts';
-import { StructuralPair } from '@corral/contracts';
+import { StructuralPair, VerificationReport } from '@corral/contracts';
+import { comparableVerifications, verificationReason } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { type RunEvidenceRow, retainedRunStart } from '../files/run-end-evidence.ts';
 import type {
@@ -164,17 +165,35 @@ export class BackgroundChecks {
         if (this.compareFailure(head, tree)) this.kick();
         const base = await this.settledCheck(sessionId, check, tree, signal);
         if (!base || signal.aborted || this.closed) return;
-        const verdict = this.db
-          .prepare<[string, string], string>(
-            `SELECT json_extract(b.report_json,'$.verdict') FROM background_checks q
+        const reports = this.db
+          .prepare<[string, string], { base: string; head: string }>(
+            `SELECT json_set(b.report_json,'$.output.text','') base, json_set(h.report_json,'$.output.text','') head
+          FROM background_checks q
           JOIN verifications b ON b.id=q.verification_id AND b.tree=q.tree AND b.session_id=q.session_id
-          JOIN verifications h ON h.id=? AND h.command_json=b.command_json
-          WHERE q.id=? AND json_extract(b.report_json,'$.state')='completed'
-            AND json_extract(b.report_json,'$.targetUnchanged')=1 AND json_extract(b.report_json,'$.cleanupConfirmed')=1`,
+          JOIN verifications h ON h.id=? AND h.session_id=q.session_id AND h.command_id=q.command_id
+            AND json_extract(h.command_json,'$.argv','$.timeoutMs')=json_extract(b.command_json,'$.argv','$.timeoutMs')
+          WHERE q.id=? AND q.state='done'`,
           )
-          .pluck()
           .get(check.verificationId, base);
-        if (verdict === 'pass' || verdict === 'fail') verdicts.set(check.commandId, verdict);
+        if (!reports) return;
+        const before = VerificationReport.safeParse(JSON.parse(reports.base)).data;
+        const after = VerificationReport.safeParse(JSON.parse(reports.head)).data;
+        if (
+          !before ||
+          !after ||
+          after.verdict !== 'fail' ||
+          [before, after].some(
+            (r) =>
+              r.state !== 'completed' ||
+              !r.targetUnchanged ||
+              !r.cleanupConfirmed ||
+              verificationReason(r),
+          ) ||
+          !comparableVerifications({ report: before }, { report: after })
+        )
+          return;
+        if (before.verdict === 'pass' || before.verdict === 'fail')
+          verdicts.set(check.commandId, before.verdict);
       }),
     );
     return verdicts;
@@ -514,7 +533,7 @@ export class BackgroundChecks {
           .run(
             end.skip ? 'skipped' : 'done',
             queueReason(end.skip, end.missingCommand),
-            end.skip ? null : verificationId,
+            end.report ? verificationId : null,
             this.clock.nowIso(),
             rowId,
             verificationId,

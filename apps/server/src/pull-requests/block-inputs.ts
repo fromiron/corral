@@ -26,7 +26,9 @@ import { type RunSnapshot, shareableVisuals, summarizeChecks } from '@corral/cor
 import type { Db } from '@corral/storage-sqlite';
 import { groupFor } from '../attempt-groups/read.ts';
 import { readCheckQueue, readRunChecks } from '../background-checks/queue-read.ts';
-import { observedPair, type RecordedChecks } from './evidence.ts';
+import { checksCompare } from '../proof-brief/assemble.ts';
+import { proofReports } from '../proof-brief/reports.ts';
+import { observedPair, proofCheck, type RecordedChecks, recordedTesting } from './evidence.ts';
 
 export const FILES_KEPT = 2000;
 const CHECKS_KEPT = 200;
@@ -61,42 +63,12 @@ export interface PrBlockInputDeps {
 export const blockInputHash = (input: unknown) =>
   createHash('sha256').update(canonicalJson(input)).digest('hex');
 
-const VERDICT = { pass: 'passed', fail: 'failed', inconclusive: 'inconclusive' } as const;
-const settled = (verdict: string | null): verdict is keyof typeof VERDICT =>
-  verdict !== null && verdict in VERDICT;
-const QUEUE_VERDICT = { waiting: 'queued', running: 'running', skipped: 'skipped' } as const;
-
 export function testingFact(
   checks: RecordedChecks,
   tree: string,
   queue: readonly CheckQueueEntry[],
 ): Fact<PrTesting> {
-  const names = new Map<string, string>();
-  for (const check of checks.registered) names.set(check.id, check.name);
-  for (const run of checks.runsNewestFirst)
-    if (!names.has(run.commandId)) names.set(run.commandId, run.name);
-  for (const entry of queue)
-    if (!names.has(entry.commandId)) names.set(entry.commandId, entry.name);
-  const value = {
-    tree,
-    checks: [...names].slice(0, CHECKS_KEPT).flatMap(([id, name]): PrTesting['checks'] => {
-      const label = name.trim().slice(0, 500);
-      if (!label) return [];
-      const own = checks.runsNewestFirst.filter((run) => run.commandId === id);
-      const done = own.filter((run) => run.state === 'completed' && settled(run.verdict));
-      const verdict = done.find((run) => run.tree === tree)?.verdict ?? null;
-      const last = done.find((run) => run.tree !== tree);
-      const elsewhere = last && settled(last.verdict) ? VERDICT[last.verdict] : null;
-      if (settled(verdict)) return [{ label, verdict: VERDICT[verdict], elsewhere: null }];
-      const queued = queue.findLast((entry) => entry.commandId === id);
-      if (queued) return [{ label, verdict: QUEUE_VERDICT[queued.state], elsewhere }];
-      const here = own.find((run) => run.tree === tree);
-      if (here && (here.state === null || here.state === 'running'))
-        return [{ label, verdict: 'running', elsewhere }];
-      if (here?.state === 'queued') return [{ label, verdict: 'queued', elsewhere }];
-      return [{ label, verdict: 'not_run' as const, elsewhere }];
-    }),
-  };
+  const value = recordedTesting(checks, tree, queue, CHECKS_KEPT);
   const parsed = PrTesting.safeParse(value);
   return parsed.success
     ? { state: 'ready', value: parsed.data }
@@ -116,12 +88,6 @@ export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> 
   const visualCompare = shareableVisuals(view.visualCompare);
   const count = (key: 'reviewFindings' | 'counterFindings') =>
     criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
-  const side = (value: (typeof checksCompare.rows)[number]['head'], tree: string) =>
-    value.verdict === 'not_run'
-      ? ('not_run' as const)
-      : value.provenance.kind === 'observed' && value.provenance.tree === tree
-        ? value.verdict
-        : ('stale' as const);
   const parsed = PrProofBrief.safeParse({
     brief: { baseTree, headTree },
     comparison: { baseTree, headTree },
@@ -131,19 +97,7 @@ export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> 
       counterFindings: count('counterFindings'),
       status: status(criteriaMatrix.provenance, headTree),
     },
-    checks: checksCompare.rows.slice(0, CHECKS_KEPT).flatMap((row) => {
-      const label = row.name.trim().slice(0, 500);
-      return label
-        ? [
-            {
-              label,
-              base: side(row.base, baseTree),
-              head: side(row.head, headTree),
-              change: row.change,
-            },
-          ]
-        : [];
-    }),
+    checks: proofRows(checksCompare.rows, baseTree, headTree),
     visual: {
       status: status(visualCompare.provenance, headTree),
       scenarios: (visualCompare.scenarioStatuses ?? []).map((scenario) => ({
@@ -166,6 +120,17 @@ export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> 
     : { state: 'missing', reason: 'unavailable' };
 }
 
+function proofRows(
+  rows: ProofBriefView['checksCompare']['rows'],
+  baseTree: string,
+  headTree: string,
+) {
+  return rows
+    .slice(0, CHECKS_KEPT)
+    .map((row) => proofCheck(row, baseTree, headTree))
+    .filter((row) => row.label);
+}
+
 const ORIGIN: Record<string, PrFileOrigin> = {
   managed_agent: 'write_tool',
   pulled_in: 'outside_run',
@@ -184,7 +149,16 @@ function checkCounts({
   checkQueue: CheckQueueEntry[];
 }): PrAttemptRow['checks'] {
   const { passed, failed, pending, advised, unconfirmed } = summarizeChecks(checks, checkQueue);
-  const inconclusive = unconfirmed.filter((check) => check.reason === 'inconclusive').length;
+  const inconclusive = unconfirmed.filter(
+    ({ reason, verificationId }) =>
+      reason === 'inconclusive' ||
+      (verificationId &&
+        checks.some(
+          (check) =>
+            check.verificationId === verificationId &&
+            (check.state === 'error' || check.verdict === 'inconclusive'),
+        )),
+  ).length;
   return {
     passed: passed.length,
     failed: failed.length,
@@ -428,17 +402,26 @@ export class PrBlockInputs {
     );
   }
 
-  private testing(sessionId: string, tree: string) {
-    return testingFact(
-      this.deps.checks(sessionId),
-      tree,
-      readCheckQueue(this.deps.db, sessionId, null, tree),
-    );
+  private testing(sessionId: string, tree: string, records = this.deps.checks(sessionId)) {
+    return testingFact(records, tree, readCheckQueue(this.deps.db, sessionId, null, tree));
   }
 
   private current(sessionId: string, input: PrBlockInput, tree: string): PrBlockInput {
     try {
-      const testing = this.testing(sessionId, tree);
+      const records = this.deps.checks(sessionId);
+      const testing = this.testing(sessionId, tree, records);
+      let proofBrief = input.proofBrief;
+      if (proofBrief.state === 'ready' && proofBrief.value.brief.headTree === tree) {
+        const { baseTree } = proofBrief.value.brief;
+        const reports = proofReports(this.deps.db, sessionId, baseTree, tree, 'comparison');
+        if (reports.length) {
+          const { rows } = checksCompare(baseTree, tree, records.registered, reports);
+          proofBrief = {
+            state: 'ready',
+            value: { ...proofBrief.value, checks: proofRows(rows, baseTree, tree) },
+          };
+        }
+      }
       const attempt = input.attempt;
       const runId =
         attempt.state === 'ready' && attempt.value.endTree === tree
@@ -450,6 +433,7 @@ export class PrBlockInputs {
       return {
         ...input,
         testing,
+        proofBrief,
         attempt:
           attempt.state === 'ready' && checks
             ? { ...attempt, value: { ...attempt.value, this: { ...attempt.value.this, checks } } }
