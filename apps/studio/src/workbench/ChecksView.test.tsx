@@ -31,7 +31,9 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('use-intl', () => ({
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values?.name ? `${namespace}.${key}:${values.name}` : `${namespace}.${key}`,
+    values?.name || values?.command
+      ? `${namespace}.${key}:${values.name ?? values.command}`
+      : `${namespace}.${key}`,
 }));
 Element.prototype.getAnimations ??= () => [];
 
@@ -260,6 +262,81 @@ const buttonNamed = (name: string) =>
     (button) => (button.getAttribute('aria-label') ?? button.textContent) === name,
   );
 
+it('names the missing executable when a person runs a check', async () => {
+  const verify = vi
+    .fn<() => Promise<object>>()
+    .mockRejectedValue(new ApiError(404, 'CHECK_COMMAND_NOT_FOUND', 'Command not found: node'));
+  const container = await mount([], readmeCheck, verify);
+  await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+  expect(alerts(container)).toEqual(['Errors.checkCommandNotFound:node']);
+});
+
+it.each([false, true])(
+  'shows a skipped automatic check without a failed result or fix action (registered=%s)',
+  async (registered) => {
+    const verify = vi
+      .fn<() => Promise<object>>()
+      .mockRejectedValue(new ApiError(404, 'CHECK_COMMAND_NOT_FOUND', 'Command not found: node'));
+    const container = await show(
+      {
+        runId: 'run_1',
+        binding: registered ? ({ verifyCommands: readmeCheck } as WorkspaceBindingView) : null,
+      },
+      {
+        verify,
+        verifications: async () => [],
+        runResultBundle: async () =>
+          resultBundle({
+            checkQueue: [
+              {
+                commandId: 'readme',
+                name: 'README has a title',
+                state: 'skipped',
+                reason: 'command_not_found',
+                missingCommand: 'node',
+                attempts: 0,
+              },
+            ],
+          }),
+      },
+    );
+    expect(container.textContent).toContain('Errors.checkCommandNotFound:node');
+    expect(container.textContent).not.toContain('Checks.draftFix');
+    expect(emptyState(container)).toBeNull();
+    expect(rows(container)).toHaveLength(0);
+    if (!registered) return;
+    await act(async () => buttonNamed('Files.runCheck:README has a title')?.click());
+    expect(alerts(container)).toEqual(['Errors.checkCommandNotFound:node']);
+    expect(container.textContent?.match(/Errors\.checkCommandNotFound:node/g)).toHaveLength(1);
+  },
+);
+
+it('says that a check already failed before the work, without calling it a failure of the work', async () => {
+  const failedCheck = { ...record(['false']), state: 'failed', exitCode: 1 } as const;
+  const read = async (runId: string, checks: ReturnType<typeof bundleCheck>[]) =>
+    show(
+      { runId },
+      {
+        verifications: async () => [failedCheck],
+        runResultBundle: async () => resultBundle({ checks }),
+      },
+    );
+  const ours = { verificationId: failedCheck.verificationId, commandId: 'readme' };
+  const before = await read('run_before', [
+    bundleCheck('readme', 'fail', { ...ours, advisory: 'already_failing' }),
+  ]);
+  expect(rows(before)[0]?.textContent).toContain('MeetingsHandoff.checksAlreadyFailing');
+  expect(rows(before)[0]?.textContent).not.toContain('Files.checkState.failed');
+  expect(before.querySelector('.text-destructive')).toBeNull();
+  const after = await read('run_after', [bundleCheck('readme', 'fail', ours)]);
+  expect(rows(after)[0]?.textContent).toContain('Files.checkState.failed');
+  const fixed = await read('run_fixed', [
+    bundleCheck('readme', 'fail', { ...ours, advisory: 'already_failing' }),
+    bundleCheck('readme', 'pass', { verificationId: 'later', commandId: 'readme' }),
+  ]);
+  expect(rows(fixed)[0]?.textContent).toContain('MeetingsHandoff.checksAlreadyFailing');
+});
+
 it('says in one line that invalid repository content refused a check, and opens no review', async () => {
   const verify = vi.fn<(...args: unknown[]) => Promise<object>>().mockRejectedValueOnce(
     new ApiError(403, 'REPOSITORY_TRUST_REQUIRED', 'Invalid repository execution content.', {
@@ -358,9 +435,51 @@ it('a failed read of the records says why and offers Try again, never "no checks
   expect(rows(container)).toHaveLength(1);
 });
 
+it('updates a pass after an external edit while open and coalesces background reads', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  cleanups.push(async () => {
+    focus.mockRestore();
+    visibility.mockRestore();
+    vi.useRealTimers();
+  });
+  const passed = record(['true']);
+  const delayed = Promise.withResolvers<VerificationResultView[]>();
+  const verifications = reads()
+    .mockResolvedValueOnce([passed])
+    .mockReturnValueOnce(delayed.promise)
+    .mockResolvedValue([{ ...passed, stale: true }]);
+  const container = await show({}, { verifications });
+  expect(container.textContent).toContain('Checks.current');
+  const advance = async (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  focus.mockReturnValue(false);
+  await advance(15000);
+  visibility.mockReturnValue('hidden');
+  focus.mockReturnValue(true);
+  await advance(15000);
+  expect(verifications).toHaveBeenCalledTimes(1);
+  visibility.mockReturnValue('visible');
+  await advance(15000);
+  expect(verifications).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+    delayed.resolve([passed]);
+  });
+  expect(verifications).toHaveBeenCalledTimes(3);
+  expect(container.textContent).toContain('Files.stale');
+  expect(container.textContent).not.toContain('Checks.current');
+});
+
 it('keeps the rows and goes on reading a running check when a later read fails', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   cleanups.push(async () => {
+    focus.mockRestore();
     vi.useRealTimers();
   });
   const verifications = reads()

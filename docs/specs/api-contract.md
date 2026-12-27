@@ -15,10 +15,15 @@
 
 | 요청 | 외부 계약 |
 |---|---|
+| `GET /model-profiles`, `GET /model-catalog` | 프로필은 저장 순서를 유지하고 연결 모델은 공급자별로 [최근 모델부터](llm-runtime.md#연결과-선택) 반환한다. 프로필과 판정 후보의 선택적 `releaseDate`는 정렬용 연월 또는 날짜다. |
+| `GET /meeting-judges` | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
+| `GET`, `PUT /settings/meeting-judge` | 새 회의 기본값을 읽거나 저장한다. 저장할 때 `choice`와 작업공간 설정의 `expectedRevision`을 보낸다. `null`은 로컬 방식이다. |
+| `PUT /sessions/:sessionId/meeting/judge` | `judge`와 해당 세션의 `expectedRevision`을 보낸다. `null`로 로컬 방식으로 돌아간다. 새 회의 기본값은 바뀌지 않는다. |
 | `POST /runs/branch/preview` | [MessageBranchPoint](../../packages/contracts/src/session-continuity.ts)로 원래 요청 시작점이나 결과 버전 하나를 고른다. 사본을 만들거나 실행하지 않는다. |
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
 | `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 개별 시작 실패를 전체 미접수로 해석하지 않는다. |
 | `GET /sessions/:sessionId/shared-config` | 실행 대상의 공유 설정을 조회한다. 검토한 [해시](../../packages/contracts/src/repo-config.ts)로 `POST /sessions/:sessionId/shared-config/trust`를 호출한다. `POST /sessions/:sessionId/shared-config/revoke`는 현재 범위의 신뢰를 거둔다. |
+| `POST /sessions/:sessionId/verifications` | 수동 검사에서 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
 | `GET /sessions/:id/permission-grants` | 실제 대화의 허용만 조회한다. [개별 철회](../../apps/server/src/permission-settings.ts)는 `DELETE /sessions/:id/permission-grants/:originRunId/:approvalId`이며 반복해도 204다. |
 | `POST /runs/:runId/secret-responses` | 전용 요청의 슬롯과 일치해야 한다. 최초 영수증은 값 접수, 이후 실행 기록은 실제 주입을 증명한다. |
 | `GET /documents/:documentId/source` | 등록된 웹 자료의 원문과 출처를 인증된 JSON으로 제공한다. HTML을 실행하지 않는다. 동일 주소에서 다시 수집해도 과거 자료를 덮지 않는다. |

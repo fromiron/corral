@@ -6,14 +6,19 @@ import { useFailureText } from '@corral/react';
 import { Button, cn, EmptyView, fontWeights, Tooltip } from '@corral/react/components';
 import { Check, Info, Settings, X } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
 import { commandLine } from './commandLine.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
+import { useCheckVerdict } from './handoffOutcome.tsx';
 import { useSettingsNavigation } from './navigation.ts';
-import { CHECKS_CHANGED, readWorkspaceAgain } from './workspaceEvents.ts';
+import { windowFocused } from './notifications.ts';
+import { watchRefresh } from './refresh.ts';
+import { missingCheckCommands } from './runResult.ts';
+import { useRunResultBundle } from './runResultData.ts';
+import { CHECKS_CHANGED, readWorkspaceAgain, useChecksVersion } from './workspaceEvents.ts';
 
 const failed = (result: VerificationResultView) =>
   result.state === 'failed' ||
@@ -61,6 +66,8 @@ function checkTime(iso: string) {
  */
 export function Checks({
   sessionId,
+  runId,
+  visible = true,
   projectId,
   binding,
   folderFailed,
@@ -70,6 +77,8 @@ export function Checks({
   titled = true,
 }: {
   sessionId: string;
+  runId?: string | null;
+  visible?: boolean;
   projectId?: string;
   binding: WorkspaceBindingView | null | undefined;
   folderFailed?: string | null | undefined;
@@ -82,7 +91,20 @@ export function Checks({
   const t = useTranslations('Files');
   const tk = useTranslations('Checks');
   const tc = useTranslations('Context');
+  const errors = useTranslations('Errors');
   const failureText = useFailureText();
+  const { value: bundle } = useRunResultBundle(
+    visible && runId ? sessionId : null,
+    runId ?? '',
+    useChecksVersion(),
+  );
+  const missing = bundle ? missingCheckCommands(bundle) : [];
+  const word = useCheckVerdict();
+  const advised = new Map(
+    bundle?.checks.flatMap(({ matchesFinalTree, verificationId, advisory }) =>
+      matchesFinalTree && advisory ? [[verificationId, word(advisory)] as const] : [],
+    ),
+  );
   const navigation = useSettingsNavigation();
   const { workspaces, mode, workspaceId } = useServices();
   const source = useMemo(
@@ -92,7 +114,8 @@ export function Checks({
   const currentSource = useRef(source);
   currentSource.current = source;
   const mounted = useRef(false);
-  const readRevision = useRef(0);
+  const watcher = useRef<ReturnType<typeof watchRefresh> | null>(null);
+  const previousChange = useRef(changed);
   const lastStates = useRef<{ source: typeof source; states: string } | null>(null);
   const [loaded, setLoaded] = useState<{
     source: typeof source;
@@ -104,70 +127,77 @@ export function Checks({
   const results = current?.results ?? [];
   const recordsRead = !workspaces || Boolean(current?.read);
   const recordsFailed = current?.failed ?? null;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; commandId?: string | undefined } | null>(
+    null,
+  );
   const [attaching, setAttaching] = useState(false);
   const [attached, setAttached] = useState<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      readRevision.current += 1;
     };
   }, []);
   const isCurrent = () => mounted.current && currentSource.current === source;
-  const checkAction = async (action: () => Promise<unknown>) => {
+  const checkAction = async (action: () => Promise<unknown>, commandId?: string) => {
     setError(null);
     try {
       await action();
-      if (isCurrent()) await reload();
+      if (isCurrent()) watcher.current?.refresh();
     } catch (error) {
-      if (isCurrent()) setError(failureText(error));
+      if (isCurrent()) setError({ message: failureText(error), commandId });
     }
   };
   const runCheck = (commandId: string) => {
     if (!workspaces) return;
-    void checkAction(() => workspaces.verify(sessionId, commandId));
+    void checkAction(() => workspaces.verify(sessionId, commandId), commandId);
   };
-  const reload = useCallback(async () => {
-    if (!source.workspaces) return;
-    const revision = ++readRevision.current;
-    const answer = await source.workspaces.verifications(source.sessionId).then(
-      (value) => ({ results: value, failed: null }),
-      (cause: unknown) => ({
-        results: null,
-        failed: cause instanceof Error ? cause.message : String(cause),
-      }),
-    );
-    if (!mounted.current || currentSource.current !== source || readRevision.current !== revision)
-      return;
-    if (answer.results) {
-      const states = answer.results.map((r) => `${r.verificationId}:${r.state}`).join(',');
-      const last = lastStates.current;
-      if (last?.source === source && last.states !== states)
-        window.dispatchEvent(new Event(CHECKS_CHANGED));
-      lastStates.current = { source, states };
-    }
-    setLoaded((previous) => {
-      if (answer.results) return { source, results: answer.results, read: true, failed: null };
-      const kept = previous.source === source ? previous : null;
-      return {
-        source,
-        results: kept?.results ?? [],
-        read: Boolean(kept?.read),
-        failed: answer.failed,
-      };
-    });
-  }, [source]);
-  useEffect(() => {
-    void changed;
-    void reload();
-  }, [reload, changed]);
   const running = results.some((r) => r.state === 'running');
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => void reload(), 1000);
-    return () => clearInterval(timer);
-  }, [running, reload]);
+    const api = source.workspaces;
+    if (!api || !visible) return;
+    let ticks = 0;
+    let activeCheck = false;
+    const watch = watchRefresh(async (current, force) => {
+      if (!force && (!windowFocused() || (!activeCheck && ++ticks < 5))) return;
+      ticks = 0;
+      const answer = await api.verifications(source.sessionId).then(
+        (value) => ({ results: value, failed: null }),
+        (cause: unknown) => ({
+          results: null,
+          failed: cause instanceof Error ? cause.message : String(cause),
+        }),
+      );
+      if (!current() || currentSource.current !== source) return;
+      if (answer.results) {
+        activeCheck = answer.results.some((r) => r.state === 'running');
+        const states = answer.results.map((r) => `${r.verificationId}:${r.state}`).join(',');
+        const last = lastStates.current;
+        if (last?.source === source && last.states !== states)
+          window.dispatchEvent(new Event(CHECKS_CHANGED));
+        lastStates.current = { source, states };
+      }
+      setLoaded((previous) => {
+        if (answer.results) return { source, results: answer.results, read: true, failed: null };
+        const kept = previous.source === source ? previous : null;
+        return {
+          source,
+          results: kept?.results ?? [],
+          read: Boolean(kept?.read),
+          failed: answer.failed,
+        };
+      });
+    }, 1000);
+    watcher.current = watch;
+    return () => {
+      watcher.current = null;
+      watch.dispose();
+    };
+  }, [source, visible]);
+  useEffect(() => {
+    if (previousChange.current !== changed) watcher.current?.refresh();
+    previousChange.current = changed;
+  }, [changed]);
   const commands = binding?.verifyCommands ?? [];
   const readFailure = folderFailed
     ? t('folderReadFailed', { message: folderFailed })
@@ -229,7 +259,7 @@ export function Checks({
       await onAttach(attachment, capture);
       if (isCurrent()) setAttached(result.verificationId);
     } catch {
-      if (isCurrent()) setError(tc('attachFailed'));
+      if (isCurrent()) setError({ message: tc('attachFailed') });
     } finally {
       if (mounted.current) setAttaching(false);
     }
@@ -272,7 +302,7 @@ export function Checks({
       ) : null}
       {error ? (
         <p role="alert" className="text-caption text-destructive">
-          {error}
+          {error.message}
         </p>
       ) : null}
       {readFailure && !readFailureSaid ? (
@@ -284,15 +314,25 @@ export function Checks({
             variant="tertiary"
             onClick={() => {
               if (folderFailed) readWorkspaceAgain();
-              void reload();
+              watcher.current?.refresh();
             }}
           >
             {t('retry')}
           </Button>
         </div>
       ) : null}
+      {missing.map(({ id, name, command }) => {
+        const reason = errors('checkCommandNotFound', { command });
+        if (error?.commandId === id && error.message === reason) return null;
+        return (
+          <p key={id} className="m-0 break-words text-caption text-muted-foreground">
+            {name} · {reason}
+          </p>
+        );
+      })}
       {folderFailed || binding === undefined ? null : commands.length === 0 &&
-        results.length === 0 ? (
+        results.length === 0 &&
+        !missing.length ? (
         recordsRead && !recordsFailed ? (
           <EmptyView
             data-testid="checks-empty"
@@ -340,7 +380,9 @@ export function Checks({
               <span style={{ fontVariationSettings: fontWeights.semibold }}>{r.name}</span>
               {/* The outcome carries the colour: a report's verdict, or the state of a record
                   without one. How the run went is named only when it did not complete. */}
-              {r.report ? (
+              {advised.has(r.verificationId) ? (
+                <Outcome tone={null}>{advised.get(r.verificationId)}</Outcome>
+              ) : r.report ? (
                 <>
                   {r.report.state === 'completed' ? null : (
                     <span className={r.report.state === 'error' ? 'text-destructive' : undefined}>

@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
@@ -677,7 +678,7 @@ test('minutes retain dissent, and only the person rules on them and hands a deci
   // The dissent stays open and the unmeasured fact is one to check, whatever the draft says.
   await expect(lane(page, 'decide')).toContainText('Measure latency before release.');
   await expect(lane(page, 'verify')).toContainText('Production latency has not been measured.');
-  await expect(lane(page, 'settled')).toContainText('Preserve the API.');
+  await expect(lane(page, 'agreed')).toContainText('Preserve the API.');
 
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
@@ -710,13 +711,15 @@ test('minutes retain dissent, and only the person rules on them and hands a deci
   await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'over');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const agreed = lane(page, 'agreed');
   const settled = lane(page, 'settled');
-  await settled.getByRole('listitem').filter({ hasText: 'Preserve the API.' }).hover();
-  await settled.getByRole('button', { name: 'Leave out “Preserve the API.”', exact: true }).click();
+  await agreed.getByRole('listitem').filter({ hasText: 'Preserve the API.' }).hover();
+  await agreed.getByRole('button', { name: 'Leave out “Preserve the API.”', exact: true }).click();
   await expect(settled).toContainText('Left out');
   await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions.length).toBe(1);
   await settled.getByRole('button', { name: 'Undo “Preserve the API.”', exact: true }).click();
-  await expect(settled).not.toContainText('Left out');
+  await expect(agreed).toContainText('Preserve the API.');
+  await expect(settled).toHaveCount(0);
   await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions).toEqual([]);
   await page.reload();
   await decisionStrip(page).click();
@@ -748,7 +751,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   };
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
-  const start = sheet.getByRole('button', { name: 'Start', exact: true });
+  const start = sheet.getByRole('button', { name: 'Start work', exact: true });
   await goal.fill('Measure before releasing');
   await sheet.getByText('Options', { exact: true }).click();
   await sheet.getByRole('combobox', { name: 'Target conversation', exact: true }).click();
@@ -783,9 +786,60 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect((await meeting(page, id)).decisions).toHaveLength(1);
   expect(corral.server.coordinator.listRuns()).toHaveLength(3);
 
+  const source = join(corral.workspace, 'handoff-source');
+  mkdirSync(source);
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.test', ...args], {
+      cwd: source,
+    });
+  git('init', '-q');
+  writeFileSync(
+    join(source, 'setup.cjs'),
+    [
+      "const fs = require('node:fs');",
+      "fs.writeFileSync('waiting', '');",
+      "setInterval(() => { if (fs.existsSync('ready')) process.exit(0); }, 50);",
+    ].join('\n'),
+  );
+  git('add', 'setup.cjs');
+  git('commit', '-qm', 'base');
+  const bindingId = await page.evaluate(async (path) => {
+    const { csrfToken } = await (await fetch('/api/v1/session')).json();
+    const configure = async (method: string, body: object) => {
+      const response = await fetch('/api/v1/projects/default/workspace', {
+        method,
+        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error('Could not prepare the test project.');
+      return (await response.json()).binding;
+    };
+    const binding = await configure('PUT', { path });
+    await configure('PATCH', {
+      setupCommand: 'node setup.cjs',
+      setupRevision: binding.setupRevision,
+    });
+    return binding.bindingId as string;
+  }, source);
   await expect(sheet).toBeHidden();
   await openHandoff(page);
   await start.click();
+  await expect(sheet).toBeHidden();
+  await expect(lane(page, 'work')).toContainText('Preparing the worktree');
+  const preparing = (await handoffs()).find((receipt) => receipt.preparingCopy);
+  if (!preparing) throw new Error('Missing the accepted handoff.');
+  const copy = join(`${corral.workspace}-worktrees`, bindingId, preparing.targetSessionId);
+  await expect.poll(() => existsSync(join(copy, 'waiting'))).toBe(true);
+  const pending = lane(page, 'work').locator(`[data-handoff="${preparing.commandId}"]`);
+  await expect(pending.getByRole('button', { name: 'Cancel handoff' })).toBeEnabled();
+  await pending.getByTitle('Open target conversation').click();
+  await expect(page.getByRole('region', { name: 'Work handoffs', exact: true })).toContainText(
+    'Preparing the worktree',
+  );
+  await expect(page.getByTestId('decision-brief')).toContainText('Measure before releasing');
+  expect(corral.server.coordinator.listRuns()).toHaveLength(3);
+  writeFileSync(join(copy, 'ready'), '');
+  await page.goto(`${corral.server.url}/sessions/${id}`);
   await expect
     .poll(
       async () => (await handoffs()).find((receipt) => receipt.state === 'started')?.result?.status,
@@ -806,10 +860,15 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await row.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
-  const discussion = (await meeting(page, id)).rounds[2]?.message;
-  expect(discussion).toContain(`Run: ${started.runId}`);
-  expect(discussion).toContain(`Artifact: ${started.result?.artifactVersionId}`);
-  expect(discussion).toContain('Keep one service and preserve the API.');
+  const discussion = (await meeting(page, id)).rounds[2];
+  expect(discussion?.message).toBe('Does this result meet what we agreed on?');
+  expect(discussion?.workResult?.diagnostics).toMatchObject({
+    runId: started.runId,
+    artifactVersionId: started.result?.artifactVersionId,
+  });
+  await expect(page.locator('[data-meeting-work-result]')).toContainText(
+    'Keep one service and preserve the API.',
+  );
   const item = started.criteriaItemMap?.[0];
   if (!item) throw new Error('Missing handed-over criterion');
   const count = corral.server.coordinator.listRuns().length;
@@ -905,11 +964,10 @@ test.describe('default simulation', () => {
     const sheet = page.getByRole('dialog', { name: 'Hand off to work', exact: true });
     const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
     await expect(goal).toHaveValue('Try the meeting handoff in simulation');
-    await expect(goal).toBeFocused();
     await expect(goal).toBeInViewport({ ratio: 1 });
-    await expect(sheet.getByRole('button', { name: 'Start', exact: true })).toBeInViewport({
-      ratio: 1,
-    });
+    const start = sheet.getByRole('button', { name: 'Start work', exact: true });
+    await expect(start).toBeFocused();
+    await expect(start).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       320,
     );
@@ -947,6 +1005,74 @@ test.describe('secretary failure', () => {
     await expect(recovery).toHaveCount(1);
     await expect(recovery).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('meeting-minutes-failure.png') });
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test.describe('meeting judge in a connected workspace', () => {
+  test.use({ live: true, codexLogin: true });
+
+  test('creates with a chosen chat model and switches back to local in Participants', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/settings/models');
+    const method = page.getByRole('combobox', { name: 'Meeting judge type', exact: true });
+    const setting = page.getByRole('region', { name: 'Meeting judge', exact: true });
+    const saveDefault = setting.getByRole('button', { name: 'Save meeting default' });
+    await expect(method).toContainText('EmbeddingGemma 2');
+    await method.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('option', { name: 'Dedicated decision model' }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await expect(setting.getByRole('alert')).toContainText('No connected decision model');
+    await expect(saveDefault).toBeDisabled();
+    await method.click();
+    await page.getByRole('option', { name: 'Connected chat model' }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await chooseModel(page, 'Meeting judge model', /Test B/);
+    await saveDefault.click();
+    await expect(
+      setting.getByRole('status').filter({ hasText: 'Saved for new meetings' }),
+    ).toBeVisible();
+    await expect(
+      setting.getByRole('button', { name: /Meeting judge model: Test B/ }),
+    ).toBeVisible();
+    await page.goto(`${corral.server.url}/projects/default`);
+    await page.getByRole('button', { name: 'New meeting', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Create a meeting' });
+    await expect(dialog.getByRole('button', { name: /Meeting judge model: Test B/ })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Create meeting', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Meeting message' })).toBeVisible();
+    const id = new URL(page.url()).pathname.split('/').at(-1);
+    if (!id) throw new Error('Expected a new meeting');
+    expect((await meeting(page, id)).config.judge).toMatchObject({
+      kind: 'chat',
+      profileId: 'model-b',
+    });
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+    await page.reload();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 760 });
+    await page
+      .getByRole('banner')
+      .getByRole('button', { name: /Actions for/ })
+      .click();
+    await page.getByRole('menuitem', { name: 'Participants', exact: true }).click();
+    await expect(page.getByRole('button', { name: /Meeting judge model: Test B/ })).toBeVisible();
+    await method.click();
+    await page.getByRole('option', { name: /EmbeddingGemma 2/ }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    const save = page.getByRole('button', { name: 'Save meeting judge' });
+    await save.click();
+    await expect(save).toBeHidden();
+    await expect(method).toContainText('EmbeddingGemma 2');
+    expect((await meeting(page, id)).config.judge).toBeUndefined();
+    await page.goto(`${corral.server.url}/settings/models`);
+    await expect(
+      setting.getByRole('button', { name: /Meeting judge model: Test B/ }),
+    ).toBeVisible();
+    expect(corral.fake?.seen.hostRequests).toHaveLength(0);
     expect(corral.errors).toEqual([]);
   });
 });

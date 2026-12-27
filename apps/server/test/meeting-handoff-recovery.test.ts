@@ -89,9 +89,9 @@ async function fixture() {
       runId,
       phase: cancelled ? ('cancelled' as const) : ('working' as const),
       status: cancelled ? ('cancelled' as const) : ('running' as const),
+      repairCount: 0,
       conditions: {
         options: { mode: 'mock' as const, choice: { modelProfile: 'model-a' } },
-        round: 1,
       },
       artifactVersionId: null,
       text: null,
@@ -160,6 +160,11 @@ it('cancellation failure remains retryable after restart and never starts more w
     runId: 'run_1',
   });
   const restarted = new MeetingHandoffService(f.db, f.repository, f.deps);
+  await restarted.resume();
+  expect(restarted.receipt(f.sourceId, f.request.commandId)).toMatchObject({
+    state: 'cancelled',
+    runId: 'run_1',
+  });
   expect(await restarted.send(f.sourceId, f.request)).toMatchObject({
     state: 'cancelled',
     runId: 'run_1',
@@ -167,3 +172,33 @@ it('cancellation failure remains retryable after restart and never starts more w
   expect(f.cancelStart).toHaveBeenCalledTimes(2);
   expect(f.start).toHaveBeenCalledTimes(1);
 });
+
+it.each(['send', 'draft', 'restart'] as const)(
+  'retries an unrecorded start with the original command and entry on %s',
+  async (retry) => {
+    const f = await fixture();
+    f.start.mockRejectedValueOnce(new Error('start never reached coordinator'));
+    const launch = { commandId: 'launch', targetHasDraft: false };
+    const start = () =>
+      retry === 'draft'
+        ? f.service.startDraft(f.sourceId, f.request.commandId, launch)
+        : f.service.send(f.sourceId, f.request);
+    if (retry === 'draft') await f.service.send(f.sourceId, { ...f.request, action: 'draft' });
+    const pending = await start();
+    expect(pending).toMatchObject({ state: 'uncertain', reason: 'unconfirmed' });
+    expect(f.service.receipt(f.sourceId, f.request.commandId)).toEqual(pending);
+    expect(f.service.list(f.sourceId)).toEqual([pending]);
+    expect(f.start).toHaveBeenCalledTimes(1);
+    if (retry === 'restart') {
+      const service = new MeetingHandoffService(f.db, f.repository, f.deps);
+      await service.resume();
+    } else await Promise.all([start(), start()]);
+    const done = f.service.receipt(f.sourceId, f.request.commandId);
+    expect(done).toMatchObject({ state: 'started', entryId: pending.entryId, runId: 'run_1' });
+    expect(f.start.mock.calls.map(([input]) => input.commandId)).toEqual([
+      pending.startCommandId,
+      pending.startCommandId,
+    ]);
+    expect((await f.repository.getSession(pending.targetSessionId))?.entries).toHaveLength(1);
+  },
+);

@@ -35,11 +35,18 @@ export {
   removeMeetingReleases,
 } from './install.ts';
 export {
+  isExactBoardDuplicate,
+  meetingQuantityContext,
+  meetingTextOverlap,
+  noteSequence,
+} from './meeting/note-features.ts';
+export {
   blendedScores,
   LocalMeetingSelector,
   MEETING_PREPROCESS_VERSION,
   type MeetingEngine,
   meetingTexts,
+  meetingTurnReference,
 } from './meeting/selector.ts';
 export {
   cpuThreads,

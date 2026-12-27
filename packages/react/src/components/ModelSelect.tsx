@@ -21,6 +21,7 @@ export interface ProfileChoice {
   modelName?: string | null | undefined;
   /** Whether the model takes images: true only when that is confirmed. */
   imageInput?: boolean | null | undefined;
+  environmentCredential?: boolean | undefined;
 }
 
 /** The kit's brand mark for a provider, where it has one; otherwise its initial shows. */
@@ -43,7 +44,7 @@ export function providerMark(providerId: string | undefined): AgentMark | undefi
  */
 export function profileChoices(
   profiles: readonly ProfileChoice[],
-  labels: { profiles: string; unavailable: string },
+  labels: { profiles: string; unavailable: string; environment: string },
 ): ModelOption[] {
   const named: ModelOption[] = [];
   const groups = new Map<string, ModelOption[]>();
@@ -68,8 +69,17 @@ export function profileChoices(
         profile.modelId && (profile.modelName || profile.providerName)
           ? readableModelName({ modelId: profile.modelId, modelName: profile.modelName })
           : (profile.modelName ?? profile.label),
-      description: [own, profile.available ? '' : labels.unavailable].filter(Boolean).join(' · '),
+      description: [
+        own,
+        profile.available ? '' : labels.unavailable,
+        profile.environmentCredential ? labels.environment : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
       group,
+      ...(connection && profile.available && profile.environmentCredential
+        ? { groupDetail: labels.environment }
+        : {}),
       keywords: [profile.profileId, profile.modelId, profile.providerName, profile.provider]
         .filter(Boolean)
         .join(' '),

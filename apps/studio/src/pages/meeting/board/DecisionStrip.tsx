@@ -21,7 +21,9 @@ export function DecisionStrip({
       ? (['settled', lanes.decided] as const)
       : lanes.verify.length
         ? (['verify', lanes.verify.length] as const)
-        : (['work', handed] as const);
+        : lanes.agreed.length
+          ? (['agreed', lanes.agreed.length] as const)
+          : (['work', handed] as const);
   if (!count) return null;
   return (
     <>

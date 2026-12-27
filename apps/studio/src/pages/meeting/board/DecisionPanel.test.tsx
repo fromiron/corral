@@ -178,11 +178,12 @@ async function mount(first: MeetingView, options: { layout?: PanelLayout } = {})
   return { container, send, on, show, entry, press, lane, footer };
 }
 
-it('files what waits for the person first, takes agreements as decided, and folds the rest', async () => {
+it('files what waits for the person first, keeps participant agreements separate, and folds the rest', async () => {
   const panel = await mount(meeting());
   expect(panel.lane('decide')).toEqual(['g', 'against']);
   expect(panel.lane('verify')).toEqual(['unsure']);
-  expect(panel.lane('settled')).toEqual(['agreed']);
+  expect(panel.lane('settled')).toEqual([]);
+  expect(panel.lane('agreed')).toEqual(['agreed']);
   const record = panel.container.querySelector<HTMLDetailsElement>('[data-meeting-record]');
   expect(record?.open).toBe(false);
   expect(
@@ -190,7 +191,7 @@ it('files what waits for the person first, takes agreements as decided, and fold
       node.getAttribute('data-decision'),
     ),
   ).toEqual(['issue', 'said']);
-  expect(panel.footer()).toContain('decidedCount(1) openCount(2)');
+  expect(panel.footer()).toContain('decidedCount(0) openCount(2)');
   await panel.press(panel.container.querySelector('footer')!, 'handOff');
   expect(panel.on.handOff).toHaveBeenCalledOnce();
 });
@@ -301,6 +302,7 @@ it('a challenge goes to those who did not say it, shows who is asked and leads t
   await panel.press(panel.entry('against'), 'challenge');
   expect(panel.send).toHaveBeenLastCalledWith({
     kind: 'challenge_card',
+    prompt: 'challengePrompt',
     cardId: 'against',
     participantIds: ['p2'],
     mode: 'mock',
@@ -378,6 +380,16 @@ it('says when the secretary is taking notes, missed a round or was paused', asyn
   const status = () =>
     panel.container.querySelector('[data-panel-status] [role="status"]')?.textContent;
   expect(status()).toBe('liveNotes.at(now)');
+  await panel.show(notes({ readings: [{ ...reading, action: 'skip' }] }));
+  expect(status()).toBe('liveNotes.skip');
+  await panel.show(notes({ readings: [{ ...reading, action: 'defer' }] }));
+  expect(status()).toBe('liveNotes.defer');
+  await panel.show(notes({ readings: [{ ...reading, action: 'agreements', cardIds: [] }] }));
+  expect(status()).toBe('liveNotes.noNewCards');
+  await panel.show(
+    notes({ readings: [{ ...reading, action: 'decisionPoints', cardIds: ['a', 'b'] }] }),
+  );
+  expect(status()).toBe('liveNotes.added(2, now)');
   await panel.show(notes({ readingRoundId: 'r1' }));
   expect(status()).toBe('liveNotes.reading');
   await panel.show(notes({ readings: [{ ...reading, error: 'bad' }] }));
@@ -401,10 +413,29 @@ it('over the conversation, Escape closes it; the three columns name what they ho
   const wide = await mount(meeting({ cards: [cards[2]], alternativeGroups: [] }), {
     layout: 'wide',
   });
+  expect(wide.container.textContent).not.toContain('allDecided');
+  expect(wide.lane('agreed')).toEqual(['agreed']);
   expect(wide.container.querySelector('[data-decision-lane="decide"]')?.textContent).toContain(
-    'allDecided',
+    'nothingToDecide',
   );
+  await wide.press(wide.container.querySelector('footer')!, 'handOff');
+  expect(wide.on.handOff).toHaveBeenCalledOnce();
   expect(wide.container.querySelector('[data-decision-lane="verify"]')?.textContent).toContain(
     'nothingToVerify',
   );
+});
+
+it('copies a card put off for later under its own word, not as something decided', async () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  cleanup.push(async () => void Reflect.deleteProperty(navigator, 'clipboard'));
+  const panel = await mount(
+    meeting({ cardDispositions: [ruled('against', 'scope'), ruled('unsure', 'risks')] }),
+  );
+  await panel.press(panel.container, 'panelActions');
+  await panel.press(document, 'copyDecided');
+  const copied = writeText.mock.calls[0]?.[0].split('\n');
+  expect(copied).toHaveLength(2);
+  expect(copied).toContain(`- ${cards.find((c) => c.cardId === 'against')?.text}`);
+  expect(copied).toContain(`- ruled.later: ${cards.find((c) => c.cardId === 'unsure')?.text}`);
 });

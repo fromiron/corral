@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { RunIntegrationRevert, RunResultBundle } from '@corral/contracts';
+import type { RunIntegrationRevert, RunResultBundle, WorkRequest } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
-import type { WorkOutcome } from './session/WorkResponse.tsx';
+import { useWorkOutcome, type WorkOutcome } from './session/WorkResponse.tsx';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} }));
@@ -248,6 +249,120 @@ it('keeps a cancelled recheck visible even though the last completed check passe
   expect(line(container)?.textContent).toContain('RunVerdict.incomplete{"count":1}');
   expect(line(container)?.textContent).not.toContain('RunVerdict.passed');
 });
+it('names a missing command once, on the result line, and says which check was skipped', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checkQueue: [
+          {
+            commandId: 'unit',
+            name: 'Unit',
+            state: 'skipped',
+            reason: 'command_not_found',
+            missingCommand: 'node',
+            attempts: 0,
+          },
+        ],
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain(
+    'MeetingsHandoff.checksMissing{"commands":"node"}',
+  );
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-checks"]')?.textContent).toContain(
+    'CheckQueue.reason.command_not_found',
+  );
+  expect(container.textContent?.match(/node/g)).toHaveLength(1);
+});
+
+it('names a check that failed before the work without counting it as a failure', async () => {
+  const lint = bundleCheck('lint', 'fail', { advisory: 'already_failing' });
+  const read = async (checks: RunResultBundle['checks']) => {
+    const verdict: typeof evaluated = {
+      ...evaluated,
+      checks: {
+        kind: 'evaluated',
+        passed: 1,
+        evaluatedTotal: checks.length,
+        unconfiguredSiblings: 0,
+      },
+    };
+    return (await mount(server(async () => resultBundle({ verdict, checks })))).container;
+  };
+  const quiet = await read([bundleCheck('unit', 'pass'), lint]);
+  const words = line(quiet)?.textContent;
+  expect(words).toContain('RunResult.checks.pass{"count":1}');
+  expect(words).toContain('MeetingsHandoff.checksAlreadyFailing: lint');
+  expect(words).not.toContain('checks.fail');
+  expect(line(quiet)?.querySelector('.text-warning')).toBeNull();
+  expect(quiet.textContent).not.toContain('RunVerdict.openChecks');
+  await open(quiet);
+  const listed = quiet.querySelector('[data-testid="run-result-checks"]')?.textContent;
+  expect(listed).toContain('lintMeetingsHandoff.checksAlreadyFailing');
+  expect(listed).not.toContain('RunResult.tone.fail');
+
+  const both = line(await read([bundleCheck('unit', 'fail'), lint]))?.textContent ?? '';
+  expect(both).toContain('RunResult.checks.fail{"count":1}');
+  expect(both.indexOf('checks.fail')).toBeLessThan(both.indexOf('checksAlreadyFailing'));
+});
+
+it.each([
+  [
+    'completed',
+    ['pass', 'pass', 'before'],
+    /RunResult\.checks\.pass\{"count":2\} · .*AlreadyFailing: lint$/,
+  ],
+  [
+    'completed',
+    ['before'],
+    /WorkResult\.completed \S* ?MeetingsHandoff\.checksAlreadyFailing: lint$/,
+  ],
+  [
+    'needs_revision',
+    ['fail', 'before'],
+    /unit WorkResult\.verdict\.fail · .*AlreadyFailing: lint$/,
+  ],
+] as const)(
+  'tells the failures of %s work from a check that failed before it (%j)',
+  async (phase, verdicts, words) => {
+    const names = { pass: 'unit', fail: 'unit', before: 'lint' };
+    const work = {
+      runIds: ['run_2'],
+      reason: phase === 'completed' ? undefined : 'checks_failed',
+      checks: verdicts.map((verdict, index) => ({
+        runId: 'run_2',
+        commandId: `check_${index}`,
+        name: names[verdict],
+        verdict: verdict === 'pass' ? 'pass' : 'fail',
+        ...(verdict === 'before' ? { advisory: 'already_failing' } : {}),
+      })),
+    } as unknown as WorkRequest;
+    const run = { runId: 'run_2', status: 'succeeded', work: { phase } } as unknown as RunSummary;
+    let outcome: WorkOutcome | null = null;
+    function Read() {
+      outcome = useWorkOutcome({
+        run,
+        current: { work, failed: false, retry() {} },
+        onRun() {},
+        onChecks() {},
+        onRevise: undefined,
+      });
+      return null;
+    }
+    renderToStaticMarkup(<Read />);
+    const { container } = await mount(
+      server(() => Promise.reject(absent())),
+      vi.fn(),
+      { outcome },
+    );
+    expect(container.querySelector('[data-testid="run-outcome"] button')?.textContent).toMatch(
+      words,
+    );
+  },
+);
+
 it('says that checks wait for their turn until one of them runs', async () => {
   const queued = (state: 'waiting' | 'running') => ({
     commandId: `command_${state}`,
@@ -533,6 +648,17 @@ it('reads a direct-folder run from its commands’ snapshots like any run, sets 
   expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
   expect(container.querySelector('[data-testid="run-apply"]')).toBeNull();
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['worktree', 'changedWorktree'],
+  ['pr_review', 'changedWorktree'],
+  ['direct', 'changedProject'],
+] as const)('says which folder the files of a %s run were counted in', async (source, key) => {
+  const { container } = await mount(
+    server(async () => resultBundle({ source, verdict: { ...evaluated, changedFilesCount: 0 } })),
+  );
+  expect(line(container)?.textContent).toContain(`RunVerdict.${key}{"count":0}`);
 });
 
 it('says in one line why a direct-folder run has no snapshot', async () => {

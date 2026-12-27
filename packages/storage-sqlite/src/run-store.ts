@@ -97,8 +97,15 @@ export class SqliteRunStore implements RunStore {
       listRuns: db.prepare(`${summaries} ${newest}`),
       sessionRuns: db.prepare(`${summaries} WHERE runs.session_id=? ${newest}`),
       runSummary: db.prepare(`${summaries} WHERE runs.id=?`),
+      hasRunResumedFrom: db.prepare(
+        "SELECT 1 FROM runs WHERE json_extract(snapshot_json, '$.resumedFrom.runId')=? LIMIT 1",
+      ),
       readEvents: db.prepare(
         'SELECT event_json FROM run_events WHERE run_id = ? AND seq > ? ORDER BY seq LIMIT ?',
+      ),
+      readEventsByType: db.prepare<[string, number, string], { event_json: string }>(
+        `SELECT event_json FROM run_events
+         WHERE run_id=? AND seq>? AND type IN (SELECT value FROM json_each(?)) ORDER BY seq`,
       ),
       getCommand: db.prepare(
         `SELECT scope, command_id, run_id, payload_hash, receipt_json, directive_id, original_request_hash
@@ -106,6 +113,28 @@ export class SqliteRunStore implements RunStore {
       ),
       getArtifact: db.prepare(
         'SELECT text_body FROM artifact_texts WHERE run_id = ? AND artifact_version_id = ?',
+      ),
+      retainedBodies: db.prepare<[string], { retained_json: string }>(
+        'SELECT retained_json FROM artifact_body_retention WHERE run_id=?',
+      ),
+      saveRetention: db.prepare(
+        'INSERT INTO artifact_body_retention VALUES (?,?) ON CONFLICT(run_id) DO UPDATE SET retained_json=excluded.retained_json',
+      ),
+      releaseText: db.prepare(
+        'DELETE FROM artifact_texts WHERE run_id=? AND artifact_version_id NOT IN (SELECT value FROM json_each(?))',
+      ),
+      releaseMedia: db.prepare(
+        'DELETE FROM generated_media WHERE run_id=? AND version_id NOT IN (SELECT value FROM json_each(?))',
+      ),
+      clearSearchCursor: db.prepare('DELETE FROM session_search_state_v1 WHERE id=?'),
+      // substr avoids trigram LIKE optimization on the FTS table's UNINDEXED id column.
+      clearEventCopies: db.prepare(
+        "DELETE FROM session_search_v1 WHERE run_id=? AND substr(id,1,6)='event:'",
+      ),
+      // The FTS run_id column is unindexed, so clear recovered runs in one scan.
+      clearEventCopiesBatch: db.prepare(
+        `DELETE FROM session_search_v1 WHERE run_id IN (SELECT value FROM json_each(?))
+         AND substr(id,1,6)='event:'`,
       ),
     };
   }
@@ -265,40 +294,28 @@ export class SqliteRunStore implements RunStore {
     this.sql.insertArtifact.run(runId, artifactVersionId, text);
   }
 
+  private applyRetention(runId: string, retainedIds: readonly string[]) {
+    const previous = this.retainedArtifactBodies(runId);
+    const before = previous ? new Set(previous) : null;
+    const json = JSON.stringify(before ? retainedIds.filter((id) => before.has(id)) : retainedIds);
+    this.sql.saveRetention.run(runId, json);
+    this.sql.releaseText.run(runId, json);
+    this.sql.releaseMedia.run(runId, json);
+    this.sql.clearSearchCursor.run(`run:${runId}`);
+  }
+
   retainArtifactBodies(runId: string, retainedIds: readonly string[]) {
-    const previous = this.db
-      .prepare('SELECT retained_json FROM artifact_body_retention WHERE run_id=?')
-      .get(runId) as { retained_json: string } | undefined;
-    const before = previous ? new Set(JSON.parse(previous.retained_json) as string[]) : null;
-    const retained = before ? retainedIds.filter((id) => before.has(id)) : [...retainedIds];
-    const json = JSON.stringify(retained);
-    this.db
-      .prepare(
-        'INSERT INTO artifact_body_retention VALUES (?,?) ON CONFLICT(run_id) DO UPDATE SET retained_json=excluded.retained_json',
-      )
-      .run(runId, json);
-    this.db
-      .prepare(
-        'DELETE FROM artifact_texts WHERE run_id=? AND artifact_version_id NOT IN (SELECT value FROM json_each(?))',
-      )
-      .run(runId, json);
-    this.db
-      .prepare(
-        'DELETE FROM generated_media WHERE run_id=? AND version_id NOT IN (SELECT value FROM json_each(?))',
-      )
-      .run(runId, json);
-    // Search copies are disposable derived data, never an alternate artifact archive.
-    // substr avoids trigram LIKE optimization on the FTS table's UNINDEXED id column.
-    this.db
-      .prepare("DELETE FROM session_search_v1 WHERE run_id=? AND substr(id,1,6)='event:'")
-      .run(runId);
-    this.db.prepare('DELETE FROM session_search_state_v1 WHERE id=?').run(`run:${runId}`);
+    this.applyRetention(runId, retainedIds);
+    this.sql.clearEventCopies.run(runId);
+  }
+
+  retainArtifactBodiesBatch(byRun: ReadonlyMap<string, readonly string[]>) {
+    for (const [runId, retainedIds] of byRun) this.applyRetention(runId, retainedIds);
+    if (byRun.size) this.sql.clearEventCopiesBatch.run(JSON.stringify([...byRun.keys()]));
   }
 
   retainedArtifactBodies(runId: string): readonly string[] | null {
-    const row = this.db
-      .prepare('SELECT retained_json FROM artifact_body_retention WHERE run_id=?')
-      .get(runId) as { retained_json: string } | undefined;
+    const row = this.sql.retainedBodies.get(runId);
     return row ? (JSON.parse(row.retained_json) as string[]) : null;
   }
 
@@ -400,9 +417,19 @@ export class SqliteRunStore implements RunStore {
     }));
   }
 
+  hasRunResumedFrom(runId: string): boolean {
+    return !!this.sql.hasRunResumedFrom.get(runId);
+  }
+
   readEvents(runId: string, afterSeq: number, limit = -1): RunEvent[] {
     const rows = this.sql.readEvents.all(runId, afterSeq, limit) as { event_json: string }[];
     return rows.map((row) => JSON.parse(row.event_json) as RunEvent);
+  }
+
+  readEventsByType(runId: string, types: readonly RunEvent['type'][], afterSeq = 0): RunEvent[] {
+    return this.sql.readEventsByType
+      .all(runId, afterSeq, JSON.stringify(types))
+      .map((row) => JSON.parse(row.event_json) as RunEvent);
   }
 
   getCommand(scope: string, commandId: string): StoredCommand | null {

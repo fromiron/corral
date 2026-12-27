@@ -64,6 +64,7 @@ export {
   boardRulings,
   currentMeetingBoard,
   meetingBoardDraft,
+  meetingCardLine,
   meetingDecisionBrief,
   meetingNoteLine,
   sameWords,
@@ -118,10 +119,12 @@ export * from './run-verdict.ts';
 export * from './session-runs.ts';
 export * from './store/run-store.ts';
 export {
+  automaticCheckSelection,
   commandGrantFingerprint,
   grantPolicyIdentity,
   resolvePermissionMode,
   toolDescriptorHash,
+  toolPermission,
   toolPermissionPlan,
   validToolPermissionPlan,
 } from './tool-policy.ts';

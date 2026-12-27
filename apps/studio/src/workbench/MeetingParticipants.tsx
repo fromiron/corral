@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { SaveTeamDialog } from './MeetingBotEditor.tsx';
+import { MeetingJudgeEditor } from './MeetingJudgeField.tsx';
 import { useMeetingPeople } from './meetingPeople.ts';
 import { sessionRunMode } from './modelChoice.ts';
 import { openNewMeeting } from './newMeetingRequest.ts';
@@ -49,16 +50,18 @@ export function MeetingParticipants({
   projectId,
   open,
   onOpenChange,
+  refresh,
 }: {
   view: MeetingView;
   projectId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  refresh?: () => Promise<void>;
 }) {
   const t = useTranslations('Meetings');
   const tb = useTranslations('MeetingBots');
   const [savingTeam, setSavingTeam] = useState(false);
-  const { mode, live } = useServices();
+  const { mode, live, meetings, models } = useServices();
   const model = useMeetingModelLabel(sessionRunMode(mode, live));
   const { nameOf, faceOf } = useMeetingPeople(view.config);
   const secretary = nameOf(SECRETARY_ID);
@@ -120,6 +123,18 @@ export function MeetingParticipants({
                 </li>
               ))}
             </ul>
+            {open &&
+            refresh &&
+            live &&
+            models &&
+            meetings.setJudge &&
+            view.config.participants.length > 1 ? (
+              <MeetingJudgeEditor
+                key={JSON.stringify(view.config.judge)}
+                view={view}
+                refresh={refresh}
+              />
+            ) : null}
           </DialogPanel>
           <DialogFooter>
             <Button

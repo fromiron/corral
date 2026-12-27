@@ -28,6 +28,7 @@ export interface Endpoint {
   host: string;
   /** Only user-specified values, before endpoint defaults are filled in. */
   contextWindows?: ReadonlyMap<string, number>;
+  createdDates?: ReadonlyMap<string, string>;
   /** The configuration entry this endpoint was built from; the same object until it is saved again. */
   config?: ModelProviderConfig;
   /** Each model's values and where they came from. */
@@ -66,9 +67,11 @@ export function endpointsFrom(
         ...new Set([...(cached?.models ?? []).map((m) => m.id), ...written.map((m) => m.id)]),
       ];
       const sources = new Map<string, Record<ModelValueField, ValueSource>>();
+      const createdDates = new Map<string, string>();
       const models = ids.map((id) => {
         const entry = written.find((m) => m.id === id);
         const listed = cached?.models.find((m) => m.id === id);
+        if (listed?.response.createdDate) createdDates.set(id, listed.response.createdDate);
         const layers: [ValueSource, ModelValues][] = [
           ['config', entry ?? {}],
           ['known', knownEndpointModel(config.baseUrl, id) ?? {}],
@@ -124,6 +127,7 @@ export function endpointsFrom(
           ),
           config,
           sources,
+          createdDates,
           ...(cached ? { fetchedAt: cached.fetchedAt } : {}),
         },
       ];

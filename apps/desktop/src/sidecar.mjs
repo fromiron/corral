@@ -6,14 +6,39 @@ import {
   defaultLocalIntelligence,
   ketchWebSearch,
   loadFff,
+  prepareDesktopCommandPath,
   startCorralServer,
   startupProblem,
 } from '@corral/server';
 import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
-const [workspace, staticDir, port = '0', mockOnly = 'false', worktreeRoot, version, webSearch] =
-  process.argv.slice(2);
+const [
+  workspace,
+  staticDir,
+  port = '0',
+  mockOnly = 'false',
+  worktreeRoot,
+  version,
+  webSearch,
+  pathPending,
+] = process.argv.slice(2);
+if (pathPending === 'true') {
+  prepareDesktopCommandPath(
+    new Promise((resolve) => {
+      const finish = (path) => {
+        clearTimeout(timer);
+        process.off('message', receive);
+        resolve(path);
+      };
+      const receive = (message) => {
+        if (message?.type === 'command-path') finish(message.path);
+      };
+      const timer = setTimeout(finish, 3000);
+      process.on('message', receive);
+    }),
+  );
+}
 let server;
 let stopping = false;
 let cleanupFailed = false;

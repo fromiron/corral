@@ -453,7 +453,7 @@
     "apps/studio/src/pages/models/ModelProfilesEditor.tsx": 42,
     "apps/studio/src/pages/models/ModelSettingsPage.tsx": 3,
     "apps/studio/src/pages/models/download-size.ts": 1,
-    "apps/studio/src/pages/models/modelConnections.ts": 30,
+    "apps/studio/src/pages/models/modelConnections.ts": 27,
     "apps/studio/src/pages/models/modelTestDom.ts": 10,
     "apps/studio/src/pages/performance/PerformancePage.tsx": 1,
     "apps/studio/src/pages/projects/ProjectsPage.tsx": 12,

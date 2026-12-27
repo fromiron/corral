@@ -29,7 +29,9 @@ import { reveal } from '../../../workbench/reviewNavigation.ts';
 import { useSessionAge } from '../../../workbench/useSessionAge.ts';
 import {
   type BoardCard,
+  type CardEntry,
   conclusionOf,
+  deferred,
   inRecord,
   type MeetingLanes,
   type PointEntry,
@@ -42,6 +44,7 @@ import {
   RecordCards,
   SettledCard,
   semibold,
+  useRulingWord,
 } from './DecisionCards.tsx';
 import type { useBoardCommand } from './useBoardCommand.ts';
 
@@ -95,6 +98,7 @@ export function DecisionPanel({
   onHandOff?: (() => void) | undefined;
 }) {
   const t = useTranslations('MeetingBoard');
+  const word = useRulingWord();
   const people = useMeetingPeople(view.config);
   const headingId = useId();
   const root = useRef<HTMLElement>(null);
@@ -107,7 +111,9 @@ export function DecisionPanel({
     if (focus.card && inRecord(lanes, focus.card)) setRecordOpen(true);
   }
   const send = async (action: MeetingBoardAction, landing?: { id: string; selector: string }) => {
-    const done = await command.send(action);
+    const done = await command.send(
+      action.kind === 'challenge_card' ? { ...action, prompt: t('challengePrompt') } : action,
+    );
     if (done && landing)
       requestAnimationFrame(() => {
         const held = document.activeElement;
@@ -179,7 +185,7 @@ export function DecisionPanel({
         <OpenCard key={entry.id} entry={entry} tools={tools} />
       ),
     ),
-    wide ? t(lanes.decided ? 'allDecided' : 'empty') : undefined,
+    wide ? t(lanes.empty ? 'empty' : 'nothingToDecide') : undefined,
   );
   const verify = section(
     'verify',
@@ -189,14 +195,14 @@ export function DecisionPanel({
   );
   const settled = section(
     'settled',
-    lanes.settled.length + lanes.agreed.length,
-    <>
-      {lanes.settled.map((entry) => (
-        <SettledCard key={entry.id} entry={entry} tools={tools} />
-      ))}
-      {lanes.agreed.length ? <AgreedList entries={lanes.agreed} tools={tools} /> : null}
-    </>,
+    lanes.settled.length,
+    lanes.settled.map((entry) => <SettledCard key={entry.id} entry={entry} tools={tools} />),
     wide ? t('nothingDecided') : undefined,
+  );
+  const agreed = section(
+    'agreed',
+    lanes.agreed.length,
+    <AgreedList entries={lanes.agreed} tools={tools} />,
   );
   const record = (
     <MeetingRecord
@@ -210,7 +216,7 @@ export function DecisionPanel({
   );
   const list = 'flex min-w-0 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-3';
   const lane = 'min-h-0 rounded-xl bg-hover px-1.5 pt-2.5 pb-1.5';
-  const copy = () => navigator.clipboard.writeText(decidedText(lanes)).catch(() => {});
+  const copy = () => navigator.clipboard.writeText(decidedText(lanes, word)).catch(() => {});
 
   return (
     <section
@@ -309,20 +315,22 @@ export function DecisionPanel({
           >
             <div className={cn(list, lane)}>{decide}</div>
             <div className={cn(list, lane)}>
-              {verify}
               {work}
+              {verify}
             </div>
             <div className={cn(list, lane)}>
               {settled}
+              {agreed}
               {record}
             </div>
           </div>
         ) : (
           <div key="beside" className={cn(list, 'flex-1 px-3 pt-1 pb-4', arrives)}>
             {decide}
-            {verify}
             {work}
+            {verify}
             {settled}
+            {agreed}
             {lanes.empty && !handoffs.receipts.length ? (
               <p data-panel-empty className="px-1.5 text-muted-foreground">
                 {t('empty')}
@@ -332,7 +340,7 @@ export function DecisionPanel({
           </div>
         )}
       </SizeScope>
-      {onHandOff && lanes.decided + lanes.open > 0 ? (
+      {onHandOff && lanes.decided + lanes.agreed.length + lanes.open > 0 ? (
         <footer className="flex shrink-0 items-center gap-2.5 border-t border-border/60 px-3 py-2.5">
           <p className="min-w-0 flex-1 tabular-nums">
             {lanes.open ? (
@@ -342,9 +350,9 @@ export function DecisionPanel({
                   {t('openCount', { count: lanes.open })}
                 </span>
               </>
-            ) : (
+            ) : lanes.decided ? (
               <span style={semibold}>{t('allDecided')}</span>
-            )}
+            ) : null}
           </p>
           <Button data-hand-off variant={lanes.open ? 'tertiary' : 'primary'} onClick={onHandOff}>
             {t('handOff')}
@@ -357,20 +365,14 @@ export function DecisionPanel({
 
 const lineOf = (point: PointEntry) => `${point.topic}: ${conclusionOf(point) ?? '—'}`;
 
-export const decidedLines = (lanes: MeetingLanes) =>
-  [...lanes.settled, ...lanes.agreed].flatMap((entry) =>
-    entry.kind === 'point'
-      ? entry.chosen.length
-        ? [{ id: entry.id, text: lineOf(entry) }]
-        : []
-      : entry.ruling?.disposition === 'rejected'
-        ? []
-        : [{ id: entry.id, text: entry.card.text }],
-  );
-
-const decidedText = (lanes: MeetingLanes) =>
-  decidedLines(lanes)
-    .map(({ text }) => `- ${text}`)
+const decidedText = (lanes: MeetingLanes, word: (entry: CardEntry) => string) =>
+  lanes.settled
+    .flatMap((entry) => {
+      if (entry.kind === 'point') return entry.chosen.length ? [lineOf(entry)] : [];
+      if (entry.ruling?.disposition === 'rejected') return [];
+      return [deferred(entry) ? `${word(entry)}: ${entry.card.text}` : entry.card.text];
+    })
+    .map((text) => `- ${text}`)
     .join('\n');
 
 export function noting(view: MeetingView) {
@@ -397,15 +399,19 @@ function PanelStatus({
     .flatMap((note) => (note ? [note] : []))
     .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const busy = noting(view);
-  const words = busy
-    ? t('liveNotes.reading')
-    : last?.error
-      ? t('liveNotes.failed')
-      : view.liveNotes?.available && view.liveNotes.paused
-        ? t('liveNotes.paused')
-        : last
-          ? t('liveNotes.at', { age: age(last.createdAt) })
-          : null;
+  const status = () => {
+    if (busy) return t('liveNotes.reading');
+    if (last?.error) return t('liveNotes.failed');
+    if (view.liveNotes?.available && view.liveNotes.paused) return t('liveNotes.paused');
+    if (!last) return null;
+    if ('action' in last && last.action) {
+      if (last.action === 'skip' || last.action === 'defer') return t(`liveNotes.${last.action}`);
+      if (!last.cardIds.length) return t('liveNotes.noNewCards');
+      return t('liveNotes.added', { count: last.cardIds.length, age: age(last.createdAt) });
+    }
+    return t('liveNotes.at', { age: age(last.createdAt) });
+  };
+  const words = status();
   return words ? (
     <span
       data-panel-status
@@ -414,7 +420,7 @@ function PanelStatus({
       <AgentAvatar name={name} face={face} size={18} pose={busy ? 'running' : undefined} round />
       <span
         role="status"
-        title={last?.error && !busy ? words : undefined}
+        title={busy ? undefined : words}
         className={cn('truncate', busy && 'shimmer-text')}
       >
         {words}

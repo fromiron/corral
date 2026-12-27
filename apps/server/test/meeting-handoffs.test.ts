@@ -1,8 +1,7 @@
-import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canonicalJson, type MeetingHandoffRequest, type Receipt } from '@corral/contracts';
+import type { MeetingHandoffRequest, Receipt } from '@corral/contracts';
 import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -80,7 +79,7 @@ async function setup(path = ':memory:') {
   const cancelStart = vi.fn(async () => {
     if (starts.size > 0) cancelled = true;
   });
-  const discuss = vi.fn(async () => ({
+  const discuss = vi.fn<MeetingHandoffDeps['discuss']>(async () => ({
     ok: true as const,
     outcome: 'started' as const,
     roundId: 'round_1',
@@ -96,7 +95,8 @@ async function setup(path = ':memory:') {
       runId,
       phase: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'working' : 'completed',
       status: cancelled ? 'cancelled' : cancelStart.mock.calls.length ? 'running' : 'succeeded',
-      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 1 },
+      repairCount: 0,
+      conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
       artifactVersionId: 'version_1',
       text: 'The report.',
     }),
@@ -303,7 +303,8 @@ it('keeps a multiround cancellation pending until the runtime confirms cleanup',
   let stopped = false;
   f.deps.runResult = () => ({
     runId: 'run_2',
-    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' }, round: 2 },
+    repairCount: 1,
+    conditions: { options: { choice: { modelProfile: 'model-a' }, mode: 'mock' } },
     phase: stopped ? 'cancelled' : 'stopping',
     status: stopped ? 'cancelled' : 'cancelling',
     artifactVersionId: null,
@@ -337,10 +338,11 @@ it('reads never start a round and explicit rediscussion pins the terminal result
   expect(f.discuss).toHaveBeenCalledWith(
     f.source.sessionId,
     expect.objectContaining({
-      text: expect.stringContaining('The report.'),
+      text: 'Does this result meet what we agreed on?',
       commandId: 'discuss_1',
       kind: 'message',
     }),
+    expect.objectContaining({ text: 'The report.', round: 1 }),
   );
   expect(receipt.result?.artifactVersionId).toBe('version_1');
 });
@@ -383,7 +385,11 @@ it('asks only the participant who raised a criterion, with what they raised, and
     { text: string; mentions: string[] },
   ];
   expect(sent.mentions).toEqual(['b']);
-  expect(sent.text).toMatch(/^이 결과로 풀렸나요\?[\s\S]*- Reviewable output[\s\S]*The report\./);
+  expect(sent.text).toBe('이 결과로 풀렸나요?');
+  expect(f.discuss.mock.calls[0]?.at(2)).toMatchObject({
+    points: ['Reviewable output'],
+    text: 'The report.',
+  });
 });
 
 it('discusses the last revision while preserving the handoff start identity', async () => {
@@ -395,13 +401,22 @@ it('discusses the last revision while preserving the handoff start identity', as
     status: 'succeeded',
     artifactVersionId: 'version_2',
     text: 'Latest report.',
+    repairCount: 1,
     conditions: {
       options: { choice: { modelProfile: 'model-a' }, mode: 'mock' },
-      round: 2,
       reason: 'repeated_failure',
       checks: [
         { runId: 'run_1', commandId: 'build', verdict: 'fail' },
+        { runId: 'run_1', commandId: 'lint', verdict: 'unverified', advisory: 'unavailable' },
+        {
+          runId: 'run_1',
+          commandId: 'timeout',
+          verdict: 'unverified',
+          advisory: 'unavailable',
+          verificationId: 'old_timeout',
+        },
         { runId: 'run_2', commandId: 'build', verdict: 'pass' },
+        { runId: 'run_2', commandId: 'types', verdict: 'unverified', advisory: 'unavailable' },
       ],
       judgements: [
         { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
@@ -436,26 +451,74 @@ it('discusses the last revision while preserving the handoff start identity', as
     commandId: 'new_round',
     mode: 'mock',
   });
-  const prompt = JSON.stringify(f.discuss.mock.calls[0]);
-  for (const fact of [
-    'Rounds: 2',
-    'build: pass',
-    'Independent review: pass',
-    'Goal: unmet',
-    'Adoption: not decided',
-    'repeated_failure',
-  ])
-    expect(prompt).toContain(fact);
-  expect(prompt).not.toContain('build: fail');
-  expect(f.discuss).toHaveBeenCalledWith(
-    f.source.sessionId,
-    expect.objectContaining({
-      text: expect.stringMatching(
-        /Run: run_2[\s\S]*needs_revision[\s\S]*version_2[\s\S]*Latest report/,
-      ),
-    }),
-  );
+  expect(f.discuss.mock.calls[0]?.at(2)).toMatchObject({
+    diagnostics: { runId: 'run_2', artifactVersionId: 'version_2' },
+    phase: 'needs_revision',
+    text: 'Latest report.',
+    round: 2,
+    checks: [
+      { name: 'lint', verdict: 'unverified', reason: 'unavailable' },
+      { verdict: 'pass' },
+      { name: 'types', verdict: 'unverified', reason: 'unavailable' },
+    ],
+    review: 'pass',
+    goal: 'unmet',
+    adoption: 'not decided',
+    reason: 'repeated_failure',
+  });
 });
+
+it('shortens long work results separately from the localized question', async () => {
+  const f = await setup();
+  await f.service.send(f.source.sessionId, f.request);
+  const result = f.deps.runResult('run_1')!;
+  f.deps.runResult = () => ({ ...result, text: 'start' + 'x'.repeat(22000) + 'end' });
+  await f.service.rediscuss(f.source.sessionId, f.request.commandId, {
+    commandId: 'discuss',
+    mode: 'mock',
+    question: '결정한 대로 됐나요?',
+  });
+  expect(f.discuss.mock.calls[0]?.at(1)).toMatchObject({ text: '결정한 대로 됐나요?' });
+  expect(f.discuss.mock.calls[0]?.at(2)).toMatchObject({
+    shortened: true,
+    text: expect.stringMatching(/^start[\s\S]{0,19990}end$/),
+  });
+});
+
+it.each(['queued', 'uncertain', 'missing receipt'] as const)(
+  'does not bypass %s work when starting a saved handoff',
+  async (blocker) => {
+    const f = await setup();
+    const id = f.source.sessionId;
+    const target = f.target.sessionId;
+    if (blocker === 'queued') {
+      const queued = await f.repository.addSessionEntry(target, {
+        intent: 'queue',
+        state: 'queued',
+        text: 'Keep this first',
+      });
+      expect(queued.ok).toBe(true);
+    } else {
+      if (blocker === 'uncertain') f.start.mockRejectedValueOnce(new Error('lost response'));
+      const sibling = await f.service.send(id, {
+        ...f.request,
+        commandId: 'sibling',
+        action: blocker === 'uncertain' ? 'start' : 'draft',
+      });
+      expect(sibling.state).toBe(blocker === 'uncertain' ? 'uncertain' : 'drafted');
+      if (blocker === 'missing receipt') f.db.prepare('DELETE FROM meeting_handoffs').run();
+    }
+    const draft = await f.service.send(id, f.request);
+    expect(draft).toMatchObject({ state: 'drafted', reason: 'pending_requests' });
+    expect(
+      await f.service.startDraft(id, draft.commandId, {
+        commandId: 'launch',
+        targetHasDraft: false,
+      }),
+    ).toMatchObject({ state: 'drafted', reason: 'target_busy', runId: null });
+    expect(f.starts.size).toBe(0);
+  },
+);
 
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();
@@ -512,7 +575,8 @@ it('explicit draft launch still preserves active work and unsent inputs', async 
       commandId: 'launch_1',
       targetHasDraft: true,
     }),
-  ).toMatchObject({ state: 'drafted' });
+  ).toMatchObject({ state: 'drafted', reason: 'draft_open' });
+  expect(f.service.receipt(f.source.sessionId, f.request.commandId)?.reason).toBe('draft_open');
   f.activeRun.mockReturnValue(true);
   expect(
     await f.service.startDraft(f.source.sessionId, f.request.commandId, {
@@ -617,10 +681,53 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   expect((await repository.getSession(draft.targetSessionId))?.entries).toHaveLength(1);
 });
 
+it('starts a registered proof scenario without criteria while guarding explicit selections', async () => {
+  const f = await setup();
+  f.deps.registeredScenarioIds = () => ['proof'];
+  const session = f.repository.session(f.source.sessionId)!;
+  await f.repository.updateSession(session.sessionId, {
+    expectedRevision: session.revision,
+    meeting: {
+      ...session.meeting!,
+      decisions: [{ ...decision, content: { ...decision.content, acceptanceCriteria: [] } }],
+    },
+  });
+  const request = { ...f.request, planOptions: { proofScenarioId: 'proof' } };
+  await expect(
+    f.service.send(session.sessionId, {
+      ...request,
+      planOptions: { ...request.planOptions, selectedCriterionIds: [] },
+    }),
+  ).rejects.toThrow('PLAN_CONFLICT');
+  expect(await f.service.send(session.sessionId, request)).toMatchObject({
+    state: 'started',
+    planOptions: request.planOptions,
+    criteria: [],
+  });
+});
+
+it('keeps all full criteria even when together they exceed the normal composer limit', async () => {
+  const f = await setup();
+  const all = Array.from({ length: 7 }, (_, i) => 'criterion ' + i + 'x'.repeat(3100));
+  const session = f.repository.session(f.source.sessionId)!;
+  await f.repository.updateSession(session.sessionId, {
+    expectedRevision: session.revision,
+    meeting: {
+      ...session.meeting!,
+      decisions: [{ ...decision, content: { ...decision.content, acceptanceCriteria: all } }],
+    },
+  });
+  const receipt = await f.service.send(session.sessionId, f.request);
+  expect(receipt.state).toBe('started');
+  expect(receipt.leftOutCriteria?.map((item) => item.text)).toEqual(all);
+  for (const line of all) expect(f.start.mock.calls[0]?.[0].brief).toContain(line);
+});
+
 it('compiles explicitly edited criteria and carries only selected links into the run', async () => {
   const f = await setup();
   const session = await f.repository.getSession(f.source.sessionId);
   const all = Array.from({ length: 7 }, (_, i) => `criterion ${i}`);
+  all[0] = 'x'.repeat(240);
   const meta = all.map((_, index) => ({
     itemId: `item_${index}`,
     index,
@@ -637,14 +744,23 @@ it('compiles explicitly edited criteria and carries only selected links into the
       meeting: { ...session!.meeting!, decisions: [stored] },
     }),
   ).toMatchObject({ ok: true });
-  await expect(f.service.send(f.source.sessionId, f.request)).rejects.toMatchObject({
-    conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 },
-  });
   const options = {};
-  await expect(
-    f.service.send(f.source.sessionId, { ...f.request, planOptions: options }),
-  ).rejects.toMatchObject({ conflict: { code: 'CRITERIA_LIMIT_EXCEEDED', total: 7 } });
-  expect(await f.repository.getSession(f.target.sessionId)).toMatchObject({ entries: [] });
+  for (const action of ['start', 'draft'] as const) {
+    const automatic = await f.service.send(f.source.sessionId, {
+      ...f.request,
+      commandId: 'overflow_' + action,
+      action,
+      target: { kind: 'new', title: 'Overflow' },
+      ...(action === 'draft' ? { planOptions: options } : {}),
+    });
+    expect(automatic.state).toBe(action === 'draft' ? 'drafted' : 'started');
+    expect(automatic.criteria).toEqual([all[0]!.slice(0, 199) + '…', ...all.slice(1, 6)]);
+    expect(automatic.leftOutCriteria).toEqual([
+      { itemId: 'item_0', text: all[0] },
+      { itemId: 'item_6', text: all[6] },
+    ]);
+    for (const line of all) expect(automatic.brief).toContain('- ' + line);
+  }
   const result = await f.service.send(f.source.sessionId, {
     ...f.request,
     planOptions: {
@@ -659,8 +775,8 @@ it('compiles explicitly edited criteria and carries only selected links into the
     criteriaItemMap: [{ position: 1, itemId: 'item_4' }],
   });
   expect(result.leftOutCriteria?.map((item) => item.text)).toEqual(all.filter((_, i) => i !== 4));
-  expect(result.brief).not.toContain('criterion 0');
-  expect(f.start.mock.calls[0]?.[0]).toMatchObject({
+  expect(result.brief).not.toContain(all[0]!);
+  expect(f.start.mock.calls.at(-1)?.[0]).toMatchObject({
     meetingHandoff: {
       criteriaItemMap: result.criteriaItemMap,
       leftOutCriteria: result.leftOutCriteria,

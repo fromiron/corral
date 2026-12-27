@@ -39,10 +39,10 @@ import { useExternalAgentConnections } from './ExternalAgentsSettings.tsx';
 import { ModelCatalogDialog } from './ModelCatalogDialog.tsx';
 import {
   type ConnectionAction,
+  connectionModels,
   connectionState,
   MODEL_FILTER_THRESHOLD,
   modelKey,
-  modelReady,
   sortConnections,
 } from './modelConnections.ts';
 import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
@@ -375,12 +375,9 @@ function modelsOf(
       profile: named.get(modelKey(provider.providerId, model.id)) ?? null,
     }));
   if (!provider.signedIn) return [];
-  const seen = new Set<string>();
   const out: ConnectionModel[] = [];
-  for (const view of profiles) {
-    if (view.provider !== provider.providerId || !modelReady(view)) continue;
-    if (seen.has(view.modelId)) continue;
-    seen.add(view.modelId);
+  const ownModels = profiles.filter((view) => view.provider === provider.providerId);
+  for (const view of connectionModels(ownModels)) {
     const config = { source: 'config' as const };
     const own = view.contextPolicy ? view.contextPolicy.baseContextWindow : view.contextWindow;
     out.push({

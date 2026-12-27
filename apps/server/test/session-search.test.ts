@@ -110,7 +110,7 @@ function transcriptFixture() {
       'run',
     );
   };
-  return { db, retire, search: new SessionSearch(db) };
+  return { db, store, retire, search: new SessionSearch(db, store) };
 }
 
 it('does not rebuild released bodies while keeping current results and ordinary conversation searchable', () => {
@@ -185,6 +185,46 @@ it('stops indexing a model response that is not a result once its run settles, t
     expect(search.search({ query: 'liveresponsetoken', includeTranscript: true }).hits).toEqual([]);
     search.rebuild();
     expect(search.search({ query: 'liveresponsetoken', includeTranscript: true }).hits).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
+it('indexes each question and extension source once across incremental searches', () => {
+  const { db, store, search } = transcriptFixture();
+  try {
+    const run = store.getRun('run');
+    if (!run) throw new Error('missing fixture run');
+    const projection = { ...run.projection, status: 'running' as const, lastSeq: 2 };
+    const append = (type: string, payload: object) => {
+      const runSeq = ++projection.lastSeq;
+      db.prepare('INSERT INTO run_events VALUES (?,?,?,?,?)').run(
+        'run',
+        runSeq,
+        `event_${runSeq}`,
+        type,
+        JSON.stringify({ type, runSeq, payload }),
+      );
+      store.saveProjection('run', projection);
+    };
+    const find = () => search.search({ query: 'interactiontoken', includeTranscript: true }).hits;
+    for (const id of ['question', 'answer', 'prompt', 'reply'])
+      store.putArtifactText('run', id, `interactiontoken ${id}`);
+    append('user_input.requested', { bodyRef: 'question' });
+    append('extension.ui_requested', { bodyRef: 'prompt' });
+    append('extension.ui_notified', { bodyRef: 'not_searchable' });
+    expect(find().map((hit) => hit.sequence)).toEqual([4, 3]);
+    append('user_input.answered', { answerRef: 'answer' });
+    append('extension.ui_answered', { answerRef: 'reply' });
+    expect(find().map((hit) => hit.sequence)).toEqual([7, 6, 4, 3]);
+    expect(
+      db
+        .prepare(
+          "SELECT sequence FROM session_search_v1 WHERE run_id='run' AND sequence IS NOT NULL ORDER BY sequence",
+        )
+        .pluck()
+        .all(),
+    ).toEqual([1, 2, 3, 4, 6, 7]);
   } finally {
     db.close();
   }

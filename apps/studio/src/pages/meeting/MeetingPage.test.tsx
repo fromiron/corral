@@ -2698,6 +2698,110 @@ describe('the outline of a meeting', () => {
     expect(chatRows.placed).toEqual(['handoff:handoff_1']);
   });
 
+  it('says in the talk what became of the work, and asks again about it in one press', async () => {
+    const result = {
+      runId: 'run_1',
+      phase: 'needs_revision',
+      status: 'succeeded',
+      artifactVersionId: null,
+    };
+    const list = vi.fn(async () => ({ handoffs: [{ ...receipt, runId: 'run_1', result }] }));
+    const rediscuss = vi.fn(async (..._args: unknown[]) => ({ ok: true }));
+    await mount(disputed(), {}, { extra: { meetingHandoffs: { list, rediscuss } } });
+    const outcome = () => document.querySelector('[data-handed-outcome="handoff_1"]');
+    await vi.waitFor(() => expect(outcome()?.textContent).toContain('needs_revision'));
+    await act(async () => outcome()?.querySelector('button')?.click());
+    expect(rediscuss).toHaveBeenCalledOnce();
+    expect(rediscuss.mock.calls[0]?.slice(0, 2)).toEqual(['session_1', 'handoff_1']);
+    // The open panel lists the same work, so the talk does not say it a second time.
+    await choose('dissent:d_board');
+    expect(panel()?.hidden).toBe(false);
+    expect(outcome()).toBeNull();
+    const lanes = [...(panel()?.querySelectorAll('[data-decision-lane]') ?? [])];
+    expect(lanes.map((lane) => lane.getAttribute('data-decision-lane')).slice(0, 2)).toEqual([
+      'decide',
+      'work',
+    ]);
+    await open();
+    expect(
+      listed()?.querySelector('[data-outline-item="handoff:session_1:handoff_1"]')?.textContent,
+    ).toContain('needs_revision');
+  });
+
+  it('shows the worktree being prepared in the talk, and can cancel it there', async () => {
+    const list = vi.fn(async () => ({
+      handoffs: [{ ...receipt, state: 'starting', preparingCopy: true }],
+    }));
+    const cancel = vi.fn(async (..._args: unknown[]) => ({}));
+    await mount(disputed(), {}, { extra: { meetingHandoffs: { list, cancel } } });
+    const outcome = () => document.querySelector('[data-handed-outcome="handoff_1"]');
+    await vi.waitFor(() => expect(outcome()?.textContent).toContain('preparingCopy'));
+    await act(async () => outcome()?.querySelector('button')?.click());
+    expect(cancel).toHaveBeenCalledWith('session_1', 'handoff_1');
+  });
+
+  it('says in the talk why prepared work did not start, but adds nothing to a plain draft', async () => {
+    const drafted = { ...receipt, state: 'drafted' };
+    const list = vi.fn(async () => ({
+      handoffs: [
+        { ...drafted, reason: 'worktree_failed' },
+        { ...drafted, commandId: 'handoff_2', action: 'draft' },
+      ],
+    }));
+    await mount(disputed(), {}, handoffs(list));
+    const outcome = (id: string) => document.querySelector(`[data-handed-outcome="${id}"]`);
+    await vi.waitFor(() =>
+      expect(outcome('handoff_1')?.textContent).toContain('reason.worktree_failed'),
+    );
+    expect(outcome('handoff_2')).toBeNull();
+  });
+
+  it('puts the result of the work above the question about it, with its failed checks by name', async () => {
+    const { rounds } = releaseDay();
+    const workResult = {
+      diagnostics: {
+        decisionVersionId: 'v1',
+        targetSessionId: 'work',
+        runId: 'run_secret',
+        artifactVersionId: null,
+      },
+      phase: 'needs_revision',
+      status: 'succeeded',
+      round: 2,
+      text: 'One service stays.',
+      shortened: false,
+      points: [],
+      checks: [
+        { name: 'Unit', verdict: 'pass' },
+        { name: 'Checkout', verdict: 'fail' },
+        { name: 'Smoke', verdict: 'not run' },
+        { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
+        { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
+      ],
+    } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
+    const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
+    await mount(
+      releaseDay({ rounds: [asked] }),
+      {},
+      handoffs(async () => ({ handoffs: [receipt] })),
+    );
+    const card = document.querySelector('[data-meeting-work-result]')!;
+    await vi.waitFor(() => expect(card.querySelector('a')?.textContent).toBe('Release work'));
+    const words = [...card.querySelectorAll('[data-outcome]')].map((word) => word.textContent);
+    expect(words).toEqual([
+      'needs_revision',
+      'checksFailed: Checkout',
+      'checksNoBaseline: Types',
+      'checksAlreadyFailing: Lint',
+      'checksUnjudged: Smoke',
+      'automaticFixes',
+    ]);
+    expect(card.textContent).toContain('One service stays.');
+    const bubble = card.nextElementSibling;
+    expect(bubble?.textContent).toContain('Does it fit?');
+    expect(bubble?.textContent).not.toContain('One service stays.');
+  });
+
   it('keeps the other kinds when the handoffs cannot be read, and reads only them again', async () => {
     const list = vi.fn<() => Promise<unknown>>().mockRejectedValueOnce(new Error('offline'));
     list.mockResolvedValue({ handoffs: [receipt] });

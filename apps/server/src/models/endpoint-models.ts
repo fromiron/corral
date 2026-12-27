@@ -7,7 +7,7 @@ import { ensurePrivateDirectory } from '../private-files.ts';
 // The model list of an added OpenAI-compatible endpoint (features/model-connections.md,
 // 엔드포인트 모델 가져오기). One GET to the saved address's `/models`, never a caller's URL,
 // with the key bound to that origin only and no redirects. Only the listed fields are read;
-// the cache keeps, by address, the time and each model's id, limits and abilities.
+// the cache keeps, by address, the time and each model's id, creation date, limits and abilities.
 
 export const ENDPOINT_MODEL_LIMITS = {
   timeoutMs: 10_000,
@@ -25,6 +25,7 @@ export interface ModelValues {
 
 export interface FetchedModel extends ModelValues {
   id: string;
+  createdDate?: string;
 }
 
 /**
@@ -95,8 +96,10 @@ export function parseModelList(text: string): FetchedModel[] {
       record(entry.top_provider).max_completion_tokens,
       entry.max_output_tokens,
     );
+    const created = limit(253402300799, entry.created);
     models.set(id, {
       id,
+      ...(created ? { createdDate: new Date(created * 1000).toISOString().slice(0, 10) } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxOutput !== undefined ? { maxOutput } : {}),
       ...(Array.isArray(parameters)
@@ -185,7 +188,7 @@ const CachedEndpointSchema = z.strictObject({
       z.strictObject({
         id: z.string().min(1).max(200),
         /** What `/models` said. */
-        response: Values,
+        response: Values.extend({ createdDate: z.iso.date().optional() }),
         /** What models.dev said for the same id when the list was fetched. */
         catalog: Values,
       }),

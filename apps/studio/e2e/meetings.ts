@@ -8,7 +8,7 @@ export const decisionPanel = (page: Page) => page.locator('[data-decision-panel]
 export const meetingStage = (page: Page) => page.locator('[data-meeting-stage]');
 /** The top bar's way back to a closed panel. */
 export const decisionStrip = (page: Page) => page.locator('[data-decision-strip]');
-export const lane = (page: Page, name: 'work' | 'decide' | 'verify' | 'settled') =>
+export const lane = (page: Page, name: 'work' | 'decide' | 'verify' | 'settled' | 'agreed') =>
   decisionPanel(page).locator(`[data-decision-lane="${name}"]`);
 
 /** Asks the secretary for minutes, from the open panel's menu. */

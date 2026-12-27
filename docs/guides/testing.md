@@ -4,7 +4,11 @@
 
 ## 준비
 
-저장소 루트에서 [고정 Node 버전](../../.node-version)와 [pnpm](../../package.json)을 사용한다. Linux의 [검사 프로세스 격리 테스트](../../apps/server/test/verification-runner.test.ts)에는 Bubblewrap(`/usr/bin/bwrap`)도 필요하다.
+저장소 루트에서 [고정 Node 버전](../../.node-version)과 [pnpm](../../package.json)을 사용한다. 다음 테스트에는 별도 도구가 필요하다.
+
+- [리베이스 뒤 원격 이력을 올리는 테스트](../../apps/server/test/user-git-remote.test.ts)에는 Git 2.46 이상이 필요하다. [전송 주소를 하나로 고정](../specs/workbench.md#리베이스-뒤-원격-이력-변경)할 수 있어야 한다.
+- [병합·리베이스 서명 테스트](../../apps/server/test/user-git-sequence.test.ts)는 OpenSSH의 `ssh-keygen`으로 임시 서명 키를 만든다.
+- Linux의 [검사 프로세스 격리 테스트](../../apps/server/test/verification-runner.test.ts)에는 Bubblewrap(`/usr/bin/bwrap`)이 필요하다.
 
 ```sh
 pnpm install --frozen-lockfile

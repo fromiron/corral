@@ -84,6 +84,8 @@ async function fixture(
     selectParticipants?: (input: MeetingSelectionInput) => Promise<string[] | null>;
     /** A selector's raw scores, for tests about the policy itself. */
     scoreParticipants?: (input: MeetingSelectionInput) => Promise<MeetingSelectorResult | null>;
+    judgeParticipants?: MeetingServiceDeps['judgeParticipants'];
+    judgeNotes?: MeetingServiceDeps['judgeNotes'];
     meetingPolicy?: { needsReplyThreshold: number };
     modelNames?: (profileId: string) => readonly string[];
     /** Images stored in the meeting's session; every model reads images when given. */
@@ -213,6 +215,8 @@ async function fixture(
       newRoundId: () => `round_${++rounds}`,
       random: options.random ?? (() => 0.999),
       ...(scoreParticipants ? { selectParticipants: scoreParticipants } : {}),
+      ...(options.judgeParticipants ? { judgeParticipants: options.judgeParticipants } : {}),
+      ...(options.judgeNotes ? { judgeNotes: options.judgeNotes } : {}),
       ...(options.meetingPolicy ? { meetingPolicy: options.meetingPolicy } : {}),
       ...(options.modelNames ? { modelNames: options.modelNames } : {}),
       ...(options.takeNotes ? { takeNotes: options.takeNotes } : {}),
@@ -346,6 +350,170 @@ it('names only an unnamed meeting and keeps each question separate from the mode
 });
 
 describe('local meeting participant selection', () => {
+  it('keeps ordinary words eligible for the judge and rotates if both selectors fail', async () => {
+    const judge = { kind: 'classifier', provider: 'openai', modelId: 'example' } as const;
+    const participants = CONFIG.participants.map((person, i) => ({
+      ...person,
+      name: ['아키텍트', '구현', '검증'][i] ?? person.name,
+    }));
+    const inputs: MeetingSelectionInput[] = [];
+    const f = await fixture({
+      config: { ...CONFIG, participants, judge },
+      persistent: true,
+      judgeParticipants: async ({ input }) => {
+        inputs.push(input);
+        if (inputs.length > 1) throw new Error('offline');
+        return { scores: [{ participantId: 'tester', score: 1 }] };
+      },
+      selectParticipants: async () => null,
+    });
+    const questions = ['검증 없이 배포해도 될까요?', 'Can everyone edit the file?'];
+    for (const [i, text] of questions.entries()) {
+      await f.send(`question_${i}`, text);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(inputs.map(({ message }) => message)).toEqual(questions);
+    expect(inputs[0]?.participants.map(({ name }) => name)).toEqual(['아키텍트', '구현', '검증']);
+    expect((await viewOf(f)).rounds).toMatchObject([
+      { participantIds: ['tester'], selection: { reason: 'top_score', judge: { applied: true } } },
+      { participantIds: ['builder'], selection: { reason: 'rotation', judge: { applied: false } } },
+    ]);
+  });
+
+  it('keeps a bare probe with the last speaker and stops at a closing without paid calls', async () => {
+    const judgeParticipants = vi.fn(async () => ({
+      scores: [{ participantId: 'architect', score: 1 }],
+      needsReply: 1,
+    }));
+    const f = await fixture({
+      config: {
+        ...CONFIG,
+        judge: { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' },
+      },
+      persistent: true,
+      judgeParticipants,
+    });
+    for (const [id, text, target] of [
+      ['first', '어떤 정보가 더 필요해요?', 'tester'],
+      ['probe', '왜?'],
+      ['close', '네, 고맙습니다. 여기까지 할게요.'],
+      ['new', '왜 이 구조를 선택했나요?'],
+      ['ack', '네, 확인했습니다. 감사합니다!'],
+      ['again', '감사합니다. 다음 단계는 무엇인가요?'],
+      ['addressed', '고마워요!', 'builder'],
+    ] as const) {
+      await f.send(id, text, target ? [target] : undefined);
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(view.rounds.map((r) => r.participantIds)).toEqual([
+      ['tester'],
+      ['tester'],
+      [],
+      ['architect'],
+      [],
+      ['architect'],
+      ['builder'],
+    ]);
+    expect(view.rounds[1]?.selection?.reason).toBe('follow_up');
+    expect(view.rounds[2]?.selection?.reason).toBe('closing');
+    expect(judgeParticipants).toHaveBeenCalledTimes(2);
+    expect(f.seen).toHaveLength(5);
+  });
+
+  it('respects the judge when a closing would otherwise restart the last speaker', async () => {
+    const f = await fixture({
+      config: {
+        ...CONFIG,
+        judge: { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' },
+      },
+      persistent: true,
+      judgeParticipants: async () => ({
+        scores: [{ participantId: 'tester', score: 0.95 }],
+        needsReply: 0.02,
+      }),
+    });
+    await f.send('first', '어떤 버그였어?', ['tester']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('closed', '이 정도면 자료가 충분하네요. 수고 많으셨습니다.');
+    await f.meetings.idle(f.sessionId);
+    expect((await viewOf(f)).rounds.at(-1)).toMatchObject({
+      participantIds: [],
+      selection: { reason: 'no_reply_needed', judge: { applied: true } },
+    });
+    expect(f.seen).toHaveLength(1);
+  });
+
+  it('judges only unaddressed live questions and keeps the original choice on replay', async () => {
+    const judge = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } as const;
+    const judgeParticipants = vi.fn(async () => ({
+      scores: [{ participantId: 'tester', score: 0.9 }],
+      needsReply: 0.98,
+    }));
+    const f = await fixture({
+      config: { ...CONFIG, judge },
+      persistent: true,
+      judgeParticipants,
+      selectParticipants: async () => ['architect'],
+    });
+    await f.send('first', 'Who owns this?', ['builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('second', 'Builder, please explain.');
+    await f.meetings.idle(f.sessionId);
+    await f.meetings.send(f.sessionId, {
+      commandId: 'blind',
+      kind: 'message',
+      mode: 'live',
+      blind: true,
+      text: 'Independent views?',
+    });
+    await f.meetings.idle(f.sessionId);
+    expect(judgeParticipants).not.toHaveBeenCalled();
+    const posted = await f.send('question', 'How can we catch regressions?');
+    await f.meetings.idle(f.sessionId);
+    expect(await f.send('question', 'How can we catch regressions?')).toEqual(posted);
+    expect(judgeParticipants).toHaveBeenCalledOnce();
+    const view = await viewOf(f);
+    expect(view.rounds.at(-1)).toMatchObject({
+      participantIds: ['tester'],
+      selection: { judge: { ...judge, applied: true }, reason: 'top_score' },
+    });
+    expect(MeetingView.parse(view).config.judge).toEqual(judge);
+  });
+
+  it('retains local routing for mock runs, and uses it when the selected judge fails', async () => {
+    const judge = {
+      kind: 'chat',
+      profileId: 'model-b',
+      provider: 'openai',
+      modelId: 'gpt-test-b',
+    } as const;
+    const judgeParticipants = vi.fn(async () => {
+      throw new Error('offline');
+    });
+    const f = await fixture({
+      config: { ...CONFIG, judge },
+      judgeParticipants,
+      selectParticipants: async () => ['builder'],
+    });
+    await f.send('mock', 'Test question?');
+    await f.meetings.idle(f.sessionId);
+    expect(judgeParticipants).not.toHaveBeenCalled();
+    expect((await viewOf(f)).rounds[0]?.participantIds).toEqual(['builder']);
+    await f.meetings.send(f.sessionId, {
+      commandId: 'live',
+      kind: 'message',
+      mode: 'live',
+      text: 'What about reliability?',
+    });
+    await f.meetings.idle(f.sessionId);
+    expect(judgeParticipants).toHaveBeenCalledOnce();
+    expect((await viewOf(f)).rounds.at(-1)).toMatchObject({
+      participantIds: ['builder'],
+      selection: { judge: { ...judge, applied: false } },
+    });
+  });
+
   it('uses posted conversation, selects only the recipient and reuses it on command replay', async () => {
     const select = vi.fn(async (_input: MeetingSelectionInput) => ['tester']);
     const f = await fixture({ selectParticipants: select });
@@ -760,6 +928,27 @@ describe('meeting selection record', () => {
     });
   });
 
+  it('respects a local selector closing decision when the message is not a question or follow-up', async () => {
+    const f = await fixture({
+      scoreParticipants: async () => ({
+        scores: [
+          { participantId: 'builder', score: 0.8 },
+          { participantId: 'tester', score: 0.2 },
+        ],
+        needsReply: 0,
+      }),
+    });
+    await f.send('first', 'Your view?', ['builder']);
+    await f.meetings.idle(f.sessionId);
+    await f.send('second', '결정은 주말에 하면 되겠다. 둘 다 수고 많았어.');
+    await f.meetings.idle(f.sessionId);
+    expect(f.seen.map((input) => input.agent.name)).toEqual(['Builder']);
+    expect(await selectionOf(f, 1)).toMatchObject({
+      strategy: 'selector',
+      reason: 'no_reply_needed',
+    });
+  });
+
   it('records a selector judgement that no reply is needed', async () => {
     const f = await fixture({
       scoreParticipants: async () => ({
@@ -869,6 +1058,11 @@ describe('meeting address rules', () => {
     await f.send('others', 'Tester 빼고 다들 어때?');
     await f.meetings.idle(f.sessionId);
     expect(answered(f)).toEqual(['Architect', 'Builder', 'Builder']);
+    expect(MeetingView.parse(await viewOf(f)).rounds[1]?.selection).toEqual({
+      strategy: 'address',
+      reason: 'everyone',
+      exclusions: [{ participantIds: ['tester'], phrase: 'Tester 빼고' }],
+    });
   });
 
   it('reuses the stored recipients when a command is sent again', async () => {
@@ -907,6 +1101,10 @@ describe('meeting address rules', () => {
     ]);
     expect(f.seen.at(-1)!.agent.name).not.toBe('Tester');
     expect(f.seen).toHaveLength(2);
+    expect((await viewOf(f)).rounds[1]?.selection).toMatchObject({
+      strategy: 'fallback',
+      exclusions: [{ participantIds: ['tester'], phrase: 'Tester 말고' }],
+    });
   });
 
   it('does not trust a selector that names a ruled-out participant', async () => {
@@ -3134,6 +3332,7 @@ it('pins sourced passages, groups alternatives, challenges a card and records a 
     await update(
       {
         kind: 'challenge_card',
+        prompt: '이 선택에 반론을 제시해 주세요.',
         cardId: a!,
         participantIds: [CONFIG.participants[1]!.participantId],
         mode: 'mock',
@@ -3144,6 +3343,7 @@ it('pins sourced passages, groups alternatives, challenges a card and records a 
   await f.meetings.idle(f.sessionId);
   expect((await view()).rounds.at(-1)).toMatchObject({
     challengeCardId: a,
+    message: '이 선택에 반론을 제시해 주세요. Options: answers',
     participantIds: [CONFIG.participants[1]!.participantId],
   });
   expect(
@@ -3257,6 +3457,171 @@ it('chooses one alternative for the whole group, reopens it, and ungroups withou
 
 describe('secretary live notes', () => {
   const ref = (roundId: string, participantId: string) => ({ roundId, participantId });
+  it('recognizes a readback of the same cited report even when the secretary paraphrased it', async () => {
+    const reports = [
+      ['tester', 'The reported cancellation rate is 1.5%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['tester', 'The reported cancellation rate is 15%.'],
+      ['builder', 'The reported cancellation rate is 15%.'],
+    ] as const;
+    let statement = '';
+    const judged: string[] = [];
+    const f = await fixture({
+      persistent: true,
+      reply: () => statement,
+      judgeNotes: async (request) => {
+        judged.push(request.roundId);
+        return { action: 'unverifiedFacts', remote: true };
+      },
+      takeNotes: async ({ roundId, answers }) =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [
+            {
+              text: 'Check cancellations at ' + (statement.includes('1.5') ? '1.5%' : '15%'),
+              sources: [ref(roundId, answers.at(-1)!.participantId)],
+            },
+          ],
+        }),
+    });
+    for (const [i, [speaker, text]] of reports.entries()) {
+      statement = text;
+      await f.send(`readback_${i}`, 'Read the latest figure.', [speaker]);
+      await f.meetings.idle(f.sessionId);
+    }
+    const view = await viewOf(f);
+    expect(judged).toEqual(['round_1', 'round_2', 'round_4']);
+    expect(view.liveNotes?.readings[2]).toMatchObject({ action: 'skip', cardIds: [], error: null });
+    expect(view.board?.cards).toHaveLength(2);
+  });
+
+  it('keeps numerical corrections on the board while collapsing punctuation-only repeats', async () => {
+    const reports = [
+      '성장률은 +5%입니다.',
+      '성장률은 −5%입니다.',
+      '성장률은 -5%입니다!',
+      'The rate is 1.5%.',
+      'The rate is 15%.',
+      'Alarm if x < 10',
+      'Alarm if x > 10',
+      'ALARM if x > 10.',
+    ];
+    let report = '';
+    const f = await fixture({
+      persistent: true,
+      reply: () => report,
+      takeNotes: async () =>
+        JSON.stringify({
+          decisionPoints: [],
+          agreements: [],
+          remainingDissent: [],
+          unverifiedFacts: [{ text: report }],
+        }),
+    });
+    const expected = reports.filter((_, i) => i !== 2 && i !== 7);
+    for (const [i, line] of reports.entries()) {
+      report = line;
+      await f.send(`report_${i}`, 'What changed?', ['tester']);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect((await viewOf(f)).board?.cards.map((card) => card.text)).toEqual(expected);
+  });
+
+  it('requires two different successful speakers for an agreement, even across several replies', async () => {
+    const takeNotes = async (request: MeetingNotesRequest) =>
+      JSON.stringify({
+        decisionPoints: [],
+        remainingDissent: [],
+        unverifiedFacts: [],
+        agreements: [
+          { text: 'A single recommendation', supporters: [ref('round_1', 'tester')] },
+          {
+            text: 'Two turns by the same speaker',
+            supporters: [ref('round_1', 'tester'), ref('round_2', 'tester')],
+          },
+          {
+            text: 'Two people agree',
+            supporters: [ref('round_1', 'tester'), ref(request.roundId, 'architect')],
+          },
+        ],
+      });
+    const f = await fixture({ takeNotes, persistent: true });
+    for (const [i, who] of ['tester', 'tester', 'architect'].entries()) {
+      await f.send(`opinion_${i}`, 'What do you recommend?', [who]);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect((await viewOf(f)).board?.cards).toEqual([
+      expect.objectContaining({
+        kind: 'agreement',
+        text: 'Two people agree',
+        sourceRefs: [ref('round_1', 'tester'), ref('round_3', 'architect')],
+      }),
+    ]);
+  });
+
+  it('never counts an empty answer as a speaker or a source for an agreement', async () => {
+    const f = await fixture();
+    await f.send('opinions', 'What do you suggest?', ['architect', 'tester']);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: view.board!,
+      rounds: [
+        {
+          ...round,
+          answers: round.answers.map((answer) =>
+            answer.participantId === 'tester' ? { ...answer, text: ' \n\t' } : answer,
+          ),
+        },
+      ],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.newest[0]?.replies.map((r) => r.name)).toEqual(['Architect']);
+    expect(request.answers.map((answer) => answer.participantId)).toEqual(['architect']);
+  });
+
+  it('keeps board card titles in display lines without polluting review card text', async () => {
+    const f = await fixture();
+    await f.send('report', '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.', [
+      'architect',
+    ]);
+    await f.meetings.idle(f.sessionId);
+    const view = await viewOf(f);
+    const round = view.rounds[0]!;
+    const request = liveNotesRequest({
+      sessionId: f.sessionId,
+      config: CONFIG,
+      board: {
+        ...view.board!,
+        cards: [
+          {
+            cardId: 'card_titled',
+            kind: 'unverified',
+            title: '장비 임차료 인상',
+            text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+            sourceRefs: [],
+          },
+        ],
+      },
+      rounds: [round],
+      coveredRoundIds: new Set(),
+    });
+    expect(request.review.board[0]).toContain(
+      '장비 임차료 인상: 개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+    );
+    expect(request.review.cards).toEqual([
+      {
+        kind: 'unverified',
+        text: '개발 장비 임차료가 68만원 올랐다는 내용을 검증해야 합니다.',
+      },
+    ]);
+  });
+
   const notesOf = (request: MeetingNotesRequest) => {
     const [first, second] = request.answers.filter((a) => a.roundId === request.roundId);
     return JSON.stringify({
@@ -3275,19 +3640,146 @@ describe('secretary live notes', () => {
               },
             ]
           : [],
-      agreements: first
-        ? [
-            {
-              title: 'Tests first',
-              text: 'Run the tests before release',
-              supporters: [ref(first.roundId, first.participantId)],
-            },
-          ]
-        : [],
+      agreements:
+        first && second
+          ? [
+              {
+                title: 'Tests first',
+                text: 'Run the tests before release',
+                supporters: [
+                  ref(first.roundId, first.participantId),
+                  ref(second.roundId, second.participantId),
+                ],
+              },
+            ]
+          : [],
       remainingDissent: [],
       unverifiedFacts: [{ text: `Unchecked in ${request.roundId}` }],
     });
   };
+
+  it('skips small talk, defers unfinished discussion and focuses the secretary on the next change', async () => {
+    const judge = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } as const;
+    const judgeNotes = vi
+      .fn<NonNullable<MeetingServiceDeps['judgeNotes']>>()
+      .mockResolvedValueOnce({ action: 'skip', remote: true })
+      .mockResolvedValueOnce({ action: 'defer', remote: true })
+      .mockResolvedValueOnce({ action: 'remainingDissent', remote: true })
+      .mockResolvedValueOnce({ action: 'unverifiedFacts', remote: true });
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
+    const f = await fixture({
+      config: { ...CONFIG, judge },
+      persistent: true,
+      judgeNotes,
+      takeNotes,
+    });
+    for (const [id, question] of [
+      ['one', 'Good morning'],
+      ['two', 'An initial suggestion'],
+      ['three', 'An objection'],
+    ] as const) {
+      await f.send(id, question, ['architect']);
+      await f.meetings.idle(f.sessionId);
+    }
+    await f.send('three', 'An objection', ['architect']);
+    await f.meetings.idle(f.sessionId);
+    expect(judgeNotes).toHaveBeenCalledTimes(3);
+    expect(takeNotes).toHaveBeenCalledOnce();
+    const request = takeNotes.mock.calls[0]?.[0];
+    expect(request?.systemPrompt).toContain('Focus on remainingDissent');
+    const newest = request?.content.split('Newest replies:')[1];
+    expect(newest).toContain('An initial suggestion');
+    expect(newest).toContain('An objection');
+    expect(newest).not.toContain('Good morning');
+    const identities = request?.review.newest.flatMap((round) =>
+      round.replies.map((reply) => reply.speaker),
+    );
+    expect(identities).toEqual([expect.any(String), identities?.[0]]);
+    expect(identities).not.toContain('architect');
+    const view = MeetingView.parse(await viewOf(f));
+    expect(view.liveNotes?.readings).toMatchObject([
+      { action: 'skip', cardIds: [], error: null },
+      { action: 'defer', cardIds: [], error: null },
+      { action: 'remainingDissent', judge: { ...judge, applied: true }, error: null },
+    ]);
+    expect(view.decisions).toEqual([]);
+    await f.send('four', 'More evidence', ['tester']);
+    await f.meetings.idle(f.sessionId);
+    const next = takeNotes.mock.calls[1]?.[0].content.split('Newest replies:')[1];
+    expect(next).toContain('More evidence');
+    expect(next).not.toContain('An initial suggestion');
+    expect(takeNotes.mock.calls[1]?.[0].review.cards).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'unverified',
+          text: expect.stringContaining('Unchecked in'),
+        }),
+      ]),
+    );
+  });
+
+  it('keeps a proposal with no card available to a later supporter, then retires both replies', async () => {
+    const reviewed: string[][] = [];
+    const judgeNotes: NonNullable<MeetingServiceDeps['judgeNotes']> = async (request) => {
+      const messages = request.review.newest.map(({ message }) => message);
+      reviewed.push(messages);
+      const action =
+        messages.length > 1 ? 'agreements' : messages[0] === 'Proposal' ? 'decisionPoints' : 'skip';
+      return { action, remote: false };
+    };
+    const f = await fixture({
+      persistent: true,
+      judgeNotes,
+      takeNotes: async (request) =>
+        JSON.stringify({
+          agreements:
+            request.roundId === 'round_2'
+              ? [
+                  {
+                    text: 'Try a single morning session',
+                    supporters: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+                  },
+                ]
+              : [],
+        }),
+    });
+    for (const [id, text, who] of [
+      ['one', 'Proposal', 'architect'],
+      ['two', 'Endorsement', 'tester'],
+      ['three', 'Thanks', 'builder'],
+    ] as const) {
+      await f.send(id, text, [who]);
+      await f.meetings.idle(f.sessionId);
+    }
+    expect(reviewed).toEqual([['Proposal'], ['Proposal', 'Endorsement'], ['Thanks']]);
+    expect((await viewOf(f)).board?.cards).toMatchObject([
+      {
+        kind: 'agreement',
+        sourceRefs: [ref('round_1', 'architect'), ref('round_2', 'tester')],
+      },
+    ]);
+  });
+
+  it('cancels a pending notes decision when paused and never sends a late result to the secretary', async () => {
+    const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
+    const judgeNotes = vi.fn<NonNullable<MeetingServiceDeps['judgeNotes']>>(
+      (_request, _judge, stop) =>
+        new Promise((resolve) =>
+          stop.onCancel(() => resolve({ action: 'unverifiedFacts', remote: false })),
+        ),
+    );
+    const f = await fixture({ persistent: true, judgeNotes, takeNotes });
+    await f.send('one', 'Check the facts', ['architect']);
+    await vi.waitFor(() => expect(judgeNotes).toHaveBeenCalledOnce());
+    await f.meetings.board(f.sessionId, {
+      commandId: 'pause',
+      expectedRevision: (await viewOf(f)).revision,
+      action: { kind: 'set_live_notes', paused: true },
+    });
+    await f.meetings.idle(f.sessionId);
+    expect(takeNotes).not.toHaveBeenCalled();
+    expect((await viewOf(f)).liveNotes).toMatchObject({ paused: true, readings: [] });
+  });
 
   it('reads a finished round once with the secretary model and only adds cards', async () => {
     const takeNotes = vi.fn(async (request: MeetingNotesRequest) => notesOf(request));
@@ -3381,11 +3873,14 @@ describe('secretary live notes', () => {
       coveredRoundIds: new Set(),
     });
     expect(early.answers).toEqual([]);
+    expect(early.review.newest.flatMap((round) => round.replies)).toEqual([]);
     expect(early.content).not.toContain('answers');
 
     release();
     await f.meetings.idle(f.sessionId);
     expect(takeNotes).toHaveBeenCalledTimes(1);
+    const shown = takeNotes.mock.calls[0]![0].review.newest.flatMap((round) => round.replies);
+    expect(new Set(shown.map((entry) => entry.speaker)).size).toBe(3);
     expect(takeNotes.mock.calls[0]![0].answers.map((a) => a.participantId).sort()).toEqual([
       'architect',
       'builder',
@@ -3585,7 +4080,10 @@ describe('secretary live notes', () => {
             supporters: [ref('round_1', 'architect'), ref('round_1', 'tester')],
           },
           { text: 'The secretary agrees', supporters: [ref('round_1', SECRETARY_ID)] },
-          { text: 'Real agreement', supporters: [ref('round_1', 'architect')] },
+          {
+            text: 'Real agreement',
+            supporters: [ref('round_1', 'architect'), ref('round_1', 'builder')],
+          },
         ],
         remainingDissent: [
           { ...ref('round_1', 'builder'), text: 'Real dissent' },
@@ -3839,14 +4337,14 @@ describe('secretary live notes', () => {
 
   it('keeps the topic, the core mark and the round a decision point came from', async () => {
     const takeNotes = vi.fn(async (request: MeetingNotesRequest) => {
-      const [first, second] = request.answers;
+      const supporters = request.answers.map((a) => ref(a.roundId, a.participantId));
       return JSON.stringify({
         decisionPoints: [
           {
             title: 'Which storage?',
             topic: 'Storage',
             importance: 'core',
-            options: [first!, second!].map((answer) => ({
+            options: request.answers.map((answer) => ({
               text: `${answer.name} storage`,
               sources: [ref(answer.roundId, answer.participantId)],
             })),
@@ -3856,12 +4354,12 @@ describe('secretary live notes', () => {
           {
             text: 'Ship behind a flag',
             importance: 'core',
-            supporters: [ref(first!.roundId, first!.participantId)],
+            supporters,
           },
           {
             text: 'Name it later',
             importance: 'vital',
-            supporters: [ref(first!.roundId, first!.participantId)],
+            supporters,
           },
         ],
         remainingDissent: [],
@@ -4113,7 +4611,7 @@ describe('the person’s decisions reach later answers', () => {
     });
     const adopted = (
       cardId: string,
-      field: import('@corral/contracts').MeetingDecisionItemMeta['field'],
+      field: Exclude<import('@corral/contracts').MeetingDecisionItemMeta['field'], 'agreements'>,
     ) => ({
       disposition: 'adopted' as const,
       field,

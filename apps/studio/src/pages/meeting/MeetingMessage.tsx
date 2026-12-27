@@ -1,5 +1,6 @@
 import {
   type MeetingConfig,
+  type MeetingHandoffReceipt,
   type MeetingView,
   SECRETARY_ID,
   type TextAttachment,
@@ -12,6 +13,7 @@ import { useMeetingPeople } from '../../workbench/meetingPeople.ts';
 import { useQuoteHome } from '../../workbench/quoteHome.ts';
 import { SentQuotes } from '../../workbench/ReplySelection.tsx';
 import { isQuote, TextAttachmentList } from '../../workbench/TextAttachments.tsx';
+import { WorkResultCard } from './WorkResultCard.tsx';
 
 type RoundView = MeetingView['rounds'][number];
 
@@ -30,11 +32,13 @@ export function MeetingMessage({
   sessionId,
   round,
   config,
+  handoffs,
   queuedBehindTeam,
 }: {
   sessionId: string;
   round: RoundView;
   config: MeetingConfig;
+  handoffs: readonly MeetingHandoffReceipt[];
   queuedBehindTeam?: boolean;
 }) {
   const t = useTranslations('Meetings');
@@ -65,6 +69,7 @@ export function MeetingMessage({
     );
   return (
     <div className="chat-turn flex flex-col items-end gap-1">
+      {round.workResult ? <WorkResultCard result={round.workResult} handoffs={handoffs} /> : null}
       <ChatMessage
         from="user"
         layout={false}

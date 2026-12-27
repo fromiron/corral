@@ -2,7 +2,7 @@ import { type MeetingConfig, MeetingState } from '@corral/contracts';
 import { FakeClock } from '@corral/testkit';
 import { describe, expect, it, vi } from 'vitest';
 import { createKeyValueCorralRepository, decisionBrief, decisionSections } from '../src/index.ts';
-import { meetingBoardDraft } from '../src/meeting-board.ts';
+import { editBoard, meetingBoardDraft } from '../src/meeting-board.ts';
 import {
   activeMeetingDecision,
   MeetingDecisionsService,
@@ -48,6 +48,29 @@ it('keeps user wording while omitting only empty handoff sections, including on 
   ).toBeNull();
   expect(decisionSections(original + '\n\nUnexpected text')).toBeNull();
 });
+it('keeps option names and questions once when the minutes repeat their descriptions', () => {
+  const board = {
+    commands: [],
+    challenges: [],
+    alternativeGroups: [{ groupId: 'g', label: 'Database', cardIds: ['a', 'b'] }],
+    cards: [
+      { kind: 'claim' as const, cardId: 'a', title: 'SQLite', text: 'Single file', sourceRefs: [] },
+      { kind: 'claim' as const, cardId: 'b', title: 'MySQL', text: 'MySQL.', sourceRefs: [] },
+    ],
+    cardDispositions: [
+      { disposition: 'adopted' as const, field: 'scope' as const, cardId: 'a', itemId: 'ia' },
+      { disposition: 'rejected' as const, cardId: 'b', itemId: 'ib' },
+    ],
+  };
+  const draft = meetingBoardDraft(
+    { ...content, scope: ['Single file.'], rejectedAlternatives: ['MySQL'] },
+    board,
+  );
+  expect(draft.content.scope).toEqual(['Database: SQLite (Single file)']);
+  expect(draft.content.rejectedAlternatives).toEqual(['Database: MySQL']);
+  expect(meetingBoardDraft(draft.content, board)).toEqual(draft);
+});
+
 const document = {
   issues: ['Split the service?'],
   claims: [{ roundId: 'r1', participantId: 'a', text: 'Keep one service.' }],
@@ -234,7 +257,10 @@ describe('structured minutes and human decisions', () => {
               { text: 'Use files', sources: [] },
             ],
           },
-          { title: 'One service or two?', options: [said('One', 'a'), said('Two', 'b')] },
+          {
+            title: 'One service or two?',
+            options: [{ ...said('Keep one service', 'a'), title: 'One' }, said('Two', 'b')],
+          },
         ],
       }),
     );
@@ -246,6 +272,13 @@ describe('structured minutes and human decisions', () => {
       'One service or two?',
     ]);
     expect(state.board?.cards.map((card) => card.text)).not.toContain('Use SQLite');
+    const board = state.board!;
+    const cardId = board.alternativeGroups[0]!.cardIds[0]!;
+    const draft = meetingBoardDraft(content, {
+      ...board,
+      cardDispositions: [{ disposition: 'adopted', field: 'scope', cardId, itemId: 'picked' }],
+    });
+    expect(draft.content.scope).toContain('One service or two?: One (Keep one service.)');
     expect(state.board?.cards.filter((card) => card.kind === 'candidate')).toHaveLength(1);
   });
 
@@ -265,6 +298,41 @@ describe('structured minutes and human decisions', () => {
     ).toMatchObject({ ok: false, error: 'invalid' });
   });
 
+  it('keeps the visible decision when a card is reopened after the click', async () => {
+    const f = await setup();
+    await f.record();
+    const session = (await f.repository.getSession('meeting'))!;
+    const meeting = session.meeting!;
+    const board = meeting.board!;
+    const cardId = board.cards.find((c) => c.kind === 'claim')!.cardId;
+    const chosen = editBoard(
+      meeting,
+      {
+        commandId: 'choose',
+        expectedRevision: session.revision,
+        action: {
+          kind: 'set_card_disposition',
+          cardId,
+          disposition: 'adopted',
+          field: 'scope',
+        },
+      },
+      null,
+      '',
+    );
+    if (!chosen.ok) throw Error(chosen.message);
+    const draft = meetingBoardDraft(content, chosen.board);
+    const saved = await f.service.adopt('meeting', { commandId: 'freeze', ...draft });
+    expect(saved).toMatchObject({
+      ok: true,
+      decision: {
+        content: draft.content,
+        itemMetadata: expect.arrayContaining(draft.itemMetadata),
+      },
+    });
+    expect((await f.state()).board!.cardDispositions).toEqual([]);
+  });
+
   it('saves a decision the person hands over without a secretary draft, agreements included', async () => {
     const f = await setup();
     await f.record();
@@ -273,23 +341,48 @@ describe('structured minutes and human decisions', () => {
     const agreement = board.cards.find((card) => card.kind === 'agreement');
     if (!agreement) throw new Error('fixture agreement missing');
     const draft = meetingBoardDraft({ ...content, scope: [] }, board);
-    expect(draft.content.scope).toEqual([agreement.text]);
+    expect(draft.content.scope).toEqual([]);
+    expect(decisionBrief(draft.content)).toContain('Participant agreements\n- ' + agreement.text);
     const saved = await f.service.adopt('meeting', {
       commandId: 'by_hand',
       content: draft.content,
       itemMetadata: draft.itemMetadata,
     });
-    expect(saved).toMatchObject({ ok: true, decision: { content: { scope: [agreement.text] } } });
+    expect(saved).toMatchObject({
+      ok: true,
+      decision: { content: { agreements: [agreement.text] } },
+    });
     if (!saved.ok) return;
-    expect(saved.decision.itemMetadata?.find((item) => item.field === 'scope')?.boardCardId).toBe(
-      agreement.cardId,
-    );
+    expect(
+      saved.decision.itemMetadata?.find((item) => item.field === 'agreements')?.boardCardId,
+    ).toBe(agreement.cardId);
     expect(activeMeetingDecision(await f.state(), saved.decision.versionId)).toEqual(
       saved.decision,
     );
     expect(
       await f.service.adopt('meeting', { commandId: 'half', minutesId: 'r2', content }),
     ).toMatchObject({ ok: false, error: 'invalid' });
+  });
+
+  it('does not turn a saved goal into a generated one on replay without an adoption hash', async () => {
+    const f = await setup();
+    const session = await f.repository.getSession('meeting');
+    if (!session?.meeting) throw new Error('fixture meeting missing');
+    const request = { commandId: 'saved', content };
+    const saved = {
+      ...request,
+      versionId: 'v1',
+      supersedesVersionId: null,
+      createdAt: f.clock.nowIso(),
+    };
+    await f.repository.updateSession('meeting', {
+      expectedRevision: session.revision,
+      meeting: { ...session.meeting, decisions: [saved] },
+    });
+    expect(await f.service.adopt('meeting', { ...request, generatedGoal: true })).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
   });
 
   it('edits create new immutable versions and withdrawal is an idempotent human record', async () => {

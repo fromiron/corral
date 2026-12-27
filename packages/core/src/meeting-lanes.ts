@@ -147,14 +147,13 @@ export function meetingLanes(view: MeetingView): MeetingLanes {
       entry.card.kind !== 'agreement' ||
       entry.ruling?.disposition === 'adopted',
   );
-  const decided = taken.length + lanes.agreed.length;
   return {
     decide: coreFirst(lanes.decide),
     verify: coreFirst(lanes.verify),
     settled: lanes.settled.toSorted((a, b) => (ruledAt.get(b.id) ?? 0) - (ruledAt.get(a.id) ?? 0)),
     agreed: coreFirst(lanes.agreed),
     record,
-    decided,
+    decided: taken.length,
     open: lanes.decide.length,
     empty:
       !lanes.settled.length && !lanes.agreed.length && !lanes.decide.length && !lanes.verify.length,

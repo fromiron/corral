@@ -4,6 +4,7 @@ import { ResourcePath } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { ModelChoice } from './model-choice.ts';
 import { ReasoningPolicy } from './reasoning.ts';
+import { RunStatus, WorkPhase } from './states.ts';
 
 // a meeting is a group chat with optional roles. Legacy reply batches keep their
 // persisted IDs for history, cancellation and replay; they are not a conversation limit.
@@ -52,7 +53,33 @@ export const MeetingParticipant = z.strictObject({
 });
 export type MeetingParticipant = z.infer<typeof MeetingParticipant>;
 
-/** Local-only selection input: posted text and configured roles, never provider credentials. */
+const judgeModel = {
+  provider: z.string().min(1).max(128),
+  modelId: z.string().min(1).max(256),
+};
+const chatJudge = z.strictObject({ kind: z.literal('chat'), ...judgeModel, profileId: Identifier });
+const classifier = z.strictObject({ kind: z.literal('classifier'), ...judgeModel });
+export const MeetingJudge = z.discriminatedUnion('kind', [chatJudge, classifier]);
+export type MeetingJudge = z.infer<typeof MeetingJudge>;
+const MeetingJudgeUse = z.discriminatedUnion('kind', [
+  chatJudge.extend({ applied: z.boolean() }),
+  classifier.extend({ applied: z.boolean() }),
+]);
+export interface MeetingJudgeOption {
+  judge: MeetingJudge;
+  name: string;
+  providerName: string;
+  releaseDate?: string;
+  price?: { input: number; output: number };
+  subscription?: boolean;
+}
+export const MeetingJudgeUpdate = z.strictObject({
+  expectedRevision: z.int().positive(),
+  judge: MeetingJudge.nullable(),
+});
+export type MeetingJudgeUpdate = z.infer<typeof MeetingJudgeUpdate>;
+
+/** Host input. External judges get only the question, public turns, names and roles. */
 export interface MeetingSelectionInput {
   message: string;
   participants: {
@@ -63,6 +90,26 @@ export interface MeetingSelectionInput {
     prompt: string;
   }[];
   history: { id?: string; participantId: string | null; text: string }[];
+}
+
+export const MEETING_HISTORY_LIMIT = 12;
+
+export function meetingTextKey(text: string) {
+  const tokens = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('−', '-')
+    .match(/[\p{L}\p{M}]+|\p{N}+(?:[.,:/]\p{N}+)*|!=|-(?=\s*\p{N})|[\p{Sm}\p{Sc}%‰°]/gu);
+  return tokens?.join(' ') ?? '';
+}
+
+export function meetingJudgeHistory(input: MeetingSelectionInput) {
+  const eligible = new Set(input.participants.map((p) => p.participantId));
+  const history = input.history.filter(({ text }) => text.trim()).slice(-MEETING_HISTORY_LIMIT);
+  const lastSpeaker = history.findLast(
+    ({ participantId }) => participantId !== null && eligible.has(participantId),
+  )?.participantId;
+  return { history, lastSpeaker };
 }
 
 /** One participant's selector score; higher fits the message better. */
@@ -85,7 +132,7 @@ export interface MeetingSelectorResult {
 export const MEETING_SELECTION_REASONS = {
   explicit: ['composer_recipients', 'request_minutes', 'rebuttal', 'saved_recipients'],
   mention: ['mention', 'participant_mention'],
-  address: ['addressed'],
+  address: ['addressed', 'everyone', 'follow_up', 'closing'],
   selector: ['top_score', 'continuity', 'no_reply_needed'],
   fallback: [
     'reply_target',
@@ -103,6 +150,16 @@ export type MeetingSelectionReason<S extends SelectionStrategy = SelectionStrate
 /** How a round's recipients were chosen, kept with the round. */
 export const MeetingSelection = z
   .strictObject({
+    judge: MeetingJudgeUse.optional(),
+    exclusions: z
+      .array(
+        z.strictObject({
+          participantIds: z.array(Identifier).min(1).max(6),
+          phrase: z.string().min(1),
+        }),
+      )
+      .max(6)
+      .optional(),
     /** explicit: chosen by the person; mention: @mention; address: the message's address rules;
      * selector: selector scores and the policy; fallback: the fallback rule. */
     strategy: z.enum(['explicit', 'mention', 'address', 'selector', 'fallback']),
@@ -125,6 +182,7 @@ export type MeetingSelection = z.infer<typeof MeetingSelection>;
 export const MeetingConfig = z
   .strictObject({
     version: z.literal(1),
+    judge: MeetingJudge.optional(),
     participants: z.array(MeetingParticipant).min(1).max(6),
     secretary: z.strictObject({
       ...meetingModel,
@@ -132,6 +190,10 @@ export const MeetingConfig = z
       prompt: z.string().trim().min(1).max(4000).optional(),
     }),
   })
+  .refine(
+    ({ judge, participants }) => !judge || participants.length > 1,
+    'Choosing a speaker requires at least two participants.',
+  )
   .refine(
     ({ participants, secretary }) =>
       [...participants, secretary].every((model) => !model.externalAgent || !model.reasoning),
@@ -180,7 +242,35 @@ export type MeetingAnswer = z.infer<typeof MeetingAnswer>;
 
 const Collaboration = z.enum(['synthesize', 'verify']);
 
+export const MeetingWorkResult = z.strictObject({
+  diagnostics: z.strictObject({
+    decisionVersionId: Identifier,
+    targetSessionId: Identifier,
+    runId: Identifier,
+    artifactVersionId: Identifier.nullable(),
+  }),
+  phase: WorkPhase,
+  status: RunStatus,
+  round: z.int().positive(),
+  text: z.string().max(16_000).nullable(),
+  shortened: z.boolean(),
+  points: z.array(z.string()),
+  checks: z.array(
+    z.strictObject({
+      name: z.string().optional(),
+      verdict: z.enum(['pass', 'fail', 'unverified', 'not run']),
+      reason: z.string().optional(),
+    }),
+  ),
+  review: z.string().optional(),
+  goal: z.string().optional(),
+  adoption: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type MeetingWorkResult = z.infer<typeof MeetingWorkResult>;
+
 const MeetingRoundFields = z.strictObject({
+  workResult: MeetingWorkResult.optional(),
   reportVersion: z.literal(2).optional(),
   completion: z
     .union([
@@ -285,10 +375,12 @@ export const MeetingAnswerReference = z.strictObject({
 });
 export type MeetingAnswerReference = z.infer<typeof MeetingAnswerReference>;
 
-const DecisionLines = z.array(z.string().trim().min(1).max(4000)).max(100);
+export const DECISION_LINE_MAX = 4000 + 120 + 4000 + 5;
+const DecisionLines = z.array(z.string().trim().min(1).max(DECISION_LINE_MAX)).max(100);
 export const MeetingDecisionContent = z.strictObject({
   goal: z.string().trim().min(1).max(4000),
   scope: DecisionLines,
+  agreements: DecisionLines.optional(),
   excludedScope: DecisionLines,
   acceptanceCriteria: DecisionLines,
   remainingDissent: DecisionLines,
@@ -300,10 +392,11 @@ export const MeetingDecisionContent = z.strictObject({
 export type MeetingDecisionContent = z.infer<typeof MeetingDecisionContent>;
 
 export const MeetingReadPath = ResourcePath;
-export const DecisionField = MeetingDecisionContent.omit({ goal: true }).keyof();
+export const DecisionField = MeetingDecisionContent.omit({ goal: true, agreements: true }).keyof();
+export const DecisionItemField = MeetingDecisionContent.omit({ goal: true }).keyof();
 export const MeetingDecisionItemMeta = z.strictObject({
   itemId: Identifier,
-  field: DecisionField,
+  field: DecisionItemField,
   index: z.int().min(0).max(99),
   sourceRefs: z.array(MeetingAnswerReference).max(200).optional(),
   boardCardId: Identifier.optional(),
@@ -375,6 +468,7 @@ export const MeetingBoardAction = z.discriminatedUnion('kind', [
   }),
   Challenge.omit({ roundId: true }).extend({
     kind: z.literal('challenge_card'),
+    prompt: z.string().trim().min(1).max(200).optional(),
     mode: z.enum(['mock', 'live']),
   }),
   z.strictObject({
@@ -460,7 +554,18 @@ export const MeetingLiveNotesDocument = z.strictObject({
 });
 export type MeetingLiveNotesDocument = z.infer<typeof MeetingLiveNotesDocument>;
 
+export const MeetingNoteAction = z.enum([
+  'skip',
+  'defer',
+  'decisionPoints',
+  'agreements',
+  'remainingDissent',
+  'unverifiedFacts',
+]);
+export type MeetingNoteAction = z.infer<typeof MeetingNoteAction>;
 const LiveNotesReading = z.strictObject({
+  action: MeetingNoteAction.optional(),
+  judge: MeetingJudgeUse.optional(),
   roundId: Identifier,
   createdAt: z.string(),
   cardIds: z.array(Identifier),
@@ -482,7 +587,8 @@ export const MeetingMinutes = z.strictObject({
 export type MeetingMinutes = z.infer<typeof MeetingMinutes>;
 
 export const MeetingDecisionVersion = z.strictObject({
-  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
+  generatedGoal: z.literal(true).optional(),
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   adoptionHash: z.string().optional(),
   versionId: Identifier,
   commandId: Identifier,
@@ -503,7 +609,8 @@ export const MeetingDecisionWithdrawal = z.strictObject({
 export type MeetingDecisionWithdrawal = z.infer<typeof MeetingDecisionWithdrawal>;
 
 export const MeetingAdoptDecisionRequest = z.strictObject({
-  itemMetadata: z.array(MeetingDecisionItemMeta).max(800).optional(),
+  generatedGoal: MeetingDecisionVersion.shape.generatedGoal,
+  itemMetadata: z.array(MeetingDecisionItemMeta).max(900).optional(),
   commandId: Identifier,
   minutesId: Identifier.optional(),
   candidateId: Identifier.optional(),

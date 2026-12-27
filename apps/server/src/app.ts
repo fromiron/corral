@@ -59,6 +59,8 @@ import {
   MeetingAdoptDecisionRequest,
   MeetingBoardRequest,
   MeetingConfig,
+  MeetingJudge,
+  MeetingJudgeUpdate,
   MeetingRoundRequest,
   MeetingWithdrawDecisionRequest,
   MessageBranchPoint,
@@ -148,6 +150,7 @@ import {
   queuedSessionCommandId,
   queueEntryRevision,
   queueSubmissionRevision,
+  REQUEST_EVENT_TYPES,
   RetiredArchiveFormat,
   redactCredentialsAndPaths,
   SessionAdvisor,
@@ -402,6 +405,7 @@ export interface ServerOptions {
 }
 
 export interface LiveModels {
+  decisionFetch?: typeof fetch;
   /** pi-ai's model catalog, resolving request auth from `credentials`. */
   models: MutableModels;
   credentials: CredentialStore;
@@ -717,6 +721,7 @@ async function createCorralServer(
       workspace.config.modelProfiles ?? (await options.live.defaultProfiles?.()) ?? [],
       {
         credentials: options.live.credentials,
+        ...(options.live.decisionFetch ? { decisionFetch: options.live.decisionFetch } : {}),
         getDeviceId: options.live.getDeviceId,
         ...(options.live.subscriptionModels
           ? { subscriptionModels: options.live.subscriptionModels }
@@ -968,6 +973,7 @@ async function createCorralServer(
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
     onRunStarted: () => backgroundChecks.runStarted(),
+    compareChecks: (work) => backgroundChecks.compareStart(work),
     failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),
@@ -1076,6 +1082,13 @@ async function createCorralServer(
   // meeting rounds start each answer as its own Run through the same Coordinator.
   const meetings = new MeetingService({
     meetingBudgets,
+    ...(registry
+      ? {
+          judgeParticipants: (request) => registry.judgeParticipants(request),
+          judgeNotes: (request, judge, signal, reserve) =>
+            registry.judgeNotes(request, judge, signal, reserve, local?.meeting.rankNotes),
+        }
+      : {}),
     meetingReadsAllowed: (id) => files.meetingReadsAllowed(id),
     webSearch: inputs.webSearchEnabled,
     ...(local
@@ -1112,6 +1125,7 @@ async function createCorralServer(
                   systemPrompt: request.systemPrompt,
                   content: request.content,
                   operationId: `meeting_notes_${request.roundId}`,
+                  sessionId: request.sessionId,
                   onDispatch: reserve,
                   profileId: request.modelProfile,
                   ...(request.reasoning ? { reasoning: request.reasoning } : {}),
@@ -1486,7 +1500,7 @@ async function createCorralServer(
 
   // ── models ─────────────────────────────────────────────────────────
   // Status and expiry only; tokens never appear in these answers.
-  app.get('/api/v1/model-profiles', async () => registry?.profilesView() ?? []);
+  app.get('/api/v1/model-profiles', async () => registry?.profilesView('newest') ?? []);
   app.get('/api/v1/model-auth', async () => registry?.authView() ?? []);
   type ProviderParams = { Params: { providerId: string } };
   app.post<ProviderParams>('/api/v1/models/providers/:providerId/quota', async (request, reply) => {
@@ -1677,6 +1691,46 @@ async function createCorralServer(
     registry?.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
     return { choice: body.choice, revision: written.revision };
   });
+  const meetingJudgeSetting = '/api/v1/settings/meeting-judge';
+  app.get(meetingJudgeSetting, async (_request, reply) => {
+    try {
+      const { config, revision } = readWorkspaceConfig(workspace.root);
+      return reply.header('Cache-Control', 'private, no-store').send({
+        choice: config.newMeetingJudge ?? null,
+        revision,
+      });
+    } catch {
+      return fail(reply, 'SCHEMA_INVALID', 'workspace configuration is invalid');
+    }
+  });
+  app.put(meetingJudgeSetting, async (request, reply) => {
+    const body = parse(
+      z.strictObject({
+        choice: MeetingJudge.nullable(),
+        expectedRevision: z.string().min(1).max(100),
+      }),
+      request,
+      reply,
+    );
+    if (!body) return reply;
+    if (body.choice && !(await registry?.canJudge(body.choice)))
+      return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
+    const written = writeConfigFields(
+      workspace.root,
+      { newMeetingJudge: body.choice },
+      body.expectedRevision,
+    );
+    if (!written.ok)
+      return fail(
+        reply,
+        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
+        written.errors.join('; '),
+      );
+    workspace.config = written.config;
+    workspace.configRevision = written.revision;
+    registry?.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
+    return { choice: body.choice, revision: written.revision };
+  });
   app.get('/api/v1/model-config', async (_request, reply) => {
     if (!registry) return noLive(reply);
     let snapshot: ReturnType<typeof readWorkspaceConfig>;
@@ -1690,6 +1744,9 @@ async function createCorralServer(
         snapshot.config.modelProfiles ?? (await options.live?.defaultProfiles?.()) ?? [],
       modelProviders: snapshot.config.modelProviders ?? [],
       modelContextWindows: snapshot.config.modelContextWindows ?? [],
+      ...(snapshot.config.newMeetingJudge
+        ? { newMeetingJudge: snapshot.config.newMeetingJudge }
+        : {}),
       usingDefaults: snapshot.config.modelProfiles === undefined,
       revision: snapshot.revision,
       effectiveProfiles: registry.contextPolicies(
@@ -2364,11 +2421,7 @@ async function createCorralServer(
         return run;
       const projection = coordinator.findSnapshot(run.runId)?.projection;
       if (!projection) return run;
-      const events = Object.values(projection.executions).some(
-        (execution) => execution.status === 'waiting_approval',
-      )
-        ? store.readEvents(run.runId, 0)
-        : [];
+      const events = () => store.readEventsByType(run.runId, REQUEST_EVENT_TYPES);
       return pendingInteractions(events, projection).length
         ? { ...run, hasPendingInteractions: true }
         : run;
@@ -2522,7 +2575,10 @@ async function createCorralServer(
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck'> = {
     precheck: (request, newSession) => {
       const checks = request.checkIds;
-      if (checks?.length) {
+      if (
+        checks?.length &&
+        !handoffStarts.get(request.commandId)?.meetingHandoff?.automaticChecks
+      ) {
         if (
           !request.sessionId ||
           (newSession?.mode ?? files.sessionFiles(request.sessionId).mode) !== 'copy'
@@ -2605,7 +2661,7 @@ async function createCorralServer(
           ? harnesses.previewSessionDefault()
           : harnesses.sessionDefault()
         : null,
-    preview: ({ sessionId, main, options }, newSession) => {
+    preview: ({ sessionId, main, options, commandId }, newSession) => {
       if (!sessionId) return null;
       if (main.externalAgentId) {
         if (!main.mcpTools?.length) return null;
@@ -2658,7 +2714,11 @@ async function createCorralServer(
           newSession ? undefined : sessionId,
         );
         if (result.snapshot) {
-          if (options.checkIds?.length && !result.snapshot.allowedTools.includes('run_check'))
+          if (
+            options.checkIds?.length &&
+            !handoffStarts.get(commandId)?.meetingHandoff?.automaticChecks &&
+            !result.snapshot.allowedTools.includes('run_check')
+          )
             return {
               field: 'harness',
               code: 'CAPABILITY_DENIED',
@@ -2799,7 +2859,21 @@ async function createCorralServer(
     },
   });
   const recordedStart = (commandId: string) => coordinator.startResult(commandId);
+  const handoffWork = (firstRunId: string) => {
+    let runId = firstRunId;
+    let repairCount = 0;
+    for (;;) {
+      const snapshot = coordinator.getRunSnapshot(runId);
+      const work = snapshot && coordinator.getWorkRequest(snapshot.requestId);
+      if (!work) return null;
+      repairCount += work.round - 1;
+      const recovery = continuations.read(work.currentRunId);
+      if (recovery?.status !== 'continued') return { work, repairCount };
+      runId = recovery.successorRunId;
+    }
+  };
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    workspace: { files, harnesses, coordinator },
     registeredScenarioIds: (projectId) =>
       (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,
@@ -2836,7 +2910,7 @@ async function createCorralServer(
       handoffStarts.get(commandId)?.controller.abort();
       if (result.receipt.error) throw new Error(result.receipt.error.message);
       if (!result.runId) return;
-      const work = result.requestId && coordinator.getWorkRequest(result.requestId);
+      const work = handoffWork(result.runId)?.work;
       if (!work || work.sessionId !== sessionId)
         throw new Error('The target request is unavailable.');
       if (TERMINAL_WORK_PHASES.has(work.phase) || work.phase === 'stopping') return;
@@ -2861,9 +2935,9 @@ async function createCorralServer(
       if (cancellation.error) throw new Error(cancellation.error.message);
     },
     runResult: (firstRunId) => {
-      const first = coordinator.getRunSnapshot(firstRunId);
-      const work = first && coordinator.getWorkRequest(first.requestId);
-      if (!work) return null;
+      const current = handoffWork(firstRunId);
+      if (!current) return null;
+      const { work, repairCount } = current;
       const runId = work.currentRunId;
       const { projection } = coordinator.getSnapshot(runId);
       const artifactVersionId = projection.output?.artifactVersionIds[0] ?? null;
@@ -2872,6 +2946,7 @@ async function createCorralServer(
         phase: work.phase,
         status: projection.status,
         artifactVersionId,
+        repairCount,
         conditions: work,
         text:
           (artifactVersionId ? coordinator.getArtifactText(runId, artifactVersionId) : null) ??
@@ -2879,7 +2954,8 @@ async function createCorralServer(
           null,
       };
     },
-    discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
+    discuss: (sessionId, request, workResult) =>
+      meetings.send(sessionId, request, { quotedText: true, workResult }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   registerMeetingBotRoutes(app, bots);
@@ -5005,6 +5081,8 @@ async function createCorralServer(
     if (!body) return reply;
     if (body.projectId === ASSISTANT_PROJECT_ID && body.meeting)
       return fail(reply, 'CAPABILITY_DENIED', 'A meeting belongs to a project.');
+    if (body.meeting?.judge && !(await registry?.canJudge(body.meeting.judge)))
+      return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
     return sessionReply(reply, await corrals.createSession(body), true);
   });
   const cliProjectFolder = db.prepare(
@@ -5808,6 +5886,18 @@ async function createCorralServer(
       );
     return reply.send({ ...result, view: await meetings.view(sessionId) });
   };
+  app.get('/api/v1/meeting-judges', async () => registry?.meetingJudges() ?? []);
+  app.put<{ Params: { sessionId: string } }>(
+    '/api/v1/sessions/:sessionId/meeting/judge',
+    async (request, reply) => {
+      const body = parse(MeetingJudgeUpdate, request, reply);
+      if (!body) return reply;
+      if (body.judge && !(await registry?.canJudge(body.judge)))
+        return fail(reply, 'SCHEMA_INVALID', 'Choose a connected meeting judge.');
+      const { sessionId } = request.params;
+      return meetingReply(reply, sessionId, await meetings.setJudge(sessionId, body));
+    },
+  );
   app.get<{ Params: { sessionId: string } }>(
     '/api/v1/sessions/:sessionId/meeting',
     async (request, reply) =>
@@ -5990,7 +6080,7 @@ async function createCorralServer(
         .all(request.params.runId, request.params.artifactId),
   );
 
-  const sessionSearch = new SessionSearch(db);
+  const sessionSearch = new SessionSearch(db, store);
   app.post('/api/v1/sessions/search', async (request, reply) => {
     const body = parse(SessionSearchRequest, request, reply);
     if (!body) return reply;
@@ -6251,28 +6341,29 @@ async function createCorralServer(
     async (request, reply) => {
       const { runId, versionId } = request.params;
       const projection = coordinator.findSnapshot(runId)?.projection;
-      const known =
-        projection &&
-        (projection.artifacts[versionId] ||
-          coordinator
-            .getRunSnapshot(runId)
-            ?.input.images?.some((image) => image.imageId === versionId) ||
-          Object.values(projection.modelCalls).some(
-            (call) => call.responseRef === versionId || call.progressRef === versionId,
-          ) ||
-          Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
-          isAdviceQuestion(projection, versionId) ||
-          projection.planBodyRefs?.includes(versionId) ||
-          projection.currentCriteriaVersionId === versionId ||
-          Object.values(projection.patches).some(
-            (patch) =>
-              patch.kind === 'criteria' &&
-              (patch.before.criteriaVersionId === versionId ||
-                patch.after.criteriaVersionId === versionId),
-          ) ||
-          coordinator.getRunSnapshot(runId)?.criteriaVersionId === versionId ||
+      if (!projection) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+      const projected =
+        projection.artifacts[versionId] ||
+        Object.values(projection.modelCalls).some(
+          (call) => call.responseRef === versionId || call.progressRef === versionId,
+        ) ||
+        Object.values(projection.toolCalls).some((call) => call.resultRef === versionId) ||
+        isAdviceQuestion(projection, versionId) ||
+        projection.planBodyRefs?.includes(versionId) ||
+        projection.currentCriteriaVersionId === versionId ||
+        Object.values(projection.patches).some(
+          (patch) =>
+            patch.kind === 'criteria' &&
+            (patch.before.criteriaVersionId === versionId ||
+              patch.after.criteriaVersionId === versionId),
+        );
+      if (!projected) {
+        const snapshot = coordinator.getRunSnapshot(runId);
+        const known =
+          snapshot?.criteriaVersionId === versionId ||
+          snapshot?.input.images?.some((image) => image.imageId === versionId) ||
           store
-            .readEvents(runId, 0)
+            .readEventsByType(runId, [...REQUEST_EVENT_TYPES, 'extension.ui_notified'])
             .some(
               (event) =>
                 ((event.type === 'user_input.requested' ||
@@ -6282,11 +6373,10 @@ async function createCorralServer(
                 ((event.type === 'user_input.answered' || event.type === 'extension.ui_answered') &&
                   event.payload.answerRef === versionId) ||
                 (event.type === 'approval.requested' && event.payload.tool?.bodyRef === versionId),
-            ));
-      if (!known) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+            );
+        if (!known) return fail(reply, 'TARGET_NOT_FOUND', 'no such version');
+      }
       reply.header('Cache-Control', 'private, no-store');
-      if (!canReadArtifactBody(projection ?? null, versionId, store.readEvents(runId, 0)))
-        return { text: null, bodyAvailable: false };
       const text = coordinator.getArtifactText(runId, versionId);
       return text === null ? { text: null, bodyAvailable: false } : { text };
     },

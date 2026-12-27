@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { PARSER_VERSION } from '@corral/code-intelligence';
-import type { CheckQueueReason, Clock, Scheduler } from '@corral/contracts';
+import type { CheckQueueReason, Clock, Scheduler, WorkCheck, WorkRequest } from '@corral/contracts';
 import { StructuralPair } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
+import { type RunEvidenceRow, retainedRunStart } from '../files/run-end-evidence.ts';
 import type {
   BackgroundCheckEnd,
   BackgroundCheckEntry,
+  BackgroundCheckPlan,
   WorkspaceService,
 } from '../files/service.ts';
-import { directRunTree, isBaseCheck } from './queue-read.ts';
+import { directRunTree, isBaseCheck, queueReason } from './queue-read.ts';
 import type { ScanTarget } from './scan-trees.ts';
 
 const SETTLE_MS = 3000;
@@ -37,6 +39,7 @@ export interface BackgroundCheckOptions {
     | 'scanStructural'
     | 'automaticChecks'
     | 'planBackgroundCheck'
+    | 'retainedDirectory'
     | 'backgroundCheckSlots'
     | 'stopBackgroundChecks'
   >;
@@ -54,6 +57,7 @@ export class BackgroundChecks {
   private readonly liveRuns: () => boolean;
   private readonly newId: () => string;
   private readonly enqueuing = new Map<string, Promise<void>>();
+  private readonly comparisons = new Set<() => void>();
   private draining = false;
   private again = false;
   private held = false;
@@ -102,6 +106,101 @@ export class BackgroundChecks {
     return this.enqueuing.get(runId);
   }
 
+  compareStart(work: WorkRequest) {
+    const controller = new AbortController();
+    return {
+      result: this.startVerdicts(work, controller.signal),
+      cancel: () => controller.abort(),
+    };
+  }
+
+  private async startVerdicts(work: WorkRequest, signal: AbortSignal) {
+    const { currentRunId: runId, sessionId } = work;
+    const verdicts = new Map<string, 'pass' | 'fail'>();
+    if (!sessionId || !work.target?.tree) return verdicts;
+    this.runEnded(runId);
+    try {
+      await this.waitForQueue(runId);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SqliteError') throw error;
+      return verdicts;
+    }
+    if (signal.aborted || this.closed) return verdicts;
+    const row = this.db
+      .prepare<[string, string, string], RunEvidenceRow>(
+        `WITH RECURSIVE starts(id) AS (
+           VALUES (?)
+           UNION ALL
+           SELECT json_extract(w.record_json,'$.runIds[0]') FROM starts
+           JOIN run_interruptions i ON i.successor_run_id=starts.id AND i.status='continued'
+           JOIN runs r ON r.id=i.source_run_id
+           JOIN work_requests w ON w.request_id=r.request_id
+         )
+         SELECT first.* FROM starts JOIN result_run_targets first ON first.run_id=starts.id
+         JOIN result_run_targets current
+           ON current.session_id=first.session_id AND current.copy_identity=first.copy_identity
+         WHERE first.session_id=? AND current.run_id=?
+           AND NOT EXISTS (SELECT 1 FROM run_interruptions WHERE successor_run_id=starts.id)`,
+      )
+      .get(work.runIds[0]!, sessionId, runId);
+    if (!row) return verdicts;
+    const tree = await retainedRunStart(
+      this.db,
+      row,
+      this.files.retainedDirectory(sessionId, row.original_id),
+    );
+    if (!tree || signal.aborted || this.closed) return verdicts;
+    const failures =
+      work.checks?.filter((check) => check.runId === runId && check.verdict === 'fail') ?? [];
+    await Promise.all(
+      failures.map(async (check) => {
+        if (!check.tree || !check.configRevision || !check.verificationId) return;
+        if (check.tree === tree) {
+          verdicts.set(check.commandId, 'fail');
+          return;
+        }
+        const head = await this.settledCheck(sessionId, check, check.tree, signal);
+        if (!head || signal.aborted || this.closed) return;
+        if (this.compareFailure(head, tree)) this.kick();
+        const base = await this.settledCheck(sessionId, check, tree, signal);
+        if (!base || signal.aborted || this.closed) return;
+        const verdict = this.db
+          .prepare<[string, string], string>(
+            `SELECT json_extract(b.report_json,'$.verdict') FROM background_checks q
+          JOIN verifications b ON b.id=q.verification_id AND b.tree=q.tree AND b.session_id=q.session_id
+          JOIN verifications h ON h.id=? AND h.command_json=b.command_json
+          WHERE q.id=? AND json_extract(b.report_json,'$.state')='completed'
+            AND json_extract(b.report_json,'$.targetUnchanged')=1 AND json_extract(b.report_json,'$.cleanupConfirmed')=1`,
+          )
+          .pluck()
+          .get(check.verificationId, base);
+        if (verdict === 'pass' || verdict === 'fail') verdicts.set(check.commandId, verdict);
+      }),
+    );
+    return verdicts;
+  }
+
+  private settledCheck(sessionId: string, check: WorkCheck, tree: string, signal: AbortSignal) {
+    const read = this.db.prepare<[string, string, string, number], { id: string; state: string }>(
+      'SELECT id,state FROM background_checks WHERE session_id=? AND tree=? AND command_id=? AND config_revision=?',
+    );
+    return new Promise<string | null>((resolve) => {
+      const inspect = () => {
+        const row =
+          !this.closed && !signal.aborted
+            ? read.get(sessionId, tree, check.commandId, check.configRevision!)
+            : null;
+        if (row?.state === 'waiting' || row?.state === 'running') return;
+        this.comparisons.delete(inspect);
+        signal.removeEventListener('abort', inspect);
+        resolve(row?.state === 'done' ? row.id : null);
+      };
+      this.comparisons.add(inspect);
+      signal.addEventListener('abort', inspect);
+      inspect();
+    });
+  }
+
   runStarted() {
     this.scan?.controller.abort();
   }
@@ -129,6 +228,7 @@ export class BackgroundChecks {
 
   async close() {
     this.closed = true;
+    for (const inspect of this.comparisons) inspect();
     this.scan?.controller.abort();
     await Promise.allSettled([this.scan?.done, ...this.enqueuing.values()]);
   }
@@ -178,7 +278,7 @@ export class BackgroundChecks {
               PARSER_VERSION,
             );
         }
-        for (const commandId of checks.commandIds)
+        for (const commandId of checks.commandIds) {
           insert.run(
             this.newId(),
             checks.sessionId,
@@ -191,6 +291,7 @@ export class BackgroundChecks {
             now,
             now,
           );
+        }
       })
       .immediate();
   }
@@ -209,6 +310,7 @@ export class BackgroundChecks {
       } while (this.again && !this.stopped);
     } finally {
       this.draining = false;
+      for (const inspect of this.comparisons) inspect();
     }
   }
 
@@ -299,7 +401,12 @@ export class BackgroundChecks {
   private settle(
     id: string,
     state: 'done' | 'skipped' | 'running',
-    more: { reason?: CheckQueueReason; verificationId?: string; fingerprint?: string },
+    more: {
+      reason?: CheckQueueReason;
+      missingCommand?: string;
+      verificationId?: string;
+      fingerprint?: string;
+    },
   ) {
     this.db
       .prepare(
@@ -308,7 +415,7 @@ export class BackgroundChecks {
       )
       .run(
         state,
-        more.reason ?? null,
+        queueReason(more.reason ?? null, more.missingCommand),
         more.verificationId ?? null,
         more.fingerprint ?? null,
         this.clock.nowIso(),
@@ -316,23 +423,24 @@ export class BackgroundChecks {
       );
   }
 
-  private compareFailure(id: string) {
+  private compareFailure(id: string, startTree: string | null = null) {
     const now = this.clock.nowIso();
     const queued = this.db
       .prepare(`
       INSERT OR IGNORE INTO background_checks
         (id, session_id, run_id, tree, command_id, config_revision, state, enqueued_at, updated_at)
-      SELECT ?, q.session_id, q.run_id, w.base_tree, q.command_id, q.config_revision, 'waiting', ?, ?
+      SELECT ?, q.session_id, q.run_id, coalesce(?,w.base_tree), q.command_id, q.config_revision, 'waiting', ?, ?
       FROM background_checks q JOIN verifications v ON v.id=q.verification_id
       JOIN result_run_targets t ON t.run_id=q.run_id AND t.end_tree=q.tree
       JOIN session_worktrees w ON w.session_id=q.session_id AND w.removed_at IS NULL
         AND w.copy_generation=json_extract(t.target_json,'$.copyGeneration')
         AND w.binding_id=json_extract(t.target_json,'$.bindingId')
-      WHERE q.id=? AND q.state='done' AND w.base_tree<>q.tree
+      WHERE q.id=? AND q.state='done' AND coalesce(?,w.base_tree)<>q.tree
         AND json_extract(v.report_json,'$.state')='completed' AND json_extract(v.report_json,'$.verdict')='fail'
-      ${replaceBaseCheck} AND background_checks.state IN ('done','skipped')`)
-      .run(this.newId(), now, now, id);
+      ${replaceBaseCheck} AND background_checks.state IN ('done','skipped') AND ? IS NULL`)
+      .run(this.newId(), startTree, now, now, id, startTree, startTree);
     if (queued.changes) this.again = true;
+    return queued.changes;
   }
 
   private requeue(verificationIds: string[]) {
@@ -357,15 +465,20 @@ export class BackgroundChecks {
     };
     const plan = await this.files
       .planBackgroundCheck(entry)
-      .catch(() => ({ skip: 'start_failed' as const }));
+      .catch((): BackgroundCheckPlan => ({ skip: 'start_failed' }));
     if (this.closed) return;
-    if ('skip' in plan) return this.settle(row.id, 'skipped', { reason: plan.skip });
+    if ('skip' in plan)
+      return this.settle(row.id, 'skipped', {
+        reason: plan.skip,
+        missingCommand: plan.missingCommand,
+      });
     if ('reuse' in plan) {
       this.settle(row.id, 'done', {
         verificationId: plan.reuse,
         fingerprint: plan.fingerprint,
       });
-      return this.compareFailure(row.id);
+      this.compareFailure(row.id);
+      return;
     }
     if (this.stopped) return;
     const blocked = this.blocked();
@@ -394,7 +507,7 @@ export class BackgroundChecks {
           )
           .run(
             end.skip ? 'skipped' : 'done',
-            end.skip,
+            queueReason(end.skip, end.missingCommand),
             end.skip ? null : verificationId,
             this.clock.nowIso(),
             rowId,

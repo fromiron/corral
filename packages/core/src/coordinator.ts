@@ -215,6 +215,7 @@ import {
 } from './external-driver.ts';
 import { generatedImageInputs } from './generated-image-inputs.ts';
 import { SESSION_CONVERSATION } from './history.ts';
+import { REQUEST_EVENT_TYPES } from './interactions.ts';
 import { LogicalDeadline, NO_PROGRESS_TURNS } from './limits.ts';
 import type { MeetingBudgets } from './meeting-budget.ts';
 import { revisedMeetingCriteria } from './meeting-criteria.ts';
@@ -277,6 +278,7 @@ import {
 } from './store/run-store.ts';
 import {
   acceptsOwnedTool,
+  automaticCheckSelection,
   brokerFileTool,
   commandGrantFingerprint,
   grantPolicyIdentity,
@@ -616,6 +618,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 import { type CompletionDeps, checkFeedback, WorkCompletion } from './work-completion.ts';
 
 export interface CoordinatorDeps {
+  compareChecks?: CompletionDeps['compareChecks'];
   failedCheckOutput?(check: WorkCheck): string | undefined;
   workChecks?(
     projection: RunProjection,
@@ -1154,6 +1157,7 @@ export class Coordinator {
     this.failedCheckOutput = deps.failedCheckOutput;
     this.workChecks = deps.workChecks;
     this.completion = new WorkCompletion({
+      compareChecks: deps.compareChecks,
       goals: this.goals,
       judge: deps.judgeGoal,
       review: deps.reviewWork,
@@ -1313,6 +1317,7 @@ export class Coordinator {
     const blockers: string[] = [];
     if (!this.runtimeRecovery) blockers.push('termination_unverified');
     if (
+      this.store.hasRunResumedFrom?.(runId) ??
       this.store
         .listRuns()
         .some((item) => this.store.getRun(item.runId)?.snapshot.resumedFrom?.runId === runId)
@@ -1342,7 +1347,7 @@ export class Coordinator {
       )
     )
       blockers.push('unsettled_effects');
-    const events = this.store.readEvents(runId, 0);
+    const events = this.eventsByType(runId, CHECKPOINT_EVENTS);
     const unanswered = new Set<string>();
     for (const event of events) {
       if (event.type === 'user_input.requested' || event.type === 'extension.ui_requested')
@@ -1454,7 +1459,7 @@ export class Coordinator {
       ? (this.continuationRefusal(source, pending) ??
         (this.canContinueFromCheckpoint(source) ? null : 'unsupported_state'))
       : null;
-    const events = pending ? this.store.readEvents(runId, 0) : [];
+    const events = pending ? this.eventsByType(runId, INSTRUCTION_EVENTS) : [];
     const views: RuntimeCheckpointView[] = [];
     for (const record of Object.values(source.projection.runtimeCheckpoints ?? {}).reverse()) {
       try {
@@ -1700,14 +1705,9 @@ export class Coordinator {
     const settled =
       !active && source.snapshot.mode === 'live'
         ? new Set(
-            this.store
-              .readEvents(source.runId, 0)
-              .flatMap((event) =>
-                event.type === 'execution.settled' &&
-                event.payload.terminationMode !== 'unconfirmed'
-                  ? [event.payload.executionId]
-                  : [],
-              ),
+            this.settlements(source.runId).flatMap(({ payload }) =>
+              payload.terminationMode !== 'unconfirmed' ? [payload.executionId] : [],
+            ),
           )
         : null;
     const unconfirmed = settled
@@ -1836,13 +1836,15 @@ export class Coordinator {
     if (!point.artifactVersionId)
       throw new ToolRefusal('SCHEMA_INVALID', 'a result or original request is required');
     const artifact = source?.projection.artifacts[point.artifactVersionId];
-    const selected = this.store
-      .readEvents(point.sourceRunId, 0)
-      .find(
-        (event) =>
-          event.type === 'artifact.version_created' &&
-          event.payload.artifactVersionId === point.artifactVersionId,
-      );
+    const branchEvents = this.eventsByType(point.sourceRunId, [
+      'artifact.version_created',
+      'runtime.checkpoint_created',
+    ]);
+    const selected = branchEvents.find(
+      (event) =>
+        event.type === 'artifact.version_created' &&
+        event.payload.artifactVersionId === point.artifactVersionId,
+    );
     if (!source || !artifact || !selected)
       throw new ToolRefusal('TARGET_NOT_FOUND', 'the selected message is unavailable');
     const text = this.store.getArtifactText(point.sourceRunId, point.artifactVersionId);
@@ -1857,44 +1859,42 @@ export class Coordinator {
           : null;
     if (!sourceAgent)
       throw new ToolRefusal('CAPABILITY_DENIED', 'The source agent is unavailable.');
-    const candidates = point.contextOnly
-      ? []
-      : Object.values(source.projection.runtimeCheckpoints ?? {})
-          .filter(
-            (record) =>
-              record.executionId === artifact.authorExecutionId &&
-              this.store
-                .readEvents(source.runId, 0)
-                .some(
-                  (event) =>
-                    event.type === 'runtime.checkpoint_created' &&
-                    event.payload.checkpointId === record.checkpointId &&
-                    event.runSeq < selected.runSeq,
-                ),
-          )
-          .map((record) => this.loadRuntimeCheckpoint(source.runId, record.checkpointId))
-          .filter((value) => value.manifest.eventSeq < selected.runSeq);
-    const recovery = point.contextOnly
-      ? undefined
-      : candidates.sort((a, b) => b.manifest.eventSeq - a.manifest.eventSeq)[0];
-    if (
-      recovery &&
-      this.store
-        .readEvents(source.runId, recovery.manifest.eventSeq)
-        .some(
-          (event) =>
-            event.runSeq < selected.runSeq &&
-            event.type === 'tool.started' &&
-            [
-              'write_file',
-              'delete_file',
-              'move_file',
-              'write',
-              'edit',
-              'run_check',
-              'codemode',
-            ].includes(source.projection.toolCalls[event.payload.toolCallId]?.name ?? ''),
+    const earlier = new Set<string>();
+    if (!point.contextOnly)
+      for (const event of branchEvents) {
+        if (event.runSeq >= selected.runSeq) break;
+        if (event.type === 'runtime.checkpoint_created') earlier.add(event.payload.checkpointId);
+      }
+    const recovery = Object.values(source.projection.runtimeCheckpoints ?? {})
+      .filter(
+        (record) =>
+          record.executionId === artifact.authorExecutionId && earlier.has(record.checkpointId),
+      )
+      .map((record) => this.loadRuntimeCheckpoint(source.runId, record.checkpointId))
+      .filter((value) => value.manifest.eventSeq < selected.runSeq)
+      .sort((a, b) => b.manifest.eventSeq - a.manifest.eventSeq)[0];
+    const history = recovery
+      ? this.store.readEvents(
+          source.runId,
+          recovery.manifest.eventSeq,
+          selected.runSeq - recovery.manifest.eventSeq,
         )
+      : [];
+    if (
+      history.some(
+        (event) =>
+          event.runSeq < selected.runSeq &&
+          event.type === 'tool.started' &&
+          [
+            'write_file',
+            'delete_file',
+            'move_file',
+            'write',
+            'edit',
+            'run_check',
+            'codemode',
+          ].includes(source.projection.toolCalls[event.payload.toolCallId]?.name ?? ''),
+      )
     )
       throw new ToolRefusal(
         'CAPABILITY_DENIED',
@@ -1904,9 +1904,8 @@ export class Coordinator {
       ? (JSON.parse(canonicalJson(checkpointForReplay(recovery.state))) as RuntimeCheckpointState)
       : undefined;
     if (state) {
-      for (const event of this.store
-        .readEvents(source.runId, recovery!.manifest.eventSeq)
-        .filter((event) => event.runSeq <= selected.runSeq)) {
+      for (const event of history) {
+        if (event.runSeq > selected.runSeq) break;
         let ref: string | null = null,
           body: string | null = null;
         if (event.type === 'artifact.version_created') ref = event.payload.artifactVersionId;
@@ -2218,6 +2217,38 @@ export class Coordinator {
     return resolvePermissionMode(this.permissionDefaults?.(sessionId) ?? {}, request);
   }
 
+  private revisionRequest(
+    work: WorkRequest,
+    failed: NonNullable<WorkRequest['failures']>[number],
+  ): ResolvedInput {
+    const feedback =
+      failed.condition === 'checks'
+        ? checkFeedback({ currentRunId: failed.runId, checks: work.checks }, this.failedCheckOutput)
+        : '';
+    return {
+      name: 'Revision request',
+      kind: 'run_input',
+      artifactVersionId: null,
+      text:
+        'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
+        failed.summary +
+        feedback,
+    };
+  }
+
+  private resumeInputs(source: StoredRun, work: InterruptedWork) {
+    const inputs = continuationInputs(work);
+    let run: StoredRun | null = source;
+    while (run?.snapshot.recoveryOf) run = this.store.getRun(run.snapshot.recoveryOf.sourceRunId);
+    if (run && run.snapshot.round > 1) {
+      const request = this.store.getWorkRequest(run.snapshot.requestId);
+      const failed = request?.failures?.at(-1);
+      if (request && failed && failed.runId === request.runIds[run.snapshot.round - 2])
+        inputs.push(this.revisionRequest(request, failed));
+    }
+    return inputs;
+  }
+
   private reviseWork(work: WorkRequest) {
     const failed = work.failures?.at(-1);
     const source = this.store.getRun(work.currentRunId);
@@ -2269,15 +2300,7 @@ export class Coordinator {
                   },
                 ]
               : []),
-            {
-              name: 'Revision request',
-              kind: 'run_input',
-              artifactVersionId: null,
-              text:
-                'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
-                failed.summary +
-                (failed.condition === 'checks' ? checkFeedback(work, this.failedCheckOutput) : ''),
-            },
+            this.revisionRequest(work, failed),
           ],
         },
         goalWork: work.options.goal ? { kind: 'continue', runId: source.runId } : undefined,
@@ -2442,7 +2465,9 @@ export class Coordinator {
           },
         });
     }
-    const sourcePolicy = (recovery?.source ?? branch?.source ?? revisionOf?.source)?.snapshot;
+    const original =
+      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
+    const sourcePolicy = continuation && !recovery ? undefined : original?.snapshot;
     const permission = sourcePolicy
       ? ({
           mode: sourcePolicy.permissionMode ?? 'legacy',
@@ -2499,8 +2524,6 @@ export class Coordinator {
         meetingContext = this.loadRuntimeCheckpoint(source.runId, source.checkpointId).state;
       }
     }
-    const original =
-      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
     const authoredRequest = original
       ? portableRequest(original.snapshot)
       : meeting
@@ -2916,7 +2939,19 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'The selected skill is unavailable.' });
     const checkIds = [...new Set(options.checkIds ?? [])];
     let checks: RunSnapshot['checks'];
-    if (checkIds.length) {
+    if (handoff?.automaticChecks && checkIds.length) {
+      const { sessionId } = request;
+      if (
+        sessionId &&
+        this.files?.planCheck &&
+        this.files.runCheck &&
+        this.files.worktreeScope?.(sessionId)
+      )
+        checks = automaticCheckSelection(checkIds, harnesses.main, permissionMode, (id) =>
+          this.harnesses?.projectChecks?.(sessionId, [id]),
+        );
+      options.checkIds = checks?.checkIds ?? [];
+    } else if (checkIds.length) {
       try {
         if (!request.sessionId || !this.files?.planCheck || !this.files.runCheck)
           throw new Error('no check runner');
@@ -2971,10 +3006,15 @@ export class Coordinator {
     const previousRound = revisionOf?.work;
     if (revisionOf) {
       const source = revisionOf.source.snapshot;
+      let expectedChecks = source.checks;
+      if (source.meetingHandoff?.automaticChecks && expectedChecks) {
+        const kept = expectedChecks.checkIds.filter((id) => checks?.checkIds.includes(id));
+        expectedChecks = kept.length ? { ...expectedChecks, checkIds: kept } : undefined;
+      }
       if (
         hashOf(models) !== hashOf(source.models) ||
         boundHarnessHash(harnesses.main) !== boundHarnessHash(source.harnesses?.main) ||
-        hashOf(checks ?? null) !== hashOf(source.checks ?? null) ||
+        hashOf(checks ?? null) !== hashOf(expectedChecks ?? null) ||
         hashOf(externalMcpSelections) !== hashOf(source.externalMcpSelections ?? {}) ||
         hashOf(imageProfiles) !== hashOf(source.imageProfiles ?? {}) ||
         hashOf(main) !== hashOf(source.main)
@@ -2984,6 +3024,9 @@ export class Coordinator {
           message: 'The selected model, checks or resources changed.',
         });
     }
+    const extraInputs = continuation
+      ? this.resumeInputs(continuation.source, continuation.work)
+      : revisionOf?.inputs;
     const runId = this.ids.next('run');
     const requestId = previousRound?.requestId ?? this.ids.next('request');
     const round = (previousRound?.round ?? 0) + 1;
@@ -2998,6 +3041,7 @@ export class Coordinator {
     const work: WorkRequest = previousRound
       ? {
           ...previousRound,
+          options,
           ...(priorInvestigations ? { priorInvestigations } : {}),
           round,
           revision: previousRound.revision + 1,
@@ -3022,8 +3066,34 @@ export class Coordinator {
           phase: 'working',
           paused: false,
           maxContinuations: limit,
-          remainingContinuations: limit,
+          remainingContinuations: continuation
+            ? this.store.getWorkRequest(continuation.source.snapshot.requestId)!
+                .remainingContinuations
+            : limit,
         };
+    if (handoff?.automaticChecks) {
+      const earlier = continuation
+        ? this.store.getWorkRequest(continuation.source.snapshot.requestId)?.checks
+        : undefined;
+      const dropped = new Set([
+        ...(earlier ?? []).flatMap((check) =>
+          check.advisory === 'unavailable' && !check.verificationId ? [check.commandId] : [],
+        ),
+        ...checkIds.filter((id) => !checks?.checkIds.includes(id)),
+      ]);
+      if (dropped.size)
+        work.checks = [
+          ...(work.checks ?? []),
+          ...[...dropped].map(
+            (commandId): WorkCheck => ({
+              runId,
+              commandId,
+              verdict: 'unverified',
+              advisory: 'unavailable',
+            }),
+          ),
+        ];
+    }
     const writesFiles =
       (!meeting && externalAccess?.writer === true) ||
       checks !== undefined ||
@@ -3320,8 +3390,7 @@ export class Coordinator {
         });
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
-    if (continuation) run.continuationInputs = continuationInputs(continuation.work);
-    if (revisionOf) run.continuationInputs = revisionOf.inputs;
+    if (extraInputs) run.continuationInputs = extraInputs;
     this.live.set(runId, run);
     const becameLive = this.onRunStarted;
     if (becameLive)
@@ -4152,20 +4221,12 @@ export class Coordinator {
       .then(() => {
         cancelTimeout();
         if (TERMINAL_RUN_STATUSES.has(run.projection.status) || this.storageError) return;
-        const settlements = this.store
-          .readEvents(run.runId, 0)
-          .filter((e) => e.type === 'execution.settled' && ids.includes(e.payload.executionId));
-        if (
-          settlements.some(
-            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
-          )
-        )
-          return;
-        const settlementRefs = settlements.map((event) => event.eventId);
-        const forced = settlements.some(
-          (event) =>
-            event.type === 'execution.settled' && event.payload.terminationMode === 'forced',
+        const settlements = this.settlements(run.runId).filter((e) =>
+          ids.includes(e.payload.executionId),
         );
+        if (settlements.some((e) => e.payload.terminationMode === 'unconfirmed')) return;
+        const settlementRefs = settlements.map((event) => event.eventId);
+        const forced = settlements.some((event) => event.payload.terminationMode === 'forced');
         const evidence = { settlementRefs, forced };
         if (stopsRun) return this.finishRun(run, evidence);
         this.commit(run, this.cancelConfirmed(confirmations, evidence), (events) =>
@@ -5084,9 +5145,17 @@ export class Coordinator {
     return true;
   }
 
+  private eventsByType(runId: string, types: readonly RunEvent['type'][]) {
+    return (
+      this.store.readEventsByType?.(runId, types) ??
+      this.store.readEvents(runId, 0).filter((event) => types.includes(event.type))
+    );
+  }
+
   getArtifactText(runId: string, artifactVersionId: string): string | null {
     const projection = this.projectionOf(runId);
-    const events = projection?.status === 'interrupted' ? this.store.readEvents(runId, 0) : [];
+    const events =
+      projection?.status === 'interrupted' ? this.eventsByType(runId, REQUEST_EVENT_TYPES) : [];
     return canReadArtifactBody(projection, artifactVersionId, events)
       ? this.store.getArtifactText(runId, artifactVersionId)
       : null;
@@ -5183,6 +5252,7 @@ export class Coordinator {
         });
       }
     }
+    const recovered = new Map<string, readonly string[]>();
     for (const { run, before } of bodies) {
       if (before === null) this.flushRuntimeContexts(run.runId);
       const retained = [
@@ -5212,14 +5282,14 @@ export class Coordinator {
           : [];
       const holdsContext = latest?.runId === run.runId;
       const operational = this.operationalBodies(run, holdsContext);
-      this.store.retainArtifactBodies(run.runId, [
-        ...retained,
-        ...this.keptTierB(run, before, operational),
-        ...operational,
-      ]);
+      const keep = [...retained, ...this.keptTierB(run, before, operational), ...operational];
+      if (!runId && before && !run.snapshot.meeting && this.store.retainArtifactBodiesBatch)
+        recovered.set(run.runId, keep);
+      else this.store.retainArtifactBodies(run.runId, keep);
       if (before === null && !this.live.has(run.runId)) this.recoverTierB(run);
       if (holdsContext && earlier) this.releaseEarlierMeetingContext(earlier);
     }
+    if (recovered.size) this.store.retainArtifactBodiesBatch?.(recovered);
     return changes;
   }
 
@@ -5240,7 +5310,9 @@ export class Coordinator {
     // An interrupted reply stays readable as private partial output (workbench contract).
     operational.push(...partialOutputRefs(this.store, run.runId, run.projection));
     if (run.projection.status === 'interrupted')
-      operational.push(...openQuestionBodies(this.store.readEvents(run.runId, 0), run.projection));
+      operational.push(
+        ...openQuestionBodies(this.eventsByType(run.runId, REQUEST_EVENT_TYPES), run.projection),
+      );
     return operational;
   }
 
@@ -5627,15 +5699,23 @@ export class Coordinator {
     }
   }
 
+  private settlements(runId: string) {
+    return this.eventsByType(runId, ['execution.settled']).filter(
+      (event) => event.type === 'execution.settled',
+    );
+  }
+
+  private hasUnconfirmedTermination(runId: string) {
+    return this.settlements(runId).some((event) => event.payload.terminationMode === 'unconfirmed');
+  }
+
   private terminationConfirmed(run: LiveRun) {
     return (
       !this.drainingRuns.has(run) &&
       Object.values(run.projection.executions).every((e) =>
         TERMINAL_EXECUTION_STATUSES.has(e.status),
       ) &&
-      !this.store
-        .readEvents(run.runId, 0)
-        .some((e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed')
+      !this.hasUnconfirmedTermination(run.runId)
     );
   }
 
@@ -5704,6 +5784,7 @@ export class Coordinator {
             this.completion.afterRun(
               tree ? { ...work, target: { ...work.target, tree } } : work,
               evidence,
+              run.snapshot.meetingHandoff?.automaticChecks,
             ),
           );
         }
@@ -5877,12 +5958,7 @@ export class Coordinator {
     if (work.reason) return work.reason;
     if (
       [...this.drainingRuns].some((run) => run.runId === source.runId) ||
-      (work.trigger !== 'server_restart' &&
-        this.store
-          .readEvents(source.runId, 0)
-          .some(
-            (e) => e.type === 'execution.settled' && e.payload.terminationMode === 'unconfirmed',
-          ))
+      (work.trigger !== 'server_restart' && this.hasUnconfirmedTermination(source.runId))
     )
       return 'admission_refused';
     return (
@@ -5922,6 +5998,9 @@ export class Coordinator {
             ...this.repeatInputs(source, checkpoint?.state, checkpoint?.manifest.criteriaVersionId),
             limits: source.projection.limits ?? source.snapshot.limits,
             mode: source.snapshot.mode,
+            ...(source.snapshot.permissionModeSource === 'request'
+              ? { permissionMode: source.snapshot.permissionMode }
+              : {}),
             ...(source.sessionId ? { sessionId: source.sessionId } : {}),
           },
           {
@@ -5929,6 +6008,7 @@ export class Coordinator {
               ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
               : undefined,
             continuation: { source, work, mode },
+            handoff: source.snapshot.meetingHandoff,
           },
         );
         if (!started.runId) reason = 'admission_refused';
@@ -6898,7 +6978,7 @@ export class Coordinator {
       });
       this.commit(run, prepared.drafts);
       const outcome = await this.launch(run, prepared, commandId);
-      if (!outcome.ok) return;
+      if (!outcome.ok && !run.snapshot.meetingHandoff?.automaticChecks) return;
     }
   }
 
@@ -6921,13 +7001,7 @@ export class Coordinator {
       if (run.stop.aborted || TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
       await this.boundary(run);
     }
-    const unconfirmed = this.store
-      .readEvents(run.runId, 0)
-      .find(
-        (event) =>
-          event.type === 'execution.settled' && event.payload.terminationMode === 'unconfirmed',
-      );
-    if (unconfirmed) {
+    if (this.hasUnconfirmedTermination(run.runId)) {
       this.failRun(run, 'termination_unconfirmed');
       return;
     }
@@ -12750,21 +12824,26 @@ function hashOf(value: unknown): string {
   return bytesToHex(sha256(utf8ToBytes(canonicalJson(value))));
 }
 
+const INSTRUCTION_EVENTS: readonly RunEvent['type'][] = [
+  'user_input.answered',
+  'work_plan.updated',
+  'extension.ui_answered',
+  'patch.committed',
+];
+const CHECKPOINT_EVENTS = [
+  ...new Set<RunEvent['type']>([
+    ...REQUEST_EVENT_TYPES,
+    ...INSTRUCTION_EVENTS,
+    'runtime.checkpoint_skipped',
+    'tool.started',
+  ]),
+];
+
 function hasNewerInstruction(source: StoredRun, seq: number, events: readonly RunEvent[]) {
   return (
     Object.values(source.projection.directives).some(
       (directive) => directive.origin === 'user' && directive.acceptedSeq > seq,
-    ) ||
-    events.some(
-      (event) =>
-        event.runSeq > seq &&
-        [
-          'user_input.answered',
-          'work_plan.updated',
-          'extension.ui_answered',
-          'patch.committed',
-        ].includes(event.type),
-    )
+    ) || events.some((event) => event.runSeq > seq && INSTRUCTION_EVENTS.includes(event.type))
   );
 }
 

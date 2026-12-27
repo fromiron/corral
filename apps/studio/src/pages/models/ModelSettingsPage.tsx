@@ -7,6 +7,7 @@ import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { SettingsLayout } from '../settings/SettingsPage.tsx';
 import { ImageProfileSettings } from './ImageProfileSettings.tsx';
 import { LocalAiPanel } from './LocalAiPanel.tsx';
+import { MeetingJudgeSettings } from './MeetingJudgeSettings.tsx';
 import { ModelConnections } from './ModelConnections.tsx';
 import {
   ModelProfilesEditor,
@@ -19,7 +20,7 @@ import { ModelRoles } from './ModelRoles.tsx';
 export function ModelSettingsPage() {
   const t = useTranslations('Models');
   const { models, mode, live } = useServices();
-  const { profiles, providers, catalog, config, refresh, error, loading, loaded } =
+  const { profiles, providers, catalog, catalogVersion, config, refresh, error, loading, loaded } =
     useModelSettings(models);
   const target = useSettingsRowTarget();
   // A model made into a profile, or a profile opened, from a connection's model list.
@@ -44,6 +45,11 @@ export function ModelSettingsPage() {
           ) : (
             <>
               {loaded ? <ModelRoles profiles={profiles} /> : null}
+              <div {...target('models:meetingJudge')} className="outline-none">
+                {config ? (
+                  <MeetingJudgeSettings config={config} catalogVersion={catalogVersion} />
+                ) : null}
+              </div>
               <div {...target('models:connections')} className="outline-none">
                 {/* Drawn once the lists are read, so its first rows are not announced as new. */}
                 {loaded ? (

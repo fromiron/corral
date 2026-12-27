@@ -66,6 +66,9 @@ import type {
   MeetingDecisionWithdrawal,
   MeetingHandoffReceipt,
   MeetingHandoffRequest,
+  MeetingJudge,
+  MeetingJudgeOption,
+  MeetingJudgeUpdate,
   MeetingRediscussRequest,
   MeetingRoundRequest,
   MeetingTeam,
@@ -297,7 +300,12 @@ export interface HttpOptions {
 
 const RECEIPT_TIMEOUT_MS = 30_000;
 
-type ApiErrorCode = ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED' | 'UNKNOWN';
+type ApiErrorCode =
+  | ErrorCode
+  | 'CHECK_COMMAND_NOT_FOUND'
+  | 'SHARED_CONFIG_READ_ONLY'
+  | 'WORKTREE_REQUIRED'
+  | 'UNKNOWN';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: ApiErrorCode;
@@ -534,6 +542,7 @@ async function apiError(response: Response): Promise<ApiError> {
 
 /** meeting rounds; the in-browser runtime passes its MeetingService instead. */
 export interface MeetingsClient {
+  setJudge?(sessionId: string, request: MeetingJudgeUpdate): Promise<MeetingResult>;
   board?(sessionId: string, request: MeetingBoardRequest): Promise<MeetingResult>;
   view(sessionId: string): Promise<MeetingView | null>;
   send(sessionId: string, request: MeetingRoundRequest): Promise<MeetingResult>;
@@ -570,6 +579,9 @@ export class MeetingsApi implements MeetingsClient {
     if (response.status === 404) return null;
     if (!response.ok) throw await apiError(response);
     return (await response.json()) as MeetingView;
+  }
+  setJudge(sessionId: string, request: MeetingJudgeUpdate) {
+    return this.write(`${this.path(sessionId)}/judge`, 'PUT', request);
   }
   board(sessionId: string, request: MeetingBoardRequest) {
     return this.write(`${this.path(sessionId)}/board`, 'POST', request);
@@ -1867,6 +1879,7 @@ export interface ModelProfileView {
   providerName: string;
   modelId: string;
   modelName: string | null;
+  releaseDate?: string;
   available: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
@@ -1943,6 +1956,7 @@ export interface ModelContextWindow {
 }
 
 export interface ModelConfig {
+  newMeetingJudge?: MeetingJudge;
   effectiveProfiles?: Record<string, ProfileContextResolution>;
   modelProfiles: ProfileConfig[];
   modelProviders: EndpointConfig[];
@@ -1980,6 +1994,21 @@ export class ModelsApi {
     return this.http.json(`/model-attempts?${search}`, { signal });
   }
 
+  meetingJudges(): Promise<MeetingJudgeOption[]> {
+    return this.http.json('/meeting-judges');
+  }
+  newMeetingJudge(): Promise<{ choice: MeetingJudge | null; revision: string }> {
+    return this.http.json('/settings/meeting-judge');
+  }
+  setNewMeetingJudge(
+    choice: MeetingJudge | null,
+    expectedRevision: string,
+  ): Promise<{ choice: MeetingJudge | null; revision: string }> {
+    return this.http.json('/settings/meeting-judge', {
+      method: 'PUT',
+      body: JSON.stringify({ choice, expectedRevision }),
+    });
+  }
   localAi(): Promise<LocalAiView> {
     return this.http.json('/local-ai');
   }

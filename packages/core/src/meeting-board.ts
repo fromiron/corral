@@ -11,12 +11,13 @@ import {
   type MeetingMinutes,
   type MeetingNoteLine,
   type MeetingState,
+  meetingTextKey as sameWords,
 } from '@corral/contracts';
 import { sha256Hex } from './definition-hash.ts';
 
 type Card = MeetingBoardState['cards'][number];
 type Group = MeetingBoardState['alternativeGroups'][number];
-type DecisionField = MeetingDecisionItemMeta['field'];
+type DecisionField = Exclude<MeetingDecisionItemMeta['field'], 'agreements'>;
 type Ruling = MeetingBoardState['cardDispositions'][number];
 type Entry = {
   kind: Card['kind'];
@@ -39,12 +40,7 @@ function emptyBoard(): MeetingBoardState {
 export const meetingNoteLine = (line: MeetingNoteLine) =>
   typeof line === 'string' ? { text: line } : line;
 
-export const sameWords = (text: string) =>
-  text
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/[\s\p{P}\p{S}]+/gu, ' ')
-    .trim();
+export { sameWords };
 
 const core = (importance: MeetingImportance | undefined) =>
   importance === 'core' ? { importance } : {};
@@ -145,6 +141,7 @@ function withNotes(board: MeetingBoardState, added: Notes) {
       return card.cardId;
     }
     const gained = {
+      ...(!same.title && card.title ? { title: card.title } : {}),
       ...(card.importance === 'core' && same.importance !== 'core' ? core('core') : {}),
       ...(card.contests && !same.contests && card.contests !== same.cardId
         ? { contests: card.contests }
@@ -354,9 +351,26 @@ export function editBoard(
   return { ok: true, board, card } as const;
 }
 
-const boardItemId = (cardId: string) => `item_${meetingCommandHash(cardId)}`;
+export const boardItemId = (cardId: string) => `item_${meetingCommandHash(cardId)}`;
 
-export function boardRulings(board: MeetingBoardState): Ruling[] {
+export function meetingCardLine(board: MeetingBoardState, card: Card) {
+  const question = board.alternativeGroups.find((group) =>
+    group.cardIds.includes(card.cardId),
+  )?.label;
+  const { title, text } = card;
+  const option = !title
+    ? text
+    : sameWords(title) === sameWords(text)
+      ? title
+      : `${title} (${text})`;
+  return question &&
+    sameWords(question) !== sameWords(title ?? text) &&
+    sameWords(question) !== sameWords(text)
+    ? `${question}: ${option}`
+    : option;
+}
+
+export function boardRulings(board: MeetingBoardState) {
   const settled = new Set([
     ...board.cardDispositions.map((d) => d.cardId),
     ...board.alternativeGroups.flatMap((group) => group.cardIds),
@@ -365,14 +379,12 @@ export function boardRulings(board: MeetingBoardState): Ruling[] {
     ...board.cardDispositions,
     ...board.cards
       .filter((card) => card.kind === 'agreement' && !settled.has(card.cardId))
-      .map(
-        ({ cardId }): Ruling => ({
-          disposition: 'adopted',
-          field: 'scope',
-          cardId,
-          itemId: boardItemId(cardId),
-        }),
-      ),
+      .map(({ cardId }) => ({
+        disposition: 'adopted' as const,
+        field: 'agreements' as const,
+        cardId,
+        itemId: boardItemId(cardId),
+      })),
   ];
 }
 
@@ -384,10 +396,15 @@ export function meetingBoardDraft(content: MeetingDecisionContent, board: Meetin
     const card = board.cards.find((c) => c.cardId === ruling.cardId);
     if (!card) continue;
     const field = ruling.disposition === 'rejected' ? 'rejectedAlternatives' : ruling.field;
-    const same = draft[field].findIndex(
-      (line, at) => !taken.has(`${field}:${at}`) && sameWords(line) === sameWords(card.text),
+    draft[field] ??= [];
+    const lines = draft[field];
+    const text = meetingCardLine(board, card);
+    const keys = new Set([sameWords(card.text), sameWords(text)]);
+    const same = lines.findIndex(
+      (line, at) => !taken.has(`${field}:${at}`) && keys.has(sameWords(line)),
     );
-    const index = same >= 0 ? same : draft[field].push(card.text) - 1;
+    const index = same >= 0 ? same : lines.length;
+    lines[index] = text;
     taken.add(`${field}:${index}`);
     itemMetadata.push({
       itemId: ruling.itemId,
