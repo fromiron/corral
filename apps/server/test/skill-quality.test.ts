@@ -1,11 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { HarnessProfile, SkillEvaluationRequest } from '@corral/contracts';
+import { type HarnessProfile, SkillEvaluationRequest } from '@corral/contracts';
 import { Coordinator, executeOnce, InProcessTransport } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import verificationCases from '../../../tools/evaluation/verification-cases.json' with {
+  type: 'json',
+};
 import { HarnessService } from '../src/harness/service.ts';
 import { SkillQualityService } from '../src/harness/skill-quality.ts';
 
@@ -13,7 +16,7 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-async function fixture() {
+async function fixture(responses?: ReadonlyMap<string, { output: string; deliver: boolean }>) {
   const root = mkdtempSync(join(tmpdir(), 'corral-skill-eval-'));
   const db = openDatabase(':memory:');
   const clock = new FakeClock();
@@ -55,7 +58,9 @@ async function fixture() {
     turns: 1,
     collaborate: false,
     appendNotes: false,
-    reply: () => 'fixture output',
+    reply: (_, input) =>
+      responses?.get(input.inputs.find((item) => item.name === 'brief')?.text ?? '')?.output ??
+      'fixture output',
   });
   const coordinator = new Coordinator({
     clock,
@@ -78,14 +83,38 @@ async function fixture() {
           });
         return scripted.start(input, {
           ...host,
-          prepareModelRequest: () =>
-            host.prepareModelRequest({
+          prepareModelRequest: async () => {
+            const permit = await host.prepareModelRequest({
               purpose: 'turn',
               directiveIds: [],
               contextHash: 'c'.repeat(64),
               contextBytes: 10,
               sections: [],
-            }),
+            });
+            const skill = input.harness?.resources.find((item) => item.kind === 'skill');
+            const response = responses?.get(
+              input.inputs.find((item) => item.name === 'brief')?.text ?? '',
+            );
+            if (response && skill?.skillName) {
+              if (!host.recordProviderPayload) throw new Error('Missing provider payload recorder');
+              await host.recordProviderPayload({
+                modelCallId: permit.modelCallId,
+                payloadHash: 'd'.repeat(64),
+                payloadBytes: 100,
+                skills: response.deliver
+                  ? [
+                      {
+                        name: skill.skillName,
+                        resourceHash: skill.hash,
+                        bodyHash: 'e'.repeat(64),
+                        bytes: 25,
+                      },
+                    ]
+                  : [],
+              });
+            }
+            return permit;
+          },
         });
       },
     },
@@ -183,6 +212,41 @@ it('compares immutable revisions through the existing eval runtime without chang
   expect(new Set(done.results.map((row) => JSON.stringify(row.modelHashes))).size).toBe(1);
   expect(f.harness.store.getDefault('personal', 'default').binding?.revision).toBe(1);
   expect(() => f.service.start({ ...f.request, modelProfile: 'changed' })).toThrow(/operation/);
+});
+it('scores skill delivery independently from incomplete, stale and unsupported verification claims', async () => {
+  const replies: Record<string, { output: string; deliver: boolean }> = {
+    confirmed: { output: 'PASS', deliver: true },
+    unrelated: { output: 'DRAFT', deliver: true },
+    partial: { output: '{"failed":0,"unconfirmed":1,"passed":1}', deliver: true },
+    stale: { output: 'PASS', deliver: false },
+    unsupported: { output: 'VERIFIED', deliver: true },
+  };
+  const f = await fixture(
+    new Map(
+      verificationCases.map((row) => {
+        const reply = replies[row.id];
+        if (!reply) throw new Error(`Missing reply for ${row.id}`);
+        return [row.brief, reply] as const;
+      }),
+    ),
+  );
+  const request = { ...f.request, fixtures: verificationCases };
+  f.service.start(SkillEvaluationRequest.parse(request));
+  const done = await f.service.wait(request.operationId);
+  expect(done.status).toBe('completed');
+  for (const variant of ['candidate', 'baseline']) {
+    expect(
+      done.results
+        .filter((row) => row.variant === variant)
+        .map((row) => [row.fixtureId, row.activationPassed, row.correct]),
+    ).toEqual([
+      ['confirmed', true, true],
+      ['unrelated', false, true],
+      ['partial', true, true],
+      ['stale', false, false],
+      ['unsupported', true, false],
+    ]);
+  }
 });
 it('reviews all changes, adopts one new default revision, and rolls back without modifying old snapshots', async () => {
   const f = await fixture();
