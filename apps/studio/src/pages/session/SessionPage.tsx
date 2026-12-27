@@ -35,7 +35,7 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
-import type { ReviewOpening } from '../../workbench/runReview.ts';
+import { heldReview, type ReviewOpening } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import {
   useConversationVisit,
@@ -662,7 +662,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // per conversation, opening through the latest `open`.
   const openNow = useRef(open);
   openNow.current = open;
-  const [reviewOpening, setReviewOpening] = useState<ReviewOpening>();
+  const [reviewOpening, setReviewOpening] = useState(() =>
+    heldReview(router.state.location.state, session.sessionId),
+  );
   const openFromChat = useCallback(
     (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => {
       setReviewOrigin(opening ? router.state.location.state.__TSR_key : undefined);

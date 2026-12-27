@@ -2,6 +2,7 @@ import type {
   CreateRunRequest,
   ModelChoice,
   PermissionMode,
+  RunCommand,
   RunReference,
 } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
@@ -42,15 +43,17 @@ export async function steerReceiver(services: Pick<StudioServices, 'transport'>,
   return mainReceiver(projection);
 }
 
-export async function steer(
-  services: Pick<StudioServices, 'transport'>,
-  runId: string,
-  executionId: string,
-  text: string,
-  interruptible: boolean,
-): Promise<{ sent: boolean; detail: string | null; commandId: string }> {
-  const commandId = newCommandId();
-  const receipt = await services.transport.sendCommand({
+export type SteerCommand = Extract<RunCommand, { type: 'steer' }>;
+
+export function steerCommand(input: {
+  commandId: string;
+  runId: string;
+  executionId: string;
+  text: string;
+  interruptible: boolean;
+}): SteerCommand {
+  const { commandId, runId, executionId, text, interruptible } = input;
+  return {
     schemaVersion: '0.1',
     commandId,
     runId,
@@ -60,6 +63,14 @@ export async function steer(
       text,
       delivery: interruptible ? 'interrupt' : 'next_request',
     },
-  });
-  return { sent: !receipt.error, detail: receipt.error?.message ?? null, commandId };
+  };
+}
+
+export async function steer(services: Pick<StudioServices, 'transport'>, command: SteerCommand) {
+  const receipt = await services.transport.sendCommand(command);
+  return {
+    sent: !receipt.error,
+    detail: receipt.error?.message ?? null,
+    commandId: receipt.commandId,
+  };
 }

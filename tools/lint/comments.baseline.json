@@ -216,7 +216,7 @@
     "packages/react/src/components/agent/decision-inbox.tsx": 30,
     "packages/react/src/components/agent/decision-tree.tsx": 19,
     "packages/react/src/components/agent/diff-review.tsx": 96,
-    "packages/react/src/components/agent/model-picker.tsx": 69,
+    "packages/react/src/components/agent/model-picker.tsx": 68,
     "packages/react/src/components/agent/plan-vs-actual.tsx": 27,
     "packages/react/src/components/agent/tool-call-card.tsx": 44,
     "packages/react/src/components/agentStatus.ts": 3,

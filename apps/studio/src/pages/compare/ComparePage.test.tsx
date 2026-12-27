@@ -2,13 +2,19 @@
 
 import type { AttemptGroup } from '@corral/contracts';
 import { runSnapshot } from '@corral/testkit';
-import { act, type ReactNode } from 'react';
+import { type AnchorHTMLAttributes, act, type ReactNode, type Ref } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { projectionWith } from '../../../../../packages/react/src/stories/fixtures.tsx';
-import { bundleCheck, resultBundle } from '../../workbench/runResult.fixture.ts';
+import {
+  applyReceipt,
+  bundleCheck,
+  resultBundle,
+  wholeCopyPlan,
+} from '../../workbench/runResult.fixture.ts';
+import { heldReview } from '../../workbench/runReview.ts';
 import { ComparePage } from './ComparePage.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -18,12 +24,15 @@ const fixture = vi.hoisted(() => ({
     throw new Error('Not found');
   }),
   services: {},
+  navigate: vi.fn(
+    async (_to: { search: Record<string, unknown>; state(previous: object): object }) => {},
+  ),
 }));
 vi.mock('../../router.tsx', () => ({
   compareRoute: {
     useSearch: () => fixture.search,
     useLoaderData: () => fixture.entry,
-    useNavigate: () => vi.fn(),
+    useNavigate: () => fixture.navigate,
   },
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -40,14 +49,21 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
       params,
       hash,
       search,
-    }: {
+      resetScroll: _,
+      state: __,
+      ...rest
+    }: Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
       children: ReactNode;
       to: string;
       params?: Record<string, string>;
       hash?: string;
       search?: Record<string, string>;
+      ref?: Ref<HTMLAnchorElement>;
+      resetScroll?: boolean;
+      state?: unknown;
     }) => (
       <a
+        {...rest}
         href={`${Object.entries(params ?? {}).reduce(
           (path, [key, value]) => path.replace(`$${key}`, value),
           to,
@@ -1140,4 +1156,141 @@ it('keeps a manually picked interrupted run and its evidence when a confirmed su
   );
   expect(view.textContent).not.toContain('successor-only.ts');
   expect(bundles.mock.calls.some(([, id]) => id === 'successor')).toBe(false);
+});
+
+const applying = (over: Parameters<typeof resultBundle>[0][] = [{}, {}]) => {
+  fixture.search = { runs: 'run_one,run_two' };
+  const target = { ...wholeCopyPlan([]).target, sessionId: 'session_one' };
+  const bundles = over.map((more, index) =>
+    resultBundle({
+      sessionId: index ? 'session_two' : 'session_one',
+      runId: index ? 'run_two' : 'run_one',
+      ...(index ? {} : { target }),
+      ...more,
+    }),
+  );
+  const summary = (runId: string, sessionId: string) => ({
+    runId,
+    sessionId,
+    status: 'succeeded',
+    requestId: 'req_one',
+    round: 1,
+    projectId: 'project_current',
+    startedAt: '2026-10-30T01:00:00Z',
+  });
+  const writes = {
+    startRun: vi.fn(),
+    sendCommand: vi.fn(),
+    decideReview: vi.fn(),
+    applyChanges: vi.fn(),
+    startIntegration: vi.fn(),
+    removeWorktree: vi.fn(),
+  };
+  const changes = vi.fn(async () => bundles[0]?.changes);
+  fixture.services = {
+    mode: 'server',
+    transport: {
+      ...writes,
+      getSnapshot: async (runId: string) => ({
+        projection: projectionWith({
+          runId,
+          status: 'succeeded',
+          startedAt: '2026-10-30T01:00:00Z',
+          requestId: 'req_one',
+          round: 1,
+        }),
+      }),
+      listRuns: async () => [summary('run_two', 'session_two'), summary('run_one', 'session_one')],
+      getRunSnapshot: async () => runSnapshot(),
+      getArtifactText: async () => null,
+    },
+    repository: {
+      getSession: async (sessionId: string) => ({ sessionId, title: sessionId, entries: [] }),
+    },
+    workspaces: {
+      ...writes,
+      changes,
+      worktree: async (sessionId: string) => ({ ...target, sessionId, missing: false }),
+      runResultBundle: async (_: string, runId: string) =>
+        bundles.find((bundle) => bundle.runId === runId),
+      binding: async () => ({ verifyCommands: [] }),
+    },
+  };
+  return { writes, changes };
+};
+const applyLinks = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLAnchorElement>('[data-part="changes"] a')].filter((link) =>
+    [messages.Compare.reviewToApply, messages.Compare.viewApplied].includes(link.textContent ?? ''),
+  );
+
+it('leads from a candidate to the review that applies it, holding the way back, and writes nothing', async () => {
+  const { writes } = applying();
+  const container = await renderPage();
+  await settle();
+  const links = applyLinks(container);
+  expect(links.map((link) => link.textContent)).toEqual([
+    messages.Compare.reviewToApply,
+    messages.Compare.reviewToApply,
+  ]);
+  const compare = {
+    sourceRunIds: ['run_one', 'run_two'],
+    pickedRunIds: ['run_one', 'run_two'],
+    filterQuery: '',
+    diffMode: false,
+  };
+  expect(inspectionLink(links[0])).toEqual({
+    path: '/sessions/session_one',
+    search: { panel: 'changes', review: 'true', scope: 'session' },
+    compare,
+  });
+  await act(async () => links[0]?.click());
+  await settle();
+  expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 'session_one' },
+      search: expect.objectContaining({
+        scope: 'session',
+        file: 'src/notes/summary.md',
+        compare,
+      }),
+    }),
+  );
+  const opened = fixture.navigate.mock.calls[0]?.[0];
+  const entry = opened?.state({ __TSR_key: 'compare', __TSR_index: 3 }) ?? {};
+  expect(entry).toMatchObject({ corralInspectionFrom: 'compare' });
+  expect(heldReview(entry, 'session_one')).toEqual({ sessionId: 'session_one', notice: null });
+  expect(heldReview(entry, 'session_two')).toBeUndefined();
+  expect(heldReview({}, 'session_one')).toBeUndefined();
+  for (const write of Object.values(writes)) expect(write).not.toHaveBeenCalled();
+});
+
+it('names a recorded apply as a record, and offers none for a run outside a worktree', async () => {
+  applying([{ integrations: [applyReceipt('applied', [])] }, { source: 'folder' }] as never);
+  const container = await renderPage();
+  await settle();
+  expect(applyLinks(container).map((link) => link.textContent)).toEqual([
+    messages.Compare.viewApplied,
+  ]);
+});
+
+it('stays on the comparison when the person moves on while the review is being read', async () => {
+  const { changes } = applying();
+  const container = await renderPage();
+  await settle();
+  let answer = () => {};
+  changes.mockImplementationOnce(
+    () => new Promise((resolve) => (answer = () => resolve(undefined as never))),
+  );
+  const [link, other] = applyLinks(container);
+  await act(async () => link?.click());
+  expect(link?.getAttribute('aria-busy')).toBe('true');
+  await act(async () => {
+    other?.focus();
+    answer();
+  });
+  await settle();
+  expect(link?.getAttribute('aria-busy')).toBeNull();
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(other);
 });

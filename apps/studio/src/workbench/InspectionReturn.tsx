@@ -21,6 +21,7 @@ export function InspectionReturn({
       <Button
         variant="tertiary"
         size="compact"
+        className="pointer-coarse:min-h-11"
         render={
           <Link
             to="/compare"
@@ -42,7 +43,13 @@ export function InspectionReturn({
   }
   if (!travel) return null;
   return (
-    <Button ref={travel.arrived} variant="tertiary" size="compact" onClick={travel.back}>
+    <Button
+      ref={travel.arrived}
+      variant="tertiary"
+      size="compact"
+      className="pointer-coarse:min-h-11"
+      onClick={travel.back}
+    >
       <ChevronLeft aria-hidden="true" className="size-3.5" />
       {t(to === 'trace' ? 'backToTrace' : 'backToComparison')}
     </Button>

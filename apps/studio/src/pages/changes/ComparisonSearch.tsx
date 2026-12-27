@@ -10,6 +10,8 @@ export interface ComparisonJump {
   path: string;
   side: 'base' | 'head';
   line: number;
+  endLine?: number;
+  stop?: string;
   at: number;
 }
 

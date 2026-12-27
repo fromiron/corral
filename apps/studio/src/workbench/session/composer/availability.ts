@@ -43,6 +43,7 @@ export function composerAvailability({
   live,
   profiles,
   choice,
+  choiceUnread,
   draft,
   steerTarget,
   loading,
@@ -52,6 +53,7 @@ export function composerAvailability({
   live: boolean;
   profiles: ProfileInfo[] | null;
   choice: ModelChoice;
+  choiceUnread: boolean;
   draft: {
     attachmentsBusy: boolean;
     imagesBusy: boolean;
@@ -71,15 +73,19 @@ export function composerAvailability({
   const chipCount = draft.chips.length;
   const missingChipCount = draft.missingChips.length;
   const forNewRun = intent === 'next' || intent === 'queue';
-  const modelBlocked = forNewRun && profiles !== null && modelNotReady(choice, profiles, runMode);
+  const unreadChoice = forNewRun && choiceUnread;
+  const modelBlocked =
+    forNewRun && !choiceUnread && profiles !== null && modelNotReady(choice, profiles, runMode);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
-  const reasoningBlocked = forNewRun && reasoningUnsupported(choice, profiles, runMode);
+  const reasoningBlocked =
+    forNewRun && !unreadChoice && !modelBlocked && reasoningUnsupported(choice, profiles, runMode);
   const liveUnavailable = runMode === 'live' && !live && forNewRun;
   const unavailable =
     liveUnavailable ||
     attachmentsBusy ||
     imagesBusy ||
     loading ||
+    unreadChoice ||
     modelBlocked ||
     reasoningBlocked ||
     missingChipCount > 0 ||

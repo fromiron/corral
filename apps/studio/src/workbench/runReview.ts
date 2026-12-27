@@ -19,6 +19,22 @@ export type ReviewOpening =
         criterion?: CriterionTarget;
       });
 
+let held: { id: string; opening: ReviewOpening } | null = null;
+
+export function holdReview(opening: ReviewOpening) {
+  held = { id: crypto.randomUUID(), opening };
+  return { corralReviewOpening: held.id };
+}
+
+export function heldReview(state: object, sessionId: string): ReviewOpening | undefined {
+  return held &&
+    'corralReviewOpening' in state &&
+    state.corralReviewOpening === held.id &&
+    held.opening.sessionId === sessionId
+    ? held.opening
+    : undefined;
+}
+
 export async function reviewFromAnswer(
   api: Pick<WorkspacesApi, 'changes' | 'worktree' | 'runResultBundle'>,
   answer: RunResultBundle,

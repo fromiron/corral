@@ -51,3 +51,31 @@ it('does not replace a default chosen elsewhere, and shows that one', async () =
   expect(server.choice).toEqual({ modelProfile: 'elsewhere' });
   expect(held().choice).toEqual({ modelProfile: 'elsewhere' });
 });
+
+it('tells a default that could not be read from one that was never chosen, and reads it again', async () => {
+  const server = { choice: { modelProfile: 'beta' } as ModelChoice | null, revision: '1' };
+  const answers: Promise<unknown>[] = [
+    Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down')),
+  ];
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const newConversationModel = vi.fn(async () => (await answers.shift()) ?? { ...server });
+  fixture.services = { models: { newConversationModel } };
+  let held: ReturnType<typeof useNewConversationDefault> | undefined;
+  const Probe = () => {
+    held = useNewConversationDefault();
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  let answer = (_: unknown) => {};
+  await act(async () => root.render(<Probe />));
+  expect(held).toMatchObject({ state: 'failed', choice: null });
+  answers.push(new Promise((resolve) => (answer = resolve)));
+  await act(async () => void held?.reload());
+  expect(held?.state).toBe('failed');
+  await act(async () => answer(undefined));
+  expect(held).toMatchObject({ state: 'ready', choice: { modelProfile: 'beta' } });
+  answers.push(Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down')));
+  await act(async () => held?.reload());
+  expect(held).toMatchObject({ state: 'ready', choice: { modelProfile: 'beta' } });
+  await act(async () => root.unmount());
+});

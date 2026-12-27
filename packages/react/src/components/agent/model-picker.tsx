@@ -670,10 +670,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const notice = subject?.notice;
     const preview = pointing && !current?.notice && notice;
     const pinned = Boolean(notice && !preview);
-    // A form field says what to choose while it is empty; the chip only when there is nothing.
-    const triggerName =
-      current?.name ??
-      (selected || (triggerKind === 'field' || models.length === 0 ? placeholder : '') || '');
+    const triggerName = current?.name ?? (selected || placeholder || '');
     const thinkingShown = reasoning === undefined && thinking;
     const optionId = (index: number) => `${id}-opt-${index}`;
     // A field shows the model's description beside its name, so the trigger's name says it too.
@@ -1070,7 +1067,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                     shape.input,
                   )
                 : cn(
-                    'inline-flex min-h-7 max-w-full items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-160 hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
+                    'inline-flex min-h-7 max-w-full pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-160 hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
                     open && 'bg-hover text-foreground',
                     shape.button,
                   ),

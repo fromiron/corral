@@ -112,6 +112,7 @@ export function BriefEvidence({
   reading,
   shown,
   criteriaUnavailable,
+  guideInNavigation = false,
   onOpenChecks,
   children,
 }: {
@@ -119,6 +120,7 @@ export function BriefEvidence({
   reading: ProofBriefReading;
   shown: boolean;
   criteriaUnavailable?: boolean | undefined;
+  guideInNavigation?: boolean;
   onOpenChecks?: (() => void) | undefined;
   children?: ReactNode;
 }) {
@@ -147,6 +149,7 @@ export function BriefEvidence({
           brief={brief}
           reading={reading}
           selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
+          guideInNavigation={guideInNavigation}
           onOpenChecks={onOpenChecks}
         />
       ) : read.state === 'loading' ? (
@@ -263,8 +266,10 @@ function BriefRows({
   brief,
   reading,
   selection,
+  guideInNavigation,
   onOpenChecks,
 }: {
+  guideInNavigation: boolean;
   brief: ProofBriefView;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
@@ -408,6 +413,7 @@ function BriefRows({
             key={brief.sessionId}
             brief={brief}
             actions={guideActions}
+            stopsElsewhere={guideInNavigation}
             focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
           />
         </EvidenceRow>

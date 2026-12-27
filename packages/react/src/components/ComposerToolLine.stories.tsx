@@ -127,6 +127,7 @@ function ToolLine({
               externalAgents={false}
               choice={choice}
               profiles={profiles}
+              unread={false}
               busy={false}
               open={false}
               onOpenChange={() => {}}

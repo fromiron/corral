@@ -1,15 +1,11 @@
 import type { ChangeSetView, ReviewCommentView } from '@corral/client';
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import {
-  createTextAttachment,
-  type RunSummary,
-  type SessionEntryStart,
-  type WorkSession,
-} from '@corral/core';
+import { ASSISTANT_PROJECT_ID, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { createTextAttachment, type RunSummary, type WorkSession } from '@corral/core';
 import {
   Button,
   Checkbox,
   cn,
+  focusRing,
   fontWeights,
   Textarea,
   Tooltip,
@@ -17,11 +13,22 @@ import {
 } from '@corral/react/components';
 import { Trash2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
-import { createPendingSessionCommands } from '../../pendingCommands.ts';
 import { useServices } from '../../services.tsx';
-import { conversationRequest, newCommandId, steer, steerReceiver } from '../../sessionActions.ts';
+import {
+  conversationRequest,
+  newCommandId,
+  steerCommand,
+  steerReceiver,
+} from '../../sessionActions.ts';
+import {
+  choiceUnread,
+  modelReadProblem,
+  useImplicitChoice,
+} from '../../workbench/implicitChoice.ts';
+import { ModelReadNotice } from '../../workbench/ModelReadNotice.tsx';
 import {
   modelChoiceFor,
   modelNotReady,
@@ -33,13 +40,27 @@ import { openNewMeeting } from '../../workbench/newMeetingRequest.ts';
 import { CommentBody } from '../../workbench/ReviewCommentForm.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
-import { entryStart } from '../../workbench/session/composer/send.ts';
+import { reveal } from '../../workbench/reviewNavigation.ts';
 import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
+import { pendingReviewSend, type ReviewSend, sendReview } from './reviewSend.ts';
 
+const coarse = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
-const pendingReviewCommands = createPendingSessionCommands();
+const neighbour = (ids: string[], id: string) => {
+  const at = ids.indexOf(id);
+  return ids[at + 1] ?? ids[at - 1];
+};
+const commentRow = (list: HTMLElement | null, id: string) =>
+  [...(list?.querySelectorAll<HTMLElement>('[data-comment]') ?? [])].find(
+    (row) => row.dataset.comment === id,
+  );
+
+const keepInView = (within: HTMLElement | null) => {
+  const focused = document.activeElement;
+  if (within?.contains(focused)) reveal(focused);
+};
 
 const MOVED_RANGE_FILES = 20;
 type SideTexts = { before: string | null; after: string | null };
@@ -56,9 +77,7 @@ function useMovedRanges(
   const { workspaces } = useServices();
   const from = current?.from ?? null;
   const to = current?.to ?? null;
-  const sent = comments.filter(
-    (c) => c.state === 'submitted' && from && to && (c.from !== from || c.to !== to),
-  );
+  const sent = comments.filter((c) => from && to && (c.from !== from || c.to !== to));
   const paths = [...new Set(sent.map((c) => c.path))].sort().slice(0, MOVED_RANGE_FILES);
   const key = from && to && paths.length ? JSON.stringify([sessionId, from, to, paths]) : '';
   const [read, setRead] = useState<{ key: string; sides: Map<string, SideTexts> }>({
@@ -93,13 +112,11 @@ function useMovedRanges(
   );
 }
 
+const placeOf = ({ path, startLine, endLine }: ReviewCommentView) =>
+  `${path}:${startLine}${endLine > startLine ? `–${endLine}` : ''}`;
+
 function CommentPlace({ comment }: { comment: ReviewCommentView }) {
-  return (
-    <span className="font-mono text-muted-foreground">
-      {comment.path}:{comment.startLine}
-      {comment.endLine > comment.startLine ? `–${comment.endLine}` : ''}
-    </span>
-  );
+  return <span className="font-mono text-muted-foreground">{placeOf(comment)}</span>;
 }
 
 export interface ReviewRequest {
@@ -110,8 +127,7 @@ export interface ReviewRequest {
   onRecordOnly?: (() => void) | undefined;
 }
 
-export const reviewRequestPending = (sessionId: string) =>
-  pendingReviewCommands.get(sessionId) !== undefined;
+export const reviewRequestPending = (sessionId: string) => pendingReviewSend(sessionId) !== null;
 
 export function CommentsPanel({
   session,
@@ -145,10 +161,10 @@ export function CommentsPanel({
   const navigation = useSettingsNavigation();
   const services = useServices();
   const { workspaces } = services;
-  const profiles = useModelProfiles();
-  const [pending, setPending] = useState(
-    () => pendingReviewCommands.get(session.sessionId) ?? null,
-  );
+  const profileRead = useModelProfiles(true);
+  const profiles = profileRead === 'failed' ? null : profileRead;
+  const implicit = useImplicitChoice(session.projectId === ASSISTANT_PROJECT_ID);
+  const [pending, setPending] = useState(() => pendingReviewSend(session.sessionId));
   const active = runs.find((r) => !r.aside && !TERMINAL_RUN_STATUSES.has(r.status)) ?? null;
   const activeRunId = active?.runId;
   const [target, setTarget] = useState<{
@@ -179,6 +195,7 @@ export function CommentsPanel({
     };
   }, [services, activeRunId]);
   const drafts = comments.filter((c) => c.state === 'draft');
+  const movedDrafts = useMovedRanges(session.sessionId, current, drafts);
   const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
   const chosen = drafts.filter((c) => !left.has(c.commentId));
   const choose = (commentId: string) =>
@@ -212,120 +229,120 @@ export function CommentsPanel({
     lookup ? services.transport.getWorkRequest(lookup) : Promise.resolve(null),
   );
   const absent = !!lookup && (detail.state !== 'ready' || !detail.value);
-  const original = pending?.request ?? detail.value?.options ?? source;
-  const choice = original?.choice ?? modelChoiceFor(session.choice, profiles);
+  const original =
+    (pending?.intent === 'next' ? pending.request : undefined) ?? detail.value?.options ?? source;
+  const explicit = original?.choice ?? session.choice;
+  const choice = modelChoiceFor(explicit ?? implicit.choice, profiles);
   const modelName =
     choice.externalAgent?.agentId ??
     profiles?.find((profile) => profile.profileId === choice.modelProfile)?.label ??
     choice.modelProfile;
   const mode = sessionRunMode(services.mode, services.live);
-  const modelBlocked = !pending && !active && modelNotReady(choice, profiles, mode);
-  const reasoningBlocked = !pending && !active && reasoningUnsupported(choice, profiles, mode);
+  const fresh = !pending && !active;
+  const reads = { live: mode === 'live', explicit, implicit, profileRead };
+  const unread = fresh && choiceUnread(reads);
+  const readProblem = fresh ? modelReadProblem(reads) : null;
+  const modelBlocked = fresh && modelNotReady(choice, profiles, mode);
+  const reasoningBlocked = fresh && !modelBlocked && reasoningUnsupported(choice, profiles, mode);
   const startBlocked =
-    waiting || absent || modelBlocked || reasoningBlocked || (!pending && !runsReady);
+    waiting || absent || unread || modelBlocked || reasoningBlocked || (!pending && !runsReady);
 
+  const panel = useRef<HTMLElement>(null);
+  const focusRequest = () =>
+    (panel.current?.querySelector<HTMLElement>('[data-review-request]') ?? panel.current)?.focus();
+  const panelFocused = () =>
+    document.activeElement === document.body || panel.current?.contains(document.activeElement);
+  const freeze = async (): Promise<ReviewSend | null> => {
+    if (!workspaces) return null;
+    const commentIds = chosen.map((c) => c.commentId);
+    const text = [
+      commentIds.length ? await workspaces.feedbackText(session.sessionId, commentIds) : '',
+      words,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const commandId = newCommandId();
+    if (active) {
+      if (!steerTo) {
+        setNote(tc('targetNone'));
+        return null;
+      }
+      return {
+        intent: 'steer',
+        commandId,
+        commentIds,
+        text,
+        command: steerCommand({
+          commandId,
+          runId: active.runId,
+          executionId: steerTo.id,
+          text,
+          interruptible: steerTo.interruptible,
+        }),
+      };
+    }
+    const request = conversationRequest(services, session, {
+      commandId,
+      brief: text,
+      choice,
+      ...(throughRunId ? { throughRunId } : {}),
+    });
+    const ready = await services.transport.prepareRun(request);
+    if (!ready.ready) {
+      setNote(ready.problems[0]?.message ?? t('notReady'));
+      return null;
+    }
+    return { intent: 'next', commandId, commentIds, text, request };
+  };
   const send = async () => {
     if (!workspaces || busy || startBlocked || (!pending && !something)) return;
     setBusy(true);
     setNote(null);
     try {
-      const ids = pending
-        ? pending.key.split('\0').filter(Boolean)
-        : chosen.map((c) => c.commentId);
-      const text =
-        pending?.request?.brief ??
-        [ids.length ? await workspaces.feedbackText(session.sessionId, ids) : '', words]
-          .filter(Boolean)
-          .join('\n\n');
-      let runId: string | null = null;
-      let executionId: string | null = null;
-      let sent = false;
-      let detail: string | null = null;
-      let commandId: string | null = null;
-      let start: SessionEntryStart | null = null;
-      const next = Boolean(pending) || !active;
-      if (next) {
-        const command: NonNullable<typeof pending> = pending ?? {
-          key: ids.join('\0'),
-          commandId: newCommandId(),
-        };
-        if (!command.request) {
-          const proposal = {
-            ...conversationRequest(services, session, {
-              commandId: command.commandId,
-              brief: text,
-              choice,
-              ...(throughRunId ? { throughRunId } : {}),
-            }),
-          };
-          const ready = await services.transport.prepareRun(proposal);
-          if (!ready.ready) {
-            setNote(ready.problems[0]?.message ?? t('notReady'));
-            return;
-          }
-          command.request = proposal;
-        }
-        pendingReviewCommands.set(session.sessionId, command);
-        setPending(command);
-        commandId = command.commandId;
-        start = entryStart(command.request);
-        const result = await services.transport.startRun(command.request);
-        runId = result.runId;
-        detail = result.receipt.error?.message ?? null;
-        sent = runId !== null;
-      } else if (active && steerTo) {
-        ({ sent, detail, commandId } = await steer(
-          services,
-          active.runId,
-          steerTo.id,
-          text,
-          steerTo.interruptible,
-        ));
-        runId = active.runId;
-        executionId = steerTo.id;
-      } else {
-        setNote(tc('targetNone'));
-        return;
-      }
-      if (ids.length)
-        await workspaces.recordFeedback(session.sessionId, {
-          commentIds: ids,
-          intent: next ? 'next' : 'steer',
-          runId,
-          executionId,
-          text,
-          sent,
-          detail,
-        });
-      const recorded = await services.repository.addSessionEntry(session.sessionId, {
-        intent: next ? 'next' : 'steer',
-        text,
-        state: sent ? (next ? 'started' : 'sent') : 'refused',
-        runId,
-        executionId,
-        detail,
-        commandId,
-        ...(start ? { start } : {}),
-      });
-      if (!recorded.ok) throw new Error(recorded.message);
-      if (pendingReviewCommands.get(session.sessionId)?.commandId === commandId) {
-        pendingReviewCommands.delete(session.sessionId);
-        setPending(null);
-      }
-      setNote(sent ? t('sent') : detail);
-      await onChange();
-      if (sent) await request?.onSent();
-    } catch (failure) {
-      setNote(
-        pendingReviewCommands.get(session.sessionId)
-          ? t('sendUnconfirmed')
-          : failure instanceof Error
-            ? failure.message
-            : String(failure),
+      const frozen = pending ?? (await freeze());
+      if (!frozen) return;
+      const { sent, detail, unrecorded } = await sendReview(
+        services,
+        session.sessionId,
+        frozen,
+        setPending,
       );
+      setNote(unrecorded ? t('recordRefused', { message: unrecorded }) : sent ? t('sent') : detail);
+      await onChange();
+      if (!sent || unrecorded) return;
+      await request?.onSent();
+      flushSync(() => setBusy(false));
+      if (panelFocused()) focusRequest();
+    } catch (failure) {
+      if (!pendingReviewSend(session.sessionId))
+        setNote(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setBusy(false);
     }
+  };
+  const rows = useRef<HTMLUListElement>(null);
+  const [removal, setRemoval] = useState<{ id: string; failed: boolean } | null>(null);
+  const remove = async (commentId: string) => {
+    if (!workspaces || (removal && !removal.failed)) return;
+    setRemoval({ id: commentId, failed: false });
+    try {
+      await workspaces.setCommentState(session.sessionId, commentId, 'deleted');
+    } catch {
+      setRemoval({ id: commentId, failed: true });
+      return;
+    }
+    const next = neighbour(
+      drafts.map((c) => c.commentId),
+      commentId,
+    );
+    if (panelFocused()) {
+      const row = next && commentRow(rows.current, next);
+      if (row) row.focus();
+      else focusRequest();
+    }
+    setRemoval(null);
+    await onChange();
+    keepInView(panel.current);
   };
 
   const discuss = async () => {
@@ -358,9 +375,13 @@ export function CommentsPanel({
       type="button"
       disabled={busy || startBlocked || (!pending && (!something || (Boolean(active) && !steerTo)))}
       onClick={() => void send()}
-      className={request ? undefined : 'self-start'}
+      className={cn(coarse, !request && 'self-start')}
     >
-      {pending ? t('retrySend') : request ? tb('send') : t('sendReview')}
+      {pending
+        ? t(pending.outcome ? 'finishRecord' : 'retrySend')
+        : request
+          ? tb('send')
+          : t('sendReview')}
     </Button>
   );
   const discussButton =
@@ -370,39 +391,52 @@ export function CommentsPanel({
         type="button"
         disabled={busy || !chosen.length}
         onClick={() => void discuss()}
-        className={request ? undefined : 'self-start'}
+        className={cn(coarse, !request && 'self-start')}
       >
         {t('discuss')}
       </Button>
     );
   const draftList = drafts.length ? (
-    <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
+    <ul ref={rows} className="m-0 flex list-none flex-col gap-1.5 p-0 text-caption">
       {drafts.map((c) => (
-        <li key={c.commentId} className="flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5">
+        <li
+          key={c.commentId}
+          data-comment={c.commentId}
+          tabIndex={-1}
+          className={cn('flex items-start gap-1 fill-group py-1.5 pr-1 pl-2.5', focusRing)}
+        >
           {(drafts.length > 1 || request) && !pending ? (
             <Checkbox
               iconOnly
-              label={`${c.path}:${c.startLine}`}
+              label={placeOf(c)}
               checked={!left.has(c.commentId)}
               disabled={busy}
               onToggle={() => choose(c.commentId)}
             />
           ) : null}
           <span className="flex min-w-0 flex-1 flex-col gap-0.5 py-0.5 wrap-anywhere">
-            <CommentPlace comment={c} />
+            <span>
+              <CommentPlace comment={c} />
+              {movedDrafts.has(c.commentId) ? (
+                <span className="text-warning"> · {t('rangeChanged')}</span>
+              ) : null}
+            </span>
             <CommentBody body={c.body} />
+            {removal?.failed && removal.id === c.commentId ? (
+              <span role="alert" className="text-destructive">
+                {t('changeFailed')}
+              </span>
+            ) : null}
           </span>
           <Tooltip content={t('deleteDraft')}>
             <Button
               variant="ghost"
               size="icon"
+              className={coarse}
               aria-label={t('deleteDraft')}
+              aria-busy={(removal?.id === c.commentId && !removal.failed) || undefined}
               disabled={busy || Boolean(pending)}
-              onClick={() =>
-                void workspaces
-                  ?.setCommentState(session.sessionId, c.commentId, 'deleted')
-                  .then(onChange)
-              }
+              onClick={() => void remove(c.commentId)}
             >
               <Trash2 aria-hidden />
             </Button>
@@ -423,17 +457,21 @@ export function CommentsPanel({
       ) : (
         <>
           {t('originalUnavailable')}{' '}
-          <Button variant="tertiary" onClick={() => retryRead((value) => value + 1)}>
+          <Button
+            variant="tertiary"
+            className={coarse}
+            onClick={() => retryRead((value) => value + 1)}
+          >
             {ts('retry')}
           </Button>
         </>
       )}
     </div>
-  ) : !steering && runsReady ? (
+  ) : pending?.intent !== 'steer' && !steering && runsReady ? (
     <div className="text-caption text-muted-foreground wrap-anywhere">
-      {t('sendNext')} · {modelName}
+      {[t('sendNext'), unread ? null : modelName].filter(Boolean).join(' · ')}
     </div>
-  ) : steering && request ? (
+  ) : pending?.intent === 'steer' || (steering && request) ? (
     <div className="text-caption text-muted-foreground">{tb('steer')}</div>
   ) : null;
   const blocked = !asking ? null : (
@@ -443,7 +481,9 @@ export function CommentsPanel({
           {widgets('runLoading')}
         </p>
       ) : null}
-      {modelBlocked || reasoningBlocked ? (
+      {readProblem ? (
+        <ModelReadNotice problem={readProblem} implicit={implicit} onRead={focusRequest} />
+      ) : modelBlocked || reasoningBlocked ? (
         <div role="status" className="flex flex-wrap items-center gap-2 text-caption">
           <span>
             {modelBlocked
@@ -458,6 +498,7 @@ export function CommentsPanel({
           </span>
           <Button
             variant="tertiary"
+            className={coarse}
             render={
               modelBlocked ? (
                 <Link {...navigation.link('models')} />
@@ -472,23 +513,35 @@ export function CommentsPanel({
       ) : null}
     </>
   );
-  const said = note ? (
+  const saying =
+    note ??
+    (busy || !pending
+      ? null
+      : pending.outcome
+        ? t('recordUnfinished')
+        : pending.unconfirmed
+          ? t('sendUnconfirmed')
+          : null);
+  const said = saying ? (
     <p role="status" className="m-0 text-caption">
-      {note}
+      {saying}
     </p>
   ) : null;
 
   if (request)
     return (
       <section
+        ref={panel}
+        tabIndex={-1}
         aria-label={tb('requestChanges')}
         data-testid="review-request"
-        className={cn('flex flex-col gap-2', className)}
+        className={cn('flex flex-col gap-2 outline-none', className)}
       >
         {draftList}
         {pending ? null : (
           <Textarea
             ref={focusOnce}
+            data-review-request=""
             aria-label={tb('noteLabel')}
             placeholder={tb('notePlaceholder')}
             value={request.note}
@@ -510,13 +563,20 @@ export function CommentsPanel({
               <Button
                 variant="tertiary"
                 type="button"
+                className={coarse}
                 disabled={busy}
                 onClick={request.onRecordOnly}
               >
                 {tb('recordOnly')}
               </Button>
             ) : null}
-            <Button variant="tertiary" type="button" disabled={busy} onClick={request.onCancel}>
+            <Button
+              variant="tertiary"
+              type="button"
+              className={coarse}
+              disabled={busy}
+              onClick={request.onCancel}
+            >
               {tb('cancel')}
             </Button>
             {sendButton}
@@ -528,9 +588,11 @@ export function CommentsPanel({
   const sent = comments.some((c) => c.state !== 'draft');
   return (
     <section
+      ref={panel}
+      tabIndex={-1}
       aria-label={t('commentsHeading')}
       data-testid="review-comments"
-      className={cn('flex flex-col gap-2', className)}
+      className={cn('flex flex-col gap-2 outline-none', className)}
     >
       {asking || sent ? (
         <h3 className="m-0 flex items-center gap-2 text-body" style={semibold}>
@@ -574,17 +636,49 @@ export function SentComments({
 }) {
   const t = useTranslations('Review');
   const { workspaces } = useServices();
+  const rows = useRef<HTMLUListElement>(null);
+  const [change, setChange] = useState<{ id: string; failed: boolean } | null>(null);
   const stateInset = useSize().variant === 'compact' ? '-ml-1.5' : '-ml-2.5';
   const sentComments = comments.filter((c) => c.state !== 'draft');
   const earlier = sentComments.filter(
     (c) => !current || c.from !== current.from || c.to !== current.to,
   );
-  const movedRanges = useMovedRanges(sessionId, current, comments);
+  const submitted = sentComments.filter((c) => c.state === 'submitted');
+  const movedRanges = useMovedRanges(sessionId, current, submitted);
+  const resolve = async (commentId: string, state: 'addressed' | 'obsolete') => {
+    if (!workspaces || (change && !change.failed)) return;
+    setChange({ id: commentId, failed: false });
+    try {
+      await workspaces.setCommentState(sessionId, commentId, state);
+    } catch {
+      setChange({ id: commentId, failed: true });
+      return;
+    }
+    const row = commentRow(rows.current, commentId);
+    if (document.activeElement === document.body || row?.contains(document.activeElement)) {
+      const next = neighbour(
+        submitted.map((c) => c.commentId),
+        commentId,
+      );
+      const request = row
+        ?.closest('[data-review-root]')
+        ?.querySelector<HTMLElement>('[data-review-request]');
+      ((next && commentRow(rows.current, next)) || request || row)?.focus();
+    }
+    setChange(null);
+    await onChange();
+    keepInView(rows.current);
+  };
   if (!sentComments.length) return null;
   const list = (
-    <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+    <ul ref={rows} className="m-0 flex list-none flex-col gap-1.5 p-0">
       {sentComments.map((c) => (
-        <li key={c.commentId} className="flex flex-col gap-1 fill-group px-2.5 py-2">
+        <li
+          key={c.commentId}
+          data-comment={c.commentId}
+          tabIndex={-1}
+          className={cn('flex flex-col gap-1 fill-group px-2.5 py-2', focusRing)}
+        >
           <span className="wrap-anywhere">
             <CommentPlace comment={c} /> · {t(`commentState.${c.state}`)}
             {movedRanges.has(c.commentId) ? (
@@ -603,14 +697,19 @@ export function SentComments({
                 <Button
                   key={state}
                   variant="ghost"
-                  onClick={() =>
-                    void workspaces?.setCommentState(sessionId, c.commentId, state).then(onChange)
-                  }
+                  className={coarse}
+                  aria-busy={(change?.id === c.commentId && !change.failed) || undefined}
+                  onClick={() => void resolve(c.commentId, state)}
                 >
                   {state === 'addressed' ? t('markAddressed') : t('markObsolete')}
                 </Button>
               ))}
             </div>
+          ) : null}
+          {change?.failed && change.id === c.commentId ? (
+            <span role="alert" className="text-destructive">
+              {t('changeFailed')}
+            </span>
           ) : null}
         </li>
       ))}

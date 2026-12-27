@@ -67,6 +67,7 @@ export function ComposerNotices({
   sessionId,
   intent,
   blockedModel,
+  modelRead,
   connectRef,
   refusal,
   prepareActions,
@@ -89,6 +90,7 @@ export function ComposerNotices({
   intent: SessionIntent;
   /** The auto model that is not connected; null when it is. */
   blockedModel: string | null;
+  modelRead?: ReactNode;
   connectRef?: RefObject<HTMLButtonElement | null>;
   refusal: Refusal | null;
   prepareActions?: ReactNode;
@@ -150,6 +152,7 @@ export function ComposerNotices({
   return (
     <>
       {intent !== 'steer' ? <TerminalWriterNotice sessionId={sessionId} /> : null}
+      {modelRead}
       {blockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"

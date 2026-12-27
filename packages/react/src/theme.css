@@ -272,6 +272,10 @@
   [data-slot="menu-trigger"]:focus-visible,
   [data-slot="button"]:focus-visible {
     outline: 2px solid Highlight;
+  }
+
+  [data-slot="input-control"]:has(:focus-visible),
+  [data-slot="textarea-control"]:has(:focus-visible) {
     outline-offset: 2px;
   }
 }

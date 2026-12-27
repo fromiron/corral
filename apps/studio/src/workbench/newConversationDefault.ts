@@ -4,16 +4,17 @@ import { useSyncExternalStore } from 'react';
 import { useServices } from '../services.tsx';
 
 type Default = { choice: ModelChoice | null; revision: string };
-type Held = { ready: boolean; value: Default | null };
+type Held = { state: 'loading' | 'ready' | 'failed'; value: Default | null };
 
 function createShelf(models: ModelsApi | undefined) {
-  let held: Held = { ready: !models, value: null };
+  let held: Held = { state: models ? 'loading' : 'ready', value: null };
   let latest = 0;
   const listeners = new Set<() => void>();
-  const show = (value: Default | null) => {
-    held = { ready: true, value };
+  const publish = (next: Held) => {
+    held = next;
     for (const listener of listeners) listener();
   };
+  const show = (value: Default) => publish({ state: 'ready', value });
   const reload = async () => {
     if (!models) return;
     const mine = ++latest;
@@ -21,12 +22,13 @@ function createShelf(models: ModelsApi | undefined) {
       const value = await models.newConversationModel();
       if (mine === latest) show(value);
     } catch {
-      if (mine === latest) show(held.value);
+      if (mine === latest && !held.value) publish({ state: 'failed', value: null });
     }
   };
   const again = () => void reload();
   return {
     read: () => held,
+    reload,
     subscribe(listener: () => void) {
       listeners.add(listener);
       if (listeners.size === 1) {
@@ -74,5 +76,10 @@ export function useNewConversationDefault() {
   const { models } = useServices();
   const shelf = shelfOf(models);
   const held = useSyncExternalStore(shelf.subscribe, shelf.read, shelf.read);
-  return { ready: held.ready, choice: held.value?.choice ?? null, save: shelf.save };
+  return {
+    state: held.state,
+    choice: held.value?.choice ?? null,
+    save: shelf.save,
+    reload: shelf.reload,
+  };
 }

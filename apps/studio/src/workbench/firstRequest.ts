@@ -1,5 +1,5 @@
-import type { ModelChoice, PermissionMode, TextAttachment } from '@corral/contracts';
-import { canonicalJson, textAttachmentKey } from '@corral/contracts';
+import type { PermissionMode, TextAttachment } from '@corral/contracts';
+import { canonicalJson, ModelChoice, textAttachmentKey } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import type { RegisteredRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
@@ -15,6 +15,34 @@ import type { FolderState } from './WorkFolderNotice.tsx';
 
 export const firstDraftKey = (services: StudioServices, projectId: string) =>
   `corral:first-request:v1:${services.workspaceId ?? services.mode}:${projectId}`;
+
+export const firstChoiceKey = (services: StudioServices, projectId: string) =>
+  firstDraftKey(services, projectId) + ':choice';
+
+export function firstChoice(value: unknown): ModelChoice | null {
+  return ModelChoice.safeParse(value).data ?? null;
+}
+
+export function readFirstChoice(services: StudioServices, projectId: string) {
+  try {
+    const saved = localStorage.getItem(firstChoiceKey(services, projectId));
+    return firstChoice(JSON.parse(saved ?? 'null'));
+  } catch {
+    return null;
+  }
+}
+
+export function forgetFirstChoice(
+  services: StudioServices,
+  projectId: string,
+  transferred: ModelChoice,
+) {
+  const kept = readFirstChoice(services, projectId);
+  if (!kept || canonicalJson(kept) !== canonicalJson(transferred)) return;
+  try {
+    localStorage.removeItem(firstChoiceKey(services, projectId));
+  } catch {}
+}
 
 const creationKey = (services: StudioServices, projectId: string) =>
   firstDraftKey(services, projectId) + ':creation';

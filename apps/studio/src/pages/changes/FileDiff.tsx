@@ -46,7 +46,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import type { ChangeGroup } from '../../workbench/changeGroups.ts';
 import { type HunkNavigation, HunkNavigator, hunkLabel } from '../../workbench/HunkNavigator.tsx';
@@ -157,6 +157,7 @@ interface LinePick {
   key: string;
   range: SelectedLineRange;
   open: boolean;
+  gutter?: boolean;
 }
 
 export interface ComparedFile {
@@ -166,6 +167,7 @@ export interface ComparedFile {
 }
 
 const noComments: ReviewCommentView[] = [];
+const coarseIcon = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 
 export function FileDiff({
   path,
@@ -203,7 +205,7 @@ export function FileDiff({
   onComposing?: ((open: boolean) => void) | undefined;
   navigation?: RefObject<HunkNavigation | null> | undefined;
   fill?: boolean;
-  jump?: { line: number; side: 'base' | 'head'; at: number } | undefined;
+  jump?: { line: number; endLine?: number; side: 'base' | 'head'; at: number } | undefined;
 }) {
   const t = useTranslations('Files');
   const tr = useTranslations('Review');
@@ -216,10 +218,11 @@ export function FileDiff({
   const [pick, setPick] = useState<LinePick | null>(null);
   const viewer = useRef<DiffHandle | null>(null);
   const jumpedAt = jump?.at;
+  const box = useRef<HTMLDivElement | null>(null);
   const bringIntoView = useCallback(
     (node: HTMLDivElement | null) => {
-      if (node && jumpedAt !== undefined)
-        node.scrollIntoView({ block: 'start', inline: 'nearest' });
+      box.current = node;
+      if (node && jumpedAt !== undefined) showFile(node);
     },
     [jumpedAt],
   );
@@ -329,6 +332,11 @@ export function FileDiff({
     URL.revokeObjectURL(url);
   };
   const picked = pick?.key === loadKey ? pick : null;
+  const jumpRange: SelectedLineRange | undefined = jump && {
+    start: jump.line,
+    end: jump.endLine ?? jump.line,
+    side: jump.side === 'base' ? 'deletions' : 'additions',
+  };
   const range: SelectedLineRange = picked?.range ?? {
     start: 1,
     end: 1,
@@ -341,36 +349,62 @@ export function FileDiff({
     onComposing?.(composing);
   }, [onComposing, composing]);
   useEffect(() => () => onComposing?.(false), [onComposing]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLDivElement>(null);
+  const closeForm = () => {
+    const within =
+      document.activeElement === document.body || form.current?.contains(document.activeElement);
+    flushSync(() =>
+      setPick((value) => (value?.key === loadKey ? { ...value, open: false } : value)),
+    );
+    const letGo = () =>
+      setPick((value) => (value?.gutter && !value.open ? { ...value, gutter: false } : value));
+    const held =
+      within &&
+      picked?.gutter &&
+      viewer.current?.focusGutterButton({
+        press: () => setPick((value) => value && { ...value, open: true }),
+        leave: letGo,
+        pointer: () => {
+          addButton.current?.focus({ preventScroll: true });
+          letGo();
+        },
+      });
+    if (held) return;
+    letGo();
+    if (within) addButton.current?.focus();
+  };
   const composer =
     onComment && commentable && picked?.open ? (
-      <ReviewCommentForm
-        anchor={anchor}
-        path={path}
-        {...(keepAs ? { keepAs } : {})}
-        range={{
-          side: range.side === 'deletions' ? 'before' : 'after',
-          start: range.start,
-          end: range.end,
-        }}
-        onRange={(next) =>
-          setPick({
-            key: loadKey,
-            open: true,
-            range: {
-              start: next.start,
-              end: next.end,
-              side: next.side === 'before' ? 'deletions' : 'additions',
-            },
-          })
-        }
-        onSubmit={async (comment) => {
-          await onComment(comment);
-          setPick((value) => (value?.key === loadKey ? { ...value, open: false } : value));
-        }}
-        onCancel={() =>
-          setPick((value) => (value?.key === loadKey ? { ...value, open: false } : value))
-        }
-      />
+      <div ref={form}>
+        <ReviewCommentForm
+          anchor={anchor}
+          path={path}
+          {...(keepAs ? { keepAs } : {})}
+          range={{
+            side: range.side === 'deletions' ? 'before' : 'after',
+            start: range.start,
+            end: range.end,
+          }}
+          onRange={(next) =>
+            setPick({
+              ...picked,
+              key: loadKey,
+              open: true,
+              range: {
+                start: next.start,
+                end: next.end,
+                side: next.side === 'before' ? 'deletions' : 'additions',
+              },
+            })
+          }
+          onSubmit={async (comment) => {
+            await onComment(comment);
+            closeForm();
+          }}
+          onCancel={closeForm}
+        />
+      </div>
     ) : null;
   const tools = (
     <>
@@ -389,6 +423,8 @@ export function FileDiff({
           <Button
             variant="ghost"
             size="icon"
+            ref={addButton}
+            className={coarseIcon}
             onClick={() => setPick({ key: loadKey, range, open: true })}
           >
             <MessageSquarePlus aria-hidden />
@@ -397,12 +433,12 @@ export function FileDiff({
         </Tooltip>
       ) : null}
       {mark ? (
-        <Tooltip content={t('changeReviewNote')}>
+        <Tooltip content={t('changeReviewNote')} side="bottom" align="end" className="max-w-72">
           <Button
             variant="ghost"
             aria-pressed={mark.pressed}
             onClick={mark.toggle}
-            className="shrink-0 @max-[40rem]/review:px-2.5"
+            className="ml-auto shrink-0 @max-[40rem]/review:px-2.5"
           >
             <Check aria-hidden className={mark.pressed ? 'text-success' : undefined} />
             <span className="@max-[40rem]/review:sr-only">
@@ -510,28 +546,22 @@ export function FileDiff({
               comments={comments}
               handle={viewer}
               selection={
-                picked?.open
-                  ? picked.range
-                  : jump
-                    ? {
-                        start: jump.line,
-                        end: jump.line,
-                        side: jump.side === 'base' ? 'deletions' : 'additions',
-                      }
-                    : null
+                picked?.open || picked?.gutter ? (picked?.range ?? null) : (jumpRange ?? null)
               }
               reveal={
-                jump
+                jump && jumpRange
                   ? {
-                      line: jump.line,
-                      side: jump.side === 'base' ? 'deletions' : 'additions',
+                      range: jumpRange,
                       at: jump.at,
+                      onShown: () => box.current && showFile(box.current),
                     }
                   : undefined
               }
               className={
                 fill && toolSlot !== undefined
-                  ? 'max-h-[min(70dvh,40rem)]'
+                  ? jump
+                    ? 'max-h-[min(70dvh,40rem,max(12rem,100cqh-7.5rem))]'
+                    : 'max-h-[min(70dvh,40rem,max(12rem,100cqh-4rem))]'
                   : fill
                     ? 'max-h-[min(70dvh,40rem)] @min-[880px]/review:max-h-none @min-[880px]/review:min-h-0 @min-[880px]/review:flex-1'
                     : 'max-h-[min(65vh,600px)] rounded-lg fill-group'
@@ -545,11 +575,17 @@ export function FileDiff({
                           key: loadKey,
                           range: next,
                           open: value?.key === loadKey && value.open,
+                          gutter: value?.key === loadKey && Boolean(value.gutter),
                         }));
                     },
-                    onPick: (next: SelectedLineRange) => {
+                    onPick: (next: SelectedLineRange, opener: 'gutter' | 'lines') => {
                       if (reviewSelection(next, before ?? '', after ?? ''))
-                        setPick({ key: loadKey, range: next, open: true });
+                        setPick({
+                          key: loadKey,
+                          range: next,
+                          open: true,
+                          gutter: opener === 'gutter',
+                        });
                     },
                   }
                 : {})}
@@ -562,6 +598,9 @@ export function FileDiff({
     </div>
   );
 }
+
+const showFile = (node: HTMLElement) =>
+  (node.closest('li') ?? node).scrollIntoView({ block: 'start', inline: 'nearest' });
 
 function aroundLine(text: string | null, line: number) {
   if (text === null) return null;

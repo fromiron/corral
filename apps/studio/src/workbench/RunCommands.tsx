@@ -146,7 +146,7 @@ function Command({
   const t = useTranslations('AgentCommands');
   const { cwd, display, earlier, registrationCandidate, truncated } = command;
   return (
-    <li className="flex min-w-0 flex-col gap-0.5" data-testid="run-command">
+    <li className="flex min-w-0 flex-col gap-0.5 [&>details+*]:mt-1" data-testid="run-command">
       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
         <code className="min-w-0 font-mono text-foreground wrap-anywhere">{display}</code>
         {cwd && cwd !== '.' ? (

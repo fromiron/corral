@@ -71,6 +71,8 @@ import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
 import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
 import { useFirstSend } from '../firstRequest.ts';
+import { choiceUnread, modelReadProblem } from '../implicitChoice.ts';
+import { ModelReadNotice } from '../ModelReadNotice.tsx';
 import { sessionRunMode } from '../modelChoice.ts';
 import { StopCommandContext } from '../panel/conversationStop.ts';
 import { usePreferences } from '../preferences.ts';
@@ -111,6 +113,7 @@ import {
   insertMentionTrigger,
   RequestModel,
   RequestPermission,
+  startsRun,
   WorkFolderEntry,
   type WorkPlace,
 } from './composer/ComposerTools.tsx';
@@ -332,6 +335,8 @@ function SessionComposer({
   const failed = (message: string) => t('failed', { message });
   const {
     choice,
+    explicitChoice,
+    implicitChoice,
     updateChoice,
     autoStart,
     updateAutoStart,
@@ -516,6 +521,14 @@ function SessionComposer({
     },
     setNotice,
   );
+  const modelReads = {
+    live: runMode === 'live',
+    explicit: explicitChoice,
+    implicit: implicitChoice,
+    profileRead,
+  };
+  const unreadChoice = choiceUnread(modelReads);
+  const readProblem = startsRun(intent) ? modelReadProblem(modelReads) : null;
   const availableFor = (sendIntent: typeof intent, explicitQueue = false) =>
     composerAvailability({
       intent: sendIntent,
@@ -523,6 +536,7 @@ function SessionComposer({
       live,
       profiles,
       choice,
+      choiceUnread: unreadChoice,
       draft,
       steerTarget,
       loading: loading && !explicitQueue,
@@ -766,6 +780,7 @@ function SessionComposer({
     attachments,
     ready:
       (!live || !!choice.externalAgent || profileRead !== null) &&
+      (!unreadChoice || readProblem !== null) &&
       (mode === 'browser' || folder.access !== 'unknown' || Boolean(folder.failed)) &&
       (permission.mode !== null || permission.unread),
     blocked: !!(
@@ -782,7 +797,7 @@ function SessionComposer({
       folder.access === 'copy' ||
       (folder.git && workPlace !== 'worktree') ||
       session.advisor ||
-      (profileRead === 'failed' && live && !choice.externalAgent) ||
+      readProblem ||
       draft.skill ||
       images.length ||
       references.length ||
@@ -1678,6 +1693,15 @@ function SessionComposer({
             sessionId={session.sessionId}
             intent={intent}
             blockedModel={modelBlocked ? modelLabel : null}
+            modelRead={
+              readProblem ? (
+                <ModelReadNotice
+                  problem={readProblem}
+                  implicit={implicitChoice}
+                  onRead={() => input.current?.focus()}
+                />
+              ) : null
+            }
             connectRef={connectModel}
             refusal={refusal}
             prepareActions={
@@ -1809,6 +1833,7 @@ function SessionComposer({
             readOnly={withAssistant}
             choice={choice}
             profiles={profiles}
+            unread={unreadChoice}
             busy={busy}
             open={autoModelOpen}
             onOpenChange={setAutoModelOpen}

@@ -15,7 +15,11 @@ const shown = vi.hoisted(() => ({
       theme?: unknown;
       themeType?: unknown;
       expandUnchanged?: boolean;
+      onGutterUtilityClick?: (range: unknown) => void;
+      onLineSelectionEnd?: (range: unknown) => void;
+      onPostRender?: (node: HTMLElement, diff: unknown, phase: string) => void;
     };
+    ref?: unknown;
   }[],
   palette: null as object | null,
   pool: { setRenderOptions: vi.fn(async (_options: { theme: unknown }) => {}) },
@@ -246,8 +250,90 @@ it('opens the unchanged lines a search jumps into and keeps them folded otherwis
       diff={diff}
       layout="unified"
       comments={[]}
-      reveal={{ line: 40, side: 'deletions', at: 1 }}
+      reveal={{ range: { start: 40, end: 44, side: 'deletions' }, at: 1, onShown: () => {} }}
     />,
   );
   expect(shown.views.at(-1)?.options.expandUnchanged).toBe(true);
+});
+
+it('scrolls a jump to its whole range, then tells the page it is laid out', async () => {
+  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+  const range = { start: 12, end: 15, side: 'additions' as const };
+  const order: string[] = [];
+  const scrollTo = vi.fn(() => void order.push('range'));
+  await render(
+    <DiffCode
+      diff={diff}
+      layout="unified"
+      comments={[]}
+      reveal={{ range, at: 1, onShown: () => void order.push('page') }}
+    />,
+  );
+  const attach = shown.views.at(-1)?.ref as (view: { scrollTo: () => void }) => void;
+  attach({ scrollTo });
+  expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ type: 'range', range }));
+  expect(order).toEqual(['range', 'page']);
+});
+
+it('marks selected lines with system colors where forced colors drop the tint', async () => {
+  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+  await render(<DiffCode diff={diff} layout="unified" comments={[]} />);
+  const forced = shown.views.at(-1)?.options.unsafeCSS?.split('(forced-colors: active)')[1];
+  expect(forced).toMatch(/\[data-line\]\[data-selected-line\] \{ outline: [^}]*Highlight/);
+  expect(forced).toMatch(/\[data-column-number\]\[data-selected-line\] \{[^}]*Highlight/);
+});
+
+it.each([
+  ['touch', 'data-column-number', true],
+  ['mouse', 'data-column-number', false],
+  ['touch', 'data-line', false],
+])(
+  'a %s press on %s keeps the browser from refocusing the diff: %s',
+  async (pointerType, part, kept) => {
+    const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+    await render(<DiffCode diff={diff} layout="unified" comments={[]} onPick={() => {}} />);
+    const host = document.createElement('div');
+    host.attachShadow({ mode: 'open' }).innerHTML = `<div ${part}><span>12</span></div>`;
+    shown.views.at(-1)?.options.onPostRender?.(host, null, 'mount');
+    const press = Object.assign(
+      new MouseEvent('pointerdown', { bubbles: true, composed: true, cancelable: true }),
+      { pointerType },
+    );
+    host.shadowRoot?.querySelector('span')?.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(kept);
+  },
+);
+
+it('reports the gutter button as the opener once and can give the focus back to it', async () => {
+  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+  const handle = { current: null as DiffHandle | null };
+  const onPick = vi.fn();
+  const { container } = await render(
+    <DiffCode diff={diff} layout="unified" comments={[]} handle={handle} onPick={onPick} />,
+  );
+  const range = { start: 3, end: 3, side: 'additions' as const };
+  const options = shown.views.at(-1)?.options;
+  options?.onGutterUtilityClick?.(range);
+  options?.onLineSelectionEnd?.(range);
+  options?.onLineSelectionEnd?.(range);
+  expect(onPick.mock.calls).toEqual([
+    [range, 'gutter'],
+    [range, 'lines'],
+  ]);
+
+  const on = { press: vi.fn(), leave: vi.fn(), pointer: vi.fn() };
+  expect(handle.current?.focusGutterButton(on)).toBe(false);
+  const host = document.createElement('diffs-container');
+  const root = host.attachShadow({ mode: 'open' });
+  const plus = document.createElement('button');
+  plus.dataset.utilityButton = '';
+  root.append(plus);
+  container.querySelector('[data-testid="code"]')?.append(host);
+  expect(handle.current?.focusGutterButton(on)).toBe(true);
+  expect(root.activeElement).toBe(plus);
+  expect(plus.getAttribute('aria-label')).toBe('addComment');
+  plus.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  plus.blur();
+  expect(on.press).toHaveBeenCalledOnce();
+  expect(on.leave).not.toHaveBeenCalled();
 });

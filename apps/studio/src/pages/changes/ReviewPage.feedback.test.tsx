@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import type { ReviewCommentView } from '@corral/client';
-import type { CreateRunRequest } from '@corral/contracts';
+import { ApiError, type ReviewCommentView } from '@corral/client';
+import type { CreateRunRequest, RunCommand } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -173,11 +173,23 @@ async function mount(
       return { batchId: 'batch' };
     },
   );
+  const setCommentState = vi.fn(async (_id: string, commentId: string, state: string) => {
+    comments = comments.flatMap((comment) =>
+      comment.commentId !== commentId
+        ? [comment]
+        : state === 'deleted'
+          ? []
+          : [{ ...comment, state: state as ReviewCommentView['state'] }],
+    );
+  });
   const addSessionEntry = vi.fn(async () => ({ ok: true, session }));
   const feedbackText = vi.fn(
     async () => 'Review README.md:1 (current text): # Setup\nClarify the setup.',
   );
-  const sendCommand = vi.fn(async () => ({ error: null }));
+  const sendCommand = vi.fn(async (command: RunCommand) => ({
+    commandId: command.commandId,
+    error: null as { message: string } | null,
+  }));
   const getSnapshot = vi.fn(async () => ({
     projection: {
       output: null,
@@ -206,6 +218,7 @@ async function mount(
     workspaces: {
       feedbackText,
       recordFeedback,
+      setCommentState,
       comments: vi.fn(async () => comments),
       worktree: vi.fn(async () => ({ missing: false })),
       changes: vi.fn(async () => ({ from: null, to: null, files: [] })),
@@ -216,39 +229,37 @@ async function mount(
   const container = document.createElement('div');
   document.body.append(container);
   let root = createRoot(container);
-  const render = async (
+  const draw = (runs: RunSummary[], request?: ReviewRequest, shown?: ReviewCommentView[]) =>
+    root.render(
+      <IntlProvider locale="en">
+        {options.page ? (
+          options.onSessionChange ? (
+            <ReviewContent
+              session={session}
+              search={{}}
+              onSearch={() => {}}
+              onSessionChange={options.onSessionChange}
+            />
+          ) : (
+            <ReviewContent session={session} search={{}} onSearch={() => {}} />
+          )
+        ) : (
+          <CommentsPanel
+            session={session}
+            runs={runs}
+            comments={shown ?? comments}
+            current={null}
+            request={request}
+            onChange={async () => draw(runs, request)}
+          />
+        )}
+      </IntlProvider>,
+    );
+  const render = (
     runs = [run('latest'), run('older')],
     request?: ReviewRequest,
     shown?: ReviewCommentView[],
-  ) => {
-    await act(async () =>
-      root.render(
-        <IntlProvider locale="en">
-          {options.page ? (
-            options.onSessionChange ? (
-              <ReviewContent
-                session={session}
-                search={{}}
-                onSearch={() => {}}
-                onSessionChange={options.onSessionChange}
-              />
-            ) : (
-              <ReviewContent session={session} search={{}} onSearch={() => {}} />
-            )
-          ) : (
-            <CommentsPanel
-              session={session}
-              runs={runs}
-              comments={shown ?? comments}
-              current={null}
-              request={request}
-              onChange={async () => {}}
-            />
-          )}
-        </IntlProvider>,
-      ),
-    );
-  };
+  ) => act(async () => draw(runs, request, shown));
   const remount = async (runs: RunSummary[]) => {
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -259,6 +270,7 @@ async function mount(
       [
         'Review.sendReview',
         'Review.retrySend',
+        'Review.finishRecord',
         'ReviewBar.send',
         messages.ReviewBar.send,
         messages.Review.sendReview,
@@ -299,13 +311,14 @@ async function mount(
     recordFeedback,
     addSessionEntry,
     feedbackText,
+    setCommentState,
     sendCommand,
     getSnapshot,
     comments: () => comments,
-    addDraft: () => {
+    addDraft: (commentId = 'comment_2') => {
       comments = [
         ...comments,
-        { ...(comments[0] as ReviewCommentView), commentId: 'comment_2', state: 'draft' },
+        { ...(comments[0] as ReviewCommentView), commentId, state: 'draft' },
       ];
     },
   };
@@ -392,8 +405,10 @@ it('a failed session record cannot turn an accepted follow-up into another run',
   const original = structuredClone(view.startRun.mock.calls[0]?.[0]);
   expect(view.comments()[0]?.state).toBe('submitted');
   await view.remount([run('followup', 'running'), run('latest')]);
+  expect(view.container.textContent).toContain('Review.recordUnfinished');
   await view.clickSend();
-  expect(view.startRun.mock.calls[1]?.[0]).toEqual(original);
+  expect(view.startRun).toHaveBeenCalledTimes(1);
+  expect(view.recordFeedback).toHaveBeenCalledTimes(1);
   expect(view.addSessionEntry).toHaveBeenLastCalledWith(
     view.session.sessionId,
     expect.objectContaining({ runId: 'followup', commandId: original?.commandId }),
@@ -716,4 +731,129 @@ it('says so instead of opening a meeting when the comments cannot be read', asyn
   window.removeEventListener(NEW_MEETING, asked);
   expect(asked).not.toHaveBeenCalled();
   expect(view.container.textContent).toContain('No connection');
+});
+
+const steering = async () => {
+  const view = await mount();
+  await view.render([run('active', 'running')]);
+  await act(async () => {});
+  return view;
+};
+
+it('retries a steer whose reply was lost against the same run, even after that run ended', async () => {
+  const view = await steering();
+  view.sendCommand.mockRejectedValueOnce(new Error('response lost'));
+  await view.clickSend();
+  expect(view.recordFeedback).not.toHaveBeenCalled();
+  const original = structuredClone(view.sendCommand.mock.calls[0]?.[0]);
+  view.addDraft();
+  await view.remount([run('active'), run('latest')]);
+  expect(view.container.textContent).toContain('Review.sendUnconfirmed');
+  expect(view.container.textContent).toContain('ReviewBar.steer');
+  expect(view.container.textContent).not.toContain('Review.sendNext');
+  view.sendCommand.mockResolvedValueOnce({ commandId: 'cmd_first_receipt', error: null });
+  await view.clickSend();
+  expect(view.sendCommand.mock.calls[1]?.[0]).toEqual(original);
+  expect(view.startRun).not.toHaveBeenCalled();
+  expect(view.feedbackText).toHaveBeenCalledTimes(1);
+  const recorded = {
+    commandId: 'cmd_first_receipt',
+    intent: 'steer',
+    runId: 'active',
+    executionId: 'execution',
+  };
+  expect(view.recordFeedback).toHaveBeenCalledExactlyOnceWith(
+    view.session.sessionId,
+    expect.objectContaining({ ...recorded, commentIds: ['comment_1'], sent: true }),
+  );
+  expect(view.addSessionEntry).toHaveBeenCalledExactlyOnceWith(
+    view.session.sessionId,
+    expect.objectContaining(recorded),
+  );
+  expect(view.comments().map((comment) => comment.state)).toEqual(['submitted', 'draft']);
+});
+
+it.each(['recordFeedback', 'addSessionEntry'] as const)(
+  'finishes only the record when %s fails after a delivered steer',
+  async (failing) => {
+    const view = await steering();
+    view[failing].mockRejectedValueOnce(new Error('record reply lost'));
+    await view.clickSend();
+    expect(view.container.textContent).toContain('Review.recordUnfinished');
+    await view.remount([run('active'), run('latest')]);
+    await view.clickSend();
+    expect(view.sendCommand).toHaveBeenCalledTimes(1);
+    expect(view.startRun).not.toHaveBeenCalled();
+    const commandId = view.sendCommand.mock.calls[0]?.[0].commandId;
+    const batches = view.recordFeedback.mock.calls.map(([, batch]) => batch);
+    expect(batches).toHaveLength(failing === 'recordFeedback' ? 2 : 1);
+    for (const batch of batches) expect(batch).toEqual({ ...batches[0], commandId });
+    expect(view.addSessionEntry).toHaveBeenCalledTimes(failing === 'recordFeedback' ? 1 : 2);
+    expect(view.container.textContent).not.toContain('Review.recordUnfinished');
+  },
+);
+
+it('lets go of a request the server refused outright and keeps the drafts for another', async () => {
+  const view = await steering();
+  view.sendCommand.mockRejectedValueOnce(new ApiError(404, 'TARGET_NOT_FOUND', 'The run is gone.'));
+  await view.clickSend();
+  expect(view.container.textContent).toContain('The run is gone.');
+  expect(view.comments()[0]?.state).toBe('draft');
+  await view.render([run('latest')]);
+  await view.clickSend();
+  expect(view.startRun).toHaveBeenCalledTimes(1);
+});
+
+const draftRow = (view: { container: HTMLElement }, id: string) =>
+  view.container.querySelector<HTMLElement>(`[data-comment="${id}"]`);
+const removeDraft = (view: { container: HTMLElement }, id: string) =>
+  act(async () => {
+    const button = draftRow(view, id)?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Review.deleteDraft"]',
+    );
+    button?.focus();
+    button?.click();
+  });
+
+it('moves the focus to the next draft, then the previous one, then the request field', async () => {
+  const request = { note: '', onNote: vi.fn(), onCancel: vi.fn(), onSent: async () => {} };
+  const view = await mount();
+  view.addDraft('comment_2');
+  view.addDraft('comment_3');
+  await view.render(undefined, request);
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = function () {
+    scrolled(this);
+  };
+  await removeDraft(view, 'comment_2');
+  expect(document.activeElement).toBe(draftRow(view, 'comment_3'));
+  expect(scrolled).toHaveBeenLastCalledWith(document.activeElement);
+  await removeDraft(view, 'comment_3');
+  expect(document.activeElement).toBe(draftRow(view, 'comment_1'));
+  await removeDraft(view, 'comment_1');
+  expect(draftRow(view, 'comment_1')).toBeNull();
+  expect(document.activeElement).toBe(view.container.querySelector('textarea'));
+});
+
+it('keeps a draft that could not be deleted, says so beside it and leaves the action', async () => {
+  const view = await mount();
+  view.addDraft();
+  await view.render();
+  view.setCommentState.mockRejectedValueOnce(new Error('offline'));
+  await removeDraft(view, 'comment_1');
+  const row = draftRow(view, 'comment_1');
+  expect(row?.querySelector('[role="alert"]')?.textContent).toBe('Review.changeFailed');
+  expect(row?.contains(document.activeElement)).toBe(true);
+  await removeDraft(view, 'comment_1');
+  expect(draftRow(view, 'comment_1')).toBeNull();
+});
+
+it('returns to the request field once the send is confirmed', async () => {
+  const onSent = vi.fn(async () => {});
+  const request = { note: 'Again.', onNote: vi.fn(), onCancel: vi.fn(), onSent };
+  const view = await mount();
+  await view.render(undefined, request, []);
+  await view.clickSend();
+  expect(onSent).toHaveBeenCalledTimes(1);
+  expect(document.activeElement).toBe(view.container.querySelector('textarea'));
 });
