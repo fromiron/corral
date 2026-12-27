@@ -280,13 +280,18 @@ describe('the message’s meta line says who receives it, once', () => {
     await vi.waitFor(() => expect(popover()).toBeNull());
   });
 
-  it('a fallback pick: Auto opens its reason, with no ranking when nothing was scored', async () => {
+  it('a fallback pick: Auto explains the exclusion and the fallback without a ranking', async () => {
     const f = await mount(
       view([
         round('r1', {
           participantIds: ['p3'],
           answers: [answered('p3')],
-          ...select({ strategy: 'fallback', reason: 'rotation' }),
+          message: 'architect and builder 빼고 답해줘',
+          ...select({
+            strategy: 'fallback',
+            reason: 'rotation',
+            exclusions: [{ participantIds: ['p1', 'p2'], phrase: 'architect and builder 빼고' }],
+          }),
         }),
       ]),
     );
@@ -298,6 +303,9 @@ describe('the message’s meta line says who receives it, once', () => {
     );
     await vi.waitFor(() => expect(popover()).not.toBeNull());
     expect(popover()?.textContent).toContain(m.selection.reason.rotation);
+    expect(popover()?.textContent).toContain('architect and builder 빼고');
+    expect(popover()?.textContent).toContain('Architect');
+    expect(popover()?.textContent).toContain('Builder');
     expect(popover()?.querySelector('ol')).toBeNull();
   });
 
