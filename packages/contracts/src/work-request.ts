@@ -3,23 +3,8 @@ import { WorkOptions } from './commands.ts';
 import { GoalAssessment } from './conversation-goal.ts';
 import { RunInput } from './definition.ts';
 import { Identifier } from './ids.ts';
+import { WorkPhase } from './states.ts';
 
-export const WorkPhase = z.enum([
-  'working',
-  'checking',
-  'reviewing',
-  'judging',
-  'awaiting_approval',
-  'revising',
-  'stopping',
-  'completed',
-  'needs_revision',
-  'unverified',
-  'cancelled',
-  'rejected',
-  'failed',
-]);
-export type WorkPhase = z.infer<typeof WorkPhase>;
 export const TERMINAL_WORK_PHASES = new Set<WorkPhase>([
   'completed',
   'needs_revision',

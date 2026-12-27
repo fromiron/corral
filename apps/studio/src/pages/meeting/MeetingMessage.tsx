@@ -1,6 +1,7 @@
 import {
   type MeetingConfig,
   type MeetingView,
+  type MeetingWorkResult,
   SECRETARY_ID,
   type TextAttachment,
 } from '@corral/contracts';
@@ -24,6 +25,25 @@ function MeetingQuotes({
 }) {
   const openHome = useQuoteHome();
   return <SentQuotes attachments={attachments} owner={roundId} onReveal={openHome} />;
+}
+
+function WorkResultCard({ result }: { result: MeetingWorkResult }) {
+  const t = useTranslations('MeetingsHandoff');
+  const phase = useTranslations('WorkResult');
+  return (
+    <section
+      data-meeting-work-result
+      className="min-w-0 max-w-full rounded-lg bg-muted p-3 text-caption"
+    >
+      <h3>
+        {t('workResult')} · {phase(result.phase)}
+      </h3>
+      {result.text ? (
+        <p className="line-clamp-3 whitespace-pre-wrap wrap-anywhere">{result.text}</p>
+      ) : null}
+      {result.shortened ? <p className="text-muted-foreground">{t('resultShortened')}</p> : null}
+    </section>
+  );
 }
 
 export function MeetingMessage({
@@ -65,6 +85,7 @@ export function MeetingMessage({
     );
   return (
     <div className="chat-turn flex flex-col items-end gap-1">
+      {round.workResult ? <WorkResultCard result={round.workResult} /> : null}
       <ChatMessage
         from="user"
         layout={false}

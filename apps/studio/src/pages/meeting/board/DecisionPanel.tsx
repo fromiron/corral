@@ -107,7 +107,9 @@ export function DecisionPanel({
     if (focus.card && inRecord(lanes, focus.card)) setRecordOpen(true);
   }
   const send = async (action: MeetingBoardAction, landing?: { id: string; selector: string }) => {
-    const done = await command.send(action);
+    const done = await command.send(
+      action.kind === 'challenge_card' ? { ...action, prompt: t('challengePrompt') } : action,
+    );
     if (done && landing)
       requestAnimationFrame(() => {
         const held = document.activeElement;
@@ -189,14 +191,14 @@ export function DecisionPanel({
   );
   const settled = section(
     'settled',
-    lanes.settled.length + lanes.agreed.length,
-    <>
-      {lanes.settled.map((entry) => (
-        <SettledCard key={entry.id} entry={entry} tools={tools} />
-      ))}
-      {lanes.agreed.length ? <AgreedList entries={lanes.agreed} tools={tools} /> : null}
-    </>,
+    lanes.settled.length,
+    lanes.settled.map((entry) => <SettledCard key={entry.id} entry={entry} tools={tools} />),
     wide ? t('nothingDecided') : undefined,
+  );
+  const agreed = section(
+    'agreed',
+    lanes.agreed.length,
+    <AgreedList entries={lanes.agreed} tools={tools} />,
   );
   const record = (
     <MeetingRecord
@@ -314,6 +316,7 @@ export function DecisionPanel({
             </div>
             <div className={cn(list, lane)}>
               {settled}
+              {agreed}
               {record}
             </div>
           </div>
@@ -323,6 +326,7 @@ export function DecisionPanel({
             {verify}
             {work}
             {settled}
+            {agreed}
             {lanes.empty && !handoffs.receipts.length ? (
               <p data-panel-empty className="px-1.5 text-muted-foreground">
                 {t('empty')}
@@ -332,7 +336,7 @@ export function DecisionPanel({
           </div>
         )}
       </SizeScope>
-      {onHandOff && lanes.decided + lanes.open > 0 ? (
+      {onHandOff && lanes.decided + lanes.agreed.length + lanes.open > 0 ? (
         <footer className="flex shrink-0 items-center gap-2.5 border-t border-border/60 px-3 py-2.5">
           <p className="min-w-0 flex-1 tabular-nums">
             {lanes.open ? (
@@ -343,7 +347,7 @@ export function DecisionPanel({
                 </span>
               </>
             ) : (
-              <span style={semibold}>{t('allDecided')}</span>
+              <span style={semibold}>{lanes.decided ? t('allDecided') : t('lanes.agreed')}</span>
             )}
           </p>
           <Button data-hand-off variant={lanes.open ? 'tertiary' : 'primary'} onClick={onHandOff}>
@@ -358,7 +362,7 @@ export function DecisionPanel({
 const lineOf = (point: PointEntry) => `${point.topic}: ${conclusionOf(point) ?? '—'}`;
 
 export const decidedLines = (lanes: MeetingLanes) =>
-  [...lanes.settled, ...lanes.agreed].flatMap((entry) =>
+  lanes.settled.flatMap((entry) =>
     entry.kind === 'point'
       ? entry.chosen.length
         ? [{ id: entry.id, text: lineOf(entry) }]

@@ -3332,6 +3332,7 @@ it('pins sourced passages, groups alternatives, challenges a card and records a 
     await update(
       {
         kind: 'challenge_card',
+        prompt: '이 선택에 반론을 제시해 주세요.',
         cardId: a!,
         participantIds: [CONFIG.participants[1]!.participantId],
         mode: 'mock',
@@ -3342,6 +3343,7 @@ it('pins sourced passages, groups alternatives, challenges a card and records a 
   await f.meetings.idle(f.sessionId);
   expect((await view()).rounds.at(-1)).toMatchObject({
     challengeCardId: a,
+    message: '이 선택에 반론을 제시해 주세요. Options: answers',
     participantIds: [CONFIG.participants[1]!.participantId],
   });
   expect(
@@ -4609,7 +4611,7 @@ describe('the person’s decisions reach later answers', () => {
     });
     const adopted = (
       cardId: string,
-      field: import('@corral/contracts').MeetingDecisionItemMeta['field'],
+      field: Exclude<import('@corral/contracts').MeetingDecisionItemMeta['field'], 'agreements'>,
     ) => ({
       disposition: 'adopted' as const,
       field,

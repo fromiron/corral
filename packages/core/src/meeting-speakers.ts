@@ -18,7 +18,7 @@ interface SourcedCard {
 }
 
 type HandedDecision = Pick<MeetingDecisionVersion, 'versionId' | 'itemMetadata'> & {
-  content: Pick<MeetingDecisionVersion['content'], 'scope'>;
+  content: Pick<MeetingDecisionVersion['content'], 'scope' | 'agreements'>;
 };
 
 export function handoffSpeakers(
@@ -39,12 +39,17 @@ export function handoffSpeakers(
   const decision = meeting.decisions?.find(
     ({ versionId }) => versionId === handoff.decisionVersionId,
   );
-  const scope = (decision?.itemMetadata ?? []).filter(({ field }) => field === 'scope');
+  const scope = (decision?.itemMetadata ?? []).filter(
+    ({ field }) => field === 'scope' || field === 'agreements',
+  );
   return meeting.config.participants.flatMap(({ participantId }) => {
     const raised = [
       ...scope
         .filter((item) => by(participantId, item.sourceRefs))
-        .flatMap((item) => decision?.content.scope[item.index] ?? []),
+        .flatMap(
+          (item) =>
+            decision?.content[item.field === 'scope' ? 'scope' : 'agreements']?.[item.index] ?? [],
+        ),
       ...items
         .filter((item) => by(participantId, item.sourceRefs))
         .flatMap((item) => handoff.criteria?.[item.position - 1] ?? []),

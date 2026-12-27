@@ -29,6 +29,7 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     unverifiedFacts: ['Missing data'],
     candidates: [{ candidateId: 'report', content }],
   };
+  const prompts: string[] = [];
   const server = await startCorralServer({
     workspace: directory,
     worktreeRoot: join(directory, 'copies'),
@@ -38,10 +39,12 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
       turns: 1,
       collaborate: false,
       appendNotes: false,
-      reply: (_turn, input) =>
-        input.agent.name === 'Secretary'
+      reply: (_turn, input) => {
+        prompts.push(input.inputs[0]!.text);
+        return input.agent.name === 'Secretary'
           ? JSON.stringify(minutes)
-          : 'The report is ready with @tanstack/react-router.',
+          : 'The report is ready with @tanstack/react-router.';
+      },
     }),
   });
   try {
@@ -244,10 +247,18 @@ it('adopts secretary minutes over HTTP, starts one pinned handoff, and explicitl
     ).toBe(200);
     released.mockRestore();
     const discussed = (await (await call('GET', path)).json()) as MeetingView;
-    expect(discussed.rounds.at(-1)?.message).toContain(
-      'The report is ready with @tanstack/react-router.',
-    );
-    expect(discussed.rounds.at(-1)?.message).toContain('Rounds: 1');
+    expect(discussed.rounds.at(-1)).toMatchObject({
+      message: 'Does this result meet what we agreed on?',
+      workResult: {
+        text: 'The report is ready with @tanstack/react-router.',
+        round: 1,
+        diagnostics: { runId: handoff.runId },
+      },
+    });
+    await vi.waitFor(() => expect(prompts.at(-1)).toContain('Work result for discussion'));
+    expect(prompts.at(-1)).toContain('The report is ready with @tanstack/react-router.');
+    expect(prompts.at(-1)).not.toContain(handoff.runId);
+    expect(prompts.at(-1)).not.toContain(handoff.targetSessionId);
   } finally {
     await server.close();
     rmSync(directory, { recursive: true, force: true });

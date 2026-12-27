@@ -88,7 +88,9 @@ export function useMeetingHandoffs(sessionId: string, onRediscuss?: () => Promis
           const result = await api.rediscuss(receipt.sourceSessionId, receipt.commandId, {
             commandId: command.commandId,
             mode: sessionRunMode(services.mode, services.live),
-            ...(askedId ? { ask: { participantId: askedId, question: t('askQuestion') } } : {}),
+            ...(askedId
+              ? { ask: { participantId: askedId, question: t('askQuestion') } }
+              : { question: t('resultQuestion') }),
           });
           if (!result.ok) {
             setError(result.message);

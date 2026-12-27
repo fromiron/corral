@@ -677,7 +677,7 @@ test('minutes retain dissent, and only the person rules on them and hands a deci
   // The dissent stays open and the unmeasured fact is one to check, whatever the draft says.
   await expect(lane(page, 'decide')).toContainText('Measure latency before release.');
   await expect(lane(page, 'verify')).toContainText('Production latency has not been measured.');
-  await expect(lane(page, 'settled')).toContainText('Preserve the API.');
+  await expect(lane(page, 'agreed')).toContainText('Preserve the API.');
 
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
@@ -710,13 +710,15 @@ test('minutes retain dissent, and only the person rules on them and hands a deci
   await expect(meetingStage(page)).toHaveAttribute('data-meeting-stage', 'over');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const agreed = lane(page, 'agreed');
   const settled = lane(page, 'settled');
-  await settled.getByRole('listitem').filter({ hasText: 'Preserve the API.' }).hover();
-  await settled.getByRole('button', { name: 'Leave out “Preserve the API.”', exact: true }).click();
+  await agreed.getByRole('listitem').filter({ hasText: 'Preserve the API.' }).hover();
+  await agreed.getByRole('button', { name: 'Leave out “Preserve the API.”', exact: true }).click();
   await expect(settled).toContainText('Left out');
   await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions.length).toBe(1);
   await settled.getByRole('button', { name: 'Undo “Preserve the API.”', exact: true }).click();
-  await expect(settled).not.toContainText('Left out');
+  await expect(agreed).toContainText('Preserve the API.');
+  await expect(settled).toHaveCount(0);
   await expect.poll(async () => (await meeting(page, id)).board?.cardDispositions).toEqual([]);
   await page.reload();
   await decisionStrip(page).click();
@@ -806,10 +808,15 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await row.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Discuss this result', exact: true }).click();
   await expect.poll(async () => (await meeting(page, id)).rounds.length).toBe(3);
-  const discussion = (await meeting(page, id)).rounds[2]?.message;
-  expect(discussion).toContain(`Run: ${started.runId}`);
-  expect(discussion).toContain(`Artifact: ${started.result?.artifactVersionId}`);
-  expect(discussion).toContain('Keep one service and preserve the API.');
+  const discussion = (await meeting(page, id)).rounds[2];
+  expect(discussion?.message).toBe('Does this result meet what we agreed on?');
+  expect(discussion?.workResult?.diagnostics).toMatchObject({
+    runId: started.runId,
+    artifactVersionId: started.result?.artifactVersionId,
+  });
+  await expect(page.locator('[data-meeting-work-result]')).toContainText(
+    'Keep one service and preserve the API.',
+  );
   const item = started.criteriaItemMap?.[0];
   if (!item) throw new Error('Missing handed-over criterion');
   const count = corral.server.coordinator.listRuns().length;
