@@ -36,6 +36,7 @@ import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { projectName, projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
+import { OutcomeWords, useWorkWords } from './handoffOutcome.tsx';
 import { BotEditor, BotSummary } from './MeetingBotEditor.tsx';
 import { useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
@@ -426,7 +427,8 @@ function EndedWork({ proposal, target }: { proposal: Of<'work'>; target: Convers
   const bundle = useRunResultBundle(target.sessionId, target.runId ?? '', status).value;
   const opening = openingOf(target.said);
   const files = bundle?.changes.kind === 'snapshot' ? bundle.changes.files : [];
-  const checks = bundle ? checkCoverage(bundle) : { pass: 0, fail: 0 };
+  const checks = bundle ? checkCoverage(bundle) : { pass: 0, fail: 0, advised: [] };
+  const advised = useWorkWords().advised(checks.advised);
   return (
     <div data-work-state={status} className={cn(CARD, 'gap-4 p-5')}>
       <Heading title={target.title} projectId={proposal.projectId} />
@@ -471,6 +473,11 @@ function EndedWork({ proposal, target }: { proposal: Of<'work'>; target: Convers
           <span className="inline-flex items-center gap-1 text-success">
             <CircleCheck aria-hidden className="size-3.5" />
             {t('offer.passed', { count: checks.pass })}
+          </span>
+        ) : null}
+        {advised.length ? (
+          <span className="flex min-w-0 flex-wrap gap-x-1.5 text-muted-foreground">
+            <OutcomeWords words={advised} />
           </span>
         ) : null}
         <Button

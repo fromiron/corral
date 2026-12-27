@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import {
   checkLaunchFingerprint,
+  ExecutableMissing,
   launchFingerprint,
   treeLaunchFingerprint,
 } from '../src/files/launch-fingerprint.ts';
@@ -101,5 +102,5 @@ it('refuses to fingerprint a tree whose launch input is a link or whose executab
   const plain = committed({ 'check.mjs': '' });
   await expect(
     treeLaunchFingerprint(plain.root, plain.tree, 1, { ...command, argv: ['./absent.sh'] }),
-  ).rejects.toThrow();
+  ).rejects.toThrow(ExecutableMissing);
 });

@@ -15,6 +15,7 @@ import {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { confirmOwnedProcessCleanup } from '../processes/owned-process.ts';
 import {
   cleanupPtySession,
@@ -331,6 +332,7 @@ export class PaddockSetups {
     input: { operationId: string; target: WorkspaceTarget },
     automatic = false,
   ): Promise<SetupSummary> {
+    if (desktopCommandPathReady) await desktopCommandPathReady;
     const requestHash = hash(input);
     const prior = this.operations.get(input.operationId);
     if (prior) {

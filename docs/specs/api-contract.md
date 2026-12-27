@@ -23,6 +23,7 @@
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
 | `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 개별 시작 실패를 전체 미접수로 해석하지 않는다. |
 | `GET /sessions/:sessionId/shared-config` | 실행 대상의 공유 설정을 조회한다. 검토한 [해시](../../packages/contracts/src/repo-config.ts)로 `POST /sessions/:sessionId/shared-config/trust`를 호출한다. `POST /sessions/:sessionId/shared-config/revoke`는 현재 범위의 신뢰를 거둔다. |
+| `POST /sessions/:sessionId/verifications` | 수동 검사에서 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
 | `GET /sessions/:id/permission-grants` | 실제 대화의 허용만 조회한다. [개별 철회](../../apps/server/src/permission-settings.ts)는 `DELETE /sessions/:id/permission-grants/:originRunId/:approvalId`이며 반복해도 204다. |
 | `POST /runs/:runId/secret-responses` | 전용 요청의 슬롯과 일치해야 한다. 최초 영수증은 값 접수, 이후 실행 기록은 실제 주입을 증명한다. |
 | `GET /documents/:documentId/source` | 등록된 웹 자료의 원문과 출처를 인증된 JSON으로 제공한다. HTML을 실행하지 않는다. 동일 주소에서 다시 수집해도 과거 자료를 덮지 않는다. |

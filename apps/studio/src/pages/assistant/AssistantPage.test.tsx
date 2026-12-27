@@ -25,13 +25,20 @@ const fixture = vi.hoisted(() => ({
   readers: new Set<() => void>(),
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
-vi.mock('../../workbench/useModels.ts', async () => {
+vi.mock('../../workbench/useModels.ts', async (original) => {
+  const real = await original<typeof import('../../workbench/useModels.ts')>();
   const { useSyncExternalStore } = await import('react');
   const listen = (change: () => void) => {
     fixture.readers.add(change);
     return () => fixture.readers.delete(change);
   };
-  return { useModelProfiles: () => useSyncExternalStore(listen, () => fixture.profiles) };
+  return {
+    useModelProfiles: () => {
+      const listed = useSyncExternalStore(listen, () => fixture.profiles);
+      const read = real.useModelProfiles();
+      return fixture.services.models ? read : listed;
+    },
+  };
 });
 
 const disposals: (() => Promise<void>)[] = [];
@@ -76,11 +83,13 @@ async function open({
   profiles = [],
   status = nothing,
   agents = [],
+  models,
 }: {
   held?: AssistantProfile | null | Error;
   profiles?: ProfileInfo[];
   status?: WorkspaceStatus | Error;
   agents?: object[];
+  models?: object;
 } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let kept = held;
@@ -116,6 +125,7 @@ async function open({
     },
     repository: { listSessions: async () => [], createSession },
     workspaces: {},
+    models,
     automation: { externalAgents: async () => ({ presets: [], agents }) },
   };
   const root = createRootRoute({
@@ -218,6 +228,31 @@ it('keeps what was written while a model is connected, and asks for the setup on
   expect(f.input().value).toBe('이 저장소를 정리해 줘');
   expect(f.createSession).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['a key in the environment', async () => [{ providerId: 'cloud', source: 'environment' }], true],
+  ['a key saved here', async () => [{ providerId: 'cloud', source: 'corral' }], false],
+  ['a source that cannot be read', async () => Promise.reject(new Error('offline')), false],
+])(
+  'the first setup keeps its model and shows where its key comes from: %s',
+  async (_, auth, environment) => {
+    const profile = {
+      profileId: 'cloud:one',
+      source: 'connection',
+      provider: 'cloud',
+      providerName: 'Cloud',
+      modelId: 'one',
+      modelName: 'Cloud One',
+      available: true,
+    };
+    await open({ models: { profiles: async () => [profile], auth } });
+    const field = dialog()?.querySelector('[data-slot="model-picker-trigger"]');
+    expect(field?.textContent).toContain('Cloud One');
+    expect(field?.textContent?.includes(messages.Connections.environmentCredential)).toBe(
+      environment,
+    );
+  },
+);
 
 it('keeps the defaults when the setup is put off after a change', async () => {
   const f = await open({ profiles: [connected] });

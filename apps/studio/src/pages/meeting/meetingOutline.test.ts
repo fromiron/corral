@@ -57,7 +57,7 @@ const list = (view: MeetingView, rows: string[], handoffs: Partial<MeetingHandof
     lanes: meetingLanes(view),
     rows,
     handoffs: handoffs as MeetingHandoffReceipt[],
-    words: { none: 'None of these', state: (state) => state },
+    words: { none: 'None of these', state: ({ state, result }) => result?.phase ?? state },
   });
 
 it('lists what people asked, not requests for minutes or turns without a message', () => {

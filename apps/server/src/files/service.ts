@@ -186,6 +186,7 @@ import {
   type ContentScope,
   type ExecutionDecisions,
 } from '../repo-config/decisions.ts';
+import { FeatureError } from '../repo-config/routes.ts';
 import { type ReviewRequest, SharedConfig } from '../repo-config/service.ts';
 import { systemTimers } from '../runtime.ts';
 import { headAt, isGitImport, listAuthoredPaths, unixSeconds } from './authored-paths.ts';
@@ -813,6 +814,11 @@ export interface PreparedScheduleCopy {
   branch: string;
   setupRevision: number;
 }
+type CopyOptions = CreateSessionWorktree & {
+  branchTitle?: string;
+  draft?: boolean;
+  beforeAdd?: (copy: PreparedScheduleCopy) => void;
+};
 interface WorktreeRow {
   session_id: string;
   binding_id: string;
@@ -842,9 +848,10 @@ export interface BackgroundCheckEntry {
 export interface BackgroundCheckEnd {
   report: VerificationReport | null;
   skip: CheckQueueReason | null;
+  missingCommand?: string;
 }
 export type BackgroundCheckPlan =
-  | { skip: CheckQueueReason }
+  | { skip: CheckQueueReason; missingCommand?: string }
   | { fingerprint: string; reuse: string }
   | {
       fingerprint: string;
@@ -1844,6 +1851,10 @@ export class WorkspaceService implements FileTools {
     }
   }
 
+  requireSetup(sessionId: string, signal: AbortSignal) {
+    return this.setups.requireReady(sessionId, signal);
+  }
+
   async startSetup(sessionId: string, input: { operationId: string; target: WorkspaceTarget }) {
     return this.setups.start(sessionId, input);
   }
@@ -1928,7 +1939,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit?: string,
-    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean } = {},
+    options: CopyOptions = {},
   ): Promise<WorktreeView> {
     await this.prepareWorktree(sessionId, projectId, baseCommit, options);
     return this.worktreeView(sessionId) as WorktreeView;
@@ -1938,7 +1949,7 @@ export class WorkspaceService implements FileTools {
     sessionId: string,
     projectId: string,
     baseCommit: string | undefined,
-    options: CreateSessionWorktree & { branchTitle?: string; draft?: boolean; checkIds?: string[] },
+    options: CopyOptions & { checkIds?: string[] },
     remember?: (copy: PreparedScheduleCopy) => void,
   ) {
     this.assertReviewWritable(sessionId);
@@ -1975,7 +1986,7 @@ export class WorkspaceService implements FileTools {
     }
     const path = join(this.worktreeRoot, binding.id, sessionId);
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-    if (options.draft && existsSync(path))
+    if ((options.draft || options.beforeAdd) && existsSync(path))
       throw new WorkspaceError('REVISION_CONFLICT', 'REVISION_CONFLICT');
     const title =
       options.branchTitle ??
@@ -2052,6 +2063,7 @@ export class WorkspaceService implements FileTools {
         ),
       );
     }
+    options.beforeAdd?.(copy);
     remember?.(copy);
     if (options.draft) this.registerWorktree(copy);
     await git(
@@ -2159,6 +2171,15 @@ export class WorkspaceService implements FileTools {
       });
       if (stopped.state === 'uncertain' || stopped.state === 'running') return false;
     }
+    return this.discardUnregisteredCopy(copy, true);
+  }
+
+  async discardUnregisteredCopy(copy: PreparedScheduleCopy, force = false) {
+    if (
+      this.worktree(copy.sessionId) ||
+      join(this.worktreeRoot, copy.bindingId, copy.sessionId) !== copy.path
+    )
+      return false;
     if (!existsSync(copy.path)) return;
     if (
       !canonicalEditorWorktree(this.worktreeRoot, copy.path) ||
@@ -2169,7 +2190,7 @@ export class WorkspaceService implements FileTools {
       () => '',
     );
     if (branch !== copy.branch) return false;
-    await git(copy.original, ['worktree', 'remove', '--force', copy.path]);
+    await git(copy.original, ['worktree', 'remove', ...(force ? ['--force'] : []), copy.path]);
     await git(copy.original, [
       'update-ref',
       '-d',
@@ -7293,6 +7314,16 @@ export class WorkspaceService implements FileTools {
     return { mode: 'direct' };
   }
 
+  async commandMissing(sessionId: string, program: string) {
+    const row = this.availableWorktree(sessionId);
+    return row
+      ? executablePath(program, row.worktree_path).then(
+          () => false,
+          (error) => error instanceof ExecutableMissing,
+        )
+      : false;
+  }
+
   meetingReadsAllowed(sessionId: string) {
     return this.sessionFiles(sessionId).mode !== 'none';
   }
@@ -7393,7 +7424,17 @@ export class WorkspaceService implements FileTools {
           'finish the working copy writer before checking',
         );
       const tree = await this.snapshotTree(row.worktree_path);
-      const launch = await launchFingerprint(row.worktree_path, revision, command);
+      const launch = await launchFingerprint(row.worktree_path, revision, command).catch(
+        (error) => {
+          if (error instanceof ExecutableMissing)
+            throw new FeatureError(
+              404,
+              'CHECK_COMMAND_NOT_FOUND',
+              'Command not found: ' + error.command,
+            );
+          throw error;
+        },
+      );
       if (this.writerBlocksCheck(sessionId))
         throw new WorkspaceError(
           'REVISION_CONFLICT',
@@ -8562,13 +8603,20 @@ export class WorkspaceService implements FileTools {
       entry.tree,
       entry.revision,
       command,
-    ).catch(() => null);
+    ).catch((error) => (error instanceof ExecutableMissing ? error : null));
+    if (launch instanceof ExecutableMissing)
+      return { skip: 'command_not_found', missingCommand: launch.command };
     if (!launch) return { skip: 'fingerprint_unavailable' };
     const finished = this.db
-      .prepare<[string, string, string, string, number], { id: string }>(
-        `SELECT id FROM verifications WHERE session_id=? AND command_id=? AND tree=?
+      .prepare<[string, string, string, string, number, string], { id: string }>(
+        `SELECT id FROM verifications v WHERE session_id=? AND command_id=? AND tree=?
           AND json_extract(report_json,'$.fingerprint')=? AND (json_extract(report_json,'$.owner.base') IS NOT 1 OR ?=1)
-          AND json_extract(report_json,'$.state')='completed' ORDER BY rowid DESC LIMIT 1`,
+          AND (json_extract(report_json,'$.state')='completed' OR
+            (json_extract(report_json,'$.state')='error' AND json_extract(report_json,'$.owner.kind')='execution'
+             AND EXISTS (SELECT 1 FROM runs r, json_each(r.snapshot_json,'$.checks.checkIds') c
+               WHERE r.id=? AND r.id=json_extract(v.report_json,'$.owner.runId')
+                 AND json_type(r.snapshot_json,'$.meetingHandoff')='object' AND c.value=v.command_id)))
+          ORDER BY rowid DESC LIMIT 1`,
       )
       .get(
         entry.sessionId,
@@ -8576,6 +8624,7 @@ export class WorkspaceService implements FileTools {
         entry.tree,
         launch.fingerprint,
         Number(Boolean(entry.baseFor)),
+        entry.runId,
       );
     if (finished) return { fingerprint: launch.fingerprint, reuse: finished.id };
     const owner = { operationId: entry.id + '_' + entry.attempt };
@@ -8639,6 +8688,7 @@ export class WorkspaceService implements FileTools {
       },
     };
     let skip: CheckQueueReason | null = null;
+    let missingCommand: string | undefined;
     let copied = false;
     const accepted = (launchRoot: string) => {
       try {
@@ -8679,7 +8729,15 @@ export class WorkspaceService implements FileTools {
               copied = true;
               if (!this.binding(projectId))
                 throw new Error('the project folder is no longer linked');
-              const current = await checkLaunchFingerprint(directory, revision, command);
+              const current = await checkLaunchFingerprint(directory, revision, command).catch(
+                (error) => {
+                  if (error instanceof ExecutableMissing) {
+                    skip = 'command_not_found';
+                    missingCommand = error.command;
+                  }
+                  throw error;
+                },
+              );
               if (current.fingerprint !== fingerprint) {
                 skip = 'fingerprint_unavailable';
                 throw new Error('launch fingerprint changed');
@@ -8695,7 +8753,7 @@ export class WorkspaceService implements FileTools {
           (report): BackgroundCheckEnd => {
             if (report.state === 'error' && !tracked.reserved)
               skip ??= copied ? 'start_failed' : 'copy_unavailable';
-            return { report, skip };
+            return { report, skip, missingCommand };
           },
           (): BackgroundCheckEnd => {
             this.db

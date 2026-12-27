@@ -70,7 +70,8 @@ function useCopy(
   copyChanged: string | undefined,
   visible: boolean,
 ): CopyState & { reread: (remote?: boolean) => void } {
-  const { workspaces } = useServices();
+  const { workspaces, mode } = useServices();
+  const gitRead = mode !== 'browser';
   const [read, setRead] = useState<({ sessionId: string } & CopyState) | null>(null);
   const [tick, setTick] = useState(0);
   const [remoteTick, setRemoteTick] = useState(0);
@@ -107,19 +108,23 @@ function useCopy(
       }
       if (!copy || copy.missing) return { state: 'none', ...NOTHING_READ };
       const [status, merge, pr] = await Promise.all([
-        workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
-          (value) => ({ value, failure: null }),
-          (cause: unknown) => ({ value: null, failure: failureOf(cause) }),
-        ),
+        gitRead
+          ? workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
+              (value) => ({ value, failure: null }),
+              (cause: unknown) => ({ value: null, failure: failureOf(cause) }),
+            )
+          : { value: null, failure: null },
         parentSessionId
           ? workspaces.parentMerge(sessionId).then(
               (value) => ({ value, failure: null }),
               (cause: unknown) => ({ value: null, failure: failureOf(cause) }),
             )
           : { value: null, failure: null },
-        (async () => workspaces.pullRequest(sessionId, remote))().catch(
-          (): PullRequestView => ({ kind: 'read_failed' }),
-        ),
+        gitRead
+          ? (async () => workspaces.pullRequest(sessionId, remote))().catch(
+              (): PullRequestView => ({ kind: 'read_failed' }),
+            )
+          : null,
       ]);
       const head = status.value;
       return {
@@ -153,7 +158,7 @@ function useCopy(
       live = false;
       if (remote && !answered) remoteSeen.current = null;
     };
-  }, [workspaces, sessionId, parentSessionId, tick, remoteTick, copyChanged, visible]);
+  }, [workspaces, gitRead, sessionId, parentSessionId, tick, remoteTick, copyChanged, visible]);
   // Without a workspace service there is nothing to prepare; the sub-views say so themselves.
   const reread = (remote = false) =>
     remote ? setRemoteTick((value) => value + 1) : setTick((value) => value + 1);
@@ -198,12 +203,16 @@ function ReviewWorktreeHead({
 
 function ChecksView({
   session,
+  runId,
+  visible,
   onAttach,
   copy,
 }: {
   session: WorkSession;
   onAttach?: ((attachment: TextAttachment, capture: AttachmentCapture) => void) | undefined;
   copy: CopyState['state'];
+  runId?: string;
+  visible: boolean;
 }) {
   const { binding, failed } = useBinding(session.projectId);
   const [version, setVersion] = useState(0);
@@ -215,6 +224,8 @@ function ChecksView({
   return (
     <Checks
       sessionId={session.sessionId}
+      runId={runId}
+      visible={visible}
       projectId={session.projectId}
       binding={binding}
       folderFailed={failed}
@@ -228,6 +239,7 @@ function ChecksView({
 
 export function SessionChangesPanel({
   session,
+  checksRunId,
   reviewSearch,
   requestedView,
   onReviewChange,
@@ -240,6 +252,7 @@ export function SessionChangesPanel({
 }: {
   session: WorkSession;
   mergeBranch?: string | undefined;
+  checksRunId?: string;
   /** False while the host keeps the tab mounted behind another one. */
   visible?: boolean;
   /** Changes whenever a run of the session starts or ends, which may change the copy. */
@@ -259,7 +272,8 @@ export function SessionChangesPanel({
   const tb = useTranslations('ProofBrief');
   const tl = useTranslations('ReviewFiles');
   const failureText = useFailureText();
-  const { workspaces } = useServices();
+  const { workspaces, mode } = useServices();
+  const demo = mode === 'browser';
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
   const parentLink =
     copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
@@ -284,7 +298,8 @@ export function SessionChangesPanel({
     setSeen(entry);
     setView(chosen);
   }
-  const shown: ChangesView = chosen ?? 'review';
+  const shown: ChangesView =
+    demo && (chosen === 'git' || chosen === 'checkpoints') ? 'review' : (chosen ?? 'review');
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
@@ -361,11 +376,13 @@ export function SessionChangesPanel({
                   </MenuGroupLabel>
                 </MenuGroup>
               ) : null}
-              {(['git', 'checkpoints', 'checks'] as const).map((next) => (
-                <MenuItem key={next} disabled={shown === next} onClick={() => choose(next)}>
-                  {next === 'checks' ? tl('menuChecks') : titles[next]}
-                </MenuItem>
-              ))}
+              {(demo ? (['checks'] as const) : (['git', 'checkpoints', 'checks'] as const)).map(
+                (next) => (
+                  <MenuItem key={next} disabled={shown === next} onClick={() => choose(next)}>
+                    {next === 'checks' ? tl('menuChecks') : titles[next]}
+                  </MenuItem>
+                ),
+              )}
               <MenuSeparator />
               <MenuItem
                 disabled={!ready || !workspaces}
@@ -378,22 +395,24 @@ export function SessionChangesPanel({
               >
                 {tf('markReviewed')}
               </MenuItem>
-              <MenuItem
-                disabled={!ready}
-                onClick={() => {
-                  setLinkCopy(null);
-                  const link = new URL(
-                    `/review/${encodeURIComponent(session.sessionId)}`,
-                    window.location.href,
-                  ).href;
-                  void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
-                    () => setLinkCopy('copied'),
-                    () => setLinkCopy('failed'),
-                  );
-                }}
-              >
-                {tb('copyLink')}
-              </MenuItem>
+              {demo ? null : (
+                <MenuItem
+                  disabled={!ready}
+                  onClick={() => {
+                    setLinkCopy(null);
+                    const link = new URL(
+                      `/review/${encodeURIComponent(session.sessionId)}`,
+                      window.location.href,
+                    ).href;
+                    void (navigator.clipboard?.writeText(link) ?? Promise.reject()).then(
+                      () => setLinkCopy('copied'),
+                      () => setLinkCopy('failed'),
+                    );
+                  }}
+                >
+                  {tb('copyLink')}
+                </MenuItem>
+              )}
             </MenuPopup>
           </Menu>
           <span role="status" className="sr-only">
@@ -486,7 +505,7 @@ export function SessionChangesPanel({
             shown={visible && shown === 'review'}
             copyChanged={childCopyChanged}
             onAttach={onAttach}
-            evidence={ready && visible}
+            evidence={ready && visible && !demo}
             prRefresh={latestPr.offered && session.reviewPrOrigin ? latestPr : undefined}
             onOpenView={choose}
           />
@@ -535,7 +554,13 @@ export function SessionChangesPanel({
         className="min-h-0 flex-1 overflow-auto p-3"
       >
         {visited.has('checks') ? (
-          <ChecksView session={session} onAttach={onAttach} copy={copy.state} />
+          <ChecksView
+            session={session}
+            runId={checksRunId}
+            visible={visible && shown === 'checks'}
+            onAttach={onAttach}
+            copy={copy.state}
+          />
         ) : null}
       </div>
     </div>

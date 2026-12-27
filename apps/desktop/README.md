@@ -67,6 +67,12 @@ The [release workflow](../../docs/guides/release.md#aur-패키지) updates the v
 
 The desktop executable accepts `--data-dir=<absolute path>` to change the parent of `playbook-profile/`. A relative path falls back to Electron’s default user data location. The default workspace is `workspaces/default/` under that profile. Select another in Settings. Each workspace has its own `.corral-state/` database and configuration. Only one desktop instance can own a profile and one server can own a workspace. Install Git and the executables used by your project checks separately.
 
+On macOS and Linux, the packaged app looks for project commands on the inherited PATH first. It appends existing standard directories, including `/opt/homebrew/bin` on macOS, `/usr/local/bin` and `~/.local/bin`.
+
+When you open Corral from a launcher, it asks your interactive login shell for PATH once at startup to find tools installed through version managers. The lookup runs in the background while the window and server start. A project command requested immediately after launch may wait for the lookup to finish. Corral ignores stdout and stderr and keeps the initial search path if the shell fails or takes longer than 2.5 seconds. Restarting the server or switching workspaces reuses the same result.
+
+Terminal launches and development servers skip the shell lookup. Windows uses its inherited environment. This lookup does not edit your shell files or install commands. [Add to PATH](#use-the-bundled-cli) controls how a terminal finds the Corral CLI.
+
 **Settings → General → Automatically resume interrupted runs** is on for new databases. An eligible interruption can start a **new linked run** from a saved checkpoint and incur further model charges. The original stays interrupted. Use **Open previous run** or **Open continued run** to inspect the pair. Corral leaves requests waiting for a person alone and respects explicit stops. The recovery record explains a skipped restart.
 
 In the native **Background** menu, closing to tray is off by default and requires a working tray. The app keeps the machine awake during active work by default. Keeping it awake while paused or awaiting input is a separate choice. These preferences persist in `desktop.json`. Select a tray entry to open its conversation or confirm cancellation.

@@ -13,7 +13,7 @@ import type {
 } from './proof-brief.ts';
 import type { RunVerdictSummary } from './verdict.ts';
 import type { VerificationReport } from './verification.ts';
-import type { ReviewSubmission } from './work-request.ts';
+import type { ReviewSubmission, WorkCheck } from './work-request.ts';
 import { WorkspaceTarget } from './workbench.ts';
 
 export const WholeCopyApply = z.strictObject({
@@ -123,6 +123,7 @@ export type CheckQueueReason =
   | 'run_live'
   | 'slots_held'
   | 'untrusted_content'
+  | 'command_not_found'
   | 'fingerprint_unavailable'
   | 'direct_mode'
   | 'copy_unavailable'
@@ -132,6 +133,8 @@ export interface CheckQueueEntry {
   name: string;
   state: 'waiting' | 'running' | 'skipped';
   reason: CheckQueueReason | null;
+  advisory?: 'unavailable';
+  missingCommand?: string;
   attempts: number;
 }
 export interface RunUsage {
@@ -213,6 +216,7 @@ export interface RunResultBundle {
   > & {
     name: string;
     match: 'run' | 'end_tree';
+    advisory?: WorkCheck['advisory'];
     matchesFinalTree: boolean;
     qualifiesForRunEnd: boolean;
   })[];

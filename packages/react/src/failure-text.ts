@@ -11,6 +11,7 @@ const BY_CODE = {
   GIT_AUTHOR_REQUIRED: 'gitAuthor',
   PULL_REQUEST_READ_FAILED: 'prRead',
   GIT_NOT_INSTALLED: 'gitMissing',
+  CHECK_COMMAND_NOT_FOUND: 'checkCommandNotFound',
   GIT_CLONE_AUTH_REQUIRED: 'cloneAuth',
   GIT_CLONE_REPOSITORY_NOT_FOUND: 'cloneNotFound',
   GIT_CLONE_NETWORK_FAILED: 'cloneNetwork',
@@ -38,7 +39,10 @@ const BY_CODE = {
   REQUEST_OUTCOME_UNKNOWN: 'outcomeUnknown',
   SHARED_CONFIG_READ_ONLY: 'sharedConfig',
   WORKTREE_REQUIRED: 'worktree',
-} as const satisfies Record<ErrorCode | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED', string>;
+} as const satisfies Record<
+  ErrorCode | 'CHECK_COMMAND_NOT_FOUND' | 'SHARED_CONFIG_READ_ONLY' | 'WORKTREE_REQUIRED',
+  string
+>;
 
 const BY_REASON = {
   gh_missing: 'ghMissing',
@@ -88,6 +92,13 @@ export function useFailureText(): (failure: unknown, unnamed?: string) => string
   say.current = t;
   return useCallback((failure, unnamed) => {
     const sentence = failureSentence(failure);
+    if (sentence === 'checkCommandNotFound') {
+      const command =
+        failure instanceof Error
+          ? /^Command not found: ([^\\/\r\n]+)$/.exec(failure.message)?.[1]
+          : undefined;
+      return command ? say.current(sentence, { command }) : say.current('checkCommandMissing');
+    }
     return sentence === 'other' && unnamed
       ? unnamed
       : say.current(sentence, { command: 'gh auth login' });

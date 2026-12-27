@@ -574,6 +574,7 @@ function ScheduleDialog({
 }) {
   const t = useTranslations('Schedules');
   const tm = useTranslations('ModelSelect');
+  const tn = useTranslations('Connections');
   const { repository, mode, live } = useServices();
   const profiles = useModelProfiles();
   const zone = useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -775,6 +776,7 @@ function ScheduleDialog({
             options={profileChoices(profiles ?? [], {
               profiles: tm('profiles'),
               unavailable: tm('unavailable'),
+              environment: tn('environmentCredential'),
             })}
             onValueChange={(model) => set({ model })}
           />

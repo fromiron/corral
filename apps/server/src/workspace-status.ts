@@ -9,7 +9,7 @@ import {
 } from '@corral/contracts';
 import { redactCredentialsAndPaths } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
-import { isBaseCheck } from './background-checks/queue-read.ts';
+import { endCheckQueue, endCheckReports } from './background-checks/queue-read.ts';
 import { recordedCopyApplication } from './files/effective-review-decisions.ts';
 import { FILES_KEPT } from './pull-requests/block-inputs.ts';
 import { readInboxWaits } from './session-inbox.ts';
@@ -43,25 +43,20 @@ function finishedResults(db: Db, rows: WorkRow[]) {
     WITH targets AS (
       SELECT t.* FROM json_each(?) selected JOIN result_run_targets t ON t.run_id=selected.value
       WHERE t.end_confirmed=1 AND t.source<>'none'
-    ), reports AS (
-      SELECT t.run_id, v.command_id,
-        CASE WHEN v.state='running' THEN 'waiting'
-          WHEN v.state='failed' THEN 'fail'
-          WHEN v.state='passed' THEN 'pass'
-          ELSE 'partial' END standing,
-        row_number() OVER (PARTITION BY t.run_id, v.command_id ORDER BY v.started_at DESC, v.rowid DESC) n
-      FROM targets t JOIN verifications v ON v.session_id=t.session_id AND v.tree=t.end_tree
-      WHERE json_extract(v.report_json,'$.owner.base') IS NOT 1 AND (
-        coalesce(json_extract(v.report_json,'$.owner.kind'),'manual')='manual'
-        OR (json_extract(v.report_json,'$.owner.kind')='execution' AND json_extract(v.report_json,'$.owner.runId')=t.run_id)
-        OR EXISTS (SELECT 1 FROM background_checks q WHERE q.session_id=t.session_id AND q.tree=t.end_tree
-          AND q.verification_id=v.id AND NOT ${isBaseCheck('q')}))
-    ), checks AS (
-      SELECT run_id, standing FROM reports WHERE n=1
+    ), ${endCheckReports}, ${endCheckQueue}, checks AS (
+      SELECT run_id, CASE
+          WHEN advisory='already_failing' THEN NULL
+          WHEN advisory='baseline_unavailable' THEN 'partial'
+          WHEN state='running' THEN 'waiting'
+          WHEN state='failed' THEN 'fail'
+          WHEN state='passed' THEN 'pass'
+          ELSE 'partial' END standing
+      FROM end_checks WHERE latest
       UNION ALL
-      SELECT t.run_id, CASE WHEN q.state='skipped' THEN 'skipped' ELSE 'waiting' END
-      FROM targets t JOIN background_checks q ON q.session_id=t.session_id AND q.tree=t.end_tree
-      WHERE q.state<>'done' AND NOT ${isBaseCheck('q')}
+      SELECT q.run_id, CASE WHEN q.dropped THEN 'partial' WHEN q.state='skipped' THEN 'skipped' ELSE 'waiting' END
+      FROM check_queue q WHERE NOT q.dropped OR NOT EXISTS (
+        SELECT 1 FROM ranked_checks c WHERE c.run_id=q.run_id AND c.command_id=q.command_id
+      )
     ), standing AS (
       SELECT run_id, CASE
         WHEN max(standing='fail') THEN 'fail'

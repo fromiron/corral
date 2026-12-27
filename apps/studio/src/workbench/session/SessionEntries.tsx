@@ -447,9 +447,11 @@ export const RunCard = memo(function RunCard({
     onRevise: (work, feedback) => resultRef?.current?.revise(work, feedback),
   });
   const current = useCurrentWork(ended && run.work ? run : undefined);
+  const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   const outcome = useWorkOutcome({
     run,
     current,
+    bundle: result.bundle,
     onRun: (id) => onPanel('run', { run: id, view: 'run' }),
     onChecks: () => onPanel('checks'),
     onRevise: resultRef ? (work, feedback) => resultRef.current?.revise(work, feedback) : undefined,
@@ -460,7 +462,6 @@ export const RunCard = memo(function RunCard({
     ended &&
     !revised &&
     ['failed', 'cancelled', 'interrupted'].includes(run.status);
-  const result = useRunResult(ended ? (run.sessionId ?? null) : null, run.runId, run.status);
   return (
     <section
       aria-label={t('replyLabel')}

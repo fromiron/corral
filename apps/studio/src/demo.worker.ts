@@ -1,6 +1,6 @@
 import './csp.ts';
 import { ApiError } from '@corral/client';
-import type { CreateRunRequest, StartRunRequest } from '@corral/contracts';
+import type { AgentStartInput, CreateRunRequest, StartRunRequest } from '@corral/contracts';
 import {
   Coordinator,
   createWorkStarter,
@@ -23,6 +23,9 @@ let delayMs = 1500;
 const store = new InMemoryRunStore();
 // The demo's work folder and the file tools on it.
 const files = new DemoWorkspace(store);
+const loginExample = (input: AgentStartInput) =>
+  input.purpose === 'main' &&
+  !!store.getRun(input.runId)?.snapshot.checks?.checkIds.includes('demo-login');
 const coordinator = new Coordinator({
   store,
   files,
@@ -44,20 +47,20 @@ const coordinator = new Coordinator({
   agents: new ScriptedAgentAdapter({
     turns: DEMO_TURNS,
     simulated: true,
-    reply: createDemoReply((input) => {
-      if (
-        input.purpose !== 'main' ||
-        !store.getRun(input.runId)?.snapshot.checks?.checkIds.includes('demo-login')
-      )
-        return;
-      if (input.round === 1)
+    reply: createDemoReply({
+      korean: () => files.korean,
+      example: (input) => {
+        if (!loginExample(input)) return;
+        if (input.round === 1)
+          return files.korean
+            ? '로그아웃 직후 로그인하면 이전 세션을 다시 사용합니다. 예제에서 이 동작을 재현했습니다.'
+            : 'Signing in after logout reused the previous session. I reproduced this in the example.';
         return files.korean
-          ? '로그아웃 직후 로그인하면 이전 세션을 다시 사용합니다. 예제에서 이 동작을 재현했습니다.'
-          : 'Signing in after logout reused the previous session. I reproduced this in the example.';
-      return files.korean
-        ? '로그아웃할 때 이전 세션을 지우도록 `src/logout.ts`를 수정했습니다.'
-        : 'Cleared the previous session on logout in `src/logout.ts`.';
+          ? '로그아웃할 때 이전 세션을 지우도록 `src/logout.ts`를 수정했습니다.'
+          : 'Cleared the previous session on logout in `src/logout.ts`.';
+      },
     }),
+    writeReply: (input) => !loginExample(input),
     // The demo writes answers and versions read into its replies (demo/script.ts).
     appendNotes: false,
     beforeReply: () => {
@@ -65,11 +68,8 @@ const coordinator = new Coordinator({
     },
     // A multi-step request publishes a real checklist; a short reply returns null and stays plan-free.
     script: async (input, host) => {
-      if (
-        input.purpose === 'main' &&
-        input.round === 2 &&
-        store.getRun(input.runId)?.snapshot.checks?.checkIds.includes('demo-login')
-      ) {
+      if (input.round === 2 && loginExample(input)) {
+        await host.invokeTool({ name: 'read_file', args: { path: loginFix.path } });
         await host.invokeTool({ name: 'write_file', args: loginFix });
       }
       if (demoPlansFor(input)) {

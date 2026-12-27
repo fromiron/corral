@@ -972,6 +972,7 @@ async function createCorralServer(
     comparisonPermission: permissionSettings.comparisonPermission,
     evidence,
     onRunStarted: () => backgroundChecks.runStarted(),
+    compareChecks: (work) => backgroundChecks.compareStart(work),
     failedCheckOutput: (check) => files.runEndEvidence.failedCheckOutput(check),
     workChecks: (projection, tree, selection, final) =>
       files.runEndEvidence.selectedChecks(projection, tree, selection, final),
@@ -2577,7 +2578,10 @@ async function createCorralServer(
   const admission: Pick<import('@corral/core').WorkStarterDeps, 'precheck'> = {
     precheck: (request, newSession) => {
       const checks = request.checkIds;
-      if (checks?.length) {
+      if (
+        checks?.length &&
+        !handoffStarts.get(request.commandId)?.meetingHandoff?.automaticChecks
+      ) {
         if (
           !request.sessionId ||
           (newSession?.mode ?? files.sessionFiles(request.sessionId).mode) !== 'copy'
@@ -2660,7 +2664,7 @@ async function createCorralServer(
           ? harnesses.previewSessionDefault()
           : harnesses.sessionDefault()
         : null,
-    preview: ({ sessionId, main, options }, newSession) => {
+    preview: ({ sessionId, main, options, commandId }, newSession) => {
       if (!sessionId) return null;
       if (main.externalAgentId) {
         if (!main.mcpTools?.length) return null;
@@ -2713,7 +2717,11 @@ async function createCorralServer(
           newSession ? undefined : sessionId,
         );
         if (result.snapshot) {
-          if (options.checkIds?.length && !result.snapshot.allowedTools.includes('run_check'))
+          if (
+            options.checkIds?.length &&
+            !handoffStarts.get(commandId)?.meetingHandoff?.automaticChecks &&
+            !result.snapshot.allowedTools.includes('run_check')
+          )
             return {
               field: 'harness',
               code: 'CAPABILITY_DENIED',
@@ -2854,7 +2862,21 @@ async function createCorralServer(
     },
   });
   const recordedStart = (commandId: string) => coordinator.startResult(commandId);
+  const handoffWork = (firstRunId: string) => {
+    let runId = firstRunId;
+    let repairCount = 0;
+    for (;;) {
+      const snapshot = coordinator.getRunSnapshot(runId);
+      const work = snapshot && coordinator.getWorkRequest(snapshot.requestId);
+      if (!work) return null;
+      repairCount += work.round - 1;
+      const recovery = continuations.read(work.currentRunId);
+      if (recovery?.status !== 'continued') return { work, repairCount };
+      runId = recovery.successorRunId;
+    }
+  };
   const meetingHandoffs = new MeetingHandoffService(db, corrals, {
+    workspace: { files, harnesses, coordinator },
     registeredScenarioIds: (projectId) =>
       (files.projectTools.latest(projectId)?.visualScenarios ?? []).map((s) => s.scenarioId),
     clock,
@@ -2891,7 +2913,7 @@ async function createCorralServer(
       handoffStarts.get(commandId)?.controller.abort();
       if (result.receipt.error) throw new Error(result.receipt.error.message);
       if (!result.runId) return;
-      const work = result.requestId && coordinator.getWorkRequest(result.requestId);
+      const work = handoffWork(result.runId)?.work;
       if (!work || work.sessionId !== sessionId)
         throw new Error('The target request is unavailable.');
       if (TERMINAL_WORK_PHASES.has(work.phase) || work.phase === 'stopping') return;
@@ -2916,9 +2938,9 @@ async function createCorralServer(
       if (cancellation.error) throw new Error(cancellation.error.message);
     },
     runResult: (firstRunId) => {
-      const first = coordinator.getRunSnapshot(firstRunId);
-      const work = first && coordinator.getWorkRequest(first.requestId);
-      if (!work) return null;
+      const current = handoffWork(firstRunId);
+      if (!current) return null;
+      const { work, repairCount } = current;
       const runId = work.currentRunId;
       const { projection } = coordinator.getSnapshot(runId);
       const artifactVersionId = projection.output?.artifactVersionIds[0] ?? null;
@@ -2927,6 +2949,7 @@ async function createCorralServer(
         phase: work.phase,
         status: projection.status,
         artifactVersionId,
+        repairCount,
         conditions: work,
         text:
           (artifactVersionId ? coordinator.getArtifactText(runId, artifactVersionId) : null) ??
@@ -2934,7 +2957,8 @@ async function createCorralServer(
           null,
       };
     },
-    discuss: (sessionId, request) => meetings.send(sessionId, request, { quotedText: true }),
+    discuss: (sessionId, request, workResult) =>
+      meetings.send(sessionId, request, { quotedText: true, workResult }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
   registerMeetingBotRoutes(app, bots);

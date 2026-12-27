@@ -1118,6 +1118,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                       'truncate text-muted-foreground',
                       field ? 'min-w-0 flex-1 basis-16' : 'max-w-[45%] min-w-0 shrink-0',
                       size.type.caption,
+                      field && 'leading-[inherit]',
                     )}
                   >
                     {fieldHint}

@@ -106,6 +106,14 @@ function HowChosen({
       <PopoverPopup align="end" width="md" aria-label={t('selection.title')}>
         <div data-meeting-selection className="flex flex-col gap-3 text-caption">
           {selection ? <p className="text-foreground">{sentence(t, selection)}</p> : null}
+          {selection?.exclusions?.map(({ participantIds, phrase }) => (
+            <p key={participantIds[0]} className="wrap-anywhere text-muted-foreground">
+              {t('selection.excluded', {
+                names: format.list(participantIds.map((id) => nameIn(id) ?? id)),
+                phrase,
+              })}
+            </p>
+          ))}
           {judge ? (
             <p className="wrap-anywhere text-muted-foreground">
               {t(judge.applied ? 'judge.used' : 'judge.fallback', {

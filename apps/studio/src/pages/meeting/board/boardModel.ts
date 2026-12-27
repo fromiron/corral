@@ -21,7 +21,7 @@ export {
   type PointEntry,
 } from '@corral/core';
 
-export type DecisionField = Exclude<keyof MeetingDecisionContent, 'goal'>;
+export type DecisionField = Exclude<keyof MeetingDecisionContent, 'goal' | 'agreements'>;
 export type AdoptField = Exclude<DecisionField, 'rejectedAlternatives'>;
 
 export const ADOPT_FIELDS: readonly AdoptField[] = [
@@ -123,6 +123,11 @@ export function roundNotes(view: MeetingView, lanes: MeetingLanes): ReadonlyMap<
     ]),
   );
 }
+
+export const deferred = (entry: BoardEntry) =>
+  entry.kind === 'card' &&
+  entry.ruling?.disposition === 'adopted' &&
+  entry.ruling.field === 'risks';
 
 export type RulingWord = 'accepted' | 'passed' | 'dropped' | 'checked' | 'later' | AdoptField;
 export function rulingWord(card: BoardCard, ruling: BoardDisposition): RulingWord {

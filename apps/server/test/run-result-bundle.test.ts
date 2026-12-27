@@ -261,6 +261,9 @@ function seedCheck(
   tree: string,
   owner: VerificationOwner,
   endedAt: string | null = stamp,
+  change: Partial<
+    Pick<VerificationReport, 'configRevision' | 'fingerprint' | 'state' | 'verdict' | 'exitCode'>
+  > = {},
 ) {
   const report = VerificationReport.parse({
     verificationId: id,
@@ -285,6 +288,7 @@ function seedCheck(
       hash: hash('private check output'),
       truncated: false,
     },
+    ...change,
   });
   s.db
     .prepare(`INSERT INTO verifications (id,session_id,command_id,command_json,tree,exit_code,timed_out,duration_ms,output_tail,state,started_at,ended_at,report_json)
@@ -295,11 +299,18 @@ function seedCheck(
       JSON.stringify({ id: 'unit', name: 'Unit', argv: ['true'] }),
       tree,
       report.exitCode,
-      endedAt ? 'passed' : 'running',
+      !endedAt
+        ? 'running'
+        : report.verdict === 'fail'
+          ? 'failed'
+          : report.verdict === 'pass'
+            ? 'passed'
+            : 'error',
       stamp,
       endedAt,
       JSON.stringify(report),
     );
+  return report;
 }
 
 function seedPair(s: Fixture, id: string, from: string, to: string) {
@@ -580,6 +591,162 @@ it('counts current guide files separately from a finished no-change run', async 
     sessionReview: { guideFiles: 2 },
   });
   expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
+});
+
+async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable') {
+  const s = await setup();
+  const runId = await s.finishRun();
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  const manual = { kind: 'manual', sessionId: s.sessionId } as const;
+  const failure = { verdict: 'fail', exitCode: 1 } as const;
+  const owner = {
+    kind: 'execution' as const,
+    runId,
+    executionId: 'exec_check',
+    effectId: 'effect_check',
+    attemptNo: 1,
+  };
+  seedCheck(s, 'before_work', tree, manual);
+  const { verificationId, commandId, configRevision, fingerprint, verdict } = seedCheck(
+    s,
+    'at_end',
+    tree,
+    owner,
+    stamp,
+    failure,
+  );
+  const check = {
+    runId,
+    commandId,
+    tree,
+    verificationId,
+    configRevision,
+    fingerprint,
+    verdict,
+    advisory,
+  };
+  const stored = s.db
+    .prepare(`UPDATE work_requests SET record_json=json_set(record_json,'$.checks',json(?))
+    WHERE request_id=(SELECT request_id FROM runs WHERE id=?)`)
+    .run(JSON.stringify([check]), runId);
+  expect(stored.changes).toBe(1);
+  const read = async () => {
+    const status = (await (await s.call(s.api + '/assistant/status')).json()) as WorkspaceStatus;
+    const row = status.finished.rows.find((row) => row.runId === runId);
+    const result = await s.ws.runResultBundle!(s.sessionId, runId);
+    return {
+      list: row?.result?.checks,
+      latest: result.checks.at(-1),
+      summary: result.verdict?.checks,
+    };
+  };
+  const again = (id: string, change: Parameters<typeof seedCheck>[5] = failure) =>
+    seedCheck(s, id, tree, manual, stamp, change);
+  return { read, again, failure };
+}
+
+it('keeps a dropped check with its request across repairs and lets a final-tree pass supersede it', async () => {
+  const s = await setup();
+  await registerChecks(s, { unit: 'process.exit(0)' });
+  const runId = await s.finishRun({ 'unit.cjs': 'process.exit(1)' });
+  const read = async () => {
+    const result = await s.ws.runResultBundle!(s.sessionId, runId);
+    const status = (await (await s.call(s.api + '/assistant/status')).json()) as WorkspaceStatus;
+    const list = status.finished.rows.find((row) => row.runId === runId)?.result?.checks;
+    return { list, queue: result.checkQueue, summary: result.verdict?.checks };
+  };
+  const skipped = {
+    commandId: 'unit',
+    name: 'Check unit',
+    state: 'skipped',
+    reason: 'untrusted_content',
+  };
+  await vi.waitFor(async () => expect((await read()).queue).toMatchObject([skipped]), {
+    timeout: 5000,
+  });
+  const dropped = {
+    runId: 'first_round',
+    commandId: 'unit',
+    verdict: 'unverified',
+    advisory: 'unavailable',
+  };
+  s.db
+    .prepare(`UPDATE work_requests SET record_json=json_set(record_json,
+    '$.checks',json(?), '$.round',2, '$.runIds',json_array('first_round',?))
+    WHERE request_id=(SELECT request_id FROM runs WHERE id=?)`)
+    .run(JSON.stringify([dropped]), runId, runId);
+  expect(await read()).toMatchObject({
+    list: 'partial',
+    queue: [{ ...skipped, advisory: 'unavailable' }],
+    summary: { kind: 'not_run' },
+  });
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  seedCheck(s, 'manual', tree, { kind: 'manual', sessionId: s.sessionId });
+  expect(await read()).toMatchObject({ list: 'pass', summary: { passed: 1, evaluatedTotal: 1 } });
+  const other = await s.finishRun();
+  const unrelated = await s.ws.runResultBundle!(s.sessionId, other);
+  expect(unrelated.checkQueue).toMatchObject([skipped]);
+  expect(unrelated.checkQueue[0]!.advisory).toBeUndefined();
+});
+
+it('keeps a pre-existing failure on an identical manual recheck until a pass', async () => {
+  const { read, again } = await advisedRun('already_failing');
+  const advised = {
+    list: null,
+    latest: { verdict: 'fail', advisory: 'already_failing' },
+    summary: { kind: 'not_run' },
+  };
+  expect.soft(await read()).toMatchObject(advised);
+  again('rerun');
+  expect
+    .soft(await read())
+    .toMatchObject({ ...advised, latest: { ...advised.latest, verificationId: 'rerun' } });
+  again('fixed', {});
+  const pass = await read();
+  expect(pass).toMatchObject({
+    list: 'pass',
+    latest: { verdict: 'pass' },
+    summary: { passed: 1, evaluatedTotal: 1 },
+  });
+  expect(pass.latest?.advisory).toBeUndefined();
+  again('regression');
+  const regression = await read();
+  expect(regression.list).toBe('fail');
+  expect(regression.latest?.advisory).toBeUndefined();
+});
+
+it('keeps an unavailable baseline visible and inconclusive on the same failed recheck', async () => {
+  const { read, again } = await advisedRun('baseline_unavailable');
+  again('rerun');
+  expect(await read()).toMatchObject({
+    list: 'partial',
+    latest: { verdict: 'fail', advisory: 'baseline_unavailable' },
+    summary: { kind: 'not_run' },
+  });
+});
+
+it.each([
+  ['another executable', { fingerprint: hash('replacement') }],
+  ['another revision', { configRevision: 2 }],
+  ['an execution error', { state: 'error', verdict: 'not_evaluated', exitCode: null }],
+] as const)('does not carry a previous failure across %s', async (_, change) => {
+  const { read, again, failure } = await advisedRun('already_failing');
+  again('changed', { ...failure, ...change });
+  const result = await read();
+  expect(result.latest?.advisory).toBeUndefined();
+  if ('state' in change) {
+    expect(result.list).toBe('partial');
+    expect(result.summary).toMatchObject({ kind: 'not_run' });
+  } else {
+    expect(result.list).toBe('fail');
+    expect(result.summary).toMatchObject({ passed: 0, evaluatedTotal: 1 });
+  }
+  again('original_command');
+  const later = await read();
+  expect(later.list).toBe('fail');
+  expect(later.latest?.advisory).toBeUndefined();
 });
 
 it('shows failed checks and unapplied files before truncating assistant results to 20 conversations', async () => {

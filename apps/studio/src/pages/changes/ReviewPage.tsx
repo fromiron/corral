@@ -1087,7 +1087,7 @@ export function ReviewContent({
                   commentSlot={setCommentSlot}
                   onConflict={() => setVersion((value) => value + 1)}
                   onCommentsChange={commentsChanged}
-                  onOpenGit={onOpenView ? () => onOpenView('git') : undefined}
+                  onOpenGit={onOpenView && mode !== 'browser' ? () => onOpenView('git') : undefined}
                   onOpenWhole={
                     scope?.kind === 'run' && copyKnown?.copy
                       ? () =>

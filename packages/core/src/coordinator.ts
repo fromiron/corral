@@ -277,6 +277,7 @@ import {
 } from './store/run-store.ts';
 import {
   acceptsOwnedTool,
+  automaticCheckSelection,
   brokerFileTool,
   commandGrantFingerprint,
   grantPolicyIdentity,
@@ -616,6 +617,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 import { type CompletionDeps, checkFeedback, WorkCompletion } from './work-completion.ts';
 
 export interface CoordinatorDeps {
+  compareChecks?: CompletionDeps['compareChecks'];
   failedCheckOutput?(check: WorkCheck): string | undefined;
   workChecks?(
     projection: RunProjection,
@@ -1154,6 +1156,7 @@ export class Coordinator {
     this.failedCheckOutput = deps.failedCheckOutput;
     this.workChecks = deps.workChecks;
     this.completion = new WorkCompletion({
+      compareChecks: deps.compareChecks,
       goals: this.goals,
       judge: deps.judgeGoal,
       review: deps.reviewWork,
@@ -2218,6 +2221,38 @@ export class Coordinator {
     return resolvePermissionMode(this.permissionDefaults?.(sessionId) ?? {}, request);
   }
 
+  private revisionRequest(
+    work: WorkRequest,
+    failed: NonNullable<WorkRequest['failures']>[number],
+  ): ResolvedInput {
+    const feedback =
+      failed.condition === 'checks'
+        ? checkFeedback({ currentRunId: failed.runId, checks: work.checks }, this.failedCheckOutput)
+        : '';
+    return {
+      name: 'Revision request',
+      kind: 'run_input',
+      artifactVersionId: null,
+      text:
+        'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
+        failed.summary +
+        feedback,
+    };
+  }
+
+  private resumeInputs(source: StoredRun, work: InterruptedWork) {
+    const inputs = continuationInputs(work);
+    let run: StoredRun | null = source;
+    while (run?.snapshot.recoveryOf) run = this.store.getRun(run.snapshot.recoveryOf.sourceRunId);
+    if (run && run.snapshot.round > 1) {
+      const request = this.store.getWorkRequest(run.snapshot.requestId);
+      const failed = request?.failures?.at(-1);
+      if (request && failed && failed.runId === request.runIds[run.snapshot.round - 2])
+        inputs.push(this.revisionRequest(request, failed));
+    }
+    return inputs;
+  }
+
   private reviseWork(work: WorkRequest) {
     const failed = work.failures?.at(-1);
     const source = this.store.getRun(work.currentRunId);
@@ -2269,15 +2304,7 @@ export class Coordinator {
                   },
                 ]
               : []),
-            {
-              name: 'Revision request',
-              kind: 'run_input',
-              artifactVersionId: null,
-              text:
-                'Revise the previous result. Address this evidence, preserve the original requirements and check the result again.\n' +
-                failed.summary +
-                (failed.condition === 'checks' ? checkFeedback(work, this.failedCheckOutput) : ''),
-            },
+            this.revisionRequest(work, failed),
           ],
         },
         goalWork: work.options.goal ? { kind: 'continue', runId: source.runId } : undefined,
@@ -2442,7 +2469,9 @@ export class Coordinator {
           },
         });
     }
-    const sourcePolicy = (recovery?.source ?? branch?.source ?? revisionOf?.source)?.snapshot;
+    const original =
+      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
+    const sourcePolicy = continuation && !recovery ? undefined : original?.snapshot;
     const permission = sourcePolicy
       ? ({
           mode: sourcePolicy.permissionMode ?? 'legacy',
@@ -2499,8 +2528,6 @@ export class Coordinator {
         meetingContext = this.loadRuntimeCheckpoint(source.runId, source.checkpointId).state;
       }
     }
-    const original =
-      recovery?.source ?? branch?.source ?? continuation?.source ?? revisionOf?.source;
     const authoredRequest = original
       ? portableRequest(original.snapshot)
       : meeting
@@ -2916,7 +2943,19 @@ export class Coordinator {
       return refuse({ code: 'CAPABILITY_DENIED', message: 'The selected skill is unavailable.' });
     const checkIds = [...new Set(options.checkIds ?? [])];
     let checks: RunSnapshot['checks'];
-    if (checkIds.length) {
+    if (handoff?.automaticChecks && checkIds.length) {
+      const { sessionId } = request;
+      if (
+        sessionId &&
+        this.files?.planCheck &&
+        this.files.runCheck &&
+        this.files.worktreeScope?.(sessionId)
+      )
+        checks = automaticCheckSelection(checkIds, harnesses.main, permissionMode, (id) =>
+          this.harnesses?.projectChecks?.(sessionId, [id]),
+        );
+      options.checkIds = checks?.checkIds ?? [];
+    } else if (checkIds.length) {
       try {
         if (!request.sessionId || !this.files?.planCheck || !this.files.runCheck)
           throw new Error('no check runner');
@@ -2971,10 +3010,15 @@ export class Coordinator {
     const previousRound = revisionOf?.work;
     if (revisionOf) {
       const source = revisionOf.source.snapshot;
+      let expectedChecks = source.checks;
+      if (source.meetingHandoff?.automaticChecks && expectedChecks) {
+        const kept = expectedChecks.checkIds.filter((id) => checks?.checkIds.includes(id));
+        expectedChecks = kept.length ? { ...expectedChecks, checkIds: kept } : undefined;
+      }
       if (
         hashOf(models) !== hashOf(source.models) ||
         boundHarnessHash(harnesses.main) !== boundHarnessHash(source.harnesses?.main) ||
-        hashOf(checks ?? null) !== hashOf(source.checks ?? null) ||
+        hashOf(checks ?? null) !== hashOf(expectedChecks ?? null) ||
         hashOf(externalMcpSelections) !== hashOf(source.externalMcpSelections ?? {}) ||
         hashOf(imageProfiles) !== hashOf(source.imageProfiles ?? {}) ||
         hashOf(main) !== hashOf(source.main)
@@ -2984,6 +3028,9 @@ export class Coordinator {
           message: 'The selected model, checks or resources changed.',
         });
     }
+    const extraInputs = continuation
+      ? this.resumeInputs(continuation.source, continuation.work)
+      : revisionOf?.inputs;
     const runId = this.ids.next('run');
     const requestId = previousRound?.requestId ?? this.ids.next('request');
     const round = (previousRound?.round ?? 0) + 1;
@@ -2998,6 +3045,7 @@ export class Coordinator {
     const work: WorkRequest = previousRound
       ? {
           ...previousRound,
+          options,
           ...(priorInvestigations ? { priorInvestigations } : {}),
           round,
           revision: previousRound.revision + 1,
@@ -3022,8 +3070,34 @@ export class Coordinator {
           phase: 'working',
           paused: false,
           maxContinuations: limit,
-          remainingContinuations: limit,
+          remainingContinuations: continuation
+            ? this.store.getWorkRequest(continuation.source.snapshot.requestId)!
+                .remainingContinuations
+            : limit,
         };
+    if (handoff?.automaticChecks) {
+      const earlier = continuation
+        ? this.store.getWorkRequest(continuation.source.snapshot.requestId)?.checks
+        : undefined;
+      const dropped = new Set([
+        ...(earlier ?? []).flatMap((check) =>
+          check.advisory === 'unavailable' && !check.verificationId ? [check.commandId] : [],
+        ),
+        ...checkIds.filter((id) => !checks?.checkIds.includes(id)),
+      ]);
+      if (dropped.size)
+        work.checks = [
+          ...(work.checks ?? []),
+          ...[...dropped].map(
+            (commandId): WorkCheck => ({
+              runId,
+              commandId,
+              verdict: 'unverified',
+              advisory: 'unavailable',
+            }),
+          ),
+        ];
+    }
     const writesFiles =
       (!meeting && externalAccess?.writer === true) ||
       checks !== undefined ||
@@ -3320,8 +3394,7 @@ export class Coordinator {
         });
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
     }
-    if (continuation) run.continuationInputs = continuationInputs(continuation.work);
-    if (revisionOf) run.continuationInputs = revisionOf.inputs;
+    if (extraInputs) run.continuationInputs = extraInputs;
     this.live.set(runId, run);
     const becameLive = this.onRunStarted;
     if (becameLive)
@@ -5704,6 +5777,7 @@ export class Coordinator {
             this.completion.afterRun(
               tree ? { ...work, target: { ...work.target, tree } } : work,
               evidence,
+              run.snapshot.meetingHandoff?.automaticChecks,
             ),
           );
         }
@@ -5922,6 +5996,9 @@ export class Coordinator {
             ...this.repeatInputs(source, checkpoint?.state, checkpoint?.manifest.criteriaVersionId),
             limits: source.projection.limits ?? source.snapshot.limits,
             mode: source.snapshot.mode,
+            ...(source.snapshot.permissionModeSource === 'request'
+              ? { permissionMode: source.snapshot.permissionMode }
+              : {}),
             ...(source.sessionId ? { sessionId: source.sessionId } : {}),
           },
           {
@@ -5929,6 +6006,7 @@ export class Coordinator {
               ? { ...checkpoint, requestHash: hashOf({ sourceRunId, mode }) }
               : undefined,
             continuation: { source, work, mode },
+            handoff: source.snapshot.meetingHandoff,
           },
         );
         if (!started.runId) reason = 'admission_refused';
@@ -6898,7 +6976,7 @@ export class Coordinator {
       });
       this.commit(run, prepared.drafts);
       const outcome = await this.launch(run, prepared, commandId);
-      if (!outcome.ok) return;
+      if (!outcome.ok && !run.snapshot.meetingHandoff?.automaticChecks) return;
     }
   }
 
