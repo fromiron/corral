@@ -535,6 +535,17 @@ it('reads a direct-folder run from its commands’ snapshots like any run, sets 
   expect(workspaces.wholeCopyPlan).not.toHaveBeenCalled();
 });
 
+it.each([
+  ['worktree', 'changedWorktree'],
+  ['pr_review', 'changedWorktree'],
+  ['direct', 'changedProject'],
+] as const)('says which folder the files of a %s run were counted in', async (source, key) => {
+  const { container } = await mount(
+    server(async () => resultBundle({ source, verdict: { ...evaluated, changedFilesCount: 0 } })),
+  );
+  expect(line(container)?.textContent).toContain(`RunVerdict.${key}{"count":0}`);
+});
+
 it('says in one line why a direct-folder run has no snapshot', async () => {
   const workspaces = server(async () =>
     resultBundle({ source: 'direct', changes: { kind: 'unavailable', reason: 'capture_limit' } }),

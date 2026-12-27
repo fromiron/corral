@@ -174,6 +174,7 @@ export function AutoModelMenu({
   const models: ModelOption[] = profileChoices(profiles, {
     profiles: tc('modelPicker.profiles'),
     unavailable: tc('modelPicker.unavailable'),
+    environment: tn('environmentCredential'),
   });
   if (externals.length || chosen)
     for (const model of models)

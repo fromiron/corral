@@ -48,7 +48,7 @@ vi.mock('../pages/FilesViews.tsx', () => ({
 vi.mock('./CheckpointPanel.tsx', () => ({ CheckpointPanel: () => null }));
 vi.mock('./GitPanel.tsx', () => ({ GitPanel: () => null }));
 vi.mock('../pages/changes/ReviewPage.tsx', () => ({
-  ReviewContent: () => null,
+  ReviewContent: ({ evidence }: { evidence?: boolean }) => (evidence ? <p>evidence</p> : null),
   Checks: () => null,
   ProofBriefPanel: () => null,
 }));
@@ -63,6 +63,7 @@ afterEach(async () => {
 async function render(
   state: 'running' | 'succeeded' | 'failed',
   worktree?: () => Promise<unknown>,
+  mode: 'server' | 'browser' = 'server',
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -79,7 +80,7 @@ async function render(
     },
   );
   fixture.services = {
-    mode: 'server',
+    mode,
     workspaces: {
       worktree: vi.fn(async () => ({
         copyGeneration: 1,
@@ -136,6 +137,17 @@ it('a failed setup shows with Run again; a succeeded one shows nothing', async (
   const quiet = await render('succeeded');
   expect(statusText(quiet)).not.toContain('Files.setupRunning');
   expect(statusText(quiet)).not.toContain('Files.setupFailed');
+});
+
+it('the demo reads and offers only what runs without a server', async () => {
+  const container = await render('succeeded', async () => ({ copyGeneration: 1 }), 'browser');
+  const workspaces = fixture.services.workspaces as Record<string, ReturnType<typeof vi.fn>>;
+  expect(workspaces.gitStatus).not.toHaveBeenCalled();
+  expect(workspaces.pullRequest).not.toHaveBeenCalled();
+  expect(container.textContent).not.toContain('evidence');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  // On a local server the same panel does show its evidence.
+  expect((await render('succeeded')).textContent).toContain('evidence');
 });
 
 it('says a read only the local server can make in the screen’s words', async () => {

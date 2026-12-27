@@ -265,6 +265,8 @@ export function useWorkOutcome({
   onRevise: ResultActions['revise'] | undefined;
 }): WorkOutcome | null {
   const t = useTranslations('WorkResult');
+  const counts = useTranslations('RunResult');
+  const said = useTranslations('ReviewEvidence');
   const label = useAgentName(null);
   const response = useContext(WorkResponseContext);
   const phase = run.work?.phase;
@@ -279,7 +281,15 @@ export function useWorkOutcome({
   const ended = TERMINAL_WORK_PHASES.has(phase);
   const attention = ended && phase !== 'completed';
   const several = !!work && work.runIds.length > 1;
-  const failedChecks = checks.filter((check) => check.verdict === 'fail');
+  const latest = checks.filter((check) => check.runId === run.runId);
+  const failedChecks = latest.filter((check) => check.verdict === 'fail');
+  const [only] = latest;
+  const passed =
+    phase === 'completed' && only && latest.every((check) => check.verdict === 'pass')
+      ? latest.length === 1
+        ? said('checkPassed', { name: only.name ?? only.commandId })
+        : counts('checks.pass', { count: latest.length })
+      : null;
   const revisable = work && failure && onRevise;
   const paused = !!run.work?.paused;
   return {
@@ -325,7 +335,9 @@ export function useWorkOutcome({
         ) : (
           <RunReason code={reason} nodeLabel={label} />
         )
-      ) : null,
+      ) : (
+        passed
+      ),
     actions: (
       <>
         {failed ? (

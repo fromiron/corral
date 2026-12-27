@@ -125,6 +125,7 @@ async function mount(
   source = false,
   meeting?: MeetingView,
   workspaces?: object,
+  transport?: object,
 ) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   window.matchMedia ??= (() => ({
@@ -146,6 +147,7 @@ async function mount(
     live: false,
     meetingHandoffs: api,
     workspaces,
+    transport,
     repository: {
       list: vi.fn(async () => []),
       listSessions: vi.fn(async () => [
@@ -354,8 +356,12 @@ describe('what became of a handoff', () => {
       worktree: vi.fn(async () => worktree),
     };
   };
-  const show = async (receipts: MeetingHandoffReceipt[], workspaces = evidence()) => {
-    const f = await mount(receipts, true, meeting, workspaces);
+  const show = async (
+    receipts: MeetingHandoffReceipt[],
+    workspaces = evidence(),
+    transport?: object,
+  ) => {
+    const f = await mount(receipts, true, meeting, workspaces, transport);
     const said = [...f.container.querySelectorAll('[data-handoff]')].map((row) =>
       [...row.querySelectorAll('[data-outcome]')]
         .filter((word) => word.getAttribute('data-outcome') !== 'age')
@@ -409,12 +415,33 @@ describe('what became of a handoff', () => {
     }
   });
 
-  it('counts a failing check and says when nothing was checked', async () => {
-    const failing = [check(), check({ commandId: 'e2e', name: 'e2e', verdict: 'fail' })];
+  it('names the failing checks and says when nothing was checked', async () => {
+    const failing = [
+      check(),
+      ...['e2e', 'lint', 'types', 'build'].map((name) =>
+        check({ commandId: name, name, verdict: 'fail' }),
+      ),
+    ];
     expect((await show([ended()], evidence({ checks: failing }))).said[0]).toContain(
-      'checksFailed',
+      'checksFailed: e2e, lint, types +1',
     );
     expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
+  });
+
+  it('says that the work was fixed again on its own, only when it was', async () => {
+    const work = (round: number) => ({ getWorkRequest: vi.fn(async () => ({ round })) });
+    const asked = ended({ requestId: 'request_1' });
+    const repaired = work(2);
+    expect((await show([asked], evidence(), repaired)).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'automaticFixes',
+    ]);
+    expect(repaired.getWorkRequest).toHaveBeenCalledWith('request_1');
+    expect((await show([asked], evidence(), work(1))).said[0]).toEqual([
+      'completed',
+      'checksPassed',
+    ]);
   });
 
   it('reads no checks for unfinished work or a deleted conversation', async () => {

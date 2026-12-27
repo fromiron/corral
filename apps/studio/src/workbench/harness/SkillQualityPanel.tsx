@@ -64,6 +64,7 @@ export function SkillQualityPanel({
 }) {
   const t = useTranslations('SkillQuality');
   const tc = useTranslations('Composer');
+  const tn = useTranslations('Connections');
   const { models, live } = useServices();
   const navigation = useSettingsNavigation();
   const [profiles, setProfiles] = useState<ModelProfileView[]>([]);
@@ -418,6 +419,7 @@ export function SkillQualityPanel({
                     {
                       profiles: tc('modelPicker.profiles'),
                       unavailable: tc('modelPicker.unavailable'),
+                      environment: tn('environmentCredential'),
                     },
                   )
                 : [{ id: 'model-a', name: 'model-a', description: '' }]

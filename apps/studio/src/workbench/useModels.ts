@@ -1,4 +1,4 @@
-import type { ModelProfileView } from '@corral/client';
+import type { ModelProfileView, ModelsApi, ProviderAuthView } from '@corral/client';
 import type { HarnessBindingRef, ReasoningCapabilities, ReasoningPolicy } from '@corral/contracts';
 import { modelProfileLabel } from '@corral/core';
 import { useEffect, useState } from 'react';
@@ -21,6 +21,7 @@ export interface ProfileInfo {
   available: boolean;
   imageInput?: boolean | null;
   reasoningCapabilities?: ReasoningCapabilities | undefined;
+  environmentCredential?: boolean;
 }
 
 const MODELS_CHANGED = 'corral:models-changed';
@@ -28,6 +29,14 @@ const MODELS_CHANGED = 'corral:models-changed';
 /** Tells open screens that sign-in or profiles changed (Settings › Models). */
 export function modelsChanged() {
   window.dispatchEvent(new Event(MODELS_CHANGED));
+}
+
+async function keySources(models: Pick<ModelsApi, 'auth'>): Promise<ProviderAuthView[]> {
+  try {
+    return (await models.auth()) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 export function useModelProfiles(): ProfileInfo[] | null;
@@ -55,8 +64,8 @@ export function useModelProfileRead(): ProfileInfo[] | null | 'failed' {
     void tick;
     if (!models) return setProfiles(null);
     let live = true;
-    models.profiles().then(
-      (list: ModelProfileView[]) =>
+    Promise.all([models.profiles(), keySources(models)]).then(
+      ([list, connections]: [ModelProfileView[], ProviderAuthView[]]) =>
         live &&
         setProfiles(
           list.map((p) => ({
@@ -70,6 +79,11 @@ export function useModelProfileRead(): ProfileInfo[] | null | 'failed' {
             imageInput: p.imageInput,
             label: modelProfileLabel(p),
             available: profileReady(p),
+            ...(connections.some(
+              ({ providerId, source }) => providerId === p.provider && source === 'environment',
+            )
+              ? { environmentCredential: true }
+              : {}),
           })),
         ),
       () => live && setProfiles('failed'),
