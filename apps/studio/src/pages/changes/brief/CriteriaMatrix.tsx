@@ -10,6 +10,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useRef } from 'react';
@@ -259,6 +260,7 @@ function Findings({ sessionId, findings }: { sessionId: string; findings: readon
 
 function Checks({ checks }: { checks: readonly Check[] }) {
   const t = useTranslations('ProofBrief.criteria');
+  const { reason } = useUnconfirmedChecks();
   if (checks.length === 0) return <NoFinding />;
   return (
     <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -269,6 +271,11 @@ function Checks({ checks }: { checks: readonly Check[] }) {
           className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere"
         >
           <span>{t(`check.${check.verdict}`, { name: check.name })}</span>
+          {check.reason ? (
+            <span className="text-caption text-warning">
+              {reason({ name: check.name, reason: check.reason })}
+            </span>
+          ) : null}
           {check.provenance.kind === 'stale' ? <Provenance provenance={check.provenance} /> : null}
         </li>
       ))}

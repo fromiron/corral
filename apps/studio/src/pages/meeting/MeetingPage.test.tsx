@@ -6,8 +6,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 
-const translate = vi.hoisted(
-  () => (key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`,
+const translate = vi.hoisted(() =>
+  Object.assign((key: string, values?: { variant?: string }) => `${key}${values?.variant ?? ''}`, {
+    has: () => true,
+  }),
 );
 const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
 const liveAnswer = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
@@ -17,7 +19,10 @@ const chatRows = vi.hoisted(() => ({ placed: [] as string[] }));
 vi.mock('use-intl', () => ({
   useLocale: () => 'en',
   useTranslations: () => translate,
-  useFormatter: () => ({ dateTime: () => 'local-date' }),
+  useFormatter: () => ({
+    dateTime: () => 'local-date',
+    list: (items: string[]) => items.join(', '),
+  }),
 }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
 vi.mock('../../workbench/useSessionAge.ts', () => ({ useSessionAge: () => () => 'now' }));
@@ -88,9 +93,12 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('../../workbench/session/OriginalDocumentTab.tsx', () => ({
   OriginalDocumentTab: ({ path }: any) => <p data-testid="original-document">{path}</p>,
 }));
+vi.mock('@corral/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@corral/react')>()),
+  normalizeBrowserImage: async (file: File) => file,
+}));
 vi.mock('@corral/react/components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@corral/react/components')>()),
-  FailureNotice: ({ message }: any) => <p data-testid="provider-failure">{message}</p>,
   CopyTextButton: ({ text }: any) => (
     <button type="button" aria-label="copyMessage" data-copy={text} />
   ),
@@ -935,7 +943,7 @@ it('starts with a compact composer; evidence is attached from its add menu and s
     f.container.querySelector<HTMLElement>('[data-testid="chat-composer"]'),
     'the composer',
   );
-  const chosen = () => composer.querySelector('[aria-label="evidenceSelected"]');
+  const chosen = () => composer.querySelector('[aria-label="attachmentStrip"]');
   // The conversation's composer, at its height: one row until the text grows.
   expect(composer.querySelector('[data-slot="composer-shell"]')).not.toBeNull();
   expect(f.box.rows).toBe(1);
@@ -959,8 +967,112 @@ it('starts with a compact composer; evidence is attached from its add menu and s
   // A chosen item can be taken off before sending.
   await f.openEvidence();
   await act(async () => f.button('attachEvidence')?.click());
-  await act(async () => f.button('removeEvidence')?.click());
+  await act(async () => f.button('removeAttachment')?.click());
   expect(chosen()).toBeNull();
+});
+
+async function paste(box: HTMLTextAreaElement, files: File[], text = '', types: string[] = []) {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', { value: { files, types, getData: () => text } });
+  await act(async () => {
+    box.dispatchEvent(event);
+  });
+  return event.defaultPrevented;
+}
+
+it('pastes a meeting image, waits for upload and sends it with the chosen recipient', async () => {
+  const upload = Promise.withResolvers<unknown>();
+  const uploadImage = vi.fn(() => upload.promise);
+  const workspaces = { uploadImage, imageUrl: () => 'preview.png' };
+  const f = await mount(view(), {}, { extra: { mode: 'server', workspaces } });
+  await f.chooseRecipient('p2');
+  await f.type('Describe this');
+  const files = [new File(['png'], 'image.png', { type: 'image/png' })];
+  expect(await paste(f.box, files, 'rich text', ['text/html'])).toBe(false);
+  expect(uploadImage).not.toHaveBeenCalled();
+  expect(await paste(f.box, files)).toBe(true);
+  expect(uploadImage).toHaveBeenCalledWith(
+    'session_1',
+    'pasted-image.png',
+    expect.any(Blob),
+    expect.any(AbortSignal),
+  );
+  await f.press({});
+  expect(f.meetings.send).not.toHaveBeenCalled();
+  const image = {
+    kind: 'image_attachment',
+    imageId: 'image_clip',
+    name: 'pasted-image.png',
+    mime: 'image/png',
+    bytes: 3,
+    sha256: 'b'.repeat(64),
+    width: 1,
+    height: 1,
+  };
+  await act(async () => upload.resolve(image));
+  expect(f.container.querySelector('[data-attachment="pasted-image.png"]')).not.toBeNull();
+  await f.press({});
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
+    text: 'Describe this',
+    mentions: ['p2'],
+    images: [image],
+  });
+});
+
+it('keeps dropped and pasted files together with the selected meeting result', async () => {
+  const f = await mount(view());
+  await f.openEvidence();
+  await act(async () => f.button('attachEvidence')?.click());
+  const file = (name: string) =>
+    Object.assign(new File(['note'], name, { type: 'text/plain' }), {
+      arrayBuffer: async () => new TextEncoder().encode('note').buffer,
+    });
+  const drop = new Event('drop', { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, 'dataTransfer', {
+    value: { types: ['Files'], files: [file('drop.txt')] },
+  });
+  await act(async () => {
+    f.box.dispatchEvent(drop);
+  });
+  expect(await paste(f.box, [file('clip.txt')])).toBe(true);
+  await f.type('Compare');
+  await f.press({});
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
+    attachments: [
+      { name: 'brief.txt' },
+      { name: 'drop.txt', text: 'note' },
+      { name: 'clip.txt', text: 'note' },
+    ],
+  });
+});
+
+it('keeps the draft on unavailable image paste and attaches over-budget text unless pasted inline', async () => {
+  const f = await mount(view());
+  await f.type('Read this');
+  expect(await paste(f.box, [new File(['png'], 'image.png', { type: 'image/png' })])).toBe(true);
+  expect(f.container.querySelector('[data-attachments-refused]')).not.toBeNull();
+  const long = 'x'.repeat(20_001);
+  await f.press({ key: 'v', ctrlKey: true, shiftKey: true });
+  expect(await paste(f.box, [], long)).toBe(false);
+  expect(f.box.maxLength).toBe(-1);
+  expect(await paste(f.box, [], long)).toBe(true);
+  expect(f.box.value).toBe('Read this');
+  await f.press({});
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
+    attachments: [{ name: 'pasted-text.txt', text: long }],
+  });
+});
+
+it('attaches no more than five texts when long pastes arrive before the page redraws', async () => {
+  const f = await mount(view());
+  await f.type('Read these');
+  await act(async () => {
+    for (let index = 0; index < 7; index++) void paste(f.box, [], String(index).repeat(20_001));
+  });
+  await f.press({});
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
+    attachments: ['0', '1', '2', '3', '4'].map((digit) => ({ text: digit.repeat(20_001) })),
+  });
 });
 
 it('the add menu attaches images, files and a result each in one step, and images go with the message', async () => {
@@ -979,7 +1091,9 @@ it('the add menu attaches images, files and a result each in one step, and image
     references: [],
     images: [image],
   });
-  const f = await mount(view(), {}, { extra: { mode: 'server', workspaces: {} } });
+  const selected = { ...image, imageId: 'image_picked', name: 'chosen.png' };
+  const workspaces = { imageUrl: () => 'preview.png', uploadImage: vi.fn(async () => selected) };
+  const f = await mount(view(), {}, { extra: { mode: 'server', workspaces } });
   const picked = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
   cleanups.push(async () => picked.mockRestore());
   const menuItem = async (label: string) => {
@@ -991,6 +1105,7 @@ it('the add menu attaches images, files and a result each in one step, and image
       expect(items.map((item) => item.getAttribute('aria-label') ?? item.textContent)).toEqual([
         'attachImages',
         'attachText',
+        'paste.inlineAction',
         'evidenceResults',
         'earlierPins',
       ]);
@@ -1003,7 +1118,15 @@ it('the add menu attaches images, files and a result each in one step, and image
   expect((picked.mock.contexts[0] as HTMLInputElement).accept).toContain('.pdf');
   await menuItem('attachImages');
   expect(picked).toHaveBeenCalledTimes(2);
-  expect((picked.mock.contexts[1] as HTMLInputElement).accept).toContain('image/gif');
+  const imagePicker = picked.mock.contexts[1] as HTMLInputElement;
+  expect(imagePicker.accept).toContain('image/gif');
+  Object.defineProperty(imagePicker, 'files', {
+    value: [new File(['png'], selected.name, { type: selected.mime })],
+  });
+  await act(async () => {
+    imagePicker.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(workspaces.uploadImage).toHaveBeenCalledOnce();
   await f.openEvidence();
   expect(f.button('attachEvidence')).toBeDefined();
   await act(async () => f.button('attachEvidence')?.click());
@@ -1012,7 +1135,7 @@ it('the add menu attaches images, files and a result each in one step, and image
   expect(f.meetings.send).toHaveBeenLastCalledWith(
     'session_1',
     expect.objectContaining({
-      images: [image],
+      images: [image, selected],
       attachments: [expect.objectContaining({ name: 'brief.txt' })],
     }),
   );
@@ -1204,7 +1327,7 @@ it('keeps the meeting draft across navigation and remounts, isolated from other 
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('Keep this exact meeting draft.');
   expect(f.chosen()).toBe('p2');
-  expect(f.container.querySelector('[aria-label="evidenceSelected"]')?.textContent).toContain(
+  expect(f.container.querySelector('[aria-label="attachmentStrip"]')?.textContent).toContain(
     'brief.txt',
   );
   // Each part of the draft is cleared where it is: the text in the box, the recipients by
@@ -1212,15 +1335,15 @@ it('keeps the meeting draft across navigation and remounts, isolated from other 
   expect(f.button('clearDraft')).toBeUndefined();
   await fill(must(f.container.querySelector('textarea'), 'the box'), '');
   await f.chooseRecipient('auto');
-  await act(async () => f.button('removeEvidence')?.click());
+  await act(async () => f.button('removeAttachment')?.click());
   expect(f.container.querySelector('textarea')?.value).toBe('');
   expect(f.chosen()).toBe('auto');
-  expect(f.container.querySelector('[aria-label="evidenceSelected"]')).toBeNull();
+  expect(f.container.querySelector('[aria-label="attachmentStrip"]')).toBeNull();
   await f.hide();
   await f.show();
   expect(f.container.querySelector('textarea')?.value).toBe('');
   expect(f.chosen()).toBe('auto');
-  expect(f.container.querySelector('[aria-label="evidenceSelected"]')).toBeNull();
+  expect(f.container.querySelector('[aria-label="attachmentStrip"]')).toBeNull();
 });
 
 it('clears only a successfully sent draft and preserves edits made while sending', async () => {
@@ -1945,9 +2068,31 @@ it('uses the shared recovery explanation for recorded provider failures', async 
       ],
     }),
   );
-  expect(f.container.querySelector('[data-testid="provider-failure"]')?.textContent).toContain(
-    'HTTP 401 (AUTH)',
+  expect(f.container.textContent).toContain('recovery.AUTH');
+  const details = must(
+    f.container.querySelector<HTMLDetailsElement>('article details'),
+    'diagnostics',
   );
+  details.open = true;
+  const copy = must(details.querySelector('button'), 'copy diagnostics');
+  const writeText = vi.fn().mockRejectedValue(new Error('denied'));
+  const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  cleanups.push(async () => {
+    if (original) Object.defineProperty(navigator, 'clipboard', original);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
+  });
+  await act(async () => copy.click());
+  expect(details.textContent).toContain('diagnosticsCopyFailed');
+  const message = 'the model request failed: HTTP 401 (AUTH)';
+  expect(writeText).toHaveBeenCalledWith(message);
+  expect(window.getSelection()?.toString()).toBe(message);
+  const fallback = vi.fn(() => window.getSelection()?.toString() === message);
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: fallback });
+  await act(async () => copy.click());
+  expect(fallback).toHaveBeenCalledWith('copy');
+  expect(details.textContent).not.toContain('diagnosticsCopyFailed');
 });
 
 it('a waiting message is edited for Auto or names, with the composer’s recipient menu', async () => {
@@ -2020,9 +2165,15 @@ it('asks for a new choice if a single participant cannot answer together', async
   expect(message).not.toHaveProperty('collaboration');
 });
 
-it('the box holds 20,000 characters and opens no list', async () => {
+it('keeps over-limit text but sends at most 20,000 characters and opens no list', async () => {
   const f = await mount(view());
-  expect(f.box.maxLength).toBe(20000);
+  await f.type('x'.repeat(20_001));
+  expect(f.box.value).toHaveLength(20_001);
+  expect(f.container.textContent).toContain('textOver');
+  await f.press({});
+  expect(f.meetings.send).not.toHaveBeenCalled();
+  await f.type('x'.repeat(20_000));
+  expect(f.button('send')?.disabled).toBe(false);
   // `/` and `@` are text here: typed in the focused box, they open no command or reference list.
   await act(async () => f.box.focus());
   for (const text of ['/', '/반론', '@', '@Bui']) {
@@ -2929,7 +3080,11 @@ describe('the outline of a meeting', () => {
         { name: 'Smoke', verdict: 'not run' },
         { name: 'Lint', verdict: 'fail', reason: 'already_failing' },
         { name: 'Types', verdict: 'fail', reason: 'baseline_unavailable' },
+        { name: 'Perf', verdict: 'unverified', reason: 'timed_out' },
+        { name: 'Docs', verdict: 'unverified', reason: 'target_changed' },
+        { name: 'Links', verdict: 'unverified', reason: 'checked_earlier_tree' },
       ],
+      reason: 'timed_out',
       additionalChecks: [{ name: 'Browser', reason: 'start_failed' }],
     } satisfies NonNullable<(typeof rounds)[number]['workResult']>;
     const asked = { ...rounds[0]!, message: 'Does it fit?', workResult };
@@ -2946,11 +3101,16 @@ describe('the outline of a meeting', () => {
       'requiredChecksFailed: Checkout',
       'checksNoBaseline: Types',
       'checksAlreadyFailing: Lint',
-      'requiredChecksUnjudged: Smoke',
+      'requiredChecksUnjudged: Smoke, Perf, Docs +1',
       'additionalChecksUnconfirmed',
       'automaticFixes',
     ]);
     expect(card.textContent).toContain('One service stays.');
+    const listed = [...card.querySelectorAll('li')].map((item) => item.textContent);
+    expect(listed).toContain('Perfreason.timed_out');
+    expect(listed).toContain('Docsunverified');
+    expect(listed).toContain('Linksreason.checked_earlier_tree');
+    expect(card.textContent).not.toContain('reasons.timed_out');
     const bubble = card.nextElementSibling;
     expect(bubble?.textContent).toContain('Does it fit?');
     expect(bubble?.textContent).not.toContain('One service stays.');

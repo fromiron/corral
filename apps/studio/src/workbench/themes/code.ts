@@ -167,8 +167,21 @@ export const DEFAULT_DIFF_THEMES = {
   light: 'corral-github-light',
 } as const;
 export const READABLE_ON_CHANGE = {
-  dark: { '#f97583': '#fba9b2', '#b392f0': '#cbb5f5', '#79b8ff': '#90c4ff' },
-  light: { '#e36209': '#944006', '#d73a49': '#a62d38', '#6f42c1': '#6b3fb9' },
+  dark: {
+    '#f97583': '#fba9b2',
+    '#b392f0': '#cbb5f5',
+    '#79b8ff': '#90c4ff',
+    '#6a737d': '#bcc3ca',
+  },
+  light: {
+    '#e36209': '#8e3d06',
+    '#d73a49': '#a02a35',
+    '#6f42c1': '#663cb1',
+    '#6a737d': '#4c555e',
+    '#005cc5': '#0053b3',
+    '#22863a': '#18622a',
+    '#b31d28': '#a01a24',
+  },
 } as const;
 
 export function readableOnChange<Theme extends object>(theme: Theme, type: 'light' | 'dark') {

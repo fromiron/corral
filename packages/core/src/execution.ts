@@ -5,6 +5,7 @@ import {
   FILE_TOOLS,
   type HarnessBindingRef,
   type StartRunRequest,
+  type ToolEvalGroup,
   WEB_RESEARCH_TOOLS,
   type WorkTool,
 } from '@corral/contracts';
@@ -28,6 +29,7 @@ export interface RunPreparation {
   requestHash?: string;
   aside?: true;
   evaluation?: true;
+  toolGroup?: ToolEvalGroup;
   webSearch?: boolean;
   ciLogs?: boolean;
 }
@@ -63,8 +65,14 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
   const canEdit = request.taskScope !== 'review_only';
   const harness = context.harness ?? request.harness;
   if (workspace.mode !== 'none') {
-    if (workspace.mode === 'copy' && canEdit) allowedWorkTools.push(...FILE_TOOLS);
-    else allowedWorkTools.push('list_files', 'read_file');
+    if (workspace.mode === 'copy' && canEdit) {
+      allowedWorkTools.push(...FILE_TOOLS);
+      if (context.evaluation && !external && !context.aside) {
+        const group = context.toolGroup;
+        if (group === 'read_batch' || group === 'both') allowedWorkTools.push('read_batch');
+        if (group === 'code_graph' || group === 'both') allowedWorkTools.push('code_graph');
+      }
+    } else allowedWorkTools.push('list_files', 'read_file');
     if (commands && workspace.mode === 'copy') allowedWorkTools.push('preview_file');
     if (commands && canEdit) {
       allowedWorkTools.push('run_command');

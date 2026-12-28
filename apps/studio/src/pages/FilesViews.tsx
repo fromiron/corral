@@ -1,4 +1,4 @@
-import type { WorkspaceBindingView, WorktreeView } from '@corral/client';
+import { ApiError, type WorkspaceBindingView, type WorktreeView } from '@corral/client';
 
 import {
   Button,
@@ -16,6 +16,7 @@ import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
+import { useCheckCandidates } from '../workbench/checkCandidates.ts';
 import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
@@ -88,7 +89,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   const { workspaces, mode } = useServices();
   const { binding, failed, reload } = useBinding(projectId);
   const [path, setPath] = useState(mode === 'browser' ? 'demo://example-repo' : '');
-  const [checks, setChecks] = useState<string | null>(null);
+  const [checks, setChecks] = useState<{ draft: string; binding: WorkspaceBindingView } | null>(
+    null,
+  );
+  const [conflicted, setConflicted] = useState(false);
+  const candidates = useCheckCandidates(projectId, binding);
   const [setup, setSetup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -112,10 +117,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       </div>
     );
   if (binding === undefined) return null;
+  const explained = (failure: unknown) =>
+    t('failed', { message: failure instanceof Error ? failure.message : String(failure) });
   const act = async (
     work: () => Promise<unknown>,
-    explain = (failure: unknown) =>
-      t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+    explain: (failure: unknown) => string | null | Promise<null> = explained,
   ) => {
     setPending(true);
     setError(null);
@@ -124,7 +130,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       await reload();
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
-      setError(explain(failure));
+      setError(await explain(failure));
     } finally {
       setPending(false);
     }
@@ -227,15 +233,45 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             </div>
           </SettingsGroup>
           <ChecksEditor
-            saved={binding.verifyCommands}
-            draft={checks}
-            onChange={setChecks}
+            projectId={projectId}
+            bindingId={binding.bindingId}
+            candidates={candidates}
+            conflict={checks && conflicted ? binding.verifyCommands : null}
+            onKeep={() => {
+              setChecks((current) => current && { ...current, binding });
+              setConflicted(false);
+            }}
+            onDiscard={() => {
+              setChecks(null);
+              setConflicted(false);
+            }}
+            saved={(checks?.binding ?? binding).verifyCommands}
+            draft={checks?.draft ?? null}
+            pending={pending}
+            preparable={mode === 'server'}
+            onChange={(draft) =>
+              setChecks((current) => ({ draft, binding: current?.binding ?? binding }))
+            }
             onSave={(verifyCommands) =>
-              void act(async () => {
-                await workspaces.configure(projectId, { verifyCommands });
-                readSharedConfigAgain();
-                setChecks((current) => (current === checks ? null : current));
-              })
+              void act(
+                async () => {
+                  if (!checks) return;
+                  await workspaces.configure(projectId, {
+                    verifyCommands,
+                    expectedChecksRevision: checks.binding.checksRevision,
+                    expectedBindingId: checks.binding.bindingId,
+                  });
+                  readSharedConfigAgain();
+                  setChecks((current) => (current === checks ? null : current));
+                },
+                (failure) =>
+                  failure instanceof ApiError && failure.code === 'REVISION_CONFLICT'
+                    ? reload().then(() => {
+                        setConflicted(true);
+                        return null;
+                      })
+                    : explained(failure),
+              )
             }
           />
           {mode === 'server' ? (

@@ -1023,6 +1023,28 @@ describe('the conversation’s permission mode', () => {
   });
 
   const words = messages.Composer.permissionMode;
+  it('starts nothing on an unread default, and starts at once on a model of its own', async () => {
+    const profile = (profileId: string) => ({ profileId, label: profileId, available: true });
+    let answer: () => Promise<unknown> = () => Promise.reject(new TypeError('fetch failed'));
+    fixture.profiles = [profile('alpha'), profile('beta')];
+    const models = { newConversationModel: () => answer() };
+    const f = await mount({ active: null, models, session: { ...baseSession, choice: null } });
+    await f.type('Which model runs this?');
+    await f.press();
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(f.container.querySelector('[data-testid="model-read-failed"]')?.textContent).toContain(
+      messages.Composer.models.defaultFailed,
+    );
+    await f.render(null, { ...baseSession, revision: 2, choice: { modelProfile: 'alpha' } });
+    expect(f.container.querySelector('[data-testid="model-read-failed"]')).toBeNull();
+    await f.render(null, { ...baseSession, revision: 3, choice: null });
+    answer = async () => ({ choice: { modelProfile: 'beta' }, revision: '1' });
+    await act(async () => buttonSaying(f.container, messages.Sessions.retry)?.click());
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledOnce();
+    expect(f.startRun.mock.calls[0]?.[0]).toMatchObject({ choice: { modelProfile: 'beta' } });
+  });
+
   it('requires a successful read before starting with unknown permissions', async () => {
     const f = await mount({ active: null });
     f.permissions.unread = true;

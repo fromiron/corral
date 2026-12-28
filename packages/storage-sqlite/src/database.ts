@@ -1,34 +1,91 @@
 import Database from 'better-sqlite3';
-import { SCHEMA } from './schema.ts';
+import { SCHEMA, V2_ADDITIONS } from './schema.ts';
+import { CURRENT_VERSION, MIN_MIGRATABLE_VERSION } from './schema-version.ts';
 
 export type Db = Database.Database;
 
 const APPLICATION_ID = 0x43524c50;
-const SCHEMA_VERSION = 1;
+type Migrations = Readonly<Partial<Record<number, (db: Db) => undefined>>>;
 
-function initialize(db: Db, writable: boolean) {
+function definition(sql: string) {
+  return sql.match(/'(?:''|[^'])*'|"(?:""|[^"])*"|\w+|\S/g)?.join(' ');
+}
+
+const migrations: Migrations = {
+  2(db) {
+    if (
+      db
+        .prepare("SELECT 1 FROM pragma_table_info('work_sessions') WHERE name = 'playbook_json'")
+        .get()
+    )
+      db.exec('ALTER TABLE work_sessions DROP COLUMN playbook_json');
+    db.exec(V2_ADDITIONS);
+    const reference = new Database(':memory:');
+    try {
+      reference.exec(SCHEMA);
+      const expected = reference.prepare<[], { type: string; name: string; sql: string }>(
+        'SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL',
+      );
+      const find = db.prepare<[string, string], { sql: string }>(
+        'SELECT sql FROM sqlite_schema WHERE type = ? AND name = ?',
+      );
+      for (const { type, name, sql } of expected.iterate()) {
+        const actual = find.get(type, name);
+        if (!actual || definition(actual.sql) !== definition(sql))
+          throw new Error(`Unsupported Corral database schema: incompatible ${type} ${name}.`);
+      }
+    } finally {
+      reference.close();
+    }
+  },
+};
+
+function storageVersion(db: Db, current: number) {
   const application = db.pragma('application_id', { simple: true });
-  const version = db.pragma('user_version', { simple: true });
-  if (application === APPLICATION_ID && version === SCHEMA_VERSION) return;
+  const version = Number(db.pragma('user_version', { simple: true }));
+  if (application === APPLICATION_ID && version >= MIN_MIGRATABLE_VERSION && version <= current)
+    return version;
   if (
-    !writable ||
-    application !== 0 ||
-    version !== 0 ||
-    db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()
-  ) {
-    throw new Error('Unsupported Corral database schema. Choose a new workspace.');
-  }
+    !db.readonly &&
+    application === 0 &&
+    version === 0 &&
+    !db.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get()
+  )
+    return 0;
+  throw new Error('Unsupported Corral database schema.');
+}
+
+export function initialize(db: Db, current: number = CURRENT_VERSION, steps = migrations) {
+  const initial = storageVersion(db, current);
+  if (initial === current) return;
+  if (db.readonly)
+    throw new Error(
+      `Corral database v${initial} needs a writable upgrade to v${current} before reading history.`,
+    );
   db.transaction(() => {
-    db.exec(SCHEMA);
-    db.pragma(`application_id = ${APPLICATION_ID}`);
-    db.pragma(`user_version = ${SCHEMA_VERSION}`);
-  })();
+    const version = storageVersion(db, current);
+    if (version === current) return;
+    if (version === 0) {
+      db.exec(SCHEMA);
+      db.pragma(`application_id = ${APPLICATION_ID}`);
+      db.pragma(`user_version = ${current}`);
+      return;
+    }
+    for (let next = version + 1; next <= current; next++) {
+      const migrate = steps[next];
+      if (!migrate) throw new Error(`Missing Corral migration to v${next}.`);
+      migrate(db);
+      db.pragma(`user_version = ${next}`);
+    }
+    if (db.prepare('PRAGMA foreign_key_check').get())
+      throw new Error('Corral migration failed the foreign key check.');
+  }).immediate();
 }
 
 export function openReadOnlyDatabase(path: string): Db {
   const db = new Database(path, { readonly: true, fileMustExist: true });
   try {
-    initialize(db, false);
+    initialize(db);
     db.pragma('query_only = ON');
     return db;
   } catch (error) {
@@ -43,18 +100,8 @@ export function openDatabase(path: string): Db {
     db.pragma('foreign_keys = ON');
     db.pragma('synchronous = FULL');
     db.pragma('busy_timeout = 2000');
-    initialize(db, true);
+    initialize(db);
     db.pragma('journal_mode = WAL');
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS run_check_revisions (
-        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
-        config_revision INTEGER NOT NULL
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS runs_waiting_by_session ON runs(session_id)
-        WHERE status IN ('awaiting_user','paused');
-      CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(session_id,created_at)
-        WHERE decision='approved';
-    `);
     return db;
   } catch (error) {
     db.close();

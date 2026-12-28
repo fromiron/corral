@@ -204,7 +204,7 @@ it('says why a check of one run has no verdict, and keeps its way to the checks'
               checks: [
                 line('unit', 'Unit', {
                   verdict: 'inconclusive',
-                  unconfirmed: { commandId: 'unit', name: 'Unit', reason: 'start_failed' },
+                  unconfirmed: { commandId: 'unit', name: 'Unit', reason: 'timed_out' },
                 }),
                 line('lint', 'Lint', { verdict: 'fail', advisory: 'already_failing' }),
               ],
@@ -227,7 +227,7 @@ it('says why a check of one run has no verdict, and keeps its way to the checks'
     </IntlProvider>,
   );
   const [unit, unitTwo, lint, lintTwo] = container.querySelectorAll('[data-part="check"]');
-  expect(unit).toHaveTextContent(/Not confirmed\s*could not start$/);
+  expect(unit).toHaveTextContent(/Not confirmed\s*time limit reached$/);
   expect(unit?.querySelector('a')?.getAttribute('aria-label')).toBe(
     'Unit: Not confirmed, open checks',
   );

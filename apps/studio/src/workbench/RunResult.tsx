@@ -20,6 +20,7 @@ import {
   FileDiff,
   LoaderCircle,
   PanelRight,
+  Settings,
 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
@@ -27,11 +28,14 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { CriterionTarget } from './briefAnchor.ts';
 import { CheckChanges } from './CheckChanges.tsx';
+import { touchTarget } from './CheckPreparation.tsx';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
+import { useSettingsNavigation } from './navigation.ts';
 import type { SessionPanel } from './panels/registry.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { FilePath, RunApply, type RunNumber } from './RunApply.tsx';
+import { RunCommands } from './RunCommands.tsx';
 import { RunRestore, restorePointOf } from './RunRestore.tsx';
 import { RunVerdictLine } from './RunVerdictLine.tsx';
 import {
@@ -42,6 +46,7 @@ import {
   hasResult,
   type IntegrationState,
   latestChecks,
+  manualCheckResult,
   resultSummary,
   shownCriteria,
 } from './runResult.ts';
@@ -95,6 +100,7 @@ const OUTCOME_CARD = cn(
   'mb-1 rounded-xl border border-border/60 bg-background px-3.5 py-2',
 );
 const ROW_LINE = 'flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1';
+const FOLD = { className: '-mx-1', innerClassName: 'px-1 pt-2 pb-1' };
 const ROW_ACTIONS = 'ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5';
 
 function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: ReactNode }) {
@@ -155,7 +161,8 @@ export function RunResult({
   const traceLabel = useTranslations('RunSummary');
   const tf = useTranslations('Files');
   const ts = useTranslations('Sessions');
-  const { workspaces } = useServices();
+  const { workspaces, mode } = useServices();
+  const navigation = useSettingsNavigation();
   const [comparing, setComparing] = useState<number | 'review' | null>(null);
   const comparison = useRef(0);
   const [open, setOpen] = useState(false);
@@ -187,7 +194,13 @@ export function RunResult({
         <div data-testid="run-outcome" data-work-phase={outcome.phase} className={OUTCOME_CARD}>
           <div className={ROW_LINE}>
             {outcome.details ? (
-              <TextAction aria-expanded={open} aria-controls={id} onClick={toggle} size="inherit">
+              <TextAction
+                aria-expanded={open}
+                aria-controls={id}
+                onClick={toggle}
+                size="inherit"
+                className={touchTarget}
+              >
                 <OutcomeWords outcome={outcome} />
                 <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
               </TextAction>
@@ -199,7 +212,7 @@ export function RunResult({
             <div className={ROW_ACTIONS}>{outcome.actions}</div>
           </div>
           {outcome.details ? (
-            <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
+            <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
               {seen ? outcome.details : null}
             </Collapse>
           ) : null}
@@ -242,6 +255,9 @@ export function RunResult({
   const queue = bundle.checkQueue.filter(separate);
   const labelLists = !!outcome?.details && (checks.length > 0 || queue.length > 0);
   const unfinished = !!verdict && verdict.runStatus !== 'succeeded';
+  const unconfigured = verdict
+    ? verdict.checks.kind === 'unconfigured'
+    : resultSummary(bundle).checks === 'none';
   const quietInterruption =
     verdict?.runStatus === 'interrupted' &&
     verdict.checks.kind === 'unconfigured' &&
@@ -287,6 +303,7 @@ export function RunResult({
           aria-controls={id}
           onClick={toggle}
           size="inherit"
+          className={touchTarget}
         >
           {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
@@ -328,7 +345,7 @@ export function RunResult({
           {outcome?.actions}
         </div>
       </div>
-      <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
+      <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
             {labelLists ? (
@@ -357,6 +374,20 @@ export function RunResult({
                   {panelLabel('trace')}
                 </TextAction>
               ) : null}
+              {unconfigured && mode === 'server' && bundle.target ? (
+                <Link
+                  data-testid="run-result-set-up-checks"
+                  {...navigation.link('project', bundle.target.projectId, 'row:checks')}
+                  className={cn(
+                    'inline-flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground no-underline hover:text-foreground',
+                    touchTarget,
+                    focusRing,
+                  )}
+                >
+                  <Settings aria-hidden size={12} />
+                  {t('setUpChecks')}
+                </Link>
+              ) : null}
             </div>
             {quietInterruption && verdict ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -376,6 +407,7 @@ export function RunResult({
               queue={queue}
               commandSaid={Boolean(bundle.verdict) && !checksAbove}
             />
+            <RunCommands run={bundle} onTrace={onInspect} />
             <Criteria
               criteria={bundle.criteria}
               comparing={comparing}
@@ -450,7 +482,7 @@ function Summary({
   const ts = useTranslations('Sessions');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
-  const { detail } = useUnconfirmedChecks();
+  const { detail, reason } = useUnconfirmedChecks();
   const summary = resultSummary(bundle);
   const last = bundle.integrations.at(-1);
   const parts: { key: string; node: ReactNode }[] = [];
@@ -541,13 +573,21 @@ function Summary({
   if (summary.proposals)
     parts.push({ key: 'proposals', node: t('proposals', { count: summary.proposals }) });
   const { check, integration, pullRequest } = summary.review;
-  if (check)
+  const manual = manualCheckResult(bundle);
+  if (check && manual)
     parts.push({
       key: 'manual',
       node: (
         <>
-          <ToneMark tone="fail" />
-          <span className="text-destructive">{t('manualFailed', { name: check.name })}</span>
+          <ToneMark tone={manual.tone} />
+          {check.state === 'failed' ? (
+            <span className="text-destructive">{t('manualFailed', { name: check.name })}</span>
+          ) : (
+            <span className={toneClass[manual.tone]}>
+              {t('conversation.check', { name: check.name })} —{' '}
+              {reason({ name: check.name, reason: manual.reason }) ?? t('tone.open')}
+            </span>
+          )}
         </>
       ),
     });
@@ -566,8 +606,11 @@ function Summary({
       {index ? <MetaDot /> : null}
       <span
         className={cn(
-          'inline-flex items-center gap-1',
-          part.key === 'unconfirmed' ? 'min-w-0 wrap-anywhere' : 'whitespace-nowrap',
+          'inline-flex gap-1',
+          part.key === 'manual' ? 'items-start [&>svg]:mt-0.5' : 'items-center',
+          part.key === 'manual' || part.key === 'unconfirmed'
+            ? 'min-w-0 wrap-anywhere'
+            : 'whitespace-nowrap',
         )}
       >
         {part.node}
@@ -737,10 +780,18 @@ export function RunResultChecks({
       className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0"
     >
       {rows.map((check) => {
-        const tone = checkTone(check);
+        const cancelled = check.state === 'cancelled';
+        const tone = cancelled ? 'waiting' : checkTone(check);
         const advisory = advised.get(check.commandId);
         const current = check.matchesFinalTree && check.matchesQueue !== false;
-        const why = tone === 'open' ? unconfirmed.get(check.commandId) : undefined;
+        const why =
+          cancelled && !advisory
+            ? { name: check.name, reason: 'cancelled' as const }
+            : tone === 'open'
+              ? current
+                ? unconfirmed.get(check.commandId)
+                : check.reason && { name: check.name, reason: check.reason }
+              : undefined;
         return (
           <li key={check.verificationId} className="inline-flex min-w-0 items-center gap-1">
             <ToneMark tone={advisory ? 'waiting' : !current && tone === 'pass' ? 'open' : tone} />
@@ -771,7 +822,11 @@ export function RunResultChecks({
         const why = unconfirmed.get(entry.commandId);
         const saidAbove = commandSaid && entry.commandId === open[0]?.commandId;
         const because =
-          why && !saidAbove ? reason(why) : entry.reason ? tq(`reason.${entry.reason}`) : undefined;
+          why && !(saidAbove && why.missingCommand)
+            ? reason(why)
+            : entry.reason
+              ? tq(`reason.${entry.reason}`)
+              : undefined;
         return (
           <li
             key={`queue:${entry.commandId}`}
@@ -891,8 +946,6 @@ function Proposals({ bundle }: { bundle: RunResultBundle }) {
   );
 }
 
-const CHECK_TONE = { running: 'running', passed: 'pass', failed: 'fail', error: 'open' } as const;
-
 function ConversationReview({
   bundle,
   onOpenPanel,
@@ -901,6 +954,7 @@ function ConversationReview({
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
 }) {
   const t = useTranslations('RunResult');
+  const { reason } = useUnconfirmedChecks();
   const review = bundle.sessionReview;
   const listed = latestChecks(bundle.checks).some(
     (row) => row.verificationId === review?.check?.verificationId,
@@ -908,21 +962,23 @@ function ConversationReview({
   const check = listed ? null : (review?.check ?? null);
   const { integration = null, pullRequest = null } = review ?? {};
   if (!check && !integration && !pullRequest) return null;
-  const tone = check ? CHECK_TONE[check.state] : null;
+  const manual = manualCheckResult(bundle);
   return (
     <ul
       aria-label={t('group.conversation')}
       data-testid="run-result-conversation"
       className="m-0 flex list-none flex-col p-0"
     >
-      {check && tone ? (
+      {check && manual ? (
         <li className="min-w-0">
           <button type="button" className={recordRow} onClick={() => onOpenPanel('checks')}>
-            <ToneMark tone={tone} />
+            <ToneMark tone={manual.tone} />
             <span className="min-w-0 break-words">
               {t('conversation.check', { name: check.name })}
             </span>
-            <span className={toneClass[tone]}>{t(`tone.${tone}`)}</span>
+            <span className={toneClass[manual.tone]}>
+              {reason({ name: check.name, reason: manual.reason }) ?? t(`tone.${manual.tone}`)}
+            </span>
           </button>
         </li>
       ) : null}

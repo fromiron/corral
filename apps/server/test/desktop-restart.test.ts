@@ -1,11 +1,19 @@
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { waitForProjection } from '@corral/core';
-import { openReadOnlyDatabase } from '@corral/storage-sqlite';
+import { openDatabase, openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -21,8 +29,7 @@ afterEach(async () => {
   }
 });
 
-async function start(gate?: Gate) {
-  const workspace = mkdtempSync(join(tmpdir(), 'corral-restart-'));
+async function start(gate?: Gate, workspace = mkdtempSync(join(tmpdir(), 'corral-restart-'))) {
   directories.push(workspace);
   const token = 'desktop-restart-verification-token';
   const server = await startCorralServer({
@@ -106,14 +113,16 @@ it('a pending HTTP mutation blocks restart before the route can start a Run', as
   expect(await response).toBe(201);
   expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
   const storageVersion = server.desktopStorageVersion();
+  expect(storageVersion).toBe(2);
   expect(await server.closeIfIdle(true)).toBe(true);
   const backups = join(workspace, '.corral-state', 'update-backups');
   const names = readdirSync(backups);
   expect(names).toHaveLength(1);
   const snapshot = join(backups, names[0] ?? '');
-  expect(JSON.parse(readFileSync(join(snapshot, 'snapshot.json'), 'utf8')).storageVersion).toBe(
+  expect(JSON.parse(readFileSync(join(snapshot, 'snapshot.json'), 'utf8'))).toMatchObject({
+    wireSchemaVersion: '0.1',
     storageVersion,
-  );
+  });
   const database = openReadOnlyDatabase(join(snapshot, 'corral.db'));
   try {
     expect(
@@ -139,4 +148,44 @@ it('a failed pre-update backup restores server admission and permits a later cle
   );
   rmSync(blocked);
   expect(await server.closeIfIdle(true)).toBe(true);
+});
+
+it('restores a pre-update v1 snapshot into a separate workspace and upgrades only the copy', async () => {
+  const { server, call, workspace } = await start();
+  const original = new RestCorralRepository({ baseUrl: server.url, fetch: call });
+  const created = await original.createSession({
+    projectId: 'default',
+    title: 'Saved before upgrade',
+  });
+  if (!created.ok) throw new Error(created.message);
+  const session = await original.getSession(created.session.sessionId);
+  expect(session).toMatchObject(created.session);
+  const state = join(workspace, '.corral-state');
+  const config = JSON.stringify({ schemaVersion: '0.1' });
+  writeFileSync(join(state, 'config.json'), config);
+  const db = openDatabase(join(state, 'corral.db'));
+  try {
+    db.pragma('user_version = 1');
+  } finally {
+    db.close();
+  }
+  expect(server.desktopStorageVersion()).toBe(1);
+  expect(await server.closeIfIdle(true)).toBe(true);
+  const backups = join(state, 'update-backups');
+  const snapshot = join(backups, readdirSync(backups)[0] ?? '');
+  const metadata = JSON.parse(readFileSync(join(snapshot, 'snapshot.json'), 'utf8'));
+  expect(metadata).toMatchObject({ storageVersion: 1, wireSchemaVersion: '0.1' });
+  expect(readFileSync(join(snapshot, 'config.json'), 'utf8')).toBe(config);
+
+  const recovery = join(workspace, 'recovery');
+  const target = join(recovery, '.corral-state');
+  mkdirSync(target, { recursive: true });
+  for (const name of ['config.json', 'corral.db'])
+    copyFileSync(join(snapshot, name), join(target, name));
+  writeFileSync(join(target, 'workspace-id'), metadata.workspaceId);
+  const restored = await start(undefined, recovery);
+  expect(restored.server.desktopStorageVersion()).toBe(2);
+  const repo = new RestCorralRepository({ baseUrl: restored.server.url, fetch: restored.call });
+  expect(await repo.getSession(created.session.sessionId)).toEqual(session);
+  expect(() => openReadOnlyDatabase(join(snapshot, 'corral.db'))).toThrow(/writable.*upgrade/i);
 });

@@ -74,8 +74,10 @@ import { latestEmptySession } from '../../workbench/emptySession.ts';
 import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
 import {
   firstCreation,
+  forgetFirstChoice,
   forgetFirstCreation,
   pendingFirstCreation,
+  readFirstChoice,
   readFirstDraft,
   transferFirstDraft,
 } from '../../workbench/firstRequest.ts';
@@ -611,7 +613,9 @@ function NewConversation({
     try {
       if (!active.current) return;
       const quick = readFirstDraft(services, projectId);
-      const reused = quick ? null : latestEmptySession(await repository.listSessions(projectId));
+      const choice = readFirstChoice(services, projectId);
+      const reused =
+        quick || choice ? null : latestEmptySession(await repository.listSessions(projectId));
       if (reused) {
         if (!active.current || router.state.location.search.settings) return;
         await navigate({
@@ -621,7 +625,7 @@ function NewConversation({
         });
         return;
       }
-      const firstInput = quick ? firstCreation(services, projectId, t('new')) : null;
+      const firstInput = quick || choice ? firstCreation(services, projectId, t('new')) : null;
       const result = await repository.createSession(
         firstInput ?? {
           projectId,
@@ -630,24 +634,31 @@ function NewConversation({
         },
       );
       if (!result.ok) return setError(result.message);
-      if (quick && firstInput) {
-        if (
-          result.session.revision !== 1 ||
-          result.session.entries.length ||
-          result.session.projectId !== projectId
-        ) {
+      let session = result.session;
+      if (firstInput) {
+        if (session.revision !== 1 || session.entries.length || session.projectId !== projectId) {
           forgetFirstCreation(services, projectId, firstInput.operationId);
           return setError(first('hold'));
         }
-        if (!transferFirstDraft(services, result.session, quick)) return setError(first('storage'));
+        if (choice) {
+          const saved = await repository.updateSession(session.sessionId, {
+            choice,
+            expectedRevision: session.revision,
+          });
+          if (!saved.ok) return setError(first('failed'));
+          session = saved.session;
+        }
+        if (quick && !transferFirstDraft(services, session, quick))
+          return setError(first('storage'));
         forgetFirstCreation(services, projectId, firstInput.operationId);
+        if (choice) forgetFirstChoice(services, projectId, choice);
       }
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
       if (!active.current || router.state.location.search.settings) return;
       await navigate({
         to: '/sessions/$sessionId',
-        params: { sessionId: result.session.sessionId },
+        params: { sessionId: session.sessionId },
         replace: focus,
       });
     } catch (failure) {
@@ -1019,7 +1030,6 @@ function SessionList({
       <FirstRequest
         key={projectId}
         projectId={projectId}
-        profiles={profiles}
         focus={none && !navigation.overlay}
         binding={
           folder.state === 'ready' ? folder.binding : folder.state === 'none' ? null : undefined

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { MetricCompareBlock, ProofProvenance, VerificationReport } from '@corral/contracts';
+import { comparableVerifications, verificationReason } from '@corral/core';
 import { z } from 'zod';
 import { MAX_EXTRA_BLOCKS, proofLabel } from './extra-block.ts';
 import { parseJson } from './fences.ts';
@@ -20,6 +21,8 @@ export function reportMetrics(report: VerificationReport) {
   if (
     !report.endedAt ||
     report.state !== 'completed' ||
+    (report.verdict !== 'pass' && report.verdict !== 'fail') ||
+    verificationReason(report) ||
     !report.cleanupConfirmed ||
     !report.targetUnchanged ||
     report.output.truncated ||
@@ -37,7 +40,12 @@ export function reportMetrics(report: VerificationReport) {
   return metrics.filter((m) => m.value !== undefined || m.after !== undefined);
 }
 
-type Sample = { report: VerificationReport; name: string; measurements: Measurement[] };
+type Sample = {
+  report: VerificationReport;
+  name: string;
+  commandKey?: string;
+  measurements: Measurement[];
+};
 type Observed = Extract<ProofProvenance, { kind: 'observed' }>;
 export function metricRecords(
   baseTree: string,
@@ -46,15 +54,22 @@ export function metricRecords(
   reports: Sample[],
 ) {
   const records = new Map<string, { block: MetricCompareBlock; source: Observed }>();
-  const samples = reports.filter((r) => r.measurements.length);
+  const seen = new Set<string>();
+  const samples = reports.filter(({ report, measurements }) => {
+    const key = report.commandId + '/' + report.tree;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return measurements.length > 0;
+  });
   for (const { id } of registered) {
     const matches = samples.filter((s) => s.report.commandId === id);
-    const base = matches.find((s) => s.report.tree === baseTree);
+    const before = matches.find((s) => s.report.tree === baseTree);
     const measured =
       matches.find((s) => s.report.tree === headTree) ??
       matches.find((s) => s.report.tree !== baseTree) ??
-      base;
+      before;
     if (!measured?.report.endedAt) continue;
+    const base = before && comparableVerifications(before, measured) ? before : undefined;
     const { report } = measured;
     const baseOnly = measured === base && baseTree !== headTree;
     const metrics: MetricCompareBlock['metrics'] = [];

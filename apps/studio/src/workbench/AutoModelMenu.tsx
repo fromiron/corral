@@ -237,7 +237,10 @@ export function AutoModelMenu({
       const prior = previous?.externalAgent?.config;
       const restore = config && prior?.reasoning && prior.model.configId === config.model.configId;
       onChange({
-        modelProfile: field?.kind === 'meeting' ? external.choice.agentId : value.modelProfile,
+        modelProfile:
+          field?.kind === 'meeting' || !value.modelProfile
+            ? external.choice.agentId
+            : value.modelProfile,
         externalAgent: restore
           ? { ...external.choice, config: { ...config, reasoning: prior.reasoning } }
           : external.choice,
@@ -273,7 +276,11 @@ export function AutoModelMenu({
       models={models}
       {...(placeholder
         ? { placeholder: name, footer: false }
-        : { catalog, footerText: tc('nextRequest') })}
+        : {
+            catalog,
+            footerText: tc('nextRequest'),
+            ...(missingName && !value.modelProfile ? { placeholder: missingName } : {}),
+          })}
       value={placeholder ? '' : (chosenId ?? value.modelProfile)}
       onValueChange={pick}
       open={open}

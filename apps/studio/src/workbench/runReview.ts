@@ -2,6 +2,7 @@ import type { WorkspacesApi } from '@corral/client';
 import { canonicalJson, type RunResultBundle } from '@corral/contracts';
 import type { CriterionTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
+import type { ObservedRun } from './RunCommands.tsx';
 import { shownCriteria } from './runResult.ts';
 
 export type ReviewOpening =
@@ -10,12 +11,29 @@ export type ReviewOpening =
       notice: 'earlier' | 'replaced' | 'unknown' | null;
       criteriaUnavailable?: boolean;
     }
-  | (Pick<RunResultBundle, 'sessionId' | 'runId' | 'checks' | 'checkQueue' | 'criteria'> & {
-      notice: 'changed' | null;
-      from: string;
-      to: string;
-      criterion?: CriterionTarget;
-    });
+  | (Pick<RunResultBundle, 'checks' | 'checkQueue' | 'criteria'> &
+      ObservedRun & {
+        notice: 'changed' | null;
+        from: string;
+        to: string;
+        criterion?: CriterionTarget;
+      });
+
+let held: { id: string; opening: ReviewOpening } | null = null;
+
+export function holdReview(opening: ReviewOpening) {
+  held = { id: crypto.randomUUID(), opening };
+  return { corralReviewOpening: held.id };
+}
+
+export function heldReview(state: object, sessionId: string): ReviewOpening | undefined {
+  return held &&
+    'corralReviewOpening' in state &&
+    state.corralReviewOpening === held.id &&
+    held.opening.sessionId === sessionId
+    ? held.opening
+    : undefined;
+}
 
 export async function reviewFromAnswer(
   api: Pick<WorkspacesApi, 'changes' | 'worktree' | 'runResultBundle'>,
@@ -79,6 +97,13 @@ export async function reviewFromAnswer(
         checks: run.checks,
         checkQueue: run.checkQueue,
         criteria: run.criteria,
+        ...(run.observedCommands?.length
+          ? {
+              target: run.target,
+              observedCommands: run.observedCommands,
+              ...(run.observedCommandsTruncated ? { observedCommandsTruncated: true } : {}),
+            }
+          : {}),
         ...(criterion ? { criterion } : {}),
       },
     ];

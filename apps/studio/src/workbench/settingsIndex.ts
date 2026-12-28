@@ -155,7 +155,12 @@ export function findSettings(query: string, available: Availability): SettingRow
           ),
           ...(available.tools
             ? [
-                row('checks', 'project', (m) => m.Harness.projectChecks, 'checks 검사'),
+                row(
+                  'checks',
+                  'project',
+                  (m) => m.Files.checksHeading,
+                  'registered checks 등록 검사',
+                ),
                 row('lsp', 'project', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
               ]
             : []),

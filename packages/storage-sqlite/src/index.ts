@@ -20,6 +20,10 @@ export { hasReviewOrigin } from './permission-lineage.ts';
 export { SqliteProjectToolStore } from './project-tool-store.ts';
 export { SqliteRunStore } from './run-store.ts';
 export {
+  CURRENT_VERSION as STORAGE_SCHEMA_VERSION,
+  MIN_MIGRATABLE_VERSION,
+} from './schema-version.ts';
+export {
   deleteSessionRecords,
   directCheckpointDirectory,
   previewSessionDeletion,

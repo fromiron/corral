@@ -736,10 +736,13 @@ function RunPair({
                         <div className="break-words">{tagOf(run)}</div>
                         <Accordion className="w-full">
                           <AccordionItem value={run.projection.runId} highlight="trigger">
-                            <AccordionTrigger className="font-mono">
-                              {run.projection.runId.length > 12
-                                ? `${run.projection.runId.slice(0, 4)}…${run.projection.runId.slice(-6)}`
-                                : run.projection.runId}
+                            <AccordionTrigger className="font-mono wrap-anywhere max-md:px-0">
+                              {run.projection.runId.slice(0, 4)}
+                              {run.projection.runId.length > 12 ? '…' : null}
+                              <wbr />
+                              {run.projection.runId.slice(
+                                run.projection.runId.length > 12 ? -6 : 4,
+                              )}
                             </AccordionTrigger>
                             <AccordionContent>
                               <code className="block break-all">{run.projection.runId}</code>

@@ -53,7 +53,7 @@ const noVisual = ({ visualCompare }: ProofBriefView) =>
   !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
 
 export interface CheckStanding {
-  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'partial' | 'pass';
+  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'uncompared' | 'partial' | 'pass';
   names: string[];
   total?: number;
   before?: 'new' | 'old' | undefined;
@@ -77,7 +77,7 @@ export function checkStanding(brief: ProofBriefView): CheckStanding {
       names: failed,
       before: failing.some((row) => row.change === 'newly_failing')
         ? 'new'
-        : failing.every((row) => row.base.verdict === 'fail')
+        : failing.every((row) => row.change === 'unchanged')
           ? 'old'
           : undefined,
     };
@@ -87,6 +87,8 @@ export function checkStanding(brief: ProofBriefView): CheckStanding {
   const open = named('inconclusive');
   if (open.length) return { state: 'open', names: open };
   const passed = named('pass');
+  if (rows.some((row) => row.change === 'comparison_unavailable'))
+    return { state: 'uncompared', names: passed, total: heads.length };
   if (passed.length)
     return passed.length < heads.length
       ? { state: 'partial', names: passed, total: heads.length }
@@ -100,6 +102,7 @@ const CHECK_TONES: Record<CheckStanding['state'], EvidenceTone> = {
   fail: 'fail',
   added: 'warn',
   open: 'warn',
+  uncompared: 'warn',
   partial: 'warn',
   pass: 'pass',
 };
@@ -109,6 +112,7 @@ export function BriefEvidence({
   reading,
   shown,
   criteriaUnavailable,
+  guideInNavigation = false,
   onOpenChecks,
   children,
 }: {
@@ -116,6 +120,7 @@ export function BriefEvidence({
   reading: ProofBriefReading;
   shown: boolean;
   criteriaUnavailable?: boolean | undefined;
+  guideInNavigation?: boolean;
   onOpenChecks?: (() => void) | undefined;
   children?: ReactNode;
 }) {
@@ -144,6 +149,7 @@ export function BriefEvidence({
           brief={brief}
           reading={reading}
           selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
+          guideInNavigation={guideInNavigation}
           onOpenChecks={onOpenChecks}
         />
       ) : read.state === 'loading' ? (
@@ -260,8 +266,10 @@ function BriefRows({
   brief,
   reading,
   selection,
+  guideInNavigation,
   onOpenChecks,
 }: {
+  guideInNavigation: boolean;
   brief: ProofBriefView;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
@@ -279,6 +287,12 @@ function BriefRows({
   const standing = checkStanding(brief);
   const [name = ''] = standing.names;
   const count = standing.names.length;
+  const passedText = () =>
+    count < (standing.total ?? count)
+      ? t('checksPartial', { count, total: standing.total ?? count })
+      : count === 1
+        ? t('checkPassed', { name })
+        : t('checksPassed', { count });
   const checkResult =
     standing.state === 'none'
       ? t('checksNone')
@@ -295,11 +309,9 @@ function BriefRows({
             ? `${tb('checks.added')} ${count}`
             : standing.state === 'open'
               ? t('checksOpen', { count })
-              : standing.state === 'partial'
-                ? t('checksPartial', { count, total: standing.total ?? count })
-                : count === 1
-                  ? t('checkPassed', { name })
-                  : t('checksPassed', { count });
+              : standing.state === 'uncompared'
+                ? [count ? passedText() : null, tb('unavailable.title')].filter(Boolean).join(' · ')
+                : passedText();
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;
 
   const visualEmpty = noVisual(brief);
@@ -401,6 +413,7 @@ function BriefRows({
             key={brief.sessionId}
             brief={brief}
             actions={guideActions}
+            stopsElsewhere={guideInNavigation}
             focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
           />
         </EvidenceRow>

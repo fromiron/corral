@@ -3,6 +3,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type RefObject,
+  useContext,
   useRef,
   useState,
 } from 'react';
@@ -64,4 +65,14 @@ export function useFileDropArea() {
     },
   };
   return { drop: { dragging, intake } satisfies FileDrop, handlers };
+}
+
+export function useComposerDrop() {
+  const outer = useContext(FileDropContext);
+  const local = useFileDropArea();
+  const drop = outer ?? local.drop;
+  return {
+    drop,
+    dropProps: { dropping: drop.dragging, ...(outer ? {} : { dropHandlers: local.handlers }) },
+  };
 }

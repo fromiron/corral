@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { emptyProjection } from '../src/projection.ts';
-import { runChecks, runVerdict } from '../src/run-verdict.ts';
+import { runChecks, runVerdict, summarizeChecks } from '../src/run-verdict.ts';
 
 const attempt = (requestId: string, retryIndex: number, status: 'completed' | 'failed') => ({
   intent: { requestId, retryIndex, owner: { id: 'exec' } },
@@ -94,4 +94,51 @@ it('counts a partial check set once per command, separately from waiting and bas
   });
   expect(runChecks([], [unit], false)).toEqual({ kind: 'not_run', unconfirmed: 1 });
   expect(runChecks([], [], false)).toEqual({ kind: 'unconfigured' });
+});
+
+it.each(['timed_out', 'setup_failed', 'setup_changed_tree'] as const)(
+  'retains %s and the report of an unverified advisory retry',
+  (reason) => {
+    const check = {
+      commandId: 'unit',
+      name: 'Unit',
+      state: 'completed',
+      verdict: 'fail',
+      matchesFinalTree: true,
+    } as const;
+    const retry = {
+      ...check,
+      state: 'error',
+      verdict: 'inconclusive',
+      reason,
+      verificationId: 'retry',
+      advisory: 'unavailable',
+    } as const;
+    expect(summarizeChecks([check, retry], [])).toMatchObject({
+      passed: [],
+      failed: [],
+      advised: [],
+      unconfirmed: [{ verificationId: 'retry', reason }],
+    });
+  },
+);
+
+it('a successful run_command does not satisfy a registered check or clear an earlier failed tool', () => {
+  const projection = emptyProjection('run');
+  projection.status = 'succeeded';
+  const call = {
+    executionId: 'exec',
+    name: 'run_command',
+    status: 'requested' as const,
+    reason: null,
+  };
+  projection.toolCalls = {
+    first: { ...call, toolCallId: 'first', phase: 'failed' },
+    retry: { ...call, toolCallId: 'retry', phase: 'finished' },
+  };
+  expect(runVerdict(projection, { checks: runChecks([], [], true) })).toMatchObject({
+    checks: { kind: 'not_run' },
+    unresolvedToolFailures: 1,
+    nextAction: 'inspect_failure',
+  });
 });

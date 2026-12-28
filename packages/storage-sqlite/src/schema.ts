@@ -1,4 +1,4 @@
-export const SCHEMA = `
+export const V1_SCHEMA = `
 CREATE TABLE runs (
   id TEXT PRIMARY KEY,
   request_id TEXT NOT NULL,
@@ -1393,3 +1393,16 @@ VALUES ('default', '', '', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 INSERT INTO personal_permission_setting (id) VALUES (1);
 INSERT INTO run_recovery_settings (id, enabled, revision) VALUES (1, 1, 0);
 `;
+
+export const V2_ADDITIONS = `
+CREATE TABLE IF NOT EXISTS run_check_revisions (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        config_revision INTEGER NOT NULL
+      ) STRICT;
+CREATE INDEX IF NOT EXISTS runs_waiting_by_session ON runs(session_id)
+        WHERE status IN ('awaiting_user','paused');
+CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(session_id,created_at)
+        WHERE decision='approved';
+`;
+
+export const SCHEMA = V1_SCHEMA + V2_ADDITIONS;

@@ -22,12 +22,18 @@ import {
   RequestCardHead,
   RunReason,
   Tooltip,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { type OutcomeWord, useCheckVerdict, useWorkWords } from '../handoffOutcome.tsx';
+import {
+  type OutcomeWord,
+  unambiguousCheckReason,
+  useCheckVerdict,
+  useWorkWords,
+} from '../handoffOutcome.tsx';
 import { useReading } from '../reading.ts';
 import { checksWaiting, latestChecks } from '../runResult.ts';
 
@@ -293,6 +299,7 @@ export function useWorkOutcome({
   const said = useTranslations('ReviewEvidence');
   const say = useWorkWords();
   const word = useCheckVerdict();
+  const unconfirmedChecks = useUnconfirmedChecks();
   const label = useAgentName(null);
   const response = useContext(WorkResponseContext);
   const phase = run.work?.phase;
@@ -395,6 +402,18 @@ export function useWorkOutcome({
     }
     if (!evidence && reason === 'repeated_failure' && failedNames)
       return `${failedNames} · ${t(`reasons.${reason}`)}`;
+    const unconfirmed = unambiguousCheckReason(reason);
+    if (
+      (unconfirmed || reason === 'target_changed') &&
+      evidence?.unconfirmed.some((check) => check.reason === reason)
+    )
+      return null;
+    if (unconfirmed && !t.has(`reasons.${reason}`)) {
+      const check = latest.find((item) => item.reason === reason);
+      return check
+        ? unconfirmedChecks.said({ name: check.name ?? check.commandId, reason: unconfirmed })
+        : unconfirmedChecks.reason({ name: '', reason: unconfirmed });
+    }
     return t.has(`reasons.${reason}`) ? (
       t(`reasons.${reason}`)
     ) : (
@@ -470,39 +489,54 @@ export function useWorkOutcome({
             aria-label={t('conditions')}
             className="-mx-1.5 my-0 flex min-w-0 list-none flex-col p-0"
           >
-            {checks.map((check) => (
-              <li
-                key={JSON.stringify([
-                  check.runId,
-                  check.commandId,
-                  check.verificationId ?? check.executionId,
-                ])}
-              >
-                <button
-                  type="button"
-                  className={outcomeRow}
-                  title={check.tree?.slice(0, 8)}
-                  onClick={() => onRun(check.runId)}
+            {checks.map((check) => {
+              const why =
+                unambiguousCheckReason(check.reason) ??
+                bundle?.checks.find(
+                  (row) =>
+                    row.verificationId === check.verificationId && row.reason === check.reason,
+                )?.reason;
+              return (
+                <li
+                  key={JSON.stringify([
+                    check.runId,
+                    check.commandId,
+                    check.verificationId ?? check.executionId,
+                  ])}
                 >
-                  <AgentStatusIcon
-                    status={
-                      check.advisory ? 'queued' : (VERDICT_STATUS[check.verdict] ?? 'waiting')
-                    }
-                  />
-                  <span className="min-w-0 text-foreground wrap-anywhere">
-                    {check.name ?? check.commandId}
-                  </span>
-                  <span className={check.advisory ? 'min-w-0' : 'shrink-0'}>
-                    {check.advisory ? word(check.advisory) : t(`verdict.${check.verdict}`)}
-                  </span>
-                  {several ? (
-                    <span className="ml-auto shrink-0">
-                      {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                  <button
+                    type="button"
+                    className={outcomeRow}
+                    title={check.tree?.slice(0, 8)}
+                    onClick={() => onRun(check.runId)}
+                  >
+                    <AgentStatusIcon
+                      status={
+                        check.advisory ? 'queued' : (VERDICT_STATUS[check.verdict] ?? 'waiting')
+                      }
+                    />
+                    <span className="min-w-0 text-foreground wrap-anywhere">
+                      {check.name ?? check.commandId}
                     </span>
-                  ) : null}
-                </button>
-              </li>
-            ))}
+                    <span className={check.advisory || why ? 'min-w-0 wrap-anywhere' : 'shrink-0'}>
+                      {why
+                        ? unconfirmedChecks.reason({
+                            name: check.name ?? check.commandId,
+                            reason: why,
+                          })
+                        : check.advisory
+                          ? word(check.advisory)
+                          : t(`verdict.${check.verdict}`)}
+                    </span>
+                    {several ? (
+                      <span className="ml-auto shrink-0">
+                        {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
             {reviews.length ? (
               <ReviewRow work={work} reviews={reviews} opened={attention} onRun={onRun} />
             ) : null}

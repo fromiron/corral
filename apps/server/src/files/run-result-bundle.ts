@@ -14,6 +14,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { groupOf, usageOf } from '../attempt-groups/read.ts';
 import { readRunChecks } from '../background-checks/queue-read.ts';
 import { checkClaims } from '../evidence/claims.ts';
+import { observedCommands } from '../evidence/observed-commands.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
 import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
@@ -88,6 +89,7 @@ export class ResultBundles {
       .prepare<[string, string], { report: string }>(`
       SELECT json_set(report_json,'$.output.text','') AS report FROM verifications
       WHERE id=? AND session_id=? AND report_json IS NOT NULL AND
+        json_extract(report_json,'$.owner.kind')='execution' AND
         json_extract(report_json,'$.tree')=tree AND
         json_extract(report_json,'$.commandId')=command_id`)
       .get(verificationId, sessionId);
@@ -146,9 +148,16 @@ export class ResultBundles {
     `)
       .get(sessionId);
     if (latest?.id !== runId) return null;
-    const check = this.db
-      .prepare<[string], NonNullable<SessionResultReview['check']>>(`
-      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree, state
+    const manual = this.db
+      .prepare<
+        [string],
+        NonNullable<SessionResultReview['check']> & {
+          reportReason: VerificationReport['reason'] | null;
+        }
+      >(`
+      SELECT id AS verificationId, json_extract(command_json,'$.name') AS name, tree,
+        CASE WHEN json_extract(report_json,'$.state')='cancelled' THEN 'cancelled' ELSE state END AS state,
+        json_extract(report_json,'$.reason') reportReason
       FROM verifications WHERE session_id=? AND (report_json IS NULL OR json_extract(report_json,'$.owner.kind')='manual')
       ORDER BY started_at DESC, rowid DESC LIMIT 1
     `)
@@ -165,12 +174,24 @@ export class ResultBundles {
         source === 'worktree' || source === 'pr_review'
           ? await this.guideFiles(sessionId).catch(() => null)
           : null,
-      check: check ?? null,
+      check: manual
+        ? {
+            verificationId: manual.verificationId,
+            name: manual.name,
+            tree: manual.tree,
+            state: manual.state,
+            ...(manual.reportReason ? { reason: manual.reportReason } : {}),
+          }
+        : null,
       integration: integration ?? null,
       pullRequest: readWatchedPullRequest(this.db, sessionId),
     };
   }
-  async read(sessionId: string, runId: string): Promise<RunResultBundle> {
+  async read(
+    sessionId: string,
+    runId: string,
+    options: { observedCommands?: boolean } = {},
+  ): Promise<RunResultBundle> {
     const run = this.selected(sessionId, runId);
     await this.files.waitRunEnd(runId)?.catch(() => null);
     const row = this.target(sessionId, runId);
@@ -332,6 +353,9 @@ export class ResultBundles {
       .all(sessionId, runId);
     const evidence = this.evidence(runId);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
+    const target = row?.target_json
+      ? (JSON.parse(row.target_json) as RunResultBundle['target'])
+      : null;
     const claimed = checkClaims({
       db: this.db,
       sessionId,
@@ -364,7 +388,10 @@ export class ResultBundles {
               : 'unobserved',
       }),
       source,
-      target: row?.target_json ? (JSON.parse(row.target_json) as RunResultBundle['target']) : null,
+      target,
+      ...(options.observedCommands && projection.runId === runId
+        ? observedCommands(this.db, sessionId, projection, row, target, tree)
+        : {}),
       lineage: row ? (JSON.parse(row.lineage_json) as BundleLineage[]) : [],
       reviewComparison: row?.comparison_json ? JSON.parse(row.comparison_json) : null,
       ownerUnconfirmed,

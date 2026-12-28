@@ -9,10 +9,16 @@ import type {
   WorkRequest,
 } from '@corral/contracts';
 import { MeetingHandoffOrigin } from '@corral/contracts';
-import { type RunProjection, reviewForRun, revisedMeetingCriteria } from '@corral/core';
+import {
+  comparableVerifications,
+  type RunProjection,
+  reviewForRun,
+  revisedMeetingCriteria,
+  verificationReason,
+} from '@corral/core';
 
 type Source = Omit<Extract<ProofProvenance, { kind: 'observed' }>, 'kind'>;
-type Report = { name: string; report: VerificationReport | null };
+type Report = { name: string; report: VerificationReport | null; commandKey?: string };
 export const notRun = { kind: 'unavailable', reason: 'not_run' } as const;
 export function resolveProvenance(
   id: string,
@@ -28,25 +34,41 @@ export function resolveProvenance(
 }
 function settled(views: Report[]) {
   return views
-    .flatMap(({ name, report: r }) =>
-      r?.state === 'completed' && r.endedAt && r.verdict !== 'not_evaluated'
-        ? [
-            {
-              name,
-              commandId: r.commandId,
-              verificationId: r.verificationId,
-              verdict: r.verdict,
-              source: {
-                sourceKind: 'verification_report' as const,
-                tree: r.tree,
-                sourceId: r.verificationId,
-                recordedAt: r.endedAt,
-              },
-            },
-          ]
-        : [],
-    )
-    .sort((a, b) => b.source.recordedAt.localeCompare(a.source.recordedAt));
+    .flatMap((view) => {
+      const { report } = view;
+      if (!report?.endedAt || (report.state !== 'completed' && report.state !== 'error')) return [];
+      const reason = verificationReason(report);
+      const verdict =
+        report.state === 'completed' &&
+        !reason &&
+        (report.verdict === 'pass' || report.verdict === 'fail')
+          ? report.verdict
+          : ('inconclusive' as const);
+      return [
+        {
+          ...view,
+          report,
+          check: {
+            name: view.name,
+            commandId: report.commandId,
+            verificationId: report.verificationId,
+            verdict,
+            ...(reason ? { reason } : {}),
+          },
+          source: {
+            sourceKind: 'verification_report' as const,
+            tree: report.tree,
+            sourceId: report.verificationId,
+            recordedAt: report.endedAt,
+          },
+        },
+      ];
+    })
+    .sort((a, b) =>
+      (b.report.startedAt ?? b.source.recordedAt).localeCompare(
+        a.report.startedAt ?? a.source.recordedAt,
+      ),
+    );
 }
 function compareFindings(pair: StructuralPair) {
   const { base, head } = pair;
@@ -82,27 +104,37 @@ export function checksCompare(
       : undefined;
   const reports = settled(views);
   const names = new Map(registered.map((c) => [c.id, c.name]));
-  for (const r of reports) if (!names.has(r.commandId)) names.set(r.commandId, r.name);
-  const side = (id: string, tree: string) => {
-    const r = reports.find((r) => r.commandId === id && r.source.tree === tree);
-    return r
-      ? { verdict: r.verdict, provenance: resolveProvenance(r.verificationId, tree, [r.source]) }
-      : { verdict: 'not_run' as const, provenance: notRun };
+  for (const { check } of reports)
+    if (!names.has(check.commandId)) names.set(check.commandId, check.name);
+  const side = (entry: (typeof reports)[number] | undefined) => {
+    if (!entry) return { verdict: 'not_run' as const, provenance: notRun };
+    const { check, source } = entry;
+    return {
+      verdict: check.verdict,
+      ...(check.reason ? { reason: check.reason } : {}),
+      provenance: resolveProvenance(check.verificationId, source.tree, [source]),
+    };
   };
   const rows: ChecksCompareBlock['rows'] = Array.from(names, ([commandId, name]) => {
-    const base = side(commandId, baseTree),
-      head = side(commandId, headTree);
-    const change =
-      head.verdict === 'not_run'
-        ? 'not_run'
-        : base.verdict === 'not_run'
-          ? 'only_on_head'
-          : head.verdict === 'fail' && base.verdict === 'pass'
-            ? 'newly_failing'
-            : base.verdict === 'fail' && head.verdict === 'pass'
-              ? 'fixed'
-              : 'unchanged';
-    return { commandId, name, base, head, change };
+    const latest = (tree: string) =>
+      reports.find((entry) => entry.check.commandId === commandId && entry.source.tree === tree);
+    const before = latest(baseTree),
+      after = latest(headTree);
+    const base = side(before),
+      head = side(after);
+    const row = { commandId, name, base, head };
+    if (!after) return { ...row, change: 'not_run' };
+    if (head.verdict === 'inconclusive' || base.verdict === 'inconclusive')
+      return { ...row, change: 'comparison_unavailable' };
+    if (!before) return { ...row, change: 'only_on_head' };
+    if (!comparableVerifications(before, after))
+      return {
+        ...row,
+        change: 'comparison_unavailable',
+        comparisonReason: 'configuration_changed',
+      };
+    if (head.verdict === base.verdict) return { ...row, change: 'unchanged' };
+    return { ...row, change: head.verdict === 'fail' ? 'newly_failing' : 'fixed' };
   });
   const rank = (c: string) => (c === 'newly_failing' ? 0 : c === 'fixed' ? 1 : 2);
   rows.sort((a, b) => rank(a.change) - rank(b.change));
@@ -112,7 +144,7 @@ export function checksCompare(
     ...(structural ? { structural } : {}),
     rows,
     provenance: latest
-      ? resolveProvenance(latest.verificationId, headTree, [latest.source])
+      ? resolveProvenance(latest.check.verificationId, headTree, [latest.source])
       : structural
         ? {
             kind: 'observed',
@@ -138,9 +170,9 @@ export function criteriaMatrix(
   itemMap: MeetingHandoffOrigin['criteriaItemMap'] = [],
   defaultCriteria = false,
 ): CriteriaMatrixBlock {
-  const checks = settled(views).map(({ source, ...r }) => ({
-    ...r,
-    provenance: resolveProvenance(r.verificationId, headTree, [source]),
+  const checks = settled(views).map(({ source, check }) => ({
+    ...check,
+    provenance: resolveProvenance(check.verificationId, headTree, [source]),
   }));
   const linked = new Set<string>();
   const numbered = lines.every((line) => !line.includes('\n'));

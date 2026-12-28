@@ -85,10 +85,9 @@ export function AssistantPage() {
           </div>
           <FirstRequest
             projectId={ASSISTANT_PROJECT_ID}
-            profiles={profiles}
             binding={null}
             focus={!navigation.overlay}
-            assistant={{ first, model: profile?.model }}
+            assistant={{ first }}
           />
         </section>
         {statusShown ? (

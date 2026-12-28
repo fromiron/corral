@@ -1,7 +1,8 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, realpath, rm } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { lstat, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, sep } from 'node:path';
 import {
   type CheckpointRestorePlan,
   canonicalJson,
@@ -70,7 +71,12 @@ export class DirectCheckpointStore {
     }
   }
 
-  async capture(root: string, isGit: boolean, read: ReadFile): Promise<Capture> {
+  async capture(
+    root: string,
+    isGit: boolean,
+    read: ReadFile,
+    verification?: { excludedRoots: readonly string[] },
+  ): Promise<Capture> {
     try {
       await gitText(root, ['--version']);
     } catch {
@@ -84,55 +90,101 @@ export class DirectCheckpointStore {
         { env },
       );
     }
+    if (verification) {
+      await mkdir(join(this.directory, 'info'), { recursive: true, mode: 0o700 });
+      await writeFile(
+        join(this.directory, 'info', 'attributes'),
+        '* -text -eol -ident -filter -working-tree-encoding\n',
+        { flag: 'wx', mode: 0o600 },
+      );
+    }
     const scopeEnv: Record<string, string> = isGit
       ? {}
       : { GIT_DIR: this.directory, GIT_WORK_TREE: root };
-    const paths = (
-      await git(
-        root,
-        [
-          'ls-files',
-          '-z',
-          '--cached',
-          '--others',
-          '--exclude-standard',
-          '--exclude=node_modules/',
-          '--exclude=.corral/',
-          '--exclude=.corral-state/',
-          '--',
-          '.',
-        ],
-        { env: scopeEnv },
-      )
-    ).stdout;
-    const files = [...new Set(paths.toString('utf8').split('\0').filter(observedFilePath))];
-    if (files.length > 10000) return { unavailable: 'capture_limit' };
-    let total = 0;
-    const regular: { path: string; size: number; mode: number }[] = [];
-    for (let i = 0; i < files.length; i += 12) {
-      const group = await Promise.all(
-        files.slice(i, i + 12).map(async (path) => {
-          const file = join(root, path);
-          const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
-            throw error;
-          });
-          if (!info?.isFile() || (await realpath(file)) !== file) return null;
-          return { path, size: info.size, mode: info.mode };
-        }),
-      );
-      for (const file of group) {
-        if (!file) continue;
-        total += file.size;
-        if (file.size > fileLimit || total > scopeLimit) return { unavailable: 'capture_limit' };
-        regular.push(file);
+    const inspect = async () => {
+      const paths = (
+        await git(
+          root,
+          [
+            'ls-files',
+            '-z',
+            '--cached',
+            '--others',
+            '--exclude-standard',
+            '--exclude=node_modules/',
+            '--exclude=.corral/',
+            '--exclude=.corral-state/',
+            '--',
+            '.',
+          ],
+          { env: scopeEnv },
+        )
+      ).stdout;
+      if (verification && !isUtf8(paths))
+        throw new ToolRefusal('CAPABILITY_DENIED', 'Snapshot file paths must use UTF-8.');
+      const files = [
+        ...new Set(
+          paths
+            .toString('utf8')
+            .split('\0')
+            .filter((path) => {
+              if (!observedFilePath(path)) return false;
+              if (!verification) return true;
+              const file = join(root, path);
+              return !verification.excludedRoots.some(
+                (dir) => file === dir || file.startsWith(dir + sep),
+              );
+            }),
+        ),
+      ];
+      if (files.length > 10000) return null;
+      let total = 0;
+      const regular = [];
+      for (let i = 0; i < files.length; i += 12) {
+        const group = await Promise.all(
+          files.slice(i, i + 12).map(async (path) => {
+            const file = join(root, path);
+            const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+              if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+              throw error;
+            });
+            if (!info?.isFile() || (await realpath(file)) !== file) return null;
+            return {
+              path,
+              size: info.size,
+              mode: info.mode,
+              ...(verification
+                ? { dev: info.dev, ino: info.ino, mtime: info.mtimeMs, ctime: info.ctimeMs }
+                : {}),
+            };
+          }),
+        );
+        for (const file of group) {
+          if (!file) continue;
+          total += file.size;
+          if (file.size > fileLimit || total > scopeLimit) return null;
+          regular.push(file);
+        }
       }
-    }
+      return regular;
+    };
+    const regular = await inspect();
+    if (!regular) return { unavailable: 'capture_limit' };
     const entries: string[] = [];
     for (let i = 0; i < regular.length; i += 12) {
-      const group = await Promise.all(
+      const group = await Promise.allSettled(
         regular.slice(i, i + 12).map(async ({ path, size, mode }) => {
-          const body = await read(root, path, size);
+          const body = await read(root, path, size).catch((error) => {
+            if (
+              verification &&
+              (error instanceof ToolRefusal || ['ENOENT', 'ENOTDIR', 'ELOOP'].includes(error?.code))
+            )
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'Files changed while Corral was capturing the snapshot. Try again.',
+              );
+            throw error;
+          });
           if (!body.bytes || body.size !== size)
             throw new ToolRefusal('REVISION_CONFLICT', 'file changed during capture');
           const oid = createHash('sha1')
@@ -148,8 +200,16 @@ export class DirectCheckpointStore {
           return (mode & 0o100 ? '100755' : '100644') + ' ' + oid + '\t' + path + '\0';
         }),
       );
-      entries.push(...group);
+      for (const item of group) {
+        if (item.status === 'rejected') throw item.reason;
+        entries.push(item.value);
+      }
     }
+    if (verification && JSON.stringify(await inspect()) !== JSON.stringify(regular))
+      throw new ToolRefusal(
+        'REVISION_CONFLICT',
+        'Files changed while Corral was capturing the snapshot. Try again.',
+      );
     return {
       tree: await this.withIndex(async (index) => {
         await git(this.directory, ['update-index', '-z', '--index-info'], {

@@ -46,28 +46,52 @@ vi.mock('../../workbench/PierreCode.tsx', () => ({
     diff,
     selection,
     onPick,
+    handle,
   }: {
     diff: unknown;
     selection?: Picked | null;
-    onPick?: (range: Picked) => void;
-  }) =>
-    diff === null ? null : (
+    onPick?: (range: Picked, opener: 'gutter' | 'lines') => void;
+    handle?: { current: unknown };
+  }) => {
+    if (handle)
+      handle.current = {
+        focusGutterButton: () => {
+          const plus = document.querySelector<HTMLElement>('[data-plus]');
+          plus?.focus();
+          return Boolean(plus);
+        },
+      };
+    return diff === null ? null : (
       <div
         data-testid="diff"
         data-selection={selection ? `${selection.side}:${selection.start}-${selection.end}` : ''}
       >
         {onPick ? (
           <>
-            <button type="button" onClick={() => onPick({ start: 1, end: 1, side: 'additions' })}>
+            <button
+              type="button"
+              onClick={() => onPick({ start: 1, end: 1, side: 'additions' }, 'lines')}
+            >
               pick line 1
             </button>
-            <button type="button" onClick={() => onPick({ start: 3, end: 2, side: 'additions' })}>
+            <button
+              type="button"
+              onClick={() => onPick({ start: 3, end: 2, side: 'additions' }, 'lines')}
+            >
               pick lines 2-3
+            </button>
+            <button
+              type="button"
+              data-plus=""
+              onClick={() => onPick({ start: 2, end: 2, side: 'additions' }, 'gutter')}
+            >
+              gutter line 2
             </button>
           </>
         ) : null}
       </div>
-    ),
+    );
+  },
 }));
 vi.mock('@corral/react/components', async (original) => ({
   ...(await original<typeof import('@corral/react/components')>()),
@@ -541,6 +565,12 @@ it('picking lines in the changes opens the comment form on that range and saves 
   });
   // Saved as a draft the request will carry; the form closes and the highlight goes with it.
   expect(area.querySelector('form')).toBeNull();
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
+  await view.click('Review.addComment');
+  await act(async () => area.querySelector<HTMLElement>('form textarea')?.focus());
+  await view.click('Review.cancel');
+  expect(area.querySelector('form')).toBeNull();
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
   await view.click('ReviewBar.requestCount:{"count":1}', area);
   expect(area.textContent).toContain('README.md:2–3');
   await view.click('ReviewBar.cancel', area);
@@ -566,6 +596,35 @@ it('picking lines in the changes opens the comment form on that range and saves 
     body: 'Start with a title.',
   });
   for (const write of Object.values(view.writes)) expect(write).not.toHaveBeenCalled();
+});
+
+it('gives the focus back to the gutter button that opened the form, or to the toolbar once it is gone', async () => {
+  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
+  const diff = view.container.querySelector<HTMLElement>('[data-testid="diff"]');
+  const plus = view.container.querySelector<HTMLElement>('[data-plus]');
+  const write = async (text: string) => {
+    const note = area?.querySelector<HTMLTextAreaElement>('form textarea');
+    if (!note) throw new Error('Missing the comment field');
+    note.focus();
+    await act(async () => setValue(note, text));
+  };
+  await view.click('gutter line 2');
+  await write('Not this one.');
+  await view.click('Review.cancel');
+  expect(document.activeElement).toBe(plus);
+  expect(diff?.dataset.selection).toBe('additions:2-2');
+  await view.click('gutter line 2');
+  await write('Name this line.');
+  await view.click('Review.addComment');
+  expect(view.addComment).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(plus);
+  await view.click('gutter line 2');
+  await write('Moved on.');
+  plus?.removeAttribute('data-plus');
+  await view.click('Review.cancel');
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
+  expect(diff?.dataset.selection).toBe('');
 });
 
 it('a form opened at another range and moved onto lines with a kept comment shows that comment, and it stays kept (features/session-panel.md)', async () => {
@@ -1250,6 +1309,44 @@ it('opens and scrolls to an old criterion once per visit, even as the workspace 
   expect(brought.filter((text) => text.includes('Checkout'))).toEqual([...first, ...first]);
 });
 
+it('shows what the agent ran beside that run only, not beside the whole conversation', async () => {
+  const opening: ReviewOpening = {
+    sessionId: session.sessionId,
+    notice: 'changed',
+    runId: 'run_a',
+    from,
+    to,
+    checks: [],
+    checkQueue: [],
+    criteria: { versionId: null, candidateVersionId: null, latestVerdict: null, rows: [] },
+    observedCommands: [
+      {
+        operationId: 'operation_1',
+        outcome: 'exited',
+        exitCode: 0,
+        signal: null,
+        durationMs: 10,
+        endedAt: date,
+        changedDuring: false,
+        differsFromEnd: false,
+        display: 'pnpm run test',
+        cwd: '.',
+        kind: 'test',
+        earlier: [],
+        truncated: false,
+      },
+    ],
+  };
+  const shown = async (search: ReviewSearch, given: ReviewOpening) => {
+    const view = await mount({ search, opening: given, runs: [run('run_a', date)] });
+    return view.container.querySelectorAll('[data-evidence="commands"] [data-testid="run-command"]')
+      .length;
+  };
+  expect(await shown({ scope: 'run', runId: 'run_a' }, opening)).toBe(1);
+  expect(await shown({ scope: 'run', runId: 'run_a' }, { ...opening, to: 'c'.repeat(40) })).toBe(0);
+  expect(await shown({ scope: 'session' }, opening)).toBe(0);
+});
+
 it('clears the former file when View all changes has no files left', async () => {
   const view = await mount({
     search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },
@@ -1557,7 +1654,11 @@ it('marks a sent comment whose quoted range changed in the current comparison', 
           <CommentsPanel
             session={session}
             runs={[]}
-            comments={[earlier('comment_moved', '# Setup'), earlier('comment_same', '# Title')]}
+            comments={[
+              earlier('comment_moved', '# Setup'),
+              earlier('comment_same', '# Title'),
+              { ...earlier('comment_draft', '# Setup\nintro'), endLine: 2, state: 'draft' },
+            ]}
             current={{ from, to, unavailable: null, files: [] }}
             onChange={async () => {}}
           />
@@ -1571,6 +1672,10 @@ it('marks a sent comment whose quoted range changed in the current comparison', 
     [...container.querySelectorAll('li')].find((li) => li.textContent?.includes(id));
   expect(item('comment_moved')?.textContent).toContain('Review.rangeChanged');
   expect(item('comment_same')?.textContent).not.toContain('Review.rangeChanged');
+  const draft = container.querySelector('[data-comment="comment_draft"]');
+  expect(draft?.textContent).toContain('README.md:1–2');
+  expect(draft?.textContent).toContain('Review.rangeChanged');
+  expect(draft?.textContent).toContain('comment_draft');
   // The pinned quote and the existing state stay.
   expect(item('comment_moved')?.querySelector('blockquote')?.textContent).toBe('# Setup');
   expect(item('comment_moved')?.textContent).toContain('Review.commentState.submitted');
@@ -2006,6 +2111,7 @@ it('reads the changes of a conversation that works in the source folder, without
       path: '/workspace/source',
       isGit: true,
       verifyCommands: [],
+      checksRevision: 0,
       setupCommand: null,
       setupRevision: 0,
       lastSetupMs: null,

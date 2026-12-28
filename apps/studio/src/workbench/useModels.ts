@@ -32,7 +32,7 @@ async function keySources(models: Pick<ModelsApi, 'auth'>): Promise<ProviderAuth
   }
 }
 
-type ProfileRead = ProfileInfo[] | null | 'failed';
+export type ProfileRead = ProfileInfo[] | null | 'failed';
 
 function profileList(profiles: ModelProfileView[], connections: ProviderAuthView[]): ProfileInfo[] {
   const environment = new Set(
@@ -73,6 +73,7 @@ function createProfileStore(models: ModelsApi | null) {
     }
   }
   return {
+    reload,
     read: () => value,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -105,6 +106,10 @@ export function modelsChanged(
   providers: ProviderAuthView[],
 ) {
   if (api) stores.get(api)?.update(profiles, providers);
+}
+
+export async function reloadModelProfiles(api: ModelsApi | null) {
+  if (api) await stores.get(api)?.reload();
 }
 
 export function useModelProfiles(): ProfileInfo[] | null;

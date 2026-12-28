@@ -48,6 +48,7 @@ const settings = () =>
     currentValue: selected[id] ?? 'default',
     options: [
       { value: 'default', name: 'Default' },
+      ...(id === 'thinking' ? [{ value: 'medium', name: 'Medium' }] : []),
       { value: 'high', name: 'High' },
     ],
   }));

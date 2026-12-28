@@ -7,6 +7,7 @@ import type {
   SecretResponseSubmission,
   StartRunRequest,
   StreamFrame,
+  ToolEvalGroup,
   WorkCommand,
   WorkRequest,
 } from '@corral/contracts';
@@ -83,24 +84,20 @@ export class InProcessTransport implements RuntimeTransport {
     this.coordinator = coordinator;
   }
 
-  private starter(evaluation = false) {
+  private starter() {
     return createWorkStarter({
       webSearch: this.context.webSearch,
       ...(this.context.workspace ? { fileTools: () => this.context.workspace! } : {}),
       prepareModels: (profiles, mode) => this.coordinator.prepareModels(profiles, mode),
       startRun: (request, _signal, models, options) =>
-        this.coordinator.startRun(
-          evaluation ? { ...request, evaluation: true } : request,
-          models,
-          options,
-        ),
+        this.coordinator.startRun(request, models, options),
       previousStart: (commandId, requestHash, sessionId) =>
         this.coordinator.startResult(commandId, requestHash, sessionId),
     });
   }
 
-  async startEvaluation(request: CreateRunRequest) {
-    return this.starter(true).start(request);
+  async startEvaluation(request: CreateRunRequest, toolGroup?: ToolEvalGroup) {
+    return this.starter().start(request, { evaluation: toolGroup ? { toolGroup } : {} });
   }
 
   async startRun(request: StartRunRequest | CreateRunRequest): Promise<StartRunResult> {

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T05:28:26.113Z",
+  "generatedAt": "2026-12-27T17:25:02.426Z",
   "node": "v26.14.0",
   "packageManager": "pnpm@12.31.0",
   "note": "Registry facts for pinned direct dependencies. Compatibility evidence is the CI gate result, not this file.",
@@ -1333,6 +1333,23 @@
       "repository": "git+https://github.com/Microsoft/vscode-languageserver-node.git",
       "gitHead": null,
       "engines": null,
+      "peerDependencies": null,
+      "scope": "runtime",
+      "usedBy": [
+        "@corral/server"
+      ]
+    },
+    {
+      "name": "yaml",
+      "version": "2.9.0",
+      "license": "ISC",
+      "integrity": "sha512-2AvhNX3mb8zd6Zy7INTtSpl1F15HW6Wnqj0srWlkKLcpYl/gMIMJiyuGq2KeI2YFxUPjdlB+3Lc10seMLtL4cA==",
+      "published": "2026-05-11T10:16:24.045Z",
+      "repository": "git+https://github.com/eemeli/yaml.git",
+      "gitHead": "ddb21b04cb889722cec8f89dc1b67f19d62d7f7d",
+      "engines": {
+        "node": ">= 14.6"
+      },
       "peerDependencies": null,
       "scope": "runtime",
       "usedBy": [

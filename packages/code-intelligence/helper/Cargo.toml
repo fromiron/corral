@@ -16,15 +16,12 @@ path = "src/main.rs"
 
 [dependencies]
 ignore = "0.4"
-notify = "9.0"
-grep = { version = "0.4.2", features = ["pcre2"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 hex = "0.4"
 rayon = "1"
-nucleo-matcher = "0.3.1"
 tree-sitter = "0.27"
 ast-grep-core = "=0.51.4"
 ast-grep-config = "=0.51.4"
@@ -40,14 +37,7 @@ libc = "0.2"
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.101", features = [
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Storage_FileSystem",
-    "Win32_System_IO",
-    "Win32_System_Ioctl",
-    "Win32_UI_Shell",
-] }
+windows-sys = { version = "0.101", features = ["Win32_UI_Shell"] }
 
 [profile.release]
 opt-level = 3

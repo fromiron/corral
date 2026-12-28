@@ -164,7 +164,16 @@ export class SharedConfig {
       required: boolean,
       cwd?: string,
     ) => {
-      const e = executionContent(root, kind, id, definition, command, cwd, read);
+      const e = executionContent(
+        root,
+        kind,
+        id,
+        definition,
+        command,
+        cwd,
+        read,
+        pinnedTree ?? undefined,
+      );
       if (required || e.dynamic || !e.valid || Object.keys(e.inputs).length)
         view.entries[kind + ':' + id] = e;
     };
@@ -240,8 +249,24 @@ export class SharedConfig {
       if (
         !view.entries['check:' + check.id] &&
         this.decisions.source(scope, 'check', check.id, check)?.source !== 'repository'
-      )
+      ) {
         add('check', check.id, check, check.argv, false);
+        const baseTree = scope.baseTree;
+        if (check.preparation && baseTree) {
+          const base = executionContent(
+            root,
+            'check',
+            check.id,
+            check,
+            check.argv,
+            '.',
+            (p) => reviewTreeBytes(root, baseTree, p),
+            baseTree,
+          );
+          if (base.digest !== view.entries['check:' + check.id]?.digest)
+            view.entries['check-base:' + check.id] = base;
+        }
+      }
     const pin = this.decisions.active(scope.key);
     if (pin) {
       view.trustedHash = pin.hash;
@@ -605,6 +630,7 @@ export class SharedConfig {
       cwd?: string;
       sideTree?: string;
       readTree?: boolean;
+      directSnapshot?: boolean;
       automatic?: boolean;
       preview?: boolean;
       candidate?: SharedRegistrationPreview;
@@ -621,11 +647,21 @@ export class SharedConfig {
       if (latest.key !== scope.key)
         throw new ToolRefusal('REVISION_CONFLICT', 'The registered execution target was replaced.');
     }
-    const current = this.view(scope, options.candidate);
-    const key =
-      kind === 'scenario' && sideTree === scope.baseTree && current.entries['scenario-base:' + id]
-        ? 'scenario-base:' + id
-        : kind + ':' + id;
+    const prepared =
+      kind === 'check' &&
+      !!definition &&
+      typeof definition === 'object' &&
+      'preparation' in definition &&
+      definition.preparation === 'pnpm_frozen';
+    const own = this.decisions.active(scope.key);
+    const pinnedCheck = prepared && options.automatic && sideTree;
+    const directSnapshot = kind === 'check' && scope.copyGeneration === 0 && options.directSnapshot;
+    const current = pinnedCheck || directSnapshot ? null : this.view(scope, options.candidate);
+    const baseKey = kind + '-base:' + id;
+    const separateBase = pinnedCheck
+      ? owner && 'side' in owner && owner.side === 'base' && own?.snapshot.entries[baseKey]
+      : kind === 'scenario' && sideTree && sideTree === scope.baseTree && current?.entries[baseKey];
+    const key = separateBase ? baseKey : kind + ':' + id;
     const entry = executionContent(
       launchRoot,
       kind,
@@ -633,7 +669,10 @@ export class SharedConfig {
       definition,
       command,
       cwd,
-      readTree && sideTree ? (p) => reviewTreeBytes(scope.root, sideTree, p) : undefined,
+      readTree && sideTree
+        ? (p) => reviewTreeBytes(directSnapshot ? launchRoot : scope.root, sideTree, p)
+        : undefined,
+      readTree ? sideTree : undefined,
     );
     const binding = this.projectScope(scope.projectId) ?? scope;
     const source = this.decisions.source(binding, kind, id, definition);
@@ -641,12 +680,11 @@ export class SharedConfig {
       scope.sessionId && scope.key !== binding.key ? this.view(binding).entries[key] : undefined;
     const repository =
       (!!original && !scope.reviewOrigin) ||
-      !!current.entries[key] ||
+      !!current?.entries[key] ||
       source?.source === 'repository' ||
       Object.keys(entry.inputs).length > 0 ||
       entry.dynamic ||
       !entry.valid;
-    const own = this.decisions.active(scope.key);
     const project = scope.key === binding.key ? null : this.decisions.active(binding.key);
     const last = own ?? project;
     const skip = (outcome: RegisteredLaunchOutcome): never => {
@@ -663,10 +701,11 @@ export class SharedConfig {
       }
       return null;
     }
-    if (!entry.valid || current.entries[key]?.digest !== entry.digest) return skip('blocked');
+    if (!entry.valid || (current && current.entries[key]?.digest !== entry.digest))
+      return skip('blocked');
     const accepted =
       [own, project].find((pin) => pin?.snapshot.entries[key]?.digest === entry.digest) ?? null;
-    const person = !!owner && 'operationId' in owner && !options.automatic;
+    const person = !!owner && 'operationId' in owner && !options.automatic && !directSnapshot;
     const projectDefinition = !!options.automatic && original?.digest === entry.digest;
     if (!accepted && !person && !projectDefinition)
       return skip(options.automatic ? 'skipped' : 'skipped_untrusted');

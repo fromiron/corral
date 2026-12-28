@@ -1,9 +1,16 @@
 import type { AgentHost, AgentSettlement, ToolOutcome } from '@corral/contracts';
-import { FakeClock, Gate, runRequest, SequentialIdFactory } from '@corral/testkit';
+import {
+  FakeClock,
+  Gate,
+  runRequest,
+  ScriptedAgentAdapter,
+  SequentialIdFactory,
+} from '@corral/testkit';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it, vi } from 'vitest';
 import {
   Coordinator,
+  executeOnce,
   InMemoryRunStore,
   InProcessTransport,
   ToolRefusal,
@@ -206,6 +213,133 @@ it('checks each batch item, preserves partial failures and records only successf
   } finally {
     done.open();
   }
+});
+
+it('counts repeated batches and permitted children once per call across replay and repair', async ({
+  signal,
+}) => {
+  const replies: ToolOutcome[] = [];
+  const dispatched: string[] = [];
+  const ids = new SequentialIdFactory();
+  let toolId = 0;
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: {
+      next(kind) {
+        if (kind === 'run') toolId = 0;
+        return kind === 'tool_call' ? `tool_${++toolId}` : ids.next(kind);
+      },
+    },
+    reviewWork: (work, { attemptId, target, criteriaVersionId }) => {
+      const evidenceRefs = [target.artifactVersionId];
+      const revise = work.round === 1;
+      return {
+        cancel() {},
+        result: Promise.resolve({
+          raw: {
+            attemptId,
+            criteriaVersionId,
+            artifactVersionId: target.artifactVersionId,
+            verdict: revise ? 'revise' : 'pass',
+            summary: 'Check both lists.',
+            evidenceRefs,
+            findings: revise ? [{ criterion: 1, issue: 'Verify results.', evidenceRefs }] : [],
+          },
+          criteriaCount: 1,
+          evidenceIds: evidenceRefs,
+          outputTokens: revise ? 3 : null,
+        }),
+      };
+    },
+    files: {
+      available: () => true,
+      execute: async (input, _cancel, grant) => {
+        if (input.args.query === 'missing') throw new ToolRefusal('TARGET_NOT_FOUND', 'missing');
+        grant?.();
+        dispatched.push(input.name);
+        return { files: [{ path: 'a.ts' }] };
+      },
+    },
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      reply: () => 'ok',
+      script: async (_input, host) => {
+        for (let i = 0; i < 2; i++) {
+          replies.push(
+            await host.invokeTool({
+              name: 'read_batch',
+              args: { items: [{ query: 'a' }, { path: 'forbidden.ts' }, { query: 'missing' }] },
+            }),
+          );
+        }
+        return null;
+      },
+    }),
+  });
+  const transport = new InProcessTransport(coordinator);
+  const subscribe = transport.subscribe.bind(transport);
+  transport.subscribe = (id, seq, handlers) =>
+    subscribe(id, seq, {
+      ...handlers,
+      onEvent(event) {
+        handlers.onEvent(event);
+        handlers.onEvent(event);
+      },
+    });
+  const request = runRequest();
+  request.main.allowedWorkTools = ['read_batch', 'list_files'];
+  request.reviewer = { modelProfile: 'reviewer' };
+  request.options.reviewer = request.reviewer;
+  request.options.maxContinuations = 1;
+  const result = await executeOnce(
+    transport,
+    { brief: request.input.brief, choice: request.options.choice },
+    'mock',
+    {
+      signal,
+      waitForChange: async () => {},
+      start: () => transport.startRun(request),
+    },
+  );
+  expect(result).toMatchObject({
+    status: 'succeeded',
+    repairRounds: 1,
+    modelCalls: 4,
+    outputTokens: 7,
+    unknownCalls: 1,
+    inputTokens: null,
+  });
+  expect(replies).toHaveLength(4);
+  for (const reply of replies)
+    expect(reply).toMatchObject({
+      ok: true,
+      result: {
+        items: [
+          { ok: true, files: [{ path: 'a.ts' }] },
+          { ok: false, code: 'CAPABILITY_DENIED' },
+          { ok: false, code: 'TARGET_NOT_FOUND' },
+        ],
+      },
+    });
+  expect(dispatched).toEqual(['list_files', 'list_files', 'list_files', 'list_files']);
+  expect(result.toolsExecuted.sort()).toEqual([
+    'list_files',
+    'read_batch',
+    'submit_result',
+    'write_artifact',
+  ]);
+  expect(result.toolStarts).toEqual({
+    read_batch: 4,
+    list_files: 8,
+    write_artifact: 2,
+    submit_result: 2,
+  });
+  expect(result.toolDispatches).toEqual({
+    read_batch: 4,
+    list_files: 4,
+    write_artifact: 2,
+    submit_result: 2,
+  });
 });
 
 it('cancels an active batch page before it can deliver or start another item', async () => {

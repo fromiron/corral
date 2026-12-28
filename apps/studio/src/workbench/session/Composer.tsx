@@ -6,13 +6,11 @@ import {
   IMAGE_MAX_COUNT,
   type ModelChoice,
   TERMINAL_RUN_STATUSES,
-  TEXT_ATTACHMENT_MAX_BYTES,
   TEXT_ATTACHMENT_MAX_COUNT,
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
 import {
-  createTextAttachment,
   effectiveContinuationLimit,
   type RunSummary,
   requestMode,
@@ -25,7 +23,6 @@ import { type AnswerAsRequest, Button, Select } from '@corral/react/components';
 import { Archive, CircleHelp, ListChecks, ListEnd, Repeat2, Target } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
 import {
-  type ClipboardEvent,
   type Ref,
   useCallback,
   useContext,
@@ -69,8 +66,10 @@ import {
 import { useConversationPermission, useGrantList } from '../conversationPermission.ts';
 import { useComposerSources } from '../conversationToolsData.ts';
 import type { FileReference } from '../FilePanel.tsx';
-import { FileDropContext, useFileDropArea } from '../fileDrop.ts';
+import { useComposerDrop } from '../fileDrop.ts';
 import { useFirstSend } from '../firstRequest.ts';
+import { choiceUnread, modelReadProblem } from '../implicitChoice.ts';
+import { ModelReadNotice } from '../ModelReadNotice.tsx';
 import { sessionRunMode } from '../modelChoice.ts';
 import { StopCommandContext } from '../panel/conversationStop.ts';
 import { usePreferences } from '../preferences.ts';
@@ -111,6 +110,7 @@ import {
   insertMentionTrigger,
   RequestModel,
   RequestPermission,
+  startsRun,
   WorkFolderEntry,
   type WorkPlace,
 } from './composer/ComposerTools.tsx';
@@ -139,6 +139,7 @@ import {
   sendRequest,
 } from './composer/send.ts';
 import { useComposerDraft, useFileReference } from './composer/useComposerDraft.ts';
+import { useComposerPaste } from './composer/useComposerPaste.tsx';
 import { useComposerIntent } from './composer/useIntent.ts';
 import { useMainReceiver } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
@@ -249,9 +250,7 @@ function SessionComposer({
   const [restored] = useState(() => readComposerDraft(session.sessionId));
   const [materialsOpen, setMaterialsOpen] = useState(false);
   const textFiles = useRef<HTMLInputElement>(null);
-  const outerDrop = useContext(FileDropContext);
-  const ownDrop = useFileDropArea();
-  const drop = outerDrop ?? ownDrop.drop;
+  const { drop, dropProps } = useComposerDrop();
   const imageFiles = useRef<HTMLInputElement>(null);
   const settingsSaving = useRef(false);
   const mounted = useRef(true);
@@ -319,10 +318,6 @@ function SessionComposer({
     },
     [cancelStart, pendingStart, clearFeedback],
   );
-  const [pasteStatus, setPasteStatus] = useState<
-    'inline' | 'tooLarge' | 'full' | 'busy' | 'invalid' | null
-  >(null);
-  const inlinePasteKeyAt = useRef<number | null>(null);
   const [queueOptionsOpen, setQueueOptionsOpen] = useState(false);
   const queueOptionsId = useId();
   const [autoModelOpen, setAutoModelOpen] = useState(false);
@@ -332,6 +327,8 @@ function SessionComposer({
   const failed = (message: string) => t('failed', { message });
   const {
     choice,
+    explicitChoice,
+    implicitChoice,
     updateChoice,
     autoStart,
     updateAutoStart,
@@ -516,6 +513,14 @@ function SessionComposer({
     },
     setNotice,
   );
+  const modelReads = {
+    live: runMode === 'live',
+    explicit: explicitChoice,
+    implicit: implicitChoice,
+    profileRead,
+  };
+  const unreadChoice = choiceUnread(modelReads);
+  const readProblem = startsRun(intent) ? modelReadProblem(modelReads) : null;
   const availableFor = (sendIntent: typeof intent, explicitQueue = false) =>
     composerAvailability({
       intent: sendIntent,
@@ -523,6 +528,7 @@ function SessionComposer({
       live,
       profiles,
       choice,
+      choiceUnread: unreadChoice,
       draft,
       steerTarget,
       loading: loading && !explicitQueue,
@@ -766,6 +772,7 @@ function SessionComposer({
     attachments,
     ready:
       (!live || !!choice.externalAgent || profileRead !== null) &&
+      (!unreadChoice || readProblem !== null) &&
       (mode === 'browser' || folder.access !== 'unknown' || Boolean(folder.failed)) &&
       (permission.mode !== null || permission.unread),
     blocked: !!(
@@ -782,7 +789,7 @@ function SessionComposer({
       folder.access === 'copy' ||
       (folder.git && workPlace !== 'worktree') ||
       session.advisor ||
-      (profileRead === 'failed' && live && !choice.externalAgent) ||
+      readProblem ||
       draft.skill ||
       images.length ||
       references.length ||
@@ -994,7 +1001,7 @@ function SessionComposer({
     lastTrackedText.current = value;
     currentText.current = value;
     keys.resetRecall();
-    if (pasteStatus !== 'inline') setPasteStatus(null);
+    paste.onEdit();
     write(value);
   };
   const onText = (value: string) => applyText(value, input.current?.selectionStart ?? null);
@@ -1013,38 +1020,13 @@ function SessionComposer({
   // Text attachments ride every send; images only a new request.
   const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
   const addAttachment = draft.addAttachment;
-  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const fromInlineKey =
-      inlinePasteKeyAt.current !== null && performance.now() - inlinePasteKeyAt.current < 1000;
-    inlinePasteKeyAt.current = null;
-    setPasteStatus(null);
-    const pasted = event.clipboardData.getData('text/plain');
-    const pastedFiles = [...(event.clipboardData.files ?? [])];
-    const richText =
-      Boolean(pasted) && [...(event.clipboardData.types ?? [])].includes('text/html');
-    if (pastedFiles.length && !richText) {
-      event.preventDefault();
-      drop.intake.current?.(pastedFiles, true);
-      return;
-    }
-    if (fromInlineKey || pasteStatus === 'inline') return;
-    if (!pasted) return;
-    const field = event.currentTarget;
-    const replaced = field.selectionEnd - field.selectionStart;
-    const length = field.value.length - replaced + pasted.replace(/\r\n?/g, '\n').length;
-    if (length <= requestTextLimit(keyIntent)) return;
-    event.preventDefault();
-    if (new TextEncoder().encode(pasted).length > TEXT_ATTACHMENT_MAX_BYTES)
-      return setPasteStatus('tooLarge');
-    if (!textAttachable) return setPasteStatus('full');
-    if (attachBusy) return setPasteStatus('busy');
-    try {
-      const attachment = createTextAttachment('pasted-text.txt', 'text/plain', pasted);
-      if (!addAttachment(attachment)) setPasteStatus('full');
-    } catch {
-      setPasteStatus('invalid');
-    }
-  };
+  const paste = useComposerPaste({
+    intake: drop.intake,
+    limit: requestTextLimit(keyIntent),
+    textAttachable,
+    attachBusy,
+    addAttachment,
+  });
   const pinContext = async (item: PinItem, start: number) => {
     const api = services.workspaces;
     if (!api) return;
@@ -1548,14 +1530,11 @@ function SessionComposer({
           if (!event.repeat) stashByKey();
           return;
         }
-        if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v')
-          inlinePasteKeyAt.current = performance.now();
-        else inlinePasteKeyAt.current = null;
+        paste.onKeyDown(event);
         keys.onKeyDown(event);
       }}
-      onPaste={onPaste}
-      dropping={drop.dragging}
-      {...(outerDrop ? {} : { dropHandlers: ownDrop.handlers })}
+      onPaste={paste.onPaste}
+      {...dropProps}
       sendKey={prefs.sendKey}
       sendLabel={t('send')}
       target={destinationControls}
@@ -1635,11 +1614,7 @@ function SessionComposer({
               ) : null}
             </div>
           ) : null}
-          {pasteStatus ? (
-            <p role="status" className="text-caption text-muted-foreground">
-              {tc(`paste.${pasteStatus}`)}
-            </p>
-          ) : null}
+          {paste.notice}
           {admission.failure ? (
             <AdmissionFailed
               failure={admission.failure}
@@ -1678,6 +1653,15 @@ function SessionComposer({
             sessionId={session.sessionId}
             intent={intent}
             blockedModel={modelBlocked ? modelLabel : null}
+            modelRead={
+              readProblem ? (
+                <ModelReadNotice
+                  problem={readProblem}
+                  implicit={implicitChoice}
+                  onRead={() => input.current?.focus()}
+                />
+              ) : null
+            }
             connectRef={connectModel}
             refusal={refusal}
             prepareActions={
@@ -1762,7 +1746,7 @@ function SessionComposer({
             onAttachImages={() => imageFiles.current?.click()}
             onAttachText={() => textFiles.current?.click()}
             onPasteInline={() => {
-              setPasteStatus('inline');
+              paste.inline();
               backToInput();
             }}
             onAttachMaterials={withAssistant ? undefined : () => setMaterialsOpen(true)}
@@ -1809,6 +1793,7 @@ function SessionComposer({
             readOnly={withAssistant}
             choice={choice}
             profiles={profiles}
+            unread={unreadChoice}
             busy={busy}
             open={autoModelOpen}
             onOpenChange={setAutoModelOpen}

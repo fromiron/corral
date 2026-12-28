@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
-import { expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FailureNotice } from '../src/components/FailureNotice.tsx';
 import en from '../src/messages/en.json' with { type: 'json' };
 import ko from '../src/messages/ko.json' with { type: 'json' };
@@ -222,4 +222,74 @@ it('does not take text that only mentions a worker failure as one', () => {
     expect(container.querySelector('p')).toBeNull();
     unmount();
   }
+});
+
+describe.each([
+  ['en', en],
+  ['ko', ko],
+] as const)('copying the diagnostics (%s)', (locale, messages) => {
+  const recorded = 'CAPABILITY_DENIED: request refused';
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  afterEach(() => {
+    window.getSelection()?.removeAllRanges();
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(document, 'execCommand');
+  });
+  const notice = (message = 'request refused') => (
+    <IntlProvider locale={locale} messages={messages}>
+      <FailureNotice code="CAPABILITY_DENIED" message={message} open />
+    </IntlProvider>
+  );
+  const show = (writeText: () => Promise<void>, execCommand?: () => boolean) => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    if (execCommand)
+      Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+    return render(notice());
+  };
+  const press = () => act(async () => void fireEvent.click(screen.getByRole('button')));
+  const named = (key: 'copyDiagnostics' | 'diagnosticsCopied') =>
+    screen.queryByRole('button', { name: messages.Failure[key] });
+  const denied = () => Promise.reject(new Error('denied'));
+
+  it('copies the text it shows, code included, and offers a changed text again', async () => {
+    const writeText = vi.fn(async () => {});
+    const { rerender } = show(writeText);
+    await press();
+    expect(writeText).toHaveBeenCalledWith(recorded);
+    expect(named('diagnosticsCopied')).toBeVisible();
+    rerender(notice('another refusal'));
+    expect(named('copyDiagnostics')).toBeVisible();
+  });
+
+  it('copies through the selection when the clipboard is denied, then clears it', async () => {
+    let selected = '';
+    show(denied, () => {
+      selected = String(window.getSelection());
+      return true;
+    });
+    await press();
+    expect(selected).toBe(recorded);
+    expect(String(window.getSelection())).toBe('');
+    expect(named('diagnosticsCopied')).toBeVisible();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each([
+    ['refuses', () => false],
+    [
+      'throws',
+      () => {
+        throw new Error('disabled');
+      },
+    ],
+  ])('leaves the text selected when the fallback %s, until the text changes', async (_, copy) => {
+    const { rerender } = show(denied, copy);
+    await press();
+    expect(screen.getByRole('status')).toHaveTextContent(messages.Failure.diagnosticsCopyFailed);
+    expect(named('copyDiagnostics')).toBeVisible();
+    expect(String(window.getSelection())).toBe(recorded);
+    rerender(notice('another refusal'));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
 });

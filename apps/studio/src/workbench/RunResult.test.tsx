@@ -1,11 +1,17 @@
 // @vitest-environment jsdom
-import { ApiError } from '@corral/client';
-import type { RunIntegrationRevert, RunResultBundle, WorkRequest } from '@corral/contracts';
+import { ApiError, type WorkspaceBindingView } from '@corral/client';
+import type {
+  ObservedRunCommand,
+  RunIntegrationRevert,
+  RunResultBundle,
+  WorkRequest,
+} from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import type { CriterionTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
@@ -13,7 +19,7 @@ import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.
 import { useWorkOutcome, type WorkOutcome } from './session/WorkResponse.tsx';
 import { CHECKS_CHANGED } from './workspaceEvents.ts';
 
-const fixture = vi.hoisted(() => ({ services: {} }));
+const fixture = vi.hoisted(() => ({ services: {}, navigate: vi.fn() }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({
@@ -25,10 +31,15 @@ vi.mock('@tanstack/react-router', () => ({
     to: string;
     search?: Record<string, string>;
   }) => <a href={`${to}?${new URLSearchParams(search).toString()}`}>{children}</a>,
+  useNavigate: () => fixture.navigate,
 }));
 vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
-    values ? `${namespace}.${key}${JSON.stringify(values)}` : `${namespace}.${key}`,
+  useTranslations: (namespace: string) =>
+    Object.assign(
+      (key: string, values?: Record<string, unknown>) =>
+        values ? `${namespace}.${key}${JSON.stringify(values)}` : `${namespace}.${key}`,
+      { has: (key: string) => key.replace('reasons.', '') in messages.WorkResult.reasons },
+    ),
 }));
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -509,6 +520,106 @@ it('says beside a pass that another check never started, and why', async () => {
     'unitCheckQueue.skipped{"reason":"CheckQueue.reason.start_failed"}',
     'typesCheckQueue.skipped{"reason":"CheckQueue.reason.untrusted_content"}',
   ]);
+});
+
+it('says why a recorded check has no verdict on the line and in the list, never as a failure', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        verdict: { ...evaluated, checks: { kind: 'not_run' } },
+        checks: [
+          bundleCheck('unit', 'inconclusive', { state: 'error', reason: 'runtime_unavailable' }),
+          bundleCheck('perf', 'inconclusive', {
+            state: 'error',
+            reason: 'timed_out',
+            tree: 'c'.repeat(40),
+            matchesFinalTree: false,
+          }),
+        ],
+      }),
+    ),
+  );
+  expect(line(container)?.querySelector('.text-warning')?.textContent).toContain(
+    'unit: CheckQueue.reason.runtime_unavailable',
+  );
+  await open(container);
+  const list = container.querySelector('[data-testid="run-result-checks"]');
+  expect([...(list?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+    'unitCheckQueue.reason.runtime_unavailable',
+    'perfCheckQueue.reason.timed_outRunResult.earlier',
+  ]);
+  expect(list?.querySelector('.text-destructive')).toBeNull();
+});
+
+it('says why a request could not verify its check, once', async () => {
+  const outcomeOf = (reason: string, bundled: boolean) => {
+    const work = {
+      runIds: ['run_2'],
+      reason,
+      checks: [
+        {
+          runId: 'run_2',
+          commandId: 'command_unit',
+          verificationId: 'verification_unit',
+          name: 'unit',
+          verdict: 'unverified',
+          reason,
+        },
+      ],
+    } as unknown as WorkRequest;
+    const run = {
+      runId: 'run_2',
+      status: 'succeeded',
+      work: { phase: 'unverified' },
+    } as unknown as RunSummary;
+    let outcome: WorkOutcome | null = null;
+    function Read() {
+      outcome = useWorkOutcome({
+        run,
+        current: { work, failed: false, retry() {} },
+        ...(bundled
+          ? {
+              bundle: resultBundle({
+                checks: [
+                  bundleCheck('unit', 'inconclusive', {
+                    state: 'error',
+                    reason: reason as 'setup_failed',
+                  }),
+                ],
+              }),
+            }
+          : {}),
+        onRun() {},
+        onChecks() {},
+        onRevise: undefined,
+      });
+      return null;
+    }
+    renderToStaticMarkup(<Read />);
+    const { note, details } = outcome as unknown as WorkOutcome;
+    return {
+      note: renderToStaticMarkup(<>{note}</>),
+      details: renderToStaticMarkup(<>{details}</>),
+    };
+  };
+  const setup = outcomeOf('setup_failed', false);
+  expect(setup.note).toContain('unit: CheckQueue.reason.setup_failed');
+  expect(setup.details).toContain('CheckQueue.reason.setup_failed');
+  expect(outcomeOf('timed_out', false).note).toContain('WorkResult.reasons.timed_out');
+  expect(outcomeOf('timed_out', true).note).toContain('unit: CheckQueue.reason.timed_out');
+  expect(outcomeOf('timed_out', true).note).not.toContain('WorkResult.reasons.timed_out');
+  const moved = outcomeOf('target_changed', false);
+  expect(moved.note).toContain('WorkResult.reasons.target_changed');
+  expect(moved.details).not.toContain('CheckQueue.reason.target_changed');
+  const changed = outcomeOf('target_changed', true);
+  expect(changed.details).toContain('CheckQueue.reason.target_changed');
+  expect(changed.note).not.toContain('WorkResult.reasons.target_changed');
+  const earlier = outcomeOf('checked_earlier_tree', false);
+  expect(earlier.note).toContain('WorkResult.reasons.checked_earlier_tree');
+  expect(earlier.details).toContain('CheckQueue.reason.checked_earlier_tree');
+  expect(outcomeOf('setup_changed_tree', false).details).toContain(
+    'CheckQueue.reason.setup_changed_tree',
+  );
 });
 
 it('drops what was not confirmed once the same check passes on the same files', async () => {
@@ -1242,6 +1353,110 @@ it('carries what left Needs you: proposals waiting and the conversation’s revi
   expect(onOpenPanel.mock.calls).toEqual([['checks'], ['changes']]);
 });
 
+it.each([
+  ['timed_out', 'CheckQueue.reason.timed_out'],
+  [undefined, 'RunResult.tone.open'],
+] as const)('does not call a manual check without a verdict failed: %s', async (reason, said) => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: {
+            verificationId: 'v',
+            name: 'e2e',
+            tree: 'a'.repeat(40),
+            state: 'error',
+            ...(reason ? { reason } : {}),
+          },
+        }),
+      }),
+    ),
+  );
+  expect(line(container)?.textContent).toContain(said);
+  expect(line(container)?.textContent).not.toContain('manualFailed');
+  expect(line(container)?.querySelector('.text-destructive')).toBeNull();
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-conversation"]')?.textContent).toBe(
+    `RunResult.conversation.check{"name":"e2e"}${said}`,
+  );
+});
+
+it('says a manual check was cancelled in the same quiet words as its listed record', async () => {
+  const manual = bundleCheck('e2e', 'not_evaluated', { state: 'cancelled', match: 'end_tree' });
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        checks: [manual],
+        sessionReview: review({
+          check: {
+            verificationId: manual.verificationId,
+            name: 'e2e',
+            tree: manual.tree,
+            state: 'error',
+          },
+        }),
+      }),
+    ),
+  );
+  const said = [...(line(container)?.querySelectorAll('span') ?? [])].find((part) =>
+    part.textContent?.startsWith('RunResult.conversation.check'),
+  );
+  expect(said?.textContent).toBe(
+    'RunResult.conversation.check{"name":"e2e"} — CheckQueue.reason.cancelled',
+  );
+  expect(said?.querySelector('.text-warning')).toBeNull();
+  expect(said?.querySelector('.text-muted-foreground')).not.toBeNull();
+  expect(line(container)?.textContent).not.toContain('RunResult.tone.open');
+  await open(container);
+  const record = container.querySelector('[data-testid="run-result-checks"] li');
+  expect(record?.textContent).toBe('e2eCheckQueue.reason.cancelled');
+  expect(record?.querySelector('.text-warning')).toBeNull();
+});
+
+it('says a check was cancelled when only the conversation still knows it', async () => {
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: { verificationId: 'v', name: 'e2e', tree: 'a'.repeat(40), state: 'cancelled' },
+        }),
+      }),
+    ),
+  );
+  const said = 'RunResult.conversation.check{"name":"e2e"}';
+  expect(line(container)?.textContent).toContain(`${said} — CheckQueue.reason.cancelled`);
+  await open(container);
+  expect(container.querySelector('[data-testid="run-result-conversation"]')?.textContent).toBe(
+    `${said}CheckQueue.reason.cancelled`,
+  );
+});
+
+it('lets a long manual check name wrap so its reason stays in view', async () => {
+  const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        sessionReview: review({
+          check: {
+            verificationId: 'v',
+            name,
+            tree: 'a'.repeat(40),
+            state: 'error',
+            reason: 'timed_out',
+          },
+        }),
+      }),
+    ),
+  );
+  const part = [...(line(container)?.querySelectorAll('span') ?? [])]
+    .find((span) => span.textContent?.startsWith('RunResult.conversation.check'))
+    ?.closest('.inline-flex.gap-1');
+  expect(part?.textContent).toContain(name);
+  expect(part?.textContent).toContain('CheckQueue.reason.timed_out');
+  expect(part?.classList).toContain('wrap-anywhere');
+  expect(part?.classList).not.toContain('whitespace-nowrap');
+});
+
 it('names a manual check once when it ran on the run’s final tree and the checks already list it', async () => {
   const manual = bundleCheck('notes', 'pass', { match: 'end_tree' });
   const { container } = await mount(
@@ -1482,5 +1697,201 @@ it('keeps a plain expanded Brief action if the conversation has no guide compari
   await open(container);
   expect(container.querySelector('[data-testid="run-result-brief"]')?.textContent).toContain(
     'RunResult.openBrief',
+  );
+});
+
+const ranCommand = (more: Partial<ObservedRunCommand> = {}): ObservedRunCommand => ({
+  operationId: 'operation_1',
+  outcome: 'exited',
+  exitCode: 0,
+  signal: null,
+  durationMs: 1234,
+  endedAt: '2026-12-28T01:02:03.000Z',
+  changedDuring: false,
+  differsFromEnd: false,
+  display: 'pnpm run test',
+  cwd: '.',
+  kind: 'test',
+  earlier: [],
+  truncated: false,
+  ...more,
+});
+async function openCommands(
+  commands: ObservedRunCommand[],
+  more: Partial<RunResultBundle> = {},
+  binding?: Partial<WorkspaceBindingView>,
+) {
+  const api = {
+    ...server(async () =>
+      resultBundle({
+        target: wholeCopyPlan([]).target,
+        verdict: { ...evaluated, checks: { kind: 'unconfigured' } } as typeof evaluated,
+        observedCommands: commands,
+        ...more,
+      }),
+    ),
+    binding: vi.fn(async () => ({
+      bindingId: 'binding',
+      checksRevision: 1,
+      verifyCommands: [],
+      ...binding,
+    })),
+  };
+  const view = await mount(api, vi.fn(), { services: { mode: 'server' } });
+  await open(view.container);
+  const rows = [...view.container.querySelectorAll<HTMLElement>('[data-testid="run-command"]')];
+  return { ...view, rows, api };
+}
+
+it('lists what the agent ran without a verdict: exit 0 stays neutral and other ends warn', async () => {
+  const { container, rows } = await openCommands([
+    ranCommand(),
+    ranCommand({ operationId: 'operation_2', exitCode: 1, cwd: 'packages/core' }),
+    ranCommand({
+      operationId: 'operation_3',
+      outcome: 'signalled',
+      exitCode: null,
+      signal: 'SIGKILL',
+    }),
+    ranCommand({ operationId: 'operation_4', outcome: 'cancelled', exitCode: null, cwd: null }),
+  ]);
+  const list = container.querySelector('[data-testid="run-commands"]');
+  expect(list?.textContent).toContain('AgentCommands.headingAgentCommands.note');
+  expect(list?.querySelector('.text-success, .text-destructive, svg')).toBeNull();
+  expect(rows.map((row) => row.querySelector('.text-warning')?.textContent)).toEqual([
+    undefined,
+    'AgentCommands.exited{"code":1}',
+    'AgentCommands.signalled{"signal":"SIGKILL"}',
+    undefined,
+  ]);
+  expect(rows.map((row) => row.textContent?.includes('AgentCommands.cwd'))).toEqual([
+    false,
+    true,
+    false,
+    false,
+  ]);
+  expect(line(container)?.textContent).not.toContain('AgentCommands');
+});
+
+it.each([
+  [false, false, ['sameFiles']],
+  [true, false, ['changedDuring']],
+  [false, true, ['changedAfter']],
+  [true, true, ['changedDuring', 'changedAfter']],
+  [false, null, ['changedAfterUnknown']],
+  [true, null, ['changedDuring', 'changedAfterUnknown']],
+  [null, true, ['changedDuringUnknown', 'changedAfter']],
+  [null, null, ['filesUnknown']],
+])('says each file fact by itself: during %s, after %s', async (during, after, facts) => {
+  const { rows } = await openCommands([
+    ranCommand({ changedDuring: during, differsFromEnd: after }),
+  ]);
+  const said = rows[0]?.textContent?.match(
+    /AgentCommands\.(?:sameFiles|filesUnknown|changed\w+?)(?=AgentCommands|$)/g,
+  );
+  expect(said).toEqual(facts.map((fact) => `AgentCommands.${fact}`));
+});
+
+it('keeps earlier attempts folded, says one failed, and sends omitted ones to the trace', async () => {
+  const { container, rows } = await openCommands(
+    [
+      ranCommand({
+        truncated: true,
+        earlier: [ranCommand({ operationId: 'earlier_1', exitCode: 2 })].map(
+          ({ operationId, outcome, exitCode, signal, durationMs, endedAt }) => ({
+            operationId,
+            outcome,
+            exitCode,
+            signal,
+            durationMs,
+            endedAt,
+            changedDuring: null,
+            differsFromEnd: null,
+          }),
+        ),
+      }),
+    ],
+    { observedCommandsTruncated: true },
+  );
+  expect(rows[0]?.querySelector('summary')?.textContent).toBe(
+    'AgentCommands.earlier{"count":1} AgentCommands.failedEarlier',
+  );
+  expect(
+    [...container.querySelectorAll('[data-testid="run-commands"] button')].filter(
+      (button) => button.textContent === 'RunSummary.openTrace',
+    ),
+  ).toHaveLength(2);
+});
+
+it('hands only the registration candidate to project settings, never the shown words', async () => {
+  fixture.navigate.mockClear();
+  const registrationCandidate = { name: 'test', argv: ['pnpm', 'run', 'test'] };
+  const { container, rows } = await openCommands([
+    ranCommand({ registrationCandidate }),
+    ranCommand({ operationId: 'operation_2', display: 'pnpm run lint' }),
+  ]);
+  const register = [...container.querySelectorAll('button')].filter(
+    (button) => button.textContent === 'AgentCommands.register',
+  );
+  expect(register).toHaveLength(1);
+  expect(rows[0]?.contains(register[0] ?? null)).toBe(true);
+  await act(async () => register[0]?.click());
+  expect(fixture.navigate).toHaveBeenCalledOnce();
+  expect(JSON.stringify(fixture.navigate.mock.calls)).not.toContain('pnpm');
+});
+
+it.each([
+  [
+    'is registered under any name',
+    { verifyCommands: [{ id: 'a', name: 'Unit', argv: ['pnpm', 'run', 'test'], timeoutMs: 1 }] },
+    'AgentCommands.registered',
+  ],
+  [
+    'has no room',
+    {
+      verifyCommands: Array.from({ length: 10 }, (_, i) => ({
+        id: `c${i}`,
+        name: `C${i}`,
+        argv: ['node', `${i}`],
+        timeoutMs: 1,
+      })),
+    },
+    'AgentCommands.registrationFull{"max":10}',
+  ],
+  ['ran in another folder', { bindingId: 'binding_2' }, null],
+])('offers no registration when the command %s', async (_why, binding, said) => {
+  const { container, rows } = await openCommands(
+    [ranCommand({ registrationCandidate: { name: 'test', argv: ['pnpm', 'run', 'test'] } })],
+    {},
+    binding,
+  );
+  expect(container.textContent).not.toContain('AgentCommands.register{');
+  expect(
+    [...container.querySelectorAll('button')].some(
+      (button) => button.textContent === 'AgentCommands.register',
+    ),
+  ).toBe(false);
+  if (said) expect(rows[0]?.textContent).toContain(said);
+});
+
+it('links to the check settings from the open details of a run without checks', async () => {
+  const { container } = await openCommands([]);
+  const links = [...container.querySelectorAll('a')].filter(
+    (link) => link.textContent === 'RunResult.setUpChecks',
+  );
+  expect(links).toHaveLength(1);
+  expect(links[0]?.getAttribute('href')).toContain('/settings/project');
+});
+
+it('gives the review of an older run the commands it ran', async () => {
+  const api = reviewWorkspace();
+  const bundle = await api.runResultBundle();
+  api.runResultBundle.mockResolvedValue({ ...bundle, observedCommands: [ranCommand()] });
+  api.changes.mockResolvedValue({ from: 'a'.repeat(40), to: 'c'.repeat(40), unavailable: null });
+  const { container, onOpenChanges } = await mount(api);
+  await act(async () => reviewButton(container).click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    expect.objectContaining({ scope: 'run' }),
+    expect.objectContaining({ observedCommands: [ranCommand()], target: bundle.target }),
   );
 });

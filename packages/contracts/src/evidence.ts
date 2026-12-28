@@ -116,7 +116,7 @@ export interface EvidenceCommand {
   action?: string;
   exitCode: number | null;
   durationMs: number | null;
-  changedFiles: number;
+  changedFiles: number | null;
   executionId: string | null;
   effectId: string | null;
 }

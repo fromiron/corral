@@ -37,7 +37,6 @@ use corral_code_helper::outline::{self, SymbolInfo};
 use corral_code_helper::resolve::{ImportRecord, extract_top_level_types, resolve_and_link};
 use corral_code_helper::scan;
 use corral_code_helper::scan_lang::scan_lang_for_path;
-use corral_code_helper::serve_search;
 use corral_code_helper::{walk_classified_files, write_jsonl};
 
 // Mirrors CODE_GRAPH_MAX_FILES on the Node side. --walk caps parse work
@@ -439,6 +438,10 @@ fn main() {
         if contents::serve().is_err() { process::exit(1); }
         return;
     }
+    if args.iter().skip(1).take(2).any(|arg| arg == "--serve-search") {
+        eprintln!("corral-code-helper: --serve-search is no longer supported");
+        process::exit(2);
+    }
     let cwd = match args.get(1) {
         Some(p) if !p.is_empty() => p.clone(),
         _ => {
@@ -459,10 +462,6 @@ fn main() {
         Some(flag) if flag == "--scan" => exit_on_usage_error(scan::run(root, &args[3..])),
         Some(flag) if flag == "--outline" => exit_on_usage_error(outline::run(root, &args[3..])),
         Some(flag) if flag == "--langs" => scan::run_langs(),
-        Some(flag) if flag == "--serve-search" => {
-            serve_search::run();
-            Ok(())
-        }
         Some(sym) if !sym.is_empty() => run_search(root, sym),
         _ => run_walk(root),
     };

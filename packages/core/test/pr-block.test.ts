@@ -201,6 +201,57 @@ const count = (text: string, needle: string) => text.split(needle).length - 1;
 const ALL_OFF = { ...DEFAULT_PR_BODY_SETTINGS, testing: false, proofBrief: false, evidence: false };
 
 describe('renderPrBlock', () => {
+  it('shows inconclusive attempts and incompatible comparisons without claiming a regression', () => {
+    const input = fullInput();
+    if (input.testing.state !== 'ready' || input.proofBrief.state !== 'ready') throw Error();
+    input.testing.value.checks = [
+      {
+        label: 'Unit',
+        verdict: 'inconclusive',
+        elsewhere: null,
+        reason: 'timed_out',
+        verificationId: 'retry',
+      },
+    ];
+    input.proofBrief.value.checks = [
+      {
+        label: 'Unit',
+        base: 'pass',
+        head: 'inconclusive',
+        change: 'comparison_unavailable',
+        headReason: 'timed_out',
+        headVerificationId: 'retry',
+      },
+      {
+        label: 'Lint',
+        base: 'pass',
+        head: 'fail',
+        change: 'comparison_unavailable',
+        comparisonReason: 'configuration_changed',
+      },
+      {
+        label: 'Build',
+        base: 'inconclusive',
+        head: 'inconclusive',
+        change: 'comparison_unavailable',
+        baseReason: 'setup_changed_tree',
+        headReason: 'cleanup_unconfirmed',
+      },
+    ];
+    const block = renderPrBlock(input, DEFAULT_PR_BODY_SETTINGS, options())!;
+    expect(block).toContain('- `Unit`: inconclusive (the check timed out, `retry`)');
+    expect(block).toContain(
+      '| `Unit` | pass | inconclusive (the check timed out, `retry`) | Comparison unavailable |',
+    );
+    expect(block).toContain(
+      '| `Lint` | pass | fail | Comparison unavailable (check conditions differ) |',
+    );
+    expect(block).toContain(
+      '| `Build` | inconclusive (dependency installation changed the temporary copy) | inconclusive (cleanup could not be confirmed) | Comparison unavailable |',
+    );
+    expect(block).not.toContain('Newly failing');
+    expect(block).not.toContain('Unchanged');
+  });
   it('keeps credentials, local paths and marker text in values out of every switch combination', () => {
     const input = poisonedInput();
     const prPaths = [...paths(3), `docs/${PR_BLOCK_END}.md`];
@@ -284,6 +335,12 @@ describe('renderPrBlock', () => {
     const pending = `${PR_BLOCK_START}\nCorral evidence pending · head 9c41e0a\n${PR_BLOCK_END}`;
     const extra = { ...fullInput(), prompt: `the request text ${TOKEN}` };
     expect(renderPrBlock(extra, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
+    const local = {
+      ...fullInput(),
+      observedCommands: [{ display: 'pnpm run private:check', exitCode: 0 }],
+    };
+    expect(PrBlockInput.safeParse(local).success).toBe(false);
+    expect(renderPrBlock(local, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
     expect(renderPrBlock(null, DEFAULT_PR_BODY_SETTINGS, options())).toBe(pending);
     expect(renderPrBlock(null, ALL_OFF, options())).toBeNull();
     expect(

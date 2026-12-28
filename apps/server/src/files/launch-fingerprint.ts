@@ -15,6 +15,13 @@ import { canonicalJson, type RegisteredCheck } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
 import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
+import {
+  frozenRecipe,
+  installedPnpm,
+  PreparationRefusal,
+  PreparationRuntimeUnavailable,
+  preparationInputs,
+} from './check-preparation.ts';
 import { git } from './git.ts';
 
 const LOCKFILES = [
@@ -107,10 +114,11 @@ export async function launchFingerprint(
   revision: number,
   command: RegisteredCheck,
   externalExecutables: string[] = [],
+  resolvedProgram?: string,
 ) {
   const root = await realpath(directory);
   const program = command.argv[0] as string;
-  const executable = await executablePath(program, root);
+  const executable = resolvedProgram ?? (await executablePath(program, root));
   const external = await Promise.all(
     externalExecutables.map(async (path) => {
       const resolved = await executablePath(path, root);
@@ -133,14 +141,25 @@ export async function launchFingerprint(
   }
   return {
     executable,
-    fingerprint: hash({
-      revision,
-      command,
-      executable: await fileHash(executable),
-      files,
-      ...(external.length ? { external } : {}),
-      nodeVersion: process.version,
-    }),
+    ...launchIdentity(command, revision, files, await fileHash(executable), external),
+  };
+}
+
+function launchIdentity(
+  command: RegisteredCheck,
+  revision: number,
+  files: Record<string, string | null>,
+  executable: string,
+  external: { path: string; hash: string }[] = [],
+) {
+  const toolchain = {
+    executable,
+    ...(external.length ? { external } : {}),
+    nodeVersion: process.version,
+  };
+  return {
+    fingerprint: hash({ revision, command, files, ...toolchain }),
+    comparisonFingerprint: hash({ argv: command.argv, timeoutMs: command.timeoutMs, ...toolchain }),
   };
 }
 
@@ -193,6 +212,47 @@ async function treeHashes(directory: string, tree: string, names: Iterable<strin
   return found;
 }
 
+async function checkPolicy(directory: string, command: RegisteredCheck, tree?: string) {
+  const platform = { platform: process.platform, arch: process.arch };
+  if (!command.preparation) return { policy: platform };
+  const inputs = preparationInputs(directory, tree);
+  const program = await executablePath('pnpm', directory).catch(() => undefined);
+  const pnpm = await installedPnpm(inputs.version, directory, program);
+  if (!pnpm) throw new PreparationRuntimeUnavailable();
+  const [binary, node] = await Promise.all([
+    fileHash(pnpm),
+    fileHash(await realpath(process.execPath)),
+  ]).catch(() => {
+    throw new PreparationRuntimeUnavailable();
+  });
+  return {
+    policy: { ...platform, recipe: frozenRecipe, pnpmVersion: inputs.version, binary, node },
+    preparation: {
+      method: frozenRecipe.method,
+      inputDigest: inputs.inputDigest,
+      timeoutMs: frozenRecipe.timeoutMs,
+    },
+    installer: pnpm,
+    override: command.argv[0] === 'pnpm' ? pnpm : undefined,
+  };
+}
+
+function checkIdentity(
+  launch: { fingerprint: string; comparisonFingerprint: string },
+  runtime: Awaited<ReturnType<typeof checkPolicy>>,
+) {
+  const { policy, preparation, installer } = runtime;
+  return {
+    fingerprint: hash({
+      launch: launch.fingerprint,
+      policy,
+      ...(preparation ? { preparation } : {}),
+    }),
+    comparisonFingerprint: hash({ launch: launch.comparisonFingerprint, policy }),
+    ...(preparation ? { preparation, installer } : {}),
+  };
+}
+
 export async function treeLaunchFingerprint(
   sourceDirectory: string,
   tree: string,
@@ -200,6 +260,7 @@ export async function treeLaunchFingerprint(
   command: RegisteredCheck,
 ) {
   const program = command.argv[0] as string;
+  const runtime = await checkPolicy(sourceDirectory, command, tree);
   const inputs = [...launchInputs(command)];
   for (const name of inputs)
     if (isAbsolute(name) && existsSync(name))
@@ -213,17 +274,15 @@ export async function treeLaunchFingerprint(
   if (inTree(program) && inside?.mode !== '100755')
     throw new Error('registered executable is unavailable');
   const executable = inTree(program)
-    ? inside?.hash
-    : await fileHash(await executablePath(program, sourceDirectory));
+    ? inside!.hash
+    : await fileHash(runtime.override ?? (await executablePath(program, sourceDirectory)));
   const files: Record<string, string | null> = {};
   for (const name of inputs) {
     const entry = isAbsolute(name) ? null : found.get(name);
     if (entry) files[name] = entry.hash;
     else if (entry === null && LOCKFILES.includes(name)) files[name] = null;
   }
-  return {
-    fingerprint: hash({ revision, command, executable, files, nodeVersion: process.version }),
-  };
+  return checkIdentity(launchIdentity(command, revision, files, executable), runtime);
 }
 
 export async function checkLaunchFingerprint(
@@ -232,22 +291,31 @@ export async function checkLaunchFingerprint(
   command: RegisteredCheck,
   isolation?: 'linux-bwrap',
 ) {
-  const launch = await launchFingerprint(
+  if (isolation && command.preparation)
+    throw new PreparationRefusal(
+      'preparation_isolation_unsupported',
+      'Frozen installation is unavailable with Linux network isolation.',
+    );
+  const runtime = await checkPolicy(directory, command);
+  const raw = await launchFingerprint(
     directory,
     revision,
     command,
     isolation ? ['/usr/bin/bwrap', process.execPath] : [],
+    runtime.override,
   );
+  const launch = { executable: raw.executable, ...checkIdentity(raw, runtime) };
   if (!isolation) return launch;
   const sandbox = await isolatedCheckLaunch(directory, launch.executable, command.argv.slice(1));
+  const policy = {
+    isolation,
+    policy: 1,
+    executable: sandbox.executable,
+    args: sandbox.args.map((arg) => (arg === resolve(directory) ? '<captured-tree>' : arg)),
+  };
   return {
     ...launch,
-    fingerprint: hash({
-      launch: launch.fingerprint,
-      isolation,
-      policy: 1,
-      executable: sandbox.executable,
-      args: sandbox.args.map((arg) => (arg === resolve(directory) ? '<captured-tree>' : arg)),
-    }),
+    fingerprint: hash({ launch: launch.fingerprint, ...policy }),
+    comparisonFingerprint: hash({ launch: launch.comparisonFingerprint, ...policy }),
   };
 }

@@ -37,10 +37,12 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   writeFileSync(join(dir, 'README.md'), 'A project\n');
   git('add', '.');
   git('commit', '-qm', 'Fixture');
-  await send('/projects/default/workspace', { path: dir }, 'PUT');
+  const { binding } = await send('/projects/default/workspace', { path: dir }, 'PUT');
   await send(
     '/projects/default/workspace',
     {
+      expectedBindingId: binding.bindingId,
+      expectedChecksRevision: binding.checksRevision,
       verifyCommands: [
         { id: 'types', name: 'Types', argv: ['node', '--version'], timeoutMs: 10000 },
       ],

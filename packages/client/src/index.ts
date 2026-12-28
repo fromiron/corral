@@ -234,6 +234,7 @@ import {
   type McpServerDraft,
   PersonalPermissionSetting,
   type PortCandidate,
+  type PreparationOutput,
   PreviewCandidateList,
   ProjectPermissionSetting,
   type ProjectToolConfig,
@@ -249,6 +250,8 @@ import {
   RunEvent,
   type RunReadiness,
   SessionPermissionSetting,
+  type SnapshotVerifications,
+  type StartSnapshotVerification,
   type StreamFrame,
   TerminalStreamMessage,
   type TextAttachment,
@@ -2609,12 +2612,7 @@ export class HarnessApi {
   }
 }
 
-export interface VerifyCommand {
-  id: string;
-  name: string;
-  argv: string[];
-  timeoutMs: number;
-}
+export type VerifyCommand = RegisteredCheck;
 
 export interface WorkspaceBindingView {
   bindingId: string;
@@ -2622,6 +2620,7 @@ export interface WorkspaceBindingView {
   path: string;
   isGit: boolean;
   verifyCommands: VerifyCommand[];
+  checksRevision: number;
   setupCommand: string | null;
   setupRevision: number;
   lastSetupMs: number | null;
@@ -2784,6 +2783,12 @@ export interface FileListView {
   files: { path: string; bytes: number }[];
   truncated: boolean;
 }
+
+export type {
+  SnapshotVerifications,
+  SnapshotVerificationView,
+  StartSnapshotVerification,
+} from '@corral/contracts';
 
 export interface VerificationResultView {
   executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
@@ -3844,14 +3849,12 @@ export class WorkspacesApi {
       })
     ).binding;
   }
+  checkCandidates(projectId: string): Promise<import('@corral/contracts').ProjectCheckCandidates> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/workspace/check-candidates`);
+  }
   async configure(
     projectId: string,
-    change: {
-      verifyCommands?: VerifyCommand[];
-      setupCommand?: string | null;
-      setupRevision?: number;
-      expectedHash?: string;
-    },
+    change: import('@corral/contracts').WorkspaceConfiguration,
   ): Promise<WorkspaceBindingView> {
     const p = encodeURIComponent(projectId);
     return (
@@ -4258,6 +4261,24 @@ export class WorkspacesApi {
   verifications(sessionId: string): Promise<VerificationResultView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`);
   }
+  snapshotVerifications(sessionId: string): Promise<SnapshotVerifications> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`);
+  }
+  startSnapshotVerification(
+    sessionId: string,
+    body: StartSnapshotVerification,
+  ): Promise<{ verificationId: string }> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`,
+      'POST',
+      body,
+    );
+  }
+  preparationOutput(sessionId: string, verificationId: string): Promise<PreparationOutput> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/verifications/${encodeURIComponent(verificationId)}/preparation-output`,
+    );
+  }
   cancelVerification(sessionId: string, verificationId: string): Promise<void> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/verifications/${encodeURIComponent(verificationId)}/cancel`,
@@ -4320,6 +4341,7 @@ export class WorkspacesApi {
   recordFeedback(
     sessionId: string,
     batch: {
+      commandId?: string;
       commentIds: string[];
       intent: 'steer' | 'next';
       runId: string | null;

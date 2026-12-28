@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
 import { recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
 const servers: CorralServer[] = [];
@@ -1564,6 +1565,200 @@ describe('REST: work sessions', () => {
   });
 });
 
+describe('review feedback', () => {
+  let db: ReturnType<typeof openDatabase> | undefined;
+  afterEach(() => {
+    db?.close();
+    db = undefined;
+  });
+
+  async function feedback(agents?: AgentAdapter) {
+    const workspace = tempWorkspace();
+    const server = await start({ workspace, agents });
+    const { call } = await browser(server);
+    const sessionId = await newSession(server, call);
+    const options = { baseUrl: server.url, fetch: call };
+    const ws = new WorkspacesApi(options);
+    const draft = (body: string) =>
+      ws.addComment(sessionId, {
+        from: 'a'.repeat(40),
+        to: 'b'.repeat(40),
+        path: 'file.txt',
+        side: 'after',
+        startLine: 1,
+        endLine: 1,
+        quote: 'old',
+        body,
+      });
+    const { commentId } = await draft('Update this line.');
+    const batch = {
+      commentIds: [commentId],
+      intent: 'next' as const,
+      runId: 'run_next',
+      executionId: null,
+      text: await ws.feedbackText(sessionId, [commentId]),
+      sent: true,
+      detail: null,
+    };
+    db = openDatabase(join(workspace, '.corral-state/corral.db'));
+    const ids = db.prepare('SELECT id FROM feedback_batches').pluck();
+    return { ws, sessionId, commentId, batch, draft, db, ids, server, call, options };
+  }
+
+  it('keeps the command available to the owning session after rejecting foreign feedback', async () => {
+    const { ws, server, call, sessionId, commentId, batch, ids } = await feedback();
+    const other = await newSession(server, call);
+    const request = { ...batch, commandId: 'cmd_feedback' };
+    const post = (session: string) =>
+      call(`${server.url}/api/v1/sessions/${session}/feedback`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+    const rejected = await post(other);
+    expect(rejected.status).toBe(404);
+    expect(await rejected.json()).toMatchObject({ error: { code: 'TARGET_NOT_FOUND' } });
+    expect(ids.all()).toEqual([]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+
+    const accepted = await post(sessionId);
+    expect(accepted.status).toBe(201);
+    const first = await accepted.json();
+    expect(first).toEqual({ batchId: expect.any(String) });
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'submitted', ...first }]);
+    for (const state of ['submitted', 'draft']) {
+      if (state === 'draft') await ws.setCommentState(sessionId, commentId, 'draft');
+      const replay = await post(sessionId);
+      expect(replay.status).toBe(201);
+      expect(await replay.json()).toEqual(first);
+      expect(await ws.comments(sessionId)).toMatchObject([{ state }]);
+    }
+    await expect(ws.recordFeedback(other, request)).rejects.toMatchObject({
+      status: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+    expect(ids.all()).toEqual([first.batchId]);
+  });
+
+  it('rejects a missing session or one unknown comment without partially submitting a batch', async () => {
+    const { ws, sessionId, batch, ids } = await feedback();
+    const missing = { status: 404, code: 'TARGET_NOT_FOUND' };
+    await expect(ws.recordFeedback('missing', batch)).rejects.toMatchObject(missing);
+    const commentIds = [...batch.commentIds, 'missing'];
+    await expect(ws.recordFeedback(sessionId, { ...batch, commentIds })).rejects.toMatchObject(
+      missing,
+    );
+    expect(ids.all()).toEqual([]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+  });
+
+  it('returns the original batch after a lost reply without resubmitting a reopened draft', async () => {
+    const { ws, sessionId, batch, draft, ids } = await feedback();
+    const another = await draft('Check the spelling.');
+    const commentIds = [...batch.commentIds, another.commentId];
+    const request = {
+      ...batch,
+      commandId: 'cmd_next',
+      commentIds,
+      text: await ws.feedbackText(sessionId, commentIds),
+    };
+    const first = await ws.recordFeedback(sessionId, request);
+    expect(await ws.recordFeedback(sessionId, request)).toEqual(first);
+    await ws.setCommentState(sessionId, another.commentId, 'draft');
+    expect(
+      await ws.recordFeedback(sessionId, {
+        ...request,
+        commentIds: [another.commentId, ...commentIds],
+      }),
+    ).toEqual(first);
+    expect(ids.all()).toEqual([first.batchId]);
+    expect(await ws.comments(sessionId)).toContainEqual(
+      expect.objectContaining({ commentId: another.commentId, state: 'draft' }),
+    );
+  });
+
+  it('retries only the bookkeeping after an applied steer and a failed comment update', async () => {
+    const gate = new Gate();
+    const { ws, sessionId, batch, db, ids, options } = await feedback(
+      new ScriptedAgentAdapter({ turns: 2, beforeReply: () => gate.wait() }),
+    );
+    const transport = new HttpSseTransport(options);
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_start',
+      sessionId,
+      ...task,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('run required');
+    const commandId = 'cmd_steer';
+    const projection = await waitForProjection(
+      transport,
+      runId,
+      (p) => Object.keys(p.modelCalls).length > 0,
+    );
+    const executionId = projection.executionOrder[0];
+    try {
+      if (!executionId) throw new Error('execution required');
+      await transport.sendCommand({
+        schemaVersion: '0.1',
+        commandId,
+        runId,
+        type: 'steer',
+        payload: { targetExecutionId: executionId, text: batch.text, delivery: 'next_request' },
+      });
+    } finally {
+      gate.open();
+    }
+    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    expect(await transport.getReceipt(runId, commandId)).toMatchObject({ status: 'applied' });
+    const request = { ...batch, commandId, intent: 'steer' as const, runId, executionId };
+    db.exec(`CREATE TRIGGER fail_update BEFORE UPDATE ON review_comments
+      BEGIN SELECT RAISE(ABORT, 'interrupted update'); END`);
+    await expect(ws.recordFeedback(sessionId, request)).rejects.toMatchObject({ status: 503 });
+    expect(ids.all()).toEqual([]);
+    db.exec('DROP TRIGGER fail_update');
+    await ws.recordFeedback(sessionId, request);
+    const retry = await ws.recordFeedback(sessionId, request);
+    expect(ids.all()).toEqual([retry.batchId]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'submitted', ...retry }]);
+  });
+
+  it('rejects changed inputs for a recorded refusal while keeping the draft available', async () => {
+    const { ws, sessionId, batch, ids, server, call } = await feedback();
+    const request = { ...batch, commandId: 'cmd_refused', sent: false, detail: 'Run ended' };
+    const first = await ws.recordFeedback(sessionId, request);
+    const conflict = { status: 409, code: 'IDEMPOTENCY_CONFLICT' };
+    for (const change of [
+      { commentIds: ['other_comment'] },
+      { intent: 'steer' as const },
+      { runId: 'another_run' },
+      { executionId: 'another_execution' },
+      { text: 'Different text' },
+      { sent: true },
+      { detail: null },
+    ])
+      await expect(ws.recordFeedback(sessionId, { ...request, ...change })).rejects.toMatchObject(
+        conflict,
+      );
+    await expect(ws.recordFeedback(await newSession(server, call), request)).rejects.toMatchObject(
+      conflict,
+    );
+    expect(await ws.recordFeedback(sessionId, request)).toEqual(first);
+    expect(ids.all()).toEqual([first.batchId]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+  });
+
+  it('keeps creating separate batches when no command ID is supplied', async () => {
+    const { ws, sessionId, batch, ids } = await feedback();
+    const first = await ws.recordFeedback(sessionId, batch);
+    const second = await ws.recordFeedback(sessionId, batch);
+    expect(first.batchId).not.toBe(second.batchId);
+    expect(ids.all()).toHaveLength(2);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'submitted', ...first }]);
+  });
+});
+
 describe('work folders and file changes', () => {
   function repo() {
     const dir = tempWorkspace();
@@ -1726,6 +1921,7 @@ describe('work folders and file changes', () => {
 
     // An agreed check runs in the copy, without a shell, and records its result.
     await json('/projects/default/workspace', 'PATCH', {
+      ...checkVersion(linked.body.binding),
       verifyCommands: [
         {
           id: 'ok',
@@ -1778,6 +1974,7 @@ describe('work folders and file changes', () => {
     expect(testing.checks).toContainEqual({ label: 'Exists', verdict: 'passed', elsewhere: null });
     expect(testing.checks).toContainEqual({ label: 'Fails', verdict: 'failed', elsewhere: null });
     await json('/projects/default/workspace', 'PATCH', {
+      ...checkVersion((await json('/projects/default/workspace')).body.binding),
       verifyCommands: [
         {
           id: 'wait',

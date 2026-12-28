@@ -1,9 +1,10 @@
-import type { ChecksRollup, RunResultBundle } from '@corral/contracts';
+import { type ChecksRollup, type RunResultBundle, VerificationReason } from '@corral/contracts';
 import { fireEvent, render } from '@testing-library/react';
 import { IntlProvider } from 'use-intl';
 import { expect, it } from 'vitest';
 import { AttemptsTable } from '../src/components/AttemptsTable.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
+import ko from '../src/messages/ko.json' with { type: 'json' };
 
 function folded(
   checks: (ChecksRollup | null)[],
@@ -115,7 +116,11 @@ const cite = (
   linesValid: null,
 });
 
-function table(bundles: Partial<RunResultBundle>[], modelKey: string | null = null) {
+function table(
+  bundles: Partial<RunResultBundle>[],
+  modelKey: string | null = null,
+  locale: 'en' | 'ko' = 'en',
+) {
   const attempts = bundles.map((bundle, index) => ({
     id: String(index),
     runId: String(index),
@@ -137,7 +142,7 @@ function table(bundles: Partial<RunResultBundle>[], modelKey: string | null = nu
     } as unknown as RunResultBundle,
   }));
   const { container } = render(
-    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+    <IntlProvider locale={locale} messages={locale === 'en' ? messages : ko} timeZone="UTC">
       <AttemptsTable attempts={attempts} label="Attempts" />
     </IntlProvider>,
   );
@@ -154,6 +159,19 @@ it('keeps a check that never started in the cell beside the pass', () => {
     table([{ checkQueue: [skipped('Unit', 'command_not_found', 'pnpm')] }])('Checks')?.textContent,
   ).toBe('1 not confirmed · Unit: pnpm not found');
 });
+
+it.each(VerificationReason.options)(
+  'names a check without a verdict by its reason, apart from the failures: %s',
+  (reason) => {
+    const checks = [check('Unit', 'inconclusive', { state: 'error', reason })];
+    const cell = table([{ checks }])('Checks');
+    expect(cell?.textContent).toBe(`1 not confirmed · Unit: ${messages.CheckQueue.reason[reason]}`);
+    expect(cell?.querySelector('.text-destructive')).toBeNull();
+    expect(table([{ checks }], null, 'ko')('검사')?.textContent).toBe(
+      `미확인 1 · Unit: ${ko.CheckQueue.reason[reason]}`,
+    );
+  },
+);
 
 it('counts several unconfirmed checks and opens their names and reasons', () => {
   const cell = table([

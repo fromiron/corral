@@ -149,10 +149,10 @@ describe('diff and source view theme', () => {
     const theme = { name: 'github-light', tokenColors: [{ settings: { foreground: '#D73A49' } }] };
     expect(readableOnChange(theme, 'light')).toEqual({
       name: DEFAULT_DIFF_THEMES.light,
-      tokenColors: [{ settings: { foreground: '#a62d38' } }],
+      tokenColors: [{ settings: { foreground: '#a02a35' } }],
     });
     for (const [type, grounds] of [
-      ['light', ['#c8e5cb', '#f5cacc']],
+      ['light', ['#c8e5cb', '#e7c7c6']],
       ['dark', ['#26562e', '#602c2e']],
     ] as const)
       for (const color of Object.values(READABLE_ON_CHANGE[type]))

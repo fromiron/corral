@@ -24,6 +24,7 @@ it('shows the kit empty state with its one action as a secondary button inside i
   expect(frame?.className).toContain('border-dashed');
   expect(frame?.textContent).toContain('No checks');
   expect(frame?.lastElementChild).toBe(button);
+  expect(button).toHaveClass('pointer-coarse:min-h-11', 'h-7');
   fireEvent.click(button);
   expect(act).toHaveBeenCalledTimes(1);
   expect(container.querySelectorAll('button')).toHaveLength(1);

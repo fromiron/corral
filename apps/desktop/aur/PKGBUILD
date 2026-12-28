@@ -12,6 +12,7 @@ depends=(
   'libxfixes' 'libxkbcommon' 'libxrandr' 'mesa' 'nspr' 'nss' 'pango' 'systemd-libs'
 )
 optdepends=(
+  'bubblewrap: isolate Linux workers, checks and interactive canvases'
   'git: Git worktrees where runs change files'
   'github-cli: open pull requests from a worktree'
   'xdg-utils: open links in the default browser'

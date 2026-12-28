@@ -199,7 +199,7 @@ export function HandoffRow({
         </div>
       </div>
       <Collapse open={open} id={details}>
-        <div className="flex flex-col gap-3 pt-1 pl-6">
+        <div className="flex flex-col gap-3 pt-1 pb-1 pl-6">
           {decision ? (
             <DecisionDocument
               content={decision.content}

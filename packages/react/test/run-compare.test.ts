@@ -219,8 +219,25 @@ it('gives a run only the verdicts recorded on the contents it ended with', () =>
     { id: 'unit', name: 'unit tests', verdict: 'fail' },
     { id: 'e2e', name: 'e2e', verdict: 'none' },
     { id: 'build', name: 'build', verdict: 'none' },
-    { id: 'removed', name: 'old removed', verdict: 'inconclusive' },
+    {
+      id: 'removed',
+      name: 'old removed',
+      verdict: 'inconclusive',
+      unconfirmed: { commandId: 'removed', name: 'old removed', reason: 'inconclusive' },
+    },
   ]);
+});
+
+it('keeps the reason of a later check without a verdict instead of an earlier pass', () => {
+  const tree = 'a'.repeat(40);
+  const late = record('unit', tree, 'inconclusive', 'error');
+  const line = (report: (typeof late)['report'] & { reason?: 'timed_out' }) =>
+    runCheckLines([], [{ ...late, report }, record('unit', tree, 'pass')], tree)[0];
+  expect(line({ ...late.report, reason: 'timed_out' })).toMatchObject({
+    verdict: 'inconclusive',
+    unconfirmed: { reason: 'timed_out' },
+  });
+  expect(line(late.report)?.unconfirmed?.reason).toBe('error');
 });
 
 it('compares checks and model settings independent of per-run IDs', () => {

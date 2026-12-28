@@ -16,12 +16,14 @@ export async function runGoal(
   attached: boolean,
   command: ParsedGoalCommand,
   sessionId: string | undefined,
-  options: Pick<WorkOptions, 'choice' | 'mode'>,
+  startOptions: () => Promise<Pick<WorkOptions, 'choice' | 'mode'>>,
   newId: () => string,
   io: CliIO,
 ): Promise<number> {
   if (!sessionId && command.kind !== 'set')
     throw new CliError('Use --session <id> to read or clear a conversation goal.');
+  const options = command.kind === 'set' ? await startOptions() : null;
+  if (io.signal.aborted) return 130;
   const request = <T>(path: string, body?: unknown) =>
     studio.http.json<T>(
       path,
@@ -49,6 +51,7 @@ export async function runGoal(
     await control('clear_goal', session);
     session = await read();
   } else if (command.kind === 'set') {
+    if (io.signal.aborted) return 130;
     const started = await request<{ runId: string; requestId: string }>('/runs', {
       schemaVersion: '0.1',
       commandId: newId(),

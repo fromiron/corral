@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { ApiError, type VerificationResultView, type WorkspaceBindingView } from '@corral/client';
+import {
+  ApiError,
+  type SnapshotVerificationView,
+  type StartSnapshotVerification,
+  type VerificationResultView,
+  type WorkspaceBindingView,
+} from '@corral/client';
+import { VerificationReason, type VerificationReport } from '@corral/contracts';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -194,41 +201,279 @@ it('colours the verdict, not the run state: a completed check that failed reads 
   expect(pass?.querySelector('svg')).not.toBeNull();
 });
 
-it('names the run state beside the verdict only when the run did not complete', async () => {
-  const container = await mount([
+const reported = (
+  more: Partial<VerificationReport>,
+  view: Partial<VerificationResultView> = {},
+): VerificationResultView => ({
+  ...record(['node', 'check.mjs']),
+  state: 'error',
+  report: {
+    verificationId: 'verification_1',
+    owner: { kind: 'manual', sessionId: 'session' },
+    sessionId: 'session',
+    commandId: 'readme',
+    configRevision: 1,
+    fingerprint: 'f'.repeat(64),
+    tree: 'a'.repeat(40),
+    state: 'error',
+    verdict: 'inconclusive',
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    cleanupConfirmed: true,
+    targetUnchanged: true,
+    durationMs: 12,
+    startedAt: '2026-11-10T01:02:00.000Z',
+    endedAt: '2026-11-10T01:02:01.000Z',
+    output: { text: '', bytes: 0, hash: 'c'.repeat(64), truncated: false },
+    ...more,
+  },
+  ...view,
+});
+const attachable = async (result: VerificationResultView, more: Record<string, unknown> = {}) => {
+  const container = await show(
+    { onAttach: vi.fn(), runId: 'run_1' },
     {
-      ...record(['node', '-e', '0']),
-      state: 'failed',
-      report: {
-        verificationId: 'verification_1',
-        owner: { kind: 'manual', sessionId: 'session' },
-        sessionId: 'session',
-        commandId: 'readme',
-        configRevision: 1,
-        fingerprint: 'f'.repeat(64),
-        tree: 'a'.repeat(40),
-        state: 'error',
-        verdict: 'not_evaluated',
-        exitCode: null,
-        signal: null,
-        timedOut: false,
-        cleanupConfirmed: true,
-        targetUnchanged: true,
-        durationMs: 12,
-        startedAt: '2026-11-10T01:02:00.000Z',
-        endedAt: '2026-11-10T01:02:01.000Z',
-        output: { text: '', bytes: 0, hash: 'c'.repeat(64), truncated: false },
-      },
-    } as VerificationResultView,
-  ]);
-  const row = container.querySelector('[data-testid="check-result"]');
-  const error = [...(row?.querySelectorAll('span') ?? [])].find(
-    (span) => span.textContent === 'Files.checkReportState.error',
+      verifications: async () => [result],
+      runResultBundle: async () => resultBundle(more),
+    },
   );
-  expect(error?.className).toContain('text-destructive');
-  expect(row?.textContent).toContain('Files.checkVerdict.not_evaluated');
-  expect(row?.textContent).toContain('Files.checkEvidence');
-  expect(row?.textContent).not.toContain('checkRetention');
+  const [row] = rows(container);
+  if (!row) throw new Error('Missing check row');
+  return { container, row };
+};
+
+it('says a check without a recorded reason had an error, not that it failed', async () => {
+  const { row } = await attachable(reported({ verdict: 'not_evaluated' }));
+  expect(row.querySelector('.text-warning')?.textContent).toBe('CheckQueue.reason.error');
+  expect(row.querySelector('.text-destructive')).toBeNull();
+  expect(row.textContent).not.toContain('Files.checkVerdict');
+  expect(row.textContent).not.toContain('Checks.draftFix');
+});
+
+it('names a cancelled check beside its missing verdict', async () => {
+  const { row } = await attachable(reported({ state: 'cancelled', verdict: 'not_evaluated' }));
+  expect(row.textContent).toContain('Files.checkReportState.cancelled');
+  expect(row.textContent).toContain('Files.checkVerdict.not_evaluated');
+  expect(row.textContent).not.toContain('Checks.draftFix');
+});
+
+it.each(VerificationReason.options)(
+  'says %s once in place of a verdict, with its next step first and no fix request',
+  async (reason) => {
+    const { row } = await attachable(
+      reported(
+        {
+          reason,
+          state: reason === 'target_changed' ? 'completed' : 'error',
+          timedOut: reason === 'timed_out',
+          targetUnchanged: reason !== 'target_changed',
+          cleanupConfirmed: reason !== 'cleanup_unconfirmed',
+        },
+        { timedOut: reason === 'timed_out' },
+      ),
+    );
+    expect([...row.querySelectorAll('.text-warning')].map((item) => item.textContent)).toEqual([
+      `CheckQueue.reason.${reason}`,
+    ]);
+    expect(row.querySelector('.text-destructive')).toBeNull();
+    for (const repeated of ['Files.checkVerdict', 'Files.checkReportState'])
+      expect(row.textContent).not.toContain(repeated);
+    expect(row.textContent).not.toContain('Checks.draftFix');
+    const details = row.querySelector('details');
+    expect(details?.children[1]?.textContent).toBe(`CheckQueue.next.${reason}`);
+    expect(details?.querySelector('a')?.getAttribute('href') ?? null).toBe(
+      reason === 'start_failed' ? '/settings/project?projectId=project_a' : null,
+    );
+  },
+);
+
+it('wraps a long check name on its record and on the button that runs it', async () => {
+  const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
+  const command = { id: 'other', name, argv: ['true'] };
+  const container = await mount([{ ...reported({}), name }], [
+    command,
+  ] as WorkspaceBindingView['verifyCommands']);
+  const shown = [...container.querySelectorAll('[data-testid="check-result"] span')].find(
+    (part) => part.textContent === name,
+  );
+  expect([...(shown?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['min-w-0', 'wrap-anywhere']),
+  );
+  const run = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === `Files.runCheck:${name}`,
+  );
+  expect([...(run?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['max-w-full', 'whitespace-normal', 'wrap-anywhere']),
+  );
+  expect(run?.classList).not.toContain('whitespace-nowrap');
+  const note = [...container.querySelectorAll('button')].find((button) =>
+    button.getAttribute('aria-label')?.startsWith('Files.isolatedChecksNote'),
+  );
+  expect([...(note?.classList ?? [])]).toEqual(
+    expect.arrayContaining(['pointer-coarse:min-h-11', 'pointer-coarse:min-w-11']),
+  );
+});
+
+it('gives both disclosures of a record a full target, apart from what they open', async () => {
+  const { row } = await attachable({ ...reported({ reason: 'timed_out' }), output: 'log' });
+  const summaries = [...(row?.querySelectorAll('summary') ?? [])];
+  expect(summaries.map((summary) => summary.textContent)).toEqual([
+    'Files.checkEvidence',
+    'Checks.output',
+  ]);
+  for (const summary of summaries) {
+    expect([...summary.classList]).toEqual(
+      expect.arrayContaining(['min-h-6', 'pointer-coarse:min-h-11', 'pointer-coarse:min-w-11']),
+    );
+    expect(summary.parentElement?.className).toContain('open:[&>summary]:mb-1.5');
+  }
+});
+
+const prepared = (
+  preparation: Partial<NonNullable<VerificationReport['preparation']>>,
+  more: Partial<VerificationReport> = {},
+) =>
+  reported({
+    reason: 'setup_failed',
+    preparation: { method: 'pnpm_frozen', inputDigest: 'e'.repeat(64), ...preparation },
+    ...more,
+  });
+async function withPreparation(
+  result: VerificationResultView,
+  preparationOutput: () => Promise<unknown>,
+) {
+  const container = await show({}, { verifications: async () => [result], preparationOutput });
+  const section = container.querySelector<HTMLElement>('[data-testid="check-preparation"]');
+  if (!section) throw new Error('Missing preparation');
+  const details = section.querySelector('details');
+  const open = async (value = true) => {
+    await act(async () => {
+      const toggled = new Promise((resolve) => details?.addEventListener('toggle', resolve));
+      if (details) details.open = value;
+      await toggled;
+    });
+  };
+  return { container, section, details, open };
+}
+
+it('reads the preparation output only when it is opened, and reads it once', async () => {
+  let answer: (output: unknown) => void = () => {};
+  const read = vi.fn(() => new Promise((resolve) => (answer = resolve)));
+  const { container, section, open } = await withPreparation(
+    { ...prepared({ state: 'failed', durationMs: 4200 }), output: 'log' },
+    read,
+  );
+  const line = section.querySelector('p');
+  expect(line?.textContent).toBe(
+    'Files.preparation.title · Files.preparation.state.failed · Files.preparation.seconds',
+  );
+  expect(line?.classList).toContain('text-warning');
+  const output = [...container.querySelectorAll('summary')].find(
+    (summary) => summary.textContent === 'Checks.output',
+  );
+  expect(output && section.compareDocumentPosition(output)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(read).not.toHaveBeenCalled();
+  await open();
+  expect(read).toHaveBeenCalledExactlyOnceWith('session', 'verification_1');
+  expect(section.querySelector('[role="status"]')?.textContent).toBe('Files.preparation.loading');
+  await act(async () => answer({ available: true, text: 'ERR_PNPM', truncated: true }));
+  expect(section.querySelector('pre')?.textContent).toBe('ERR_PNPM');
+  expect(section.textContent).toContain('Files.preparation.truncated');
+  await open(false);
+  await open();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it('says a preparation output is not kept without an alarm, and offers a failed read again', async () => {
+  const read = vi
+    .fn<() => Promise<unknown>>()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ available: false });
+  const { section, open } = await withPreparation(prepared({ state: 'failed' }), read);
+  await open();
+  expect(section.querySelector('[role="alert"]')?.textContent).toBe('Files.preparation.unread');
+  await act(async () => section.querySelector('button')?.click());
+  expect(section.querySelector('[role="alert"]')).toBeNull();
+  expect(section.textContent).toContain('Files.preparation.unavailable');
+  expect(section.querySelector('pre')).toBeNull();
+});
+
+it.each([undefined, 'running'] as const)(
+  'offers no preparation output for a record that has none yet: %s',
+  async (state) => {
+    const { section, details } = await withPreparation(
+      prepared(state ? { state } : {}),
+      vi.fn(async () => ({ available: false })),
+    );
+    expect(section.textContent).toBe(
+      ['Files.preparation.title', ...(state ? ['Files.preparation.state.running'] : [])].join(
+        ' · ',
+      ),
+    );
+    expect(details).toBeNull();
+  },
+);
+
+it('does not ask for a narrower check when the installation ran out of time', async () => {
+  const { container } = await withPreparation(
+    prepared({ state: 'failed' }, { reason: 'timed_out', timedOut: true }),
+    vi.fn(),
+  );
+  expect(container.textContent).toContain('CheckQueue.next.setup_failed');
+  expect(container.textContent).not.toContain('CheckQueue.next.timed_out');
+});
+
+it.each([
+  ['runtime_unavailable', 'Files.preparation.refused.runtime_unavailable'],
+  ['preparation_inputs_unsupported', 'Files.preparation.refused.preparation_inputs_unsupported'],
+  ['preparation_isolation_unsupported', 'Files.preparation.isolated'],
+])('says what a refused installation needs by its reason: %s', async (reason, said) => {
+  const command = { id: 'unit', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 1000 };
+  const container = await mount(
+    [],
+    [{ ...command, preparation: 'pnpm_frozen' }],
+    vi.fn(async () => {
+      throw new ApiError(403, 'CAPABILITY_DENIED', 'any words', { reason });
+    }),
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Files.runCheck:Unit')
+      ?.click(),
+  );
+  const alert = container.querySelector('[role="alert"]')?.textContent;
+  expect(alert?.startsWith(said)).toBe(true);
+});
+
+it('keeps exit 127 from a check that ran as a failure that can draft a fix', async () => {
+  const { row } = await attachable(
+    reported(
+      { state: 'completed', verdict: 'fail', exitCode: 127 },
+      { state: 'failed', exitCode: 127, output: 'module not found' },
+    ),
+  );
+  expect(row.querySelector('.text-destructive')?.textContent).toBe('Files.checkVerdict.fail');
+  expect(row.querySelector('.text-warning')).toBeNull();
+  expect(row.textContent).toContain('Checks.draftFix');
+});
+
+it('says on the record itself which command was missing, without a second line above', async () => {
+  const { container, row } = await attachable(reported({ reason: 'start_failed' }), {
+    checkQueue: [
+      {
+        verificationId: 'verification_1',
+        commandId: 'readme',
+        name: 'README has a title',
+        state: 'skipped',
+        reason: 'command_not_found',
+        missingCommand: 'node',
+        attempts: 1,
+      },
+    ],
+  });
+  expect(row.querySelector('.text-warning')?.textContent).toBe('CheckQueue.commandMissing:node');
+  expect(container.textContent).not.toContain('Errors.checkCommandNotFound');
 });
 
 it('runs a check from its own row once it has one, and from the bar above until then', async () => {
@@ -619,4 +864,325 @@ it('a run row reads its check again when a check starts or ends, without a reloa
   expect(heard).toHaveBeenCalledTimes(1);
   expect(container.querySelector('output')?.textContent).toContain('RunResult.checks.pass');
   expect(container.querySelector('output')?.textContent).not.toContain('Sessions.notChecked');
+});
+
+it('offers the checks found in the manifest from the empty view, in project settings', async () => {
+  const candidates = [
+    { name: 'test', argv: ['pnpm', 'run', 'test'] },
+    { name: 'lint', argv: ['pnpm', 'run', 'lint'] },
+  ];
+  const checkCandidates = vi.fn(async () => ({ bindingId: 'binding', candidates }));
+  const container = await mount(
+    [],
+    [],
+    undefined,
+    undefined,
+    false,
+    { workspaces: { verifications: async () => [], checkCandidates } },
+    { bindingId: 'binding' },
+  );
+  const link = container.querySelector('[data-testid="checks-empty"] a');
+  expect(link?.textContent).toBe('Checks.reviewSuggested');
+  expect(link?.getAttribute('href')).toContain('/settings/project');
+  expect(checkCandidates).toHaveBeenCalledExactlyOnceWith('project_a');
+});
+
+const direct = { bindingId: 'binding', identity: 'e'.repeat(64), checksRevision: 4 };
+const snapshotRecord = (
+  operationId: string,
+  more: Partial<VerificationReport> = {},
+): SnapshotVerificationView => {
+  const { report, ...row } = reported({ state: 'completed', verdict: 'pass', ...more });
+  if (!report) throw new Error('missing report');
+  const capturedAt = '2026-12-28T01:02:00.000Z';
+  return {
+    verificationId: `snapshot_${operationId}`,
+    commandId: row.commandId,
+    name: row.name,
+    argv: row.argv,
+    tree: row.tree,
+    capturedAt,
+    output: row.output,
+    configChanged: false,
+    report: {
+      ...report,
+      owner: {
+        kind: 'direct_snapshot',
+        sessionId: 'session',
+        operationId,
+        bindingId: 'binding',
+        identity: direct.identity,
+        capturedAt,
+      },
+    },
+  };
+};
+async function mountDirect(
+  start: (id: string, request: StartSnapshotVerification) => Promise<{ verificationId: string }>,
+  records: () => SnapshotVerificationView[],
+) {
+  const cancelVerification = vi.fn(async () => {});
+  const container = await mount(
+    [],
+    [{ id: 'readme', name: 'Readme', argv: ['node', 'readme.cjs'], timeoutMs: 1000 }],
+    undefined,
+    undefined,
+    false,
+    {
+      workspaces: {
+        verifications: async () => [],
+        snapshotVerifications: async () => ({ target: direct, records: records() }),
+        startSnapshotVerification: start,
+        cancelVerification,
+      },
+    },
+    { bindingId: 'binding', checksRevision: 4 },
+  );
+  const named = (name: string) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === name);
+  const press = async (name: string) => {
+    await act(async () => named(name)?.click());
+    await act(async () => {});
+  };
+  return { container, named, press, cancelVerification };
+}
+
+it('starts one snapshot check however often the answer is lost', async () => {
+  const requests: StartSnapshotVerification[] = [];
+  const start = vi.fn(async (_id: string, request: StartSnapshotVerification) => {
+    requests.push(request);
+    if (requests.length === 1) throw new TypeError('lost');
+    if (requests.length === 2) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'lost');
+    return { verificationId: 'verification' };
+  });
+  let received: SnapshotVerificationView[] = [];
+  const { container, named, press } = await mountDirect(start, () => received);
+  const button = named('Files.snapshot.run');
+  expect(named('Files.runCheck:Readme')).toBeUndefined();
+  expect(document.getElementById(button?.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+    'Files.snapshot.note',
+  );
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Files.snapshot.unconfirmed');
+  await press('Files.snapshot.run');
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(requests[0]).toEqual({
+    operationId: expect.any(String),
+    commandId: 'readme',
+    expectedBindingId: 'binding',
+    expectedIdentity: direct.identity,
+    expectedChecksRevision: 4,
+  });
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[2]).toEqual(requests[0]);
+  start.mockImplementationOnce(async (_id, request) => {
+    requests.push(request);
+    received = [snapshotRecord(request.operationId)];
+    throw new TypeError('lost');
+  });
+  await press('Files.snapshot.run');
+  expect(requests[3]?.operationId).not.toBe(requests[0]?.operationId);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await press('Files.snapshot.run');
+  expect(requests[4]?.operationId).not.toBe(requests[3]?.operationId);
+});
+
+it('forgets a refused snapshot request instead of sending it again', async () => {
+  const requests: string[] = [];
+  const { container, press } = await mountDirect(
+    async (_id, { operationId }) => {
+      requests.push(operationId);
+      throw new ApiError(409, 'REVISION_CONFLICT', 'changed');
+    },
+    () => [],
+  );
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/^Errors\.changed/);
+  await press('Files.snapshot.run');
+  expect(requests[1]).not.toBe(requests[0]);
+});
+
+it.each([
+  { code: 'RUN_ALREADY_ACTIVE', status: 409, said: 'Files.snapshot.busy' },
+  { code: 'LIMIT_REACHED', status: 409, said: 'Files.snapshot.limit' },
+  { code: 'LIMIT_REACHED', status: 429, said: 'Errors.rate' },
+] as const)(
+  'explains a snapshot refused with $code and $status as $said',
+  async ({ code, status, said }) => {
+    const { container, press } = await mountDirect(
+      async () => {
+        throw new ApiError(status, code, 'refused');
+      },
+      () => [],
+    );
+    await press('Files.snapshot.run');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(said);
+  },
+);
+
+it('names a snapshot result by its tree and time and never calls it current', async () => {
+  const done = snapshotRecord('done');
+  const running = snapshotRecord('running', {
+    state: 'running',
+    verdict: 'not_evaluated',
+    endedAt: null,
+  });
+  const { container, press, named, cancelVerification } = await mountDirect(
+    async () => ({ verificationId: 'verification' }),
+    () => [running, { ...done, configChanged: true }],
+  );
+  const rows = [...container.querySelectorAll('[data-testid="snapshot-result"]')];
+  expect(rows).toHaveLength(2);
+  for (const row of rows) {
+    expect(row.querySelector('time')?.textContent).toBe('Files.snapshot.label');
+    expect(row.textContent).not.toContain('Checks.current');
+  }
+  expect(rows[1]?.textContent).toContain('Files.configChanged');
+  expect(named('Files.snapshot.run')?.disabled).toBe(true);
+  await press('Files.cancelCheck');
+  expect(cancelVerification).toHaveBeenCalledExactlyOnceWith('session', running.verificationId);
+});
+
+it.each([
+  { mode: 'worktree', target: null, shown: 'Files.runCheck:Readme', hidden: 'Files.snapshot.run' },
+  { mode: 'direct', target: direct, shown: 'Files.snapshot.run', hidden: 'Files.runCheck:Readme' },
+])(
+  'offers no check until the first snapshot read answers, then the $mode one after Retry',
+  async ({ target, shown, hidden }) => {
+    const down = () => Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+    const snapshotVerifications =
+      vi.fn<() => Promise<{ target: typeof target; records: SnapshotVerificationView[] }>>(down);
+    const container = await mount(
+      [record(['true'])],
+      [
+        { id: 'readme', name: 'Readme', argv: ['true'], timeoutMs: 1000 },
+        { id: 'unit', name: 'Unit', argv: ['true'], timeoutMs: 1000 },
+      ],
+      undefined,
+      undefined,
+      false,
+      { workspaces: { verifications: async () => [record(['true'])], snapshotVerifications } },
+      { bindingId: 'binding', checksRevision: 4 },
+    );
+    const labels = () =>
+      [...container.querySelectorAll('button')].map(
+        (button) => button.getAttribute('aria-label') ?? button.textContent ?? '',
+      );
+    const startable = () =>
+      labels().filter((label) => /^Files\.(runCheck|snapshot\.run)/.test(label));
+    const alert = () => container.querySelector('[role="alert"]')?.textContent;
+    const retry = async () => {
+      const button = [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'Files.retry',
+      );
+      button?.focus();
+      await act(async () => button?.click());
+      await act(async () => {});
+      return button;
+    };
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(startable()).toEqual([]);
+
+    const pressed = await retry();
+    expect(snapshotVerifications).toHaveBeenCalledTimes(2);
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(document.activeElement).toBe(pressed);
+    expect(startable()).toEqual([]);
+
+    const answer = Promise.withResolvers<{ target: typeof target; records: [] }>();
+    snapshotVerifications.mockReturnValue(answer.promise);
+    await retry();
+    expect(pressed?.getAttribute('aria-busy')).toBe('true');
+    expect(alert()).toBe('Files.snapshot.unknown');
+    expect(startable()).toEqual([]);
+
+    await act(async () => answer.resolve({ target, records: [] }));
+    expect(alert()).toBeUndefined();
+    expect(labels()).not.toContain('Files.retry');
+    expect(startable().some((label) => label.startsWith(shown))).toBe(true);
+    expect(startable().some((label) => label.startsWith(hidden))).toBe(false);
+    expect(document.activeElement).toBe(container.querySelector('section'));
+  },
+);
+
+it('keeps what it knows about the folder when a later snapshot read fails, and reads it again', async () => {
+  let down = false;
+  const { container, named, press } = await mountDirect(
+    async () => ({ verificationId: 'verification' }),
+    () => {
+      if (down) throw new ApiError(503, 'STORAGE_UNAVAILABLE', 'down');
+      return [];
+    },
+  );
+  down = true;
+  await press('Files.snapshot.run');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('Files.snapshot.unread');
+  expect(named('Files.snapshot.run')).toBeDefined();
+  down = false;
+  await press('Files.retry');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([
+  { order: 'records first', first: 'records', snapshotAnswers: true },
+  { order: 'the snapshot first', first: 'snapshot', snapshotAnswers: true },
+  { order: 'both together', first: 'both', snapshotAnswers: true },
+  { order: 'only the records', first: 'records', snapshotAnswers: false },
+])('keeps the focus in Checks when both reads failed and recover: $order', async (example) => {
+  const { first, snapshotAnswers } = example;
+  const down = () => Promise.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+  const verifications = vi.fn<() => Promise<VerificationResultView[]>>(down);
+  const snapshotVerifications = vi.fn<() => Promise<{ target: null; records: [] }>>(down);
+  const container = await mount(
+    [],
+    [{ id: 'readme', name: 'Readme', argv: ['true'], timeoutMs: 1000 }],
+    undefined,
+    undefined,
+    false,
+    { workspaces: { verifications, snapshotVerifications } },
+  );
+  const region = container.querySelector('section');
+  const retries = () =>
+    [...container.querySelectorAll('button')].filter((item) => item.textContent === 'Files.retry');
+  const alerts = () =>
+    [...container.querySelectorAll('[role="alert"]')].map((item) => item.textContent);
+  expect(alerts()).toEqual(['Files.checksReadFailed', 'Files.snapshot.unknown']);
+  expect(retries()).toHaveLength(1);
+
+  const records = Promise.withResolvers<VerificationResultView[]>();
+  const snapshot = Promise.withResolvers<{ target: null; records: [] }>();
+  verifications.mockReturnValue(records.promise);
+  snapshotVerifications.mockReturnValue(snapshot.promise);
+  const pressed = retries()[0];
+  pressed?.focus();
+  await act(async () => pressed?.click());
+  expect(document.activeElement).toBe(pressed);
+
+  const readRecords = () => records.resolve([]);
+  const readSnapshot = () => {
+    if (snapshotAnswers) snapshot.resolve({ target: null, records: [] });
+    else snapshot.reject(new ApiError(503, 'STORAGE_UNAVAILABLE', 'down'));
+  };
+  if (first === 'both') {
+    await act(async () => {
+      readRecords();
+      readSnapshot();
+    });
+  } else if (first === 'records') {
+    await act(async () => readRecords());
+    expect(alerts()).toEqual(['Files.snapshot.unknown']);
+    expect(pressed?.isConnected).toBe(false);
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]?.getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(retries()[0]);
+    await act(async () => readSnapshot());
+  } else {
+    await act(async () => readSnapshot());
+    expect(alerts()).toEqual(['Files.checksReadFailed']);
+    expect(document.activeElement).toBe(pressed);
+    await act(async () => readRecords());
+  }
+  expect(alerts()).toEqual(snapshotAnswers ? [] : ['Files.snapshot.unknown']);
+  expect(document.activeElement).toBe(snapshotAnswers ? region : retries()[0]);
 });

@@ -1,6 +1,10 @@
 export const reviewGuideMessages = {
   en: {
     title: 'AI review guide',
+    navigation: 'Review guide',
+    back: 'Back to the guide',
+    otherRange: 'This guide covers a different comparison. Its file links are disabled here.',
+    notInGuide: '{count, plural, one {# file not in the guide} other {# files not in the guide}}',
     notSaved: 'No guide has been saved for this comparison.',
     nothing: 'There are no changes to explain in this comparison.',
     full: 'All changes',
@@ -53,6 +57,11 @@ export const reviewGuideMessages = {
   },
   ko: {
     title: 'AI 리뷰 가이드',
+    navigation: '리뷰 가이드',
+    back: '가이드로 돌아가기',
+    otherRange:
+      '다른 비교 범위에서 만든 가이드입니다. 현재 화면에서는 파일 링크를 사용할 수 없습니다.',
+    notInGuide: '가이드에 없는 파일 {count, number}개',
     notSaved: '이 범위에는 저장된 가이드가 없습니다.',
     nothing: '이 범위에 요약할 변경이 없습니다.',
     full: '전체 변경',

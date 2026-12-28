@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "setupCommand": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setupRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "verifyCommands": {
+          "maxItems": 10,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "argv": {
+                "minItems": 1,
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500
+                }
+              },
+              "timeoutMs": {
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 1800000
+              },
+              "preparation": {
+                "type": "string",
+                "const": "pnpm_frozen"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "argv",
+              "timeoutMs"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expectedChecksRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedBindingId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        }
+      },
+      "required": [
+        "verifyCommands",
+        "expectedChecksRevision",
+        "expectedBindingId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "setupCommand": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setupRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "verifyCommands": {
+          "not": {}
+        },
+        "expectedChecksRevision": {
+          "not": {}
+        },
+        "expectedBindingId": {
+          "not": {}
+        }
+      },
+      "additionalProperties": false
+    }
+  ],
+  "$id": "urn:corral:workspace-configuration:1",
+  "title": "WorkspaceConfiguration"
+}

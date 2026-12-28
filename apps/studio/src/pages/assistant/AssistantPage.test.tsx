@@ -33,9 +33,10 @@ vi.mock('../../workbench/useModels.ts', async (original) => {
     return () => fixture.readers.delete(change);
   };
   return {
+    reloadModelProfiles: real.reloadModelProfiles,
     useModelProfiles: () => {
       const listed = useSyncExternalStore(listen, () => fixture.profiles);
-      const read = real.useModelProfiles();
+      const read = real.useModelProfiles(true);
       return fixture.services.models ? read : listed;
     },
   };
@@ -69,6 +70,7 @@ const saved = (draft: AssistantDraft): AssistantProfile => ({
   revision: 1,
   updatedAt: '2026-12-24T00:00:00.000Z',
 });
+const newConversationModel = async () => ({ choice: null, revision: '1' });
 const connected: ProfileInfo = { profileId: 'model-a', label: 'Model A', available: true };
 
 async function settle() {
@@ -245,7 +247,7 @@ it.each([
       modelName: 'Cloud One',
       available: true,
     };
-    await open({ models: { profiles: async () => [profile], auth } });
+    await open({ models: { profiles: async () => [profile], auth, newConversationModel } });
     const field = dialog()?.querySelector('[data-slot="model-picker-trigger"]');
     expect(field?.textContent).toContain('Cloud One');
     expect(field?.textContent?.includes(messages.Connections.environmentCredential)).toBe(

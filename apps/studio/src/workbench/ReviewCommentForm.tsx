@@ -223,12 +223,17 @@ export function ReviewCommentForm({
         className="w-full"
       />
       <div className="flex gap-2">
-        <Button type="submit" disabled={busy || !ready || tooLong}>
+        <Button
+          type="submit"
+          className="pointer-coarse:min-h-11"
+          disabled={busy || !ready || tooLong}
+        >
           {t('addComment')}
         </Button>
         <Button
           type="button"
           variant="ghost"
+          className="pointer-coarse:min-h-11"
           onClick={() => {
             // Cancelled: what was written is let go.
             if (keepKey) keepInput(keepKey, null);

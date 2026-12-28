@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  HarnessApi,
   ProjectAutomationApi,
   RestCorralRepository,
   WorkspacesApi,
@@ -28,6 +29,7 @@ import * as browser from '../src/proof-brief/browser.ts';
 import type { GhResult, GhRunner } from '../src/pull-requests/gh.ts';
 import { ProjectPullRequests } from '../src/pull-requests/project-list.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -236,6 +238,7 @@ it('saves personal checks and setup in one workspace request on a newly linked f
   const f = await fixture();
   const binding = (await f.api.binding('default'))!;
   const change = {
+    ...checkVersion(binding),
     verifyCommands: [sourceCheck],
     setupCommand: 'printf ready',
     setupRevision: binding.setupRevision,
@@ -440,7 +443,10 @@ it.each(['pr-only', 'collision'])(
       [prCheck],
     );
     if (kind === 'collision')
-      await f.api.configure('default', { verifyCommands: [{ ...sourceCheck, id: kind }] });
+      await f.api.configure('default', {
+        ...checkVersion(await f.api.binding('default')),
+        verifyCommands: [{ ...sourceCheck, id: kind }],
+      });
     const id = (await f.create()).body.session.sessionId;
     const config = await f.automation.reviewSharedConfig(id);
     await f.automation.trustReviewSharedConfig(id, config.diskHash!);
@@ -538,6 +544,60 @@ it.each(['pr-only', 'collision'])(
     ]);
   },
 );
+
+it('relates a foreground tool invocation to the sealed PR review without registering a check', async () => {
+  const f = await fixture(false, undefined, async (input, host) => {
+    assert(host.reportHarness && input.harness);
+    await host.reportHarness({
+      ok: true,
+      snapshotHash: input.harness.snapshotHash,
+      tools: input.harness.tools,
+      diagnostics: [],
+    });
+    const outcome = await host.invokeTool({
+      name: 'run_command',
+      args: { command: 'node --test' },
+    });
+    if (!outcome.ok) throw new Error(outcome.error.message);
+    return { outcome: 'cancelled' };
+  });
+  const sessionId = (await f.create()).body.session.sessionId;
+  const harness = new HarnessApi({ baseUrl: f.server.url, fetch: f.call });
+  await harness.save('review_command', 0, {
+    name: 'Review command',
+    policy: 'trusted-native',
+    allowedTools: ['run_command'],
+    resources: [],
+    startupCommands: [],
+  });
+  const { runId, receipt } = f.server.coordinator.startRun(
+    runRequest({
+      commandId: 'review_test',
+      mode: 'live',
+      sessionId,
+      main: agentConfig({
+        allowedWorkTools: ['run_command'],
+        harness: { profileId: 'review_command', revision: 1 },
+      }),
+    }),
+  );
+  if (!runId) throw new Error(receipt.error?.message);
+  await vi.waitFor(
+    () =>
+      expect(
+        TERMINAL_RUN_STATUSES.has(f.server.coordinator.getSnapshot(runId).projection.status),
+      ).toBe(true),
+    { timeout: 10000 },
+  );
+  assert(f.api.runResultBundle);
+  expect(await f.api.runResultBundle(sessionId, runId)).toMatchObject({
+    source: 'pr_review',
+    checks: [],
+    observedCommands: [
+      { display: 'node --test', exitCode: 0, changedDuring: false, differsFromEnd: false },
+    ],
+  });
+});
 
 it('a message branch runs a project-trusted check without its own review', async () => {
   const f = await fixture(false, undefined, undefined, [sourceCheck]);
@@ -893,7 +953,10 @@ it('publishes one named detached review, pins the real diff, and gates execution
     argv: [process.execPath, '--version'],
     timeoutMs: 10000,
   };
-  await f.api.configure('default', { verifyCommands: [check] });
+  await f.api.configure('default', {
+    ...checkVersion(await f.api.binding('default')),
+    verifyCommands: [check],
+  });
   expect((await f.request(path + '/shared-config')).body).toMatchObject({ state: 'untrusted' });
   expect(await f.api.verify(id, 'example')).toMatchObject({ verificationId: expect.any(String) });
   expect(await f.api.captureProofBrief(id, 'example')).toMatchObject({
@@ -1409,6 +1472,7 @@ it.each(['missing', 'removed'])(
     const config = (await f.request(configPath)).body;
     await f.request(configPath + '/trust', { expectedHash: config.diskHash });
     await f.api.configure('default', {
+      ...checkVersion(await f.api.binding('default')),
       verifyCommands: [
         { id: 'example', name: 'Example', argv: [process.execPath, '-v'], timeoutMs: 10000 },
       ],

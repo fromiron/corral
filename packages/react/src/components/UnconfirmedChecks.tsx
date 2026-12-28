@@ -1,9 +1,10 @@
+import type { VerificationReason } from '@corral/contracts';
 import type { UnconfirmedCheck } from '@corral/core';
 import { useTranslations } from 'use-intl';
 
 export type UnconfirmedCheckDescription = {
   name: string;
-  reason: UnconfirmedCheck['reason'];
+  reason: UnconfirmedCheck['reason'] | 'checked_earlier_tree';
   missingCommand?: string | undefined;
 };
 
@@ -19,6 +20,7 @@ export function useUnconfirmedChecks() {
     [check.name, reason(check)].filter(Boolean).join(': ');
   return {
     reason,
+    next: (reason: VerificationReason | undefined) => (reason ? t(`next.${reason}`) : null),
     said,
     detail: ([first, ...rest]: readonly UnconfirmedCheckDescription[]) =>
       first ? `${said(first)}${rest.length ? ` +${rest.length}` : ''}` : '',

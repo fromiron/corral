@@ -13,9 +13,11 @@ import {
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { ASSISTANT_FACE, useAssistant } from './assistant.ts';
+import { NO_MODEL } from './implicitChoice.ts';
 import { EditorDialog, FaceField, Labelled, problemOf, useSaving } from './MeetingBotEditor.tsx';
 import { isStarterName, useMeetingBots } from './meetingBots.ts';
 import { useMeetingModels } from './meetingModels.tsx';
+import { useNewConversationDefault } from './newConversationDefault.ts';
 
 const written = ({ name, face, model, instructions }: AssistantDraft): AssistantDraft => ({
   name: name.trim(),
@@ -66,7 +68,12 @@ function AssistantFields({
 }) {
   const t = useTranslations('Assistant');
   const tb = useTranslations('MeetingBots');
+  const tc = useTranslations('Composer.models');
   const models = useMeetingModels(busy);
+  const standing = useNewConversationDefault();
+  const inherited = !models.live
+    ? models.pick(0)
+    : (standing.choice ?? (standing.state === 'ready' ? models.pick(0) : NO_MODEL));
   return (
     <>
       <FaceField
@@ -88,7 +95,12 @@ function AssistantFields({
         <span aria-hidden className="pl-2.5 text-muted-foreground">
           {tb('model')}
         </span>
-        {models.field(tb('model'), draft.model ?? models.pick(0), (model) => onChange({ model }))}
+        {models.field(
+          tb('model'),
+          draft.model ?? inherited,
+          (model) => onChange({ model }),
+          standing.state === 'failed' ? tc('defaultFailed') : undefined,
+        )}
       </div>
       {simple ? null : (
         <Labelled label={t('instructions')}>

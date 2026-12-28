@@ -243,6 +243,17 @@ export function createDemoWorkspaces(
     fileEditOperation: noDocuments,
     reconcileFileEdits: noDocuments,
     binding: (projectId) => as(call('binding', projectId)),
+    checkCandidates: async (projectId) => {
+      const binding = await workspaces.binding(projectId);
+      if (!binding) throw new Error('this project has no folder');
+      return {
+        bindingId: binding.bindingId,
+        checksRevision: binding.checksRevision,
+        packageManager: null,
+        candidates: [],
+        reason: 'manifest_unavailable',
+      };
+    },
     bind: (projectId, path) => as(call('bind', projectId, path)),
     configure: (projectId, change) => as(call('configure', projectId, change)),
     unbind: (projectId) => as(call('unbind', projectId)),
@@ -260,6 +271,11 @@ export function createDemoWorkspaces(
     folderFileVersions: (projectId, path) => as(call('folderFileVersions', projectId, path)),
     markReviewed: (sessionId) => as(call('markReviewed', sessionId)),
     verifications: (sessionId) => as(call('verifications', sessionId)),
+    snapshotVerifications: async () => ({ target: null, records: [] }),
+    startSnapshotVerification: async () => {
+      throw new Error('Snapshot verification requires the local server.');
+    },
+    preparationOutput: async () => ({ available: false }),
     verify: () => as(call('verify')),
     cancelVerification: () => as(call('verify')),
     fileOperations: (sessionId, filter) => as(call('fileOperations', sessionId, filter)),

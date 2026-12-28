@@ -1,5 +1,5 @@
 import type { WorkspaceBindingView } from '@corral/client';
-import type { ModelChoice, TextAttachment } from '@corral/contracts';
+import type { TextAttachment } from '@corral/contracts';
 import { REQUEST_TEXT_MAX, requestMode } from '@corral/core';
 import {
   Button,
@@ -33,11 +33,16 @@ import { AutoModelMenu } from './AutoModelMenu.tsx';
 import { useExternalAgents } from './automation.ts';
 import {
   beginFirstSend,
+  firstChoice,
+  firstChoiceKey,
   firstCreation,
   firstDraftKey,
+  forgetFirstChoice,
   forgetFirstCreation,
   transferFirstDraft,
 } from './firstRequest.ts';
+import { choiceUnread, modelReadProblem, NO_MODEL, useImplicitChoice } from './implicitChoice.ts';
+import { ModelReadNotice } from './ModelReadNotice.tsx';
 import { useFirstExternalChoice } from './meetingModels.tsx';
 import {
   modelChoiceFor,
@@ -46,12 +51,11 @@ import {
   sessionRunMode,
 } from './modelChoice.ts';
 import { useSettingsNavigation } from './navigation.ts';
-import { useNewConversationDefault } from './newConversationDefault.ts';
 import { usePreferences } from './preferences.ts';
 import { ComposerCard } from './session/composer/ComposerCard.tsx';
 import { parseComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 import { TextAttachmentPicker } from './TextAttachments.tsx';
-import type { ProfileInfo } from './useModels.ts';
+import { useModelProfiles } from './useModels.ts';
 import { usePermissionSetting } from './usePermissionSetting.ts';
 
 const FIRST_WORDS = [{ key: 'canDo', icon: CircleHelp }] as const;
@@ -63,16 +67,14 @@ const WORDS = [
 
 export function FirstRequest({
   projectId,
-  profiles,
   binding,
   focus,
   assistant,
 }: {
   projectId: string;
-  profiles: ProfileInfo[] | null;
   binding: WorkspaceBindingView | null | undefined;
   focus: boolean;
-  assistant?: { first: boolean; model: ModelChoice | undefined };
+  assistant?: { first: boolean };
 }) {
   const services = useServices();
   const router = useRouter();
@@ -85,12 +87,16 @@ export function FirstRequest({
   const ts = useTranslations('Sessions');
   const policy = useTranslations('Composer.permissionMode');
   const { sendKey, newAdvisor } = usePreferences();
-  const standing = useNewConversationDefault();
+  const profileRead = useModelProfiles(true);
+  const profiles = profileRead === 'failed' ? null : profileRead;
+  const implicit = useImplicitChoice(Boolean(assistant));
   const { repository, mode, live } = services;
   const [raw, remember] = useRemembered<string | null>(firstDraftKey(services, projectId), null);
   const draft = useMemo(() => parseComposerDraft(typeof raw === 'string' ? raw : null), [raw]);
   const { text, attachments = [] } = draft;
-  const [selected, choose] = useState<ModelChoice | null>(null);
+  const [picked, choose] = useRemembered<unknown>(firstChoiceKey(services, projectId), null);
+  const selected = useMemo(() => firstChoice(picked), [picked]);
+  const [asked, ask] = useState(false);
   const [picking, pick] = useState(false);
   const [reading, read] = useState(false);
   const [stage, working] = useState<'busy' | 'savingModel' | 'opening' | null>(null);
@@ -116,15 +122,19 @@ export function FirstRequest({
   const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const managed = !profiles || profiles.some((entry) => entry.available);
   const spare = useFirstExternalChoice(assistant && !managed ? agents : []);
-  const chosen = selected ?? (assistant ? assistant.model : standing.choice) ?? spare;
+  const chosen = selected ?? implicit.choice ?? (implicit.state === 'ready' ? spare : null);
+  const reads = { live: runMode === 'live', explicit: selected, implicit, profileRead };
+  const unread = choiceUnread(reads);
+  const readProblem = modelReadProblem(reads);
   const advisor =
     !assistant && profiles?.some((p) => p.profileId === newAdvisor && p.available)
       ? newAdvisor
       : null;
   const choice = modelChoiceFor(chosen, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
-  const blocked =
-    modelNotReady(choice, profiles, runMode) || reasoningUnsupported(choice, profiles, runMode);
+  const notReady = modelNotReady(choice, profiles, runMode);
+  const reasoning = !notReady && reasoningUnsupported(choice, profiles, runMode);
+  const blocked = notReady || reasoning;
   const unconnected =
     Boolean(assistant) && runMode === 'live' && !managed && !chosen?.externalAgent;
   const command = text.trimStart().startsWith('/') && !requestMode(text);
@@ -135,7 +145,8 @@ export function FirstRequest({
     text.trim().length > 0 &&
     !tooLong &&
     !blocked &&
-    standing.ready &&
+    !unread &&
+    (selected !== null || implicit.state !== 'loading') &&
     binding !== undefined &&
     !!level;
   const [focusOnArrival] = useState(focus);
@@ -162,8 +173,8 @@ export function FirstRequest({
   const open = async (deliver: boolean) => {
     if (sending.current || disabled || (!text.trim() && !attachments.length)) return;
     if (deliver && !canSend) {
-      if (blocked && profiles) {
-        fail(t('model'));
+      if (notReady && profiles) {
+        ask(true);
         input.current
           ?.closest('[data-slot="empty-state"], [data-testid="project-request"]')
           ?.querySelector<HTMLAnchorElement>('a[data-connect-model]')
@@ -198,8 +209,8 @@ export function FirstRequest({
         if (current()) fail(t('hold'));
         return;
       }
-      if ((chosen || advisor) && current()) {
-        working('savingModel');
+      if (chosen || advisor) {
+        if (present.current) working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
           ...(chosen ? { choice: chosen } : {}),
           ...(advisor ? { advisor: { modelProfile: advisor } } : {}),
@@ -213,6 +224,7 @@ export function FirstRequest({
         return;
       }
       forget();
+      if (selected) forgetFirstChoice(services, projectId, selected);
       if (!current()) {
         projectsChanged();
         return;
@@ -248,7 +260,17 @@ export function FirstRequest({
   };
   const problem =
     failure ??
-    (tooLong ? t('over', { max: REQUEST_TEXT_MAX }) : permission.error ? t('permissions') : null);
+    (tooLong
+      ? t('over', { max: REQUEST_TEXT_MAX })
+      : permission.error
+        ? t('permissions')
+        : reasoning
+          ? tc('reasoningUnsupportedHint')
+          : notReady && profiles && chosen && managed
+            ? ts('modelNotReady', { model: profile?.label ?? choice.modelProfile })
+            : notReady && profiles && asked
+              ? t('model')
+              : null);
   const said = (
     <>
       {stage ? (
@@ -362,16 +384,23 @@ export function FirstRequest({
                 <AutoModelMenu
                   limitShortcut
                   readOnly={Boolean(assistant)}
-                  value={choice}
+                  value={unread ? NO_MODEL : choice}
                   profiles={profiles ?? []}
                   agents={agents}
                   simulation={runMode === 'mock' && !chosen ? 'server' : null}
-                  {...(!chosen && !profile ? { missingName: tc('modelPicker.unavailable') } : {})}
-                  showReasoning={!!profile || !!choice.externalAgent}
+                  {...(unread
+                    ? { missingName: ts('autoModel') }
+                    : !chosen && !profile
+                      ? { missingName: tc('modelPicker.unavailable') }
+                      : {})}
+                  showReasoning={!unread && (!!profile || !!choice.externalAgent)}
                   disabled={busy}
                   open={picking}
                   onOpenChange={pick}
-                  onChange={choose}
+                  onChange={(next) => {
+                    fail(null);
+                    choose(next);
+                  }}
                 />
               ) : runMode === 'mock' ? (
                 <span className="text-caption text-muted-foreground">{tc('modelPicker.demo')}</span>
@@ -388,6 +417,13 @@ export function FirstRequest({
           }
         />
       </fieldset>
+      {readProblem && readProblem !== 'assistant' ? (
+        <ModelReadNotice
+          problem={readProblem}
+          implicit={implicit}
+          onRead={() => input.current?.focus()}
+        />
+      ) : null}
       {assistant ? (
         <div className="flex min-h-8 flex-wrap items-center justify-center gap-1">
           {problem || stage || text.trim() ? null : (

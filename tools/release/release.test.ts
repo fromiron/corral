@@ -372,7 +372,7 @@ test('feed generation hashes final artifacts before replacing a channel descript
   const run = () =>
     execFileSync(
       process.execPath,
-      ['apps/desktop/scripts/update-manifest.ts', root, '1.0.0', '3', '4'],
+      ['apps/desktop/scripts/update-manifest.ts', root, '1.0.0', '1', '2'],
       {
         env: {
           ...process.env,

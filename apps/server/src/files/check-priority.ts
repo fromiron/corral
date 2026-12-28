@@ -1,27 +1,16 @@
-import { accessSync, constants } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 
-const LOWEST: [program: string, ...args: string[]][] = [
-  ['/usr/bin/ionice', '-c', '3'],
-  ['/usr/bin/nice', '-n', '19'],
-];
-let prefix: string[] | undefined;
-
-function runnable(program: string) {
+export function lowerBackgroundPriority(pid: number) {
+  if (process.platform !== 'linux') return;
   try {
-    accessSync(program, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function lowestPriority(): string[] {
-  prefix ??=
-    process.platform === 'linux' ? LOWEST.filter(([program]) => runnable(program)).flat() : [];
-  return prefix;
-}
-
-export function backgroundLaunch(executable: string, args: readonly string[]) {
-  const [first = executable, ...rest] = [...lowestPriority(), executable, ...args];
-  return { executable: first, args: rest };
+    setPriority(pid, constants.priority.PRIORITY_LOW);
+  } catch {}
+  try {
+    spawn('/usr/bin/ionice', ['-c', '3', '-P', String(pid)], {
+      stdio: 'ignore',
+      env: {},
+      timeout: 1000,
+    }).on('error', () => {});
+  } catch {}
 }

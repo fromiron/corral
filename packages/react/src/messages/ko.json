@@ -822,6 +822,9 @@
     "checkScope": "{execution} · 시도 {attempt} · 설정 r{revision} · 실행 해시 {fingerprint} · 파일 상태 {tree}",
     "checkIdentity": "검사 식별 정보와 지문",
     "checkOnce": "등록된 명령을 고정된 복사본에서 한 번 실행합니다.",
+    "checkPreparation": "먼저 의존성 설치 · 최대 {minutes, number}분",
+    "checkPreparationNote": "의존성 설치 시간은 검사 제한 시간에 포함되지 않습니다. 설치 스크립트는 실행하지 않으며 네트워크를 사용할 수 있습니다.",
+    "checkPreparationInputs": "설치 입력 해시 {digest}",
     "checkUnavailable": "검사 정보를 확인하지 못했습니다. 요청을 거절한 뒤 다시 시도하세요.",
     "checkLoading": "실행할 검사 명령을 불러오는 중…",
     "approveCheck": "이번 검사 한 번 실행",
@@ -1390,6 +1393,8 @@
     "readFailed": "실행을 읽지 못했습니다.",
     "retry": "다시 시도",
     "released": "해제됨",
+    "reviewToApply": "반영 전 변경 검토",
+    "viewApplied": "반영 기록 보기",
     "viewChanges": "변경 보기",
     "split": "갈린 자리",
     "filesFromThen": "그때 파일로",
@@ -1813,7 +1818,7 @@
     "notGit": "Git 저장소가 아닙니다. 대화가 이 폴더를 읽고 명령을 실행합니다. 워크트리에는 Git이 필요합니다.",
     "gitStatus": "{branch} · {head} · 커밋하지 않은 변경 {changed, plural, other {#개}}",
     "checksHeading": "검사",
-    "checksHint": "셸 없이, 대화의 워크트리에서, 실행을 누를 때만 돕니다. 한 줄에 하나: 이름 = 명령과 인자.",
+    "checksHint": "검사 명령은 셸 없이 임시 사본에서 실행합니다. 워크트리에서는 직접 실행하거나 작업이 끝난 뒤 자동으로 실행할 수 있습니다. 원본 폴더에서는 현재 스냅숏을 직접 검사할 수 있습니다. 한 줄에 하나씩 이름 = 명령과 인자 형식으로 입력하세요.",
     "saveChecks": "검사 저장",
     "checksPlaceholder": "테스트 = npm t",
     "checkErrors": {
@@ -1913,7 +1918,6 @@
     },
     "checkMeta": "종료 코드 {code} · {ms} ms",
     "stale": "이전 버전 기준",
-    "timedOut": "시간 초과",
     "noChecks": "이 프로젝트에 등록한 검사가 없습니다",
     "chooseFile": "파일을 고르면 변경 내용이 보입니다",
     "operations": "파일 쓰기 기록",
@@ -1954,10 +1958,32 @@
     "retry": "다시 시도",
     "runChangedNothing": "이 실행은 파일을 바꾸지 않았습니다",
     "nothingChanged": "바뀐 파일이 없습니다",
-    "isolatedChecksNote": "검사는 시작 시점의 별도 복사본에서 실행합니다. Git 제외 대상인 의존성은 복사하지 않으므로, 필요하면 의존성을 준비하는 검사 스크립트를 등록하세요.",
+    "isolatedChecksNote": "검사는 임시 사본에서 실행합니다. 설치한 의존성처럼 Git이 무시하는 파일은 포함되지 않습니다. 프로젝트 설정에서 검사별로 의존성을 먼저 설치하도록 지정할 수 있습니다. Linux 격리 검사({isolation})에서는 이 옵션을 사용할 수 없습니다.",
     "cancelCheck": "검사 중지",
     "checkEvidence": "실행 근거",
     "checkFingerprint": "설정 r{revision} · 실행 해시 {hash} · 파일 상태 {tree}",
+    "preparation": {
+      "heading": "검사 전 의존성 설치",
+      "hint": "이 옵션을 켠 검사에 앞서 임시 사본에서 {command} 명령을 실행합니다. 패키지는 전용 저장소에 내려받습니다. 네트워크를 사용할 수 있어 Linux 격리 검사({isolation})와 함께 쓸 수 없습니다. 프로젝트에 지정된 정확한 {version} 버전이 설치돼 있어야 하며 Git이 {lockfile} 파일을 추적해야 합니다.",
+      "title": "검사 준비: {method}",
+      "state": {
+        "running": "진행 중",
+        "succeeded": "완료",
+        "failed": "실패",
+        "cancelled": "취소됨"
+      },
+      "seconds": "{seconds, number}초",
+      "output": "의존성 설치 출력",
+      "loading": "불러오는 중…",
+      "truncated": "출력 일부를 생략했습니다.",
+      "unavailable": "의존성 설치 출력을 더 이상 볼 수 없습니다. 서버는 최근 사용한 출력 64건만 보관하며 서버를 종료하면 모두 삭제합니다.",
+      "unread": "의존성 설치 출력을 읽지 못했습니다. {reason}",
+      "refused": {
+        "runtime_unavailable": "검사에 필요한 {version} 실행 파일을 확인하지 못했습니다. {manifest}의 packageManager에 지정된 버전과 일치하는지 확인하세요.",
+        "preparation_inputs_unsupported": "현재 프로젝트 설정으로는 의존성을 먼저 설치할 수 없습니다. {manifest}의 packageManager에 정확한 {version} 버전이 지정돼 있는지, Git이 {lockfile} 파일을 추적하는지 확인하세요. 워크스페이스와 패키지 관리자 설정도 확인하세요."
+      },
+      "isolated": "Linux 격리 검사에서는 의존성을 먼저 설치할 수 없습니다. 프로젝트 설정에서 이 검사의 의존성 설치를 끄세요."
+    },
     "checkCleanupUnknown": "프로세스 정리를 확인하지 못했습니다. 통과 근거로 사용할 수 없습니다.",
     "checkReportState": {
       "queued": "대기",
@@ -2025,7 +2051,33 @@
       "planned": "시작함",
       "failed": "실패"
     },
-    "folder": "폴더"
+    "folder": "폴더",
+    "suggestedChecks": "{manifest}에서 찾은 명령",
+    "addCheck": "{command} 추가",
+    "checkNotice": {
+      "duplicate": "이미 목록에 있는 명령입니다.",
+      "limit": "검사는 최대 {max}개까지 추가할 수 있습니다. 기존 검사를 하나 삭제한 뒤 다시 시도하세요.",
+      "invalid": "검사 등록 형식에 맞지 않아 명령을 추가하지 못했습니다."
+    },
+    "checkConflict": {
+      "heading": "검사를 저장하지 못했습니다. 편집하는 동안 등록된 검사나 연결된 폴더가 바뀌었습니다. 초안은 그대로 남아 있습니다.",
+      "current": "현재 프로젝트에 저장된 검사 목록입니다. 초안을 저장하면 이 목록을 덮어씁니다.",
+      "none": "현재 저장된 검사가 없습니다.",
+      "keep": "내 초안 유지",
+      "discard": "초안 버리고 저장된 검사 사용"
+    },
+    "snapshot": {
+      "run": "현재 스냅숏 검사",
+      "runNamed": "현재 스냅숏 검사: {name}",
+      "note": "현재 원본 폴더의 임시 사본을 검사합니다. 이 검사로 이전 실행의 결과를 검증할 수 없습니다. 임시 사본은 파일 접근을 격리하지 않습니다.",
+      "label": "스냅숏 {tree} · {time}",
+      "records": "스냅숏 검사 기록",
+      "unconfirmed": "검사 시작 여부를 확인하지 못했습니다. 이 화면에서 같은 검사 버튼을 다시 누르면 기존 요청을 확인합니다. 검사를 중복 실행하지 않습니다.",
+      "unread": "스냅숏 검사 기록을 새로 불러오지 못했습니다. 표시된 결과가 최신 상태가 아닐 수 있습니다.",
+      "unknown": "검사 방식을 불러오지 못했습니다. 다시 시도한 뒤 검사를 시작하세요.",
+      "busy": "다른 작업이 원본 폴더에 쓰고 있습니다. 작업이 끝난 뒤 다시 시도하세요.",
+      "limit": "스냅숏 한도를 초과했습니다. 파일은 최대 10,000개, 파일당 8 MiB, 전체 64 MiB까지 검사할 수 있습니다."
+    }
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2071,6 +2123,13 @@
     },
     "revert": "되돌리기",
     "retrySend": "같은 요청 결과 확인",
+    "finishRecord": "기록 저장 재시도",
+    "recordUnfinished": "요청은 전달됐지만 기록을 저장하지 못했습니다. ‘기록 저장 재시도’를 눌러도 요청은 다시 전송되지 않습니다.",
+    "deleteFailed": "의견 초안을 삭제하지 못했습니다. 다시 시도하세요.",
+    "stateFailed": "의견 상태를 변경하지 못했습니다. 다시 시도하세요.",
+    "recordFull": "요청은 전달됐지만 대화 기록 한도에 도달해 저장하지 못했습니다. 요청을 다시 보내지 말고 새 대화에서 이어 가세요.",
+    "recordRefused": "요청은 전달됐지만 대화 기록을 저장하지 못했습니다. {message}",
+    "recordConflict": "같은 요청 ID로 다른 내용이 이미 기록돼 있습니다. 대화 기록을 확인하세요.",
     "sendUnconfirmed": "요청 또는 기록 결과를 확인하지 못했습니다. 새로 보내기 전에 같은 요청의 결과를 확인하세요.",
     "modelsUnavailable": "모델 연결 정보를 아직 확인하지 못했습니다. 보내기 전에 모델 설정을 확인하세요.",
     "tabReview": "검토",
@@ -2263,7 +2322,8 @@
       "partial": "파일 {reverted, number}개를 되돌렸고 {kept, number}개는 그대로 두었습니다.",
       "failed": "반영을 되돌리지 못했습니다.",
       "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
-    }
+    },
+    "setUpChecks": "검사 설정"
   },
   "Goal": {
     "name": "목표",
@@ -2611,6 +2671,8 @@
       "mockNote": "이 대화에서는 모의 모델을 사용합니다.",
       "settings": "모델 설정",
       "connect": "모델 연결",
+      "listFailed": "모델 목록을 불러오지 못했습니다.",
+      "defaultFailed": "기본 모델 설정을 불러오지 못했습니다.",
       "useSimulated": "시뮬레이션으로 보내기",
       "state": {
         "ready": "연결됨",
@@ -5269,7 +5331,8 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "프로젝트 설정 열기"
+    "openProjectTools": "프로젝트 설정 열기",
+    "reviewSuggested": "추천 검사 {count, number}개 검토"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -5435,7 +5498,14 @@
         "only_on_head": "Head에만",
         "not_run": "실행 안 됨"
       },
-      "output": "{name} 출력",
+      "conditions": {
+        "configuration_changed": "검사 조건 불일치"
+      },
+      "output": {
+        "base": "Base 출력",
+        "head": "Head 출력"
+      },
+      "outputUnread": "이 검사 기록의 출력을 불러올 수 없습니다.",
       "noOutput": "기록된 출력이 없습니다."
     },
     "visual": {
@@ -6786,6 +6856,9 @@
     },
     "cancelled": "이 단계는 취소되었습니다.",
     "diagnostics": "진단 정보",
+    "copyDiagnostics": "진단 정보 복사",
+    "diagnosticsCopied": "복사됨",
+    "diagnosticsCopyFailed": "복사하지 못했습니다. 진단 내용을 선택해 복사하세요.",
     "recorded": "기록된 이유",
     "code": {
       "TARGET_NOT_FOUND": "요청한 파일·폴더 또는 대상을 찾을 수 없습니다.",
@@ -8300,7 +8373,29 @@
       "error": "검사 중 오류",
       "inconclusive": "판정 불가",
       "not_evaluated": "판정 없음",
-      "unavailable": "결과를 확인하지 못함"
+      "unavailable": "결과를 확인하지 못함",
+      "runtime_unavailable": "필요한 도구 버전이 없음",
+      "setup_failed": "의존성 설치 실패",
+      "setup_changed_tree": "의존성 설치 중 임시 사본의 파일이 바뀜",
+      "timed_out": "제한 시간 초과",
+      "signal": "시그널로 검사 중단",
+      "target_changed": "검사 중 임시 사본의 파일이 바뀜",
+      "checked_earlier_tree": "이전 버전을 검사함",
+      "target_unconfirmed": "파일 상태를 확인하지 못함",
+      "isolation_unconfirmed": "격리 상태를 확인하지 못함",
+      "cleanup_unconfirmed": "검사 프로세스 종료 또는 임시 파일 정리를 확인하지 못함"
+    },
+    "next": {
+      "runtime_unavailable": "프로젝트에 지정된 도구 버전과 설치 상태를 확인한 뒤 다시 검사하세요.",
+      "setup_failed": "의존성 설치 출력에서 오류를 확인한 뒤 다시 검사하세요.",
+      "setup_changed_tree": "의존성 설치 중 임시 사본의 파일이 바뀌었습니다. 설치 설정을 확인한 뒤 다시 검사하세요.",
+      "start_failed": "프로젝트 설정에서 명령을 확인하세요.",
+      "timed_out": "검사 범위와 제한 시간을 확인한 뒤 다시 실행하세요.",
+      "signal": "다시 실행하세요. 반복되면 출력에서 비정상 종료 원인을 확인하세요.",
+      "target_changed": "파일을 바꾸지 않고 확인만 하는 명령을 사용하세요.",
+      "target_unconfirmed": "검사를 다시 실행하세요.",
+      "isolation_unconfirmed": "검사를 다시 실행하세요.",
+      "cleanup_unconfirmed": "검사 프로세스가 종료됐는지, 임시 파일이 정리됐는지 확인한 뒤 다시 실행하세요."
     }
   },
   "Claims": {
@@ -8619,6 +8714,7 @@
       "goal_failed": "목표를 달성하지 못했습니다.",
       "not_run": "필수 검사를 실행하지 못했습니다.",
       "target_changed": "검사한 결과가 바뀌었습니다. 현재 버전을 다시 확인하세요.",
+      "checked_earlier_tree": "이전 버전을 검사한 결과입니다. 현재 파일로 다시 검사하세요.",
       "interrupted": "결과를 확인하기 전에 요청이 중단됐습니다.",
       "inconclusive": "검토자가 결과를 판정하지 못했습니다.",
       "review_unavailable": "검토 모델의 연결을 확인하세요.",
@@ -8771,5 +8867,29 @@
     "comments": "의견 {count, number}개",
     "back": "변경",
     "menuChecks": "검사 기록"
+  },
+  "AgentCommands": {
+    "heading": "에이전트가 실행한 명령",
+    "note": "에이전트가 직접 실행한 명령입니다. 등록된 프로젝트 검사에 포함되지 않으며 Base와 비교하지 않습니다.",
+    "exited": "종료 코드 {code}",
+    "exitUnknown": "종료 코드 미확인",
+    "signalled": "{signal} 신호로 중단",
+    "signalUnknown": "신호로 중단",
+    "timedOut": "시간 초과",
+    "cancelled": "취소됨",
+    "cwd": "실행 위치 {cwd}",
+    "sameFiles": "실행 종료 시점의 파일과 일치",
+    "changedDuring": "명령 실행 중 파일이 바뀜",
+    "changedAfter": "명령 종료 후 실행이 끝나기 전에 파일이 바뀜",
+    "changedDuringUnknown": "명령 실행 중 파일 변경 여부 미확인",
+    "changedAfterUnknown": "실행 종료 시점의 파일과 비교할 수 없음",
+    "filesUnknown": "파일 변경 미확인",
+    "earlier": "이전 실행 {count, number}회",
+    "failedEarlier": "앞서 실패함",
+    "olderOmitted": "이 명령의 이전 실행 기록 일부를 생략했습니다.",
+    "moreOmitted": "이전 명령 일부를 생략했습니다.",
+    "register": "검사 초안에 추가",
+    "registered": "프로젝트 검사로 등록됨",
+    "registrationFull": "프로젝트에는 검사를 최대 {max}개까지 등록할 수 있습니다."
   }
 }

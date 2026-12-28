@@ -35,12 +35,17 @@ import { ComparedContinuation } from '../../workbench/ComparedContinuation.tsx';
 import { type ReviewSearch, reviewSessionSearch } from '../../workbench/panels/routes.ts';
 import { useReading } from '../../workbench/reading.ts';
 import { runIdentity } from '../../workbench/runIdentity.ts';
+import { holdReview, reviewFromAnswer } from '../../workbench/runReview.ts';
 import {
   comparedView,
   compareInspectionLink,
   comparisonDestination,
   comparisonSource,
+  inspectionLinkState,
   inspectionTarget,
+  rememberInspection,
+  restoreInspection,
+  sameTabClick,
 } from '../../workbench/traceInspection.ts';
 import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts';
 
@@ -90,6 +95,56 @@ function externalModelOf(
       modelId: snapshot.main.externalAgentConfig?.model.value ?? null,
     },
   ]);
+}
+
+const resultLink = `inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`;
+
+function ApplyLink({
+  bundle,
+  compare,
+}: {
+  bundle: RunResultBundle;
+  compare: CompareReturnEnvelope;
+}) {
+  const t = useTranslations('Compare');
+  const { workspaces } = useServices();
+  const navigate = compareRoute.useNavigate();
+  const [reading, setReading] = useState(false);
+  const { sessionId, runId } = bundle;
+  const anchor = inspectionTarget('review', sessionId, 'apply', runId);
+  const to = { to: '/sessions/$sessionId' as const, params: { sessionId } };
+  const applied = bundle.integrations.length > 0 || Boolean(bundle.sessionReview?.integration);
+  const open = async (link: HTMLAnchorElement) => {
+    if (!workspaces || reading) return;
+    link.focus({ preventScroll: true });
+    setReading(true);
+    const [search, opening] = await reviewFromAnswer(workspaces, bundle);
+    setReading(false);
+    if (!link.isConnected || document.activeElement !== link) return;
+    rememberInspection(inspectionTarget('review', sessionId), anchor, link, compare);
+    await navigate({
+      ...to,
+      search: reviewSessionSearch({ ...search, compare }),
+      state: (previous) => ({ ...inspectionLinkState(previous), ...holdReview(opening) }),
+    });
+  };
+  return (
+    <Link
+      {...to}
+      search={reviewSessionSearch({ scope: 'session', compare })}
+      ref={(el) => restoreInspection(anchor, el)}
+      aria-busy={reading || undefined}
+      onClick={(event) => {
+        if (!sameTabClick(event)) return;
+        event.preventDefault();
+        void open(event.currentTarget);
+      }}
+      className={`${resultLink} aria-busy:cursor-progress`}
+    >
+      {t(applied ? 'viewApplied' : 'reviewToApply')}
+      <ChevronRight aria-hidden="true" className="size-3.5" />
+    </Link>
+  );
 }
 
 /** `/compare?runs=`: runs side by side. Reads only; nothing is started. */
@@ -470,14 +525,20 @@ export function ComparePage() {
             }}
             changesAction={(run) => {
               const sessionId = sessionOf(run);
+              const bundle = readOf(run)?.bundle;
               return sessionId ? (
-                <Link
-                  {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId })}
-                  className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
-                >
-                  {t('viewChanges')}
-                  <ChevronRight aria-hidden="true" className="size-3.5" />
-                </Link>
+                <>
+                  <Link
+                    {...reviewLink(sessionId, { scope: 'run', runId: run.projection.runId })}
+                    className={resultLink}
+                  >
+                    {t('viewChanges')}
+                    <ChevronRight aria-hidden="true" className="size-3.5" />
+                  </Link>
+                  {bundle?.source === 'worktree' ? (
+                    <ApplyLink bundle={bundle} compare={compare} />
+                  ) : null}
+                </>
               ) : null;
             }}
             briefAction={(run) => {
@@ -492,7 +553,7 @@ export function ComparePage() {
                     inspectionTarget('brief', sessionId, run.projection.runId),
                     compare,
                   )}
-                  className={`inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`}
+                  className={resultLink}
                 >
                   {resultText('openBrief')}
                   <ChevronRight aria-hidden="true" className="size-3.5" />

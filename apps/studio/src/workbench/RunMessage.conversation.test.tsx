@@ -251,9 +251,11 @@ it('a failed turn says so once, with its readable cause and the next action', as
   expect(notice?.textContent).toContain(messages.Failure.provider.RATE_LIMIT);
   expect(notice?.textContent).toContain(messages.Failure.recovery.RATE_LIMIT);
   expect(notice?.querySelector('details')?.open).toBe(false);
-  // The next action sits with it, and nothing else in the turn repeats the state.
-  expect(notice?.querySelector('button')?.textContent).toBe('Retry request');
-  expect(container.querySelectorAll('button')).toHaveLength(1);
+  // The next action sits with it, the only button outside the closed diagnostics, and nothing
+  // else in the turn repeats the state.
+  const actions = [...container.querySelectorAll('button')].filter((b) => !b.closest('details'));
+  expect(actions.map((button) => button.textContent)).toEqual(['Retry request']);
+  expect(notice?.contains(actions[0] ?? null)).toBe(true);
   expect((container.textContent ?? '').match(/Failed/g)).toHaveLength(1);
   expect(container.querySelector('[data-testid="agent-activity"]')).toBeNull();
   // It made nothing, so its tail counts no results.

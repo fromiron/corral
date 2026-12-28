@@ -4,6 +4,10 @@ import { createReadStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { valid } from 'semver';
+import {
+  CURRENT_VERSION,
+  MIN_MIGRATABLE_VERSION,
+} from '../../../packages/storage-sqlite/src/schema-version.ts';
 import { compatibleUpdate, updateChannel } from '../src/update-policy.ts';
 
 interface ReleaseOptions {
@@ -40,6 +44,14 @@ export async function generateUpdateManifests(
     minVersion: options.storageMinVersion,
     maxVersion: options.storageMaxVersion,
   };
+  assert(
+    Number.isSafeInteger(corralStorage.minVersion) &&
+      Number.isSafeInteger(corralStorage.maxVersion) &&
+      corralStorage.minVersion >= MIN_MIGRATABLE_VERSION &&
+      corralStorage.minVersion <= corralStorage.maxVersion &&
+      corralStorage.maxVersion <= CURRENT_VERSION,
+    `Storage versions must form an inclusive range within ${MIN_MIGRATABLE_VERSION}–${CURRENT_VERSION}`,
+  );
   if (options.releaseDate !== undefined)
     assert(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(

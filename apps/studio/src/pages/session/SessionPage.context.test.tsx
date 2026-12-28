@@ -64,7 +64,6 @@ vi.mock('../../workbench/useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
 }));
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
-  ImageAttachmentPicker: () => null,
   ImageAttachmentList: () => null,
   useImageUploads: () => ({ available: false, busy: false, upload: async () => [] }),
 }));

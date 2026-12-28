@@ -23,6 +23,12 @@ pnpm release:gate
 
 [Release evidence](../../.github/workflows/release.yml)는 수동 실행 또는 태그 워크플로의 호출을 받아 `--core`를 실행하고 `deterministic-release-evidence`에 결과와 인벤토리를 보관한다. 담당자는 브라우저와 성능까지 포함한 전체 게이트를 로컬에서 확인한다. `--core` 결과만 사용하면 최종 검사가 실패한다.
 
+### 출시 전 확인
+
+- [PR 게이트](../../.github/workflows/pr.yml)의 결과와 같은 후보의 출시 증거를 각각 확인한다. PR의 기본 브라우저 검사는 Chromium 스모크 두 건이다.
+- Linux에서 격리 동작을 검증할 때는 `CORRAL_SANDBOX_PROBE=1 pnpm test:release`를 실행한다. 기본 실행에서는 [격리 검사](../../tools/release/sandbox.test.ts)를 건너뛴다. [프로브](../../tools/sandbox/probe.ts)는 Bubblewrap이 호스트 파일·네트워크 접근을 차단하고 작업을 취소했을 때 하위 프로세스까지 정리하는지 확인한다. 실제 워커와 검사 실행, 캔버스 격리는 각 기능의 테스트에서 확인한다.
+- 저장소 형식이 바뀌면 [데이터 보존 기준](../specs/desktop-contract.md#sqlite-데이터-보존)에 따라 신규 DB와 지원하는 이전 DB의 업그레이드 결과, 실패 시 원상 복구와 업데이트 전 백업의 복원 결과를 확인한다.
+
 ## 현재 후보와 실제 모델 결과
 
 [소스 SHA-256](../../tools/release/candidate.ts)은 Git 추적 파일과 무시되지 않은 새 파일의 경로를 정렬하고 작업 트리의 내용을 읽어 계산한다. 삭제, 미커밋 수정, 심볼릭 링크에 적힌 경로도 반영한다. 같은 커밋이라도 이 값이 바뀌면 다른 후보다. 검증을 시작한 뒤 소스를 바꾸면 바뀐 후보에 맞는 증거가 필요하다.
@@ -80,9 +86,13 @@ PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에
 node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storage_min" "$storage_max"
 ```
 
-`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. 마지막 인자로 시간대가 포함된 ISO 8601 시각을 추가할 수 있다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 SHA-512와 파일 크기를 계산해 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`과 `update-channel.json`을 같은 디렉터리에 쓴다. 다른 채널을 선택하면 `latest` 자리에 채널명이 들어간다. 세 다운로드 파일을 먼저 올리고 YML을 게시한다. 채널 기록은 패키징 설정과 대조한다.
+`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. v2의 [지원 범위](../../packages/storage-sqlite/src/schema-version.ts)는 양 끝을 포함해 1~2다. 호환되는 v1에서 v2로 올릴 수 있으면 `1 2`, 이미 v2인 작업 공간에만 배포하려면 `2 2`를 쓴다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 범위를 벗어난 값, 정수가 아닌 값, 최솟값이 최댓값보다 큰 범위를 거부한다. `corralSchemaVersions`의 통신 형식은 `0.1`로 유지한다.
+
+마지막 인자로 시간대가 포함된 ISO 8601 시각을 추가할 수 있다. 생성기는 SHA-512와 파일 크기를 계산해 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`과 `update-channel.json`을 같은 디렉터리에 쓴다. 다른 채널을 선택하면 `latest` 자리에 채널명이 들어간다. 세 다운로드 파일을 먼저 올리고 YML을 게시한다. 채널 기록은 패키징 설정과 대조한다.
 
 ## AUR 패키지
+
+`bubblewrap`은 Linux 워커, 검사 프로세스와 대화형 캔버스를 격리할 때 필요한 선택 의존성이다. `makepkg --printsrcinfo`로 배포할 패키지의 `optdepends`에 포함됐는지 확인한다.
 
 [Publish AUR](../../.github/workflows/aur.yml)는 `fromiron/corral`에서 정식 또는 사전 릴리스를 **공개할 때** `corral-desktop-bin`을 갱신한다. 태그 push나 초안 생성만으로 실행되지 않는다. 재실행은 `main`에서 공개된 태그를 지정한다. 태그는 `vX.Y.Z` 또는 뒤에 `-alpha.N`, `-beta.N`, `-rc.N`을 붙인 형식이어야 한다.
 

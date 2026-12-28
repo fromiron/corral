@@ -31,6 +31,13 @@ import { newCommandId } from '../../../sessionActions.ts';
 import { AutoModelMenu } from '../../../workbench/AutoModelMenu.tsx';
 import { firstLine } from '../../../workbench/conversationOutline.ts';
 import { useReason } from '../../../workbench/handoffOutcome.tsx';
+import {
+  choiceUnread,
+  modelReadProblem,
+  NO_MODEL,
+  useImplicitChoice,
+} from '../../../workbench/implicitChoice.ts';
+import { ModelReadNotice } from '../../../workbench/ModelReadNotice.tsx';
 import { hasUnsentInput, refreshHandoffs } from '../../../workbench/meetingHandoffs.ts';
 import { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
 import {
@@ -115,11 +122,14 @@ export function HandoffSheet({
   const td = useTranslations('MeetingsDecisions');
   const tc = useTranslations('Composer');
   const tp = useTranslations('PlanPanel');
+  const ts = useTranslations('Sessions');
   const failureText = useFailureText();
   const format = useFormatter();
   const { meetings, meetingHandoffs: api, repository, harnesses } = useServices();
   const { nameOf } = useMeetingPeople(view.config);
-  const profiles = useModelProfiles();
+  const profileRead = useModelProfiles(true);
+  const profiles = profileRead === 'failed' ? null : profileRead;
+  const implicit = useImplicitChoice(false);
   const { sessionId, projectId } = session;
   const [pending, setPending] = useState(() => loadPending(sessionId));
   const [chosenBase, setChosenBase] = useState<string | null>(null);
@@ -181,9 +191,18 @@ export function HandoffSheet({
     const card = view.board?.cards.find((item) => item.cardId === cardId);
     return card ? cardName(card) : '';
   };
-  const choice = pending?.execution.choice ?? modelChoiceFor(savedChoice, profiles);
+  const reads = {
+    live: mode === 'live',
+    explicit: pending?.execution.choice ?? savedChoice,
+    implicit,
+    profileRead,
+  };
+  const unread = choiceUnread(reads);
+  const readProblem = modelReadProblem(reads);
+  const choice = modelChoiceFor(reads.explicit ?? implicit.choice, profiles);
   const menuProfiles = mode === 'mock' ? SIMULATED : (profiles ?? []);
   const modelBlocked =
+    unread ||
     modelNotReady(choice, profiles, mode) ||
     reasoningUnsupported(choice, profiles, mode) ||
     (advisor !== null && modelNotReady(advisor, profiles, mode));
@@ -524,7 +543,14 @@ export function HandoffSheet({
               </div>
             </details>
           </fieldset>
-          {modelBlocked ? (
+          {readProblem ? (
+            <ModelReadNotice
+              problem={readProblem}
+              implicit={implicit}
+              settings={false}
+              onRead={() => mainButton.current?.focus()}
+            />
+          ) : modelBlocked && !unread ? (
             <p role="status" className="text-warning">
               {t('modelUnavailable')}
             </p>
@@ -538,9 +564,10 @@ export function HandoffSheet({
         <DialogFooter className="mt-4 flex-wrap items-center">
           <div className="me-auto min-w-0 whitespace-nowrap">
             <AutoModelMenu
-              value={choice}
+              value={unread ? NO_MODEL : choice}
+              {...(unread ? { missingName: ts('autoModel') } : {})}
               profiles={menuProfiles}
-              showReasoning
+              showReasoning={!unread}
               disabled={locked}
               open={modelMenu}
               onOpenChange={setModelMenu}

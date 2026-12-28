@@ -4,7 +4,7 @@ import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
-import { BriefEvidence } from './BriefEvidence.tsx';
+import { BriefEvidence, checkStanding } from './BriefEvidence.tsx';
 import {
   BASE,
   briefView,
@@ -92,6 +92,8 @@ it.each([
   ['newly_failing', 'pass', 'unit failed · newly failing'],
   ['unchanged', 'fail', 'unit failed · failed before the change too'],
   ['only_on_head', 'not_run', 'unit failed'],
+  ['comparison_unavailable', 'fail', 'unit failed'],
+  ['comparison_unavailable', 'inconclusive', 'unit failed'],
 ] as const)(
   'says whether a failure is new when the base was checked: %s',
   async (change, base, said) => {
@@ -102,6 +104,36 @@ it.each([
     expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
   },
 );
+
+it.each([
+  [['pass'], 'unit passed · Comparison unavailable'],
+  [['pass', 'pass'], '2 passed · Comparison unavailable'],
+  [['pass', 'not_run'], '1 of 2 passed · Comparison unavailable'],
+] as const)(
+  'never reads as a plain pass while a check cannot be compared: %j',
+  async (heads, said) => {
+    const rows = heads.map((verdict, index): Check => {
+      const row = check(['unit', 'lint'][index] as string, verdict);
+      return index ? row : { ...row, change: 'comparison_unavailable' };
+    });
+    const brief = briefView({ checksCompare: checksBlock({ rows }) });
+    expect(checkStanding(brief).state).not.toBe('pass');
+    const { container } = await mount(brief);
+    expect(textOf(head(container, 'checks'))).toBe(`Checks${said}`);
+  },
+);
+
+it('keeps the comparison standing in view beside a long check name', async () => {
+  const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
+  const rows: Check[] = [{ ...check(name, 'pass'), change: 'comparison_unavailable' }];
+  const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
+  const result = [...(head(container, 'checks')?.querySelectorAll('span') ?? [])].find((part) =>
+    part.textContent?.includes(name),
+  );
+  expect(result?.textContent).toBe(`${name} passed · Comparison unavailable`);
+  expect(result?.classList).toContain('wrap-anywhere');
+  expect(result?.classList).not.toContain('truncate');
+});
 
 it('never counts a check of an earlier version as this one passing', async () => {
   const rows = [check('unit', 'pass', true)];

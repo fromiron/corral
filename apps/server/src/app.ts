@@ -63,7 +63,6 @@ import {
   OpenedSession,
   OpenPullRequest,
   PermissionMode,
-  PROJECT_TOOL_LIMITS,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type ProofAuthProfile,
@@ -96,6 +95,7 @@ import {
   SetRecoverySettings,
   SetRunNotificationMode,
   StartFrom,
+  StartSnapshotVerification,
   SubSessionRequest,
   TaskStart,
   TERMINAL_RUN_STATUSES,
@@ -104,9 +104,9 @@ import {
   TrustSharedConfig,
   UsageQuery,
   WholeCopyApply,
-  WORKSPACE_CHECKS_MAX,
   WorkCommand,
   type WorkReview,
+  WorkspaceConfiguration,
   type WorkspaceStatusRequest,
   WorkspaceTarget,
   WorktreeCleanupSettings,
@@ -206,6 +206,7 @@ import { ConversationDrafts } from './conversation-drafts.ts';
 import { GoalRunner } from './conversation-goals.ts';
 import { ConversationSignals } from './conversation-signals.ts';
 import { EvidenceRecorder } from './evidence/recorder.ts';
+import { PreparationRefusal } from './files/check-preparation.ts';
 import { registerDeploymentRoutes } from './files/deployment-routes.ts';
 import { registerFileEditRoutes } from './files/edit-routes.ts';
 import { gitText } from './files/git.ts';
@@ -3345,7 +3346,7 @@ async function createCorralServer(
           recovery: { kind: 'review_repository_trust' },
         },
       });
-    if (error instanceof WorktreeSourceError)
+    if (error instanceof WorktreeSourceError || error instanceof PreparationRefusal)
       return fail(reply, error.code, error.message, undefined, error.reason);
     if (error instanceof WorkspaceError) return fail(reply, error.code, error.message);
     if (error instanceof ToolRefusal) return fail(reply, error.code, error.message, error.owner);
@@ -3819,39 +3820,18 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.get<ProjectParams>(
+    '/api/v1/projects/:projectId/workspace/check-candidates',
+    async (request, reply) => {
+      try {
+        return await files.checkCandidates(request.params.projectId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.patch<ProjectParams>('/api/v1/projects/:projectId/workspace', async (request, reply) => {
-    const body = parse(
-      z.strictObject({
-        verifyCommands: z
-          .array(
-            z.strictObject({
-              id: Identifier,
-              name: z.string().min(1).max(PROJECT_TOOL_LIMITS.nameLength),
-              argv: z
-                .array(z.string().min(1).max(PROJECT_TOOL_LIMITS.argumentLength))
-                .min(1)
-                .max(PROJECT_TOOL_LIMITS.parts),
-              timeoutMs: z
-                .int()
-                .min(1000)
-                .max(30 * 60_000),
-            }),
-          )
-          .max(WORKSPACE_CHECKS_MAX)
-          .optional(),
-        setupCommand: z
-          .string()
-          .min(1)
-          .max(32000)
-          .refine((value) => !value.includes('\0'), 'NUL in the setup command')
-          .nullable()
-          .optional(),
-        setupRevision: z.int().min(0).optional(),
-        expectedHash: ContentHash.optional(),
-      }),
-      request,
-      reply,
-    );
+    const body = parse(WorkspaceConfiguration, request, reply);
     if (!body) return reply;
     try {
       return { binding: await files.configure(request.params.projectId, body) };
@@ -4490,6 +4470,34 @@ async function createCorralServer(
       }
     },
   );
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/snapshot-verifications',
+    async (request, reply) => {
+      const { sessionId } = request.params;
+      if (!(await sessionOr404(reply, sessionId))) return reply;
+      reply.header('Cache-Control', 'private, no-store');
+      try {
+        return files.snapshotVerifications(sessionId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/snapshot-verifications',
+    async (request, reply) => {
+      const body = parse(StartSnapshotVerification, request, reply);
+      if (!body) return reply;
+      const { sessionId } = request.params;
+      if (!(await sessionOr404(reply, sessionId))) return reply;
+      try {
+        const verificationId = await files.startSnapshotVerification(sessionId, body);
+        return reply.code(202).send({ verificationId });
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.get<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
     try {
       const tree = await files.treeAsItStands(request.params.sessionId);
@@ -4498,6 +4506,17 @@ async function createCorralServer(
       return workspaceFail(reply, error);
     }
   });
+  app.get<{ Params: { sessionId: string; verificationId: string } }>(
+    '/api/v1/sessions/:sessionId/verifications/:verificationId/preparation-output',
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      try {
+        return files.preparationOutput(request.params.sessionId, request.params.verificationId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.post<SessionParams>('/api/v1/sessions/:sessionId/verifications', async (request, reply) => {
     const body = parse(
       z.strictObject({ commandId: Identifier, operationId: Identifier.optional() }),
@@ -4665,6 +4684,7 @@ async function createCorralServer(
     guarded(async (request, reply) => {
       const body = parse(
         z.strictObject({
+          commandId: Identifier.optional(),
           commentIds: z.array(Identifier).min(1).max(100),
           intent: z.enum(['steer', 'next']),
           runId: Identifier.nullable(),
@@ -4687,7 +4707,7 @@ async function createCorralServer(
   app.get<{ Params: { sessionId: string; runId: string } }>(
     '/api/v1/sessions/:sessionId/runs/:runId/result-bundle',
     guarded(async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>) =>
-      bundles.read(request.params.sessionId, request.params.runId),
+      bundles.read(request.params.sessionId, request.params.runId, { observedCommands: true }),
     ),
   );
   type CheckDiff = { Params: { sessionId: string; runId: string; verificationId: string } };
@@ -5668,6 +5688,7 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
+    files.clearPreparationOutput(sessionId);
     if (ownerProject) testLogins.removeSession(ownerProject, sessionId);
     await previewTools.removePrivateEvidence(sessionId);
     await proofBriefs.removeImages(sessionId);

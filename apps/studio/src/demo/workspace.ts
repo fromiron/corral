@@ -198,6 +198,7 @@ export class DemoWorkspace implements FileTools {
       path: 'demo://example-repo',
       isGit: true,
       verifyCommands: [],
+      checksRevision: 0,
       setupCommand: null,
       setupRevision: 0,
       lastSetupMs: null,

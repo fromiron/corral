@@ -822,6 +822,9 @@
     "checkScope": "{execution} · attempt {attempt} · config r{revision} · {fingerprint} · tree {tree}",
     "checkIdentity": "Check identity and fingerprint",
     "checkOnce": "Runs this registered command once in a frozen copy.",
+    "checkPreparation": "Installs dependencies first · up to {minutes, number} min",
+    "checkPreparationNote": "Installation time is separate from the check’s time limit. Installation scripts are disabled. Corral may use the network.",
+    "checkPreparationInputs": "Installation input hash {digest}",
     "checkUnavailable": "Check details could not be verified. Dismiss this request and try again.",
     "checkLoading": "Loading the exact check command…",
     "approveCheck": "Run this check once",
@@ -1390,6 +1393,8 @@
     "readFailed": "The runs could not be read.",
     "retry": "Try again",
     "released": "Released",
+    "reviewToApply": "Review before applying",
+    "viewApplied": "View record of applied changes",
     "viewChanges": "View changes",
     "split": "Where the runs split",
     "filesFromThen": "with the files from then",
@@ -1813,7 +1818,7 @@
     "notGit": "Not a Git repository. A conversation reads it and runs commands in it. A worktree needs Git.",
     "gitStatus": "{branch} at {head} · {changed, plural, =0 {no uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
     "checksHeading": "Checks",
-    "checksHint": "Commands run without a shell in a conversation's worktree, only when you press Run. One per line: name = command and arguments.",
+    "checksHint": "Checks run without a shell in a temporary copy. You can run them manually or automatically after a worktree run. In the source folder, you can manually check the current snapshot. Enter one check per line in the format name = command and arguments.",
     "saveChecks": "Save checks",
     "checksPlaceholder": "Tests = pnpm test",
     "checkErrors": {
@@ -1913,7 +1918,6 @@
     },
     "checkMeta": "exit {code} · {ms} ms",
     "stale": "for an earlier version",
-    "timedOut": "timed out",
     "noChecks": "No checks for this project",
     "chooseFile": "Choose a file to see its changes",
     "operations": "File writes",
@@ -1954,10 +1958,32 @@
     "retry": "Try again",
     "runChangedNothing": "This run did not change any files",
     "nothingChanged": "No files changed",
-    "isolatedChecksNote": "Checks run in a frozen copy. Ignored dependencies are not copied; register a check script that prepares its own dependencies when needed.",
+    "isolatedChecksNote": "Checks run in a temporary copy that excludes files ignored by Git, such as installed dependencies. In project settings, you can enable dependency installation before individual checks. This option is unavailable with Linux isolation ({isolation}).",
     "cancelCheck": "Stop check",
     "checkEvidence": "Execution evidence",
     "checkFingerprint": "Config r{revision} · fingerprint {hash} · tree {tree}",
+    "preparation": {
+      "heading": "Install dependencies before checks",
+      "hint": "For each selected check, Corral runs {command} in the temporary copy using a private package store. Installation may use the network and is unavailable with Linux isolation ({isolation}). Install the exact {version} release specified by the project and make sure Git tracks {lockfile}.",
+      "title": "Preparation: {method}",
+      "state": {
+        "running": "in progress",
+        "succeeded": "succeeded",
+        "failed": "failed",
+        "cancelled": "cancelled"
+      },
+      "seconds": "{seconds, number} s",
+      "output": "Preparation output",
+      "loading": "Loading…",
+      "truncated": "Some output was omitted.",
+      "unavailable": "This output is no longer available. The server keeps up to 64 recently accessed preparation outputs and clears them on shutdown.",
+      "unread": "Could not read the preparation output. {reason}",
+      "refused": {
+        "runtime_unavailable": "Corral couldn’t verify the required {version} executable. Check that its version matches the packageManager entry in {manifest}.",
+        "preparation_inputs_unsupported": "The project configuration does not support dependency installation before this check. Check the exact {version} release in {manifest}, make sure Git tracks {lockfile}, and review the workspace and package manager settings."
+      },
+      "isolated": "Linux isolation does not support installing dependencies before a check. Turn off dependency installation for this check in project settings."
+    },
     "checkCleanupUnknown": "Process cleanup could not be confirmed. This result cannot establish a pass.",
     "checkReportState": {
       "queued": "Queued",
@@ -2025,7 +2051,33 @@
       "planned": "Started",
       "failed": "Failed"
     },
-    "folder": "Folder"
+    "folder": "Folder",
+    "suggestedChecks": "Suggested from {manifest}",
+    "addCheck": "Add {command}",
+    "checkNotice": {
+      "duplicate": "This command is already in the list.",
+      "limit": "You can add up to {max} checks. Remove one and try again.",
+      "invalid": "This command doesn’t match the required check format and wasn’t added."
+    },
+    "checkConflict": {
+      "heading": "Couldn’t save the checks. The registered checks or linked folder changed while you were editing. Your draft is still available.",
+      "current": "Currently saved checks. Saving your draft will replace this list.",
+      "none": "No checks are currently saved.",
+      "keep": "Keep my draft",
+      "discard": "Discard draft and use saved checks"
+    },
+    "snapshot": {
+      "run": "Verify current snapshot",
+      "runNamed": "Verify current snapshot: {name}",
+      "note": "Checks run on a temporary copy of the current source folder. They cannot verify an earlier run. The copy does not provide security isolation.",
+      "label": "Snapshot {tree} · {time}",
+      "records": "Snapshot checks",
+      "unconfirmed": "We couldn’t confirm whether the check started. Select the same check again on this screen to retry the original request without starting a duplicate.",
+      "unread": "Couldn’t refresh the snapshot check results. The displayed results may be out of date.",
+      "unknown": "Couldn’t load the check mode for this conversation. Try again before starting a check.",
+      "busy": "Another operation is writing to the source folder. Wait for it to finish, then try again.",
+      "limit": "The folder exceeds the snapshot limits of 10,000 files, 8 MiB per file or 64 MiB in total."
+    }
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2071,6 +2123,13 @@
     },
     "revert": "Revert",
     "retrySend": "Check the same request",
+    "finishRecord": "Retry saving the record",
+    "recordUnfinished": "Your request was delivered, but its record couldn’t be saved. Retry saving the record without resending the request.",
+    "deleteFailed": "Couldn’t delete the draft comment. Try again.",
+    "stateFailed": "Couldn’t update the comment status. Try again.",
+    "recordFull": "Your request was delivered, but the conversation reached its history limit. Don’t resend the request. Continue in a new conversation.",
+    "recordRefused": "Your request was delivered, but Corral couldn’t save it to the conversation history. {message}",
+    "recordConflict": "A different request is already recorded with this ID. Check the conversation history.",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",
     "tabReview": "Review",
@@ -2263,7 +2322,8 @@
       "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
       "failed": "The apply could not be reverted.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
-    }
+    },
+    "setUpChecks": "Set up checks"
   },
   "Goal": {
     "name": "Goal",
@@ -2611,6 +2671,8 @@
       "mockNote": "This conversation uses a simulated model.",
       "settings": "Model settings",
       "connect": "Connect a model",
+      "listFailed": "Couldn’t load the model list.",
+      "defaultFailed": "Couldn’t load the default model setting.",
       "useSimulated": "Use simulated agents",
       "state": {
         "ready": "Connected",
@@ -5269,7 +5331,8 @@
     "current": "Current",
     "output": "Output",
     "draftFix": "Draft a fix request",
-    "openProjectTools": "Open project settings"
+    "openProjectTools": "Open project settings",
+    "reviewSuggested": "Review {count, plural, one {# suggested check} other {# suggested checks}}"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -5435,7 +5498,14 @@
         "only_on_head": "Only on head",
         "not_run": "Not run"
       },
-      "output": "Output of {name}",
+      "conditions": {
+        "configuration_changed": "Check conditions differ"
+      },
+      "output": {
+        "base": "Base output",
+        "head": "Head output"
+      },
+      "outputUnread": "The output for this check record is unavailable.",
       "noOutput": "No output was recorded."
     },
     "visual": {
@@ -6786,6 +6856,9 @@
     },
     "cancelled": "This step was cancelled.",
     "diagnostics": "Diagnostics",
+    "copyDiagnostics": "Copy diagnostics",
+    "diagnosticsCopied": "Copied",
+    "diagnosticsCopyFailed": "Copy failed. Select and copy the diagnostic text.",
     "recorded": "Recorded reason",
     "code": {
       "TARGET_NOT_FOUND": "The requested file, folder, or target is unavailable.",
@@ -8300,7 +8373,29 @@
       "error": "check error",
       "inconclusive": "inconclusive",
       "not_evaluated": "no verdict",
-      "unavailable": "result unavailable"
+      "unavailable": "result unavailable",
+      "runtime_unavailable": "required tool version not available",
+      "setup_failed": "dependency installation failed",
+      "setup_changed_tree": "dependency installation changed files in the temporary copy",
+      "timed_out": "time limit reached",
+      "signal": "stopped by a signal",
+      "target_changed": "files changed in the temporary copy during the check",
+      "checked_earlier_tree": "checked an earlier version",
+      "target_unconfirmed": "file state not confirmed",
+      "isolation_unconfirmed": "isolation not confirmed",
+      "cleanup_unconfirmed": "process termination or temporary file cleanup could not be confirmed"
+    },
+    "next": {
+      "runtime_unavailable": "Check that the required tool version is installed, then run the check again.",
+      "setup_failed": "Check the installation output for errors, then run the check again.",
+      "setup_changed_tree": "Check why dependency installation changed files in the temporary copy, then run the check again.",
+      "start_failed": "Check the command in the project settings.",
+      "timed_out": "Review the check’s scope and time limit, then run it again.",
+      "signal": "Run the check again. If it stops again, check the output for errors or termination signals.",
+      "target_changed": "Use a command that checks files without changing them.",
+      "target_unconfirmed": "Run the check again.",
+      "isolation_unconfirmed": "Run the check again.",
+      "cleanup_unconfirmed": "Check for remaining processes or temporary files before running the check again."
     }
   },
   "Claims": {
@@ -8619,6 +8714,7 @@
       "goal_failed": "The goal remains unmet.",
       "not_run": "A required check did not run.",
       "target_changed": "The checked result has changed. Verify the current version.",
+      "checked_earlier_tree": "The check covers an earlier version. Run it again on the current files.",
       "interrupted": "The request stopped before its result was confirmed.",
       "inconclusive": "The reviewer could not confirm the result.",
       "review_unavailable": "Check the review model connection.",
@@ -8771,5 +8867,29 @@
     "comments": "{count, plural, one {# comment} other {# comments}}",
     "back": "Changes",
     "menuChecks": "Check records"
+  },
+  "AgentCommands": {
+    "heading": "Commands the agent ran",
+    "note": "These commands were run by the agent. They don’t count as registered checks and weren’t compared with the base.",
+    "exited": "Exit code {code}",
+    "exitUnknown": "Exit code unknown",
+    "signalled": "Stopped by {signal}",
+    "signalUnknown": "Stopped by a signal",
+    "timedOut": "Timed out",
+    "cancelled": "Cancelled",
+    "cwd": "Working directory: {cwd}",
+    "sameFiles": "Files match the end of the run",
+    "changedDuring": "Files changed while the command ran",
+    "changedAfter": "Files changed between the end of the command and the end of the run",
+    "changedDuringUnknown": "File changes during the command couldn’t be confirmed",
+    "changedAfterUnknown": "Couldn’t compare files with the end of the run",
+    "filesUnknown": "File changes unknown",
+    "earlier": "{count, plural, one {# earlier run} other {# earlier runs}}",
+    "failedEarlier": "failed earlier",
+    "olderOmitted": "Some earlier runs of this command are omitted.",
+    "moreOmitted": "Some earlier commands are omitted.",
+    "register": "Add to check draft",
+    "registered": "Registered as a project check",
+    "registrationFull": "This project has reached its limit of {max} checks."
   }
 }

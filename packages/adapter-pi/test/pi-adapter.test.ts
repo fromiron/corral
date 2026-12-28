@@ -7,6 +7,7 @@ import {
 import {
   createTextAttachment,
   directiveWithAttachments,
+  InProcessTransport,
   type RunProjection,
   resolveProfileContext,
   usageTotals,
@@ -435,6 +436,88 @@ describe('Pi adapter under the Coordinator', () => {
     await waitForProjection(transport, runId, settled);
     expect(offered).toEqual([['report_claims']]);
   });
+
+  it.each([
+    ['baseline', [], ['code_graph', 'read_batch']],
+    ['code_graph', ['code_graph'], ['read_batch']],
+    ['read_batch', ['read_batch'], ['code_graph']],
+    ['both', ['code_graph', 'read_batch'], ['run_command']],
+  ] as const)(
+    'discovers and loads only permitted evaluation tools for %s',
+    async (group, permitted, forbidden) => {
+      const turns: string[][] = [];
+      const errors: boolean[] = [];
+      let selector: unknown;
+      const load = (names: readonly string[]) =>
+        fauxAssistantMessage([fauxToolCall('load_tools', { names: [...names] })], {
+          stopReason: 'toolUse',
+        });
+      const selected = permitted.length ? permitted : ['list_files'];
+      const { coordinator } = liveRuntime([
+        (context) => {
+          const tools = getCurrentTools(context.messages);
+          turns.push(tools.map((tool) => tool.name).sort());
+          selector = tools.find((tool) => tool.name === 'load_tools')?.parameters;
+          return load(forbidden);
+        },
+        (context) => {
+          turns.push(
+            getCurrentTools(context.messages)
+              .map((tool) => tool.name)
+              .sort(),
+          );
+          errors.push(context.messages.some((m) => m.role === 'toolResult' && m.isError));
+          return load(selected);
+        },
+        (context) => {
+          turns.push(
+            getCurrentTools(context.messages)
+              .map((tool) => tool.name)
+              .sort(),
+          );
+          return fauxAssistantMessage('Finished.');
+        },
+      ]);
+      const transport = new InProcessTransport(coordinator, { workspace: { mode: 'copy' } });
+      const { runId } = await transport.startEvaluation(
+        {
+          schemaVersion: '0.1',
+          commandId: 'eval',
+          brief: 'Read the sources.',
+          choice: { modelProfile: 'model-a' },
+          mode: 'live',
+        },
+        group,
+      );
+      if (!runId) throw new Error('Evaluation start refused');
+      const final = await waitForProjection(transport, runId, settled);
+      expect(final.status).toBe('succeeded');
+      const initial = ['load_tools', 'read_file', 'update_plan'];
+      expect(turns).toEqual([initial, initial, [...initial, ...selected].sort()]);
+      expect(errors).toEqual([true]);
+      expect(selector).toMatchObject({
+        properties: {
+          names: {
+            items: {
+              enum: [
+                'list_files',
+                'move_file',
+                'write_file',
+                'delete_file',
+                'report_claims',
+                'read_artifact',
+                'ask_user',
+                'spawn_subagents',
+                'await_tasks',
+                'reply',
+                ...permitted,
+              ].sort(),
+            },
+          },
+        },
+      });
+    },
+  );
 
   it('keeps shell unavailable without a trusted harness while supporting the selected hashline syntax', async () => {
     const offered: string[][] = [];

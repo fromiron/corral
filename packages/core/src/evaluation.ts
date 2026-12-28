@@ -2,10 +2,11 @@ import {
   type CreateRunRequest,
   canonicalJson,
   type EvalExpectation,
-  type EvalSuiteDocument,
+  EvalSuiteDocument,
   type EvalSuiteGroup,
   type EventOf,
   TERMINAL_WORK_PHASES,
+  ToolEvalGroup,
   UserAnswerFile,
   UserInputRequest,
   validUserAnswers,
@@ -62,6 +63,9 @@ export interface ExecResult {
   humanRequests: number | null;
   harnessHashes: string[];
   toolsExecuted: string[];
+  toolStarts: Record<string, number> | null;
+  toolDispatches: Record<string, number> | null;
+  serverMissingFallbacks: number | null;
   inputTokens: number | null;
   skillEvidence: {
     bound: string[];
@@ -77,7 +81,7 @@ let commands = 0;
 const commandId = () => `cmd_exec_${Date.now().toString(36)}_${++commands}`;
 
 export interface EvaluationTransport extends RuntimeTransport {
-  startEvaluation(request: CreateRunRequest): Promise<StartRunResult>;
+  startEvaluation(request: CreateRunRequest, toolGroup?: ToolEvalGroup): Promise<StartRunResult>;
 }
 
 interface WorkWait {
@@ -171,8 +175,9 @@ export async function executeOnce(
   let modelRetries = 0,
     humanRequests = 0;
   const harnessHashes = new Set<string>(),
-    toolsExecuted = new Set<string>(),
-    toolNames = new Map<string, string>();
+    toolStarts = new Map<string, number>(),
+    toolDispatches = new Map<string, number>();
+  let serverMissingFallbacks = 0;
   const boundSkills = new Set<string>(),
     readSkills = new Set<string>(),
     deliveredSkills = new Set<string>();
@@ -202,6 +207,10 @@ export async function executeOnce(
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
     let current: RunProjection;
+    const tools = new Map<
+      string,
+      { name: string; started?: true; dispatched?: true; fallback?: true }
+    >();
     const pendingQuestions = new Map<string, EventOf<'user_input.requested'>>();
     let observedSeq = 0,
       targetSeq = Number.POSITIVE_INFINITY,
@@ -210,6 +219,7 @@ export async function executeOnce(
     const offMetrics = transport.subscribe(runId, 0, {
       onEvent(event) {
         if (event.runSeq <= observedSeq) return;
+        if (event.runSeq !== observedSeq + 1) metricsComplete = false;
         observedSeq = event.runSeq;
         if (event.type === 'model.request_recorded' && event.payload.purpose === 'retry')
           modelRetries += 1;
@@ -239,11 +249,31 @@ export async function executeOnce(
             for (const skill of event.payload.skills) deliveredSkills.add(skill.name);
           }
         }
-        if (event.type === 'tool.requested')
-          toolNames.set(event.payload.toolCallId, event.payload.name);
-        if (event.type === 'tool.started') {
-          const name = toolNames.get(event.payload.toolCallId);
-          if (name) toolsExecuted.add(name);
+        if (event.type === 'tool.requested' && !tools.has(event.payload.toolCallId))
+          tools.set(event.payload.toolCallId, { name: event.payload.name });
+        if (
+          event.type === 'tool.started' ||
+          event.type === 'tool.authorized' ||
+          event.type === 'tool.finished'
+        ) {
+          const tool = tools.get(event.payload.toolCallId);
+          if (!tool) metricsComplete = false;
+          else if (event.type === 'tool.started' && !tool.started) {
+            tool.started = true;
+            toolStarts.set(tool.name, (toolStarts.get(tool.name) ?? 0) + 1);
+          } else if (event.type === 'tool.authorized' && !tool.dispatched) {
+            tool.dispatched = true;
+            toolDispatches.set(tool.name, (toolDispatches.get(tool.name) ?? 0) + 1);
+          } else if (
+            event.type === 'tool.finished' &&
+            tool.name === 'lsp_query' &&
+            !tool.fallback &&
+            event.payload.error === null &&
+            event.payload.fallback === 'server_missing'
+          ) {
+            tool.fallback = true;
+            serverMissingFallbacks++;
+          }
         }
         if (observedSeq >= targetSeq) wake();
       },
@@ -430,7 +460,10 @@ export async function executeOnce(
     repairRounds: projection.round - 1,
     humanRequests: metricsComplete ? humanRequests : null,
     harnessHashes: [...harnessHashes],
-    toolsExecuted: [...toolsExecuted],
+    toolsExecuted: [...toolStarts.keys()],
+    toolStarts: metricsComplete ? Object.fromEntries(toolStarts) : null,
+    toolDispatches: metricsComplete ? Object.fromEntries(toolDispatches) : null,
+    serverMissingFallbacks: metricsComplete ? serverMissingFallbacks : null,
     inputTokens,
     skillEvidence: {
       bound: [...boundSkills].sort(),
@@ -530,6 +563,22 @@ export interface EvalReport {
 const mean = (values: number[]) =>
   values.length ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10 : 0;
 
+function variantOrder({ comparison, variants }: EvalSuite, repetitions: number) {
+  const rounds = Array.from({ length: repetitions }, (_, i) => i + 1);
+  if (comparison !== 'tool_access')
+    return variants.flatMap((variant) =>
+      rounds.map((repetition) => ({ variant, repetition, toolGroup: undefined })),
+    );
+  return rounds.flatMap((repetition) => {
+    const offset = (repetition - 1) % variants.length;
+    return [...variants.slice(offset), ...variants.slice(0, offset)].map((variant) => ({
+      variant,
+      repetition,
+      toolGroup: ToolEvalGroup.parse(variant.group),
+    }));
+  });
+}
+
 /** Every variant on every brief, one run at a time (one active run per workspace). */
 export async function runSuite(
   transport: EvaluationTransport,
@@ -549,61 +598,63 @@ export async function runSuite(
     ) => Promise<{ sessionId: string; baseCommit: string }>;
   },
 ): Promise<EvalReport> {
+  if (suite.comparison === 'tool_access')
+    suite = EvalSuiteDocument.parse({ schemaVersion: '0.1', ...suite });
   if (suite.workspace && !options.prepareWorkspace)
     throw new Error('evaluation workspace provider is required');
   const results: EvalReport['results'] = [];
   const repetitions = suite.repetitions ?? 1;
+  const order = variantOrder(suite, repetitions);
   cases: for (const brief of suite.briefs) {
-    for (const variant of suite.variants) {
-      for (let repetition = 1; repetition <= repetitions; repetition += 1) {
-        if (options.signal.aborted) break cases;
-        const workspace = suite.workspace
-          ? await options.prepareWorkspace!(suite.workspace)
-          : undefined;
-        if (workspace && workspace.baseCommit !== suite.workspace?.baseCommit)
-          throw new Error('evaluation workspace does not match the pinned commit');
-        const result = await executeOnce(
-          transport,
-          {
-            brief: brief.brief,
-            choice: variant.choice,
-            ...(variant.harness ? { harness: variant.harness } : {}),
-          },
-          mode,
-          {
-            ...options,
-            start: (request) => transport.startEvaluation(request),
-            ...(workspace ? { sessionId: workspace.sessionId } : {}),
-          },
-        );
-        const delivered = result.skillEvidence.delivered;
-        const missing =
+    for (const { variant, repetition, toolGroup } of order) {
+      if (options.signal.aborted) break cases;
+      const workspace = suite.workspace
+        ? await options.prepareWorkspace?.(suite.workspace)
+        : undefined;
+      if (suite.workspace && workspace?.baseCommit !== suite.workspace.baseCommit)
+        throw new Error('evaluation workspace does not match the pinned commit');
+      const result = await executeOnce(
+        transport,
+        {
+          brief: brief.brief,
+          choice: variant.choice,
+          ...(variant.harness ? { harness: variant.harness } : {}),
+        },
+        mode,
+        {
+          ...options,
+          start: (request) => transport.startEvaluation(request, toolGroup),
+          ...(workspace ? { sessionId: workspace.sessionId } : {}),
+        },
+      );
+      const delivered = result.skillEvidence.delivered;
+      const missing =
+        brief.skillExpectation && delivered
+          ? brief.skillExpectation.required.filter((name) => !delivered.includes(name))
+          : [];
+      const forbidden =
+        brief.skillExpectation && delivered
+          ? brief.skillExpectation.forbidden.filter((name) => delivered.includes(name))
+          : [];
+      const row: EvalReport['results'][number] = {
+        ...result,
+        ...(workspace ? { workspace } : {}),
+        variant: variant.id,
+        repetition,
+        brief: brief.id,
+        phase: brief.phase ?? 'holdout',
+        ...(variant.group ? { group: variant.group } : {}),
+        quality: qualityOf(result, brief.expected),
+        activation:
           brief.skillExpectation && delivered
-            ? brief.skillExpectation.required.filter((name) => !delivered.includes(name))
-            : [];
-        const forbidden =
-          brief.skillExpectation && delivered
-            ? brief.skillExpectation.forbidden.filter((name) => delivered.includes(name))
-            : [];
-        results.push({
-          ...result,
-          ...(workspace ? { workspace } : {}),
-          variant: variant.id,
-          repetition,
-          brief: brief.id,
-          phase: brief.phase ?? 'holdout',
-          ...(variant.group ? { group: variant.group } : {}),
-          quality: qualityOf(result, brief.expected),
-          activation:
-            brief.skillExpectation && delivered
-              ? { missing, forbidden, passed: !missing.length && !forbidden.length }
-              : null,
-        });
-        options.onCaseResult?.(results.at(-1)!);
-        options.onResult?.(
-          `${variant.id} × ${brief.id}: ${result.status} · ${result.modelCalls} calls`,
-        );
-      }
+            ? { missing, forbidden, passed: !missing.length && !forbidden.length }
+            : null,
+      };
+      results.push(row);
+      options.onCaseResult?.(row);
+      options.onResult?.(
+        `${variant.id} × ${brief.id}: ${result.status} · ${result.modelCalls} calls`,
+      );
     }
   }
   const summary = suite.variants.flatMap((variant) =>

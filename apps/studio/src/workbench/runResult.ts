@@ -16,10 +16,24 @@ export type BundleCheck = RunResultBundle['checks'][number];
 export type CheckTone = 'pass' | 'fail' | 'open' | 'running' | 'waiting';
 export type IntegrationState = RunIntegrationReceipt['state'];
 
-export function checkTone(check: Pick<BundleCheck, 'state' | 'verdict'>): CheckTone {
+export function checkTone(check: Pick<BundleCheck, 'state' | 'verdict' | 'reason'>): CheckTone {
   if (check.state === 'queued' || check.state === 'running') return 'running';
+  if (check.reason) return 'open';
   if (check.verdict === 'fail') return 'fail';
   return check.state === 'completed' && check.verdict === 'pass' ? 'pass' : 'open';
+}
+
+const MANUAL_TONE = { running: 'running', passed: 'pass', failed: 'fail', error: 'open' } as const;
+
+export function manualCheckResult({ checks, sessionReview }: RunResultBundle) {
+  const check = sessionReview?.check;
+  if (!check) return null;
+  if (
+    check.state === 'cancelled' ||
+    checks.some((row) => row.verificationId === check.verificationId && row.state === 'cancelled')
+  )
+    return { tone: 'waiting', reason: 'cancelled' } as const;
+  return { tone: MANUAL_TONE[check.state], reason: check.reason ?? null };
 }
 
 export const checksWaiting = ({ checks, checkQueue }: RunResultBundle) =>
@@ -90,7 +104,7 @@ const UNFINISHED_APPLY = new Set(['partial', 'conflict', 'failed']);
 export function reviewNeeds(review: RunResultBundle['sessionReview']): ReviewNeeds {
   return {
     check:
-      review?.check && (review.check.state === 'failed' || review.check.state === 'error')
+      review?.check && ['failed', 'error', 'cancelled'].includes(review.check.state)
         ? review.check
         : null,
     integration:

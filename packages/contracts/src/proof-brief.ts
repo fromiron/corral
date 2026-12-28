@@ -5,6 +5,11 @@ import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
+import {
+  CheckComparisonChange,
+  CheckComparisonReason,
+  VerificationReason,
+} from './verification.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
@@ -140,6 +145,7 @@ const Check = z.strictObject({
   name: z.string(),
   verificationId: Identifier,
   verdict: z.enum(['pass', 'fail', 'inconclusive']),
+  reason: VerificationReason.optional(),
   provenance: ProofProvenance,
 });
 export const CriteriaMatrixBlock = z.strictObject({
@@ -170,6 +176,7 @@ export const CriteriaMatrixBlock = z.strictObject({
 export type CriteriaMatrixBlock = z.infer<typeof CriteriaMatrixBlock>;
 const Side = z.strictObject({
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
+  reason: VerificationReason.optional(),
   provenance: ProofProvenance,
 });
 export const StructuralPair = z.strictObject({
@@ -193,7 +200,8 @@ export const ChecksCompareBlock = z.strictObject({
       name: z.string(),
       base: Side,
       head: Side,
-      change: z.enum(['newly_failing', 'fixed', 'unchanged', 'only_on_head', 'not_run']),
+      change: CheckComparisonChange,
+      comparisonReason: CheckComparisonReason.optional(),
     }),
   ),
   provenance: ProofProvenance,
