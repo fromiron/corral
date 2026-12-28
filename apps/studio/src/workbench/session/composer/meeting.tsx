@@ -342,7 +342,10 @@ export function MeetingSend({
       if (!textAttachable) return false;
       const key = textAttachmentKey(item);
       setAttachments((items) =>
-        items.some((entry) => textAttachmentKey(entry) === key) ? items : [...items, item],
+        items.length >= TEXT_ATTACHMENT_MAX_COUNT ||
+        items.some((entry) => textAttachmentKey(entry) === key)
+          ? items
+          : [...items, item],
       );
       return true;
     },

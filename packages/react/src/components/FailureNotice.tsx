@@ -1,6 +1,9 @@
 import type { ErrorCode } from '@corral/contracts';
-import type { ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { copyText } from '../copy-text.ts';
+import { SwapLabel } from './SwapLabel.tsx';
+import { Button } from './ui/button.tsx';
 
 const acpReasons = new Map([
   ['acp_read_only_required', 'readOnlyRequired'],
@@ -24,15 +27,21 @@ export function FailureNotice({
   code,
   cancelled = false,
   open = false,
-  diagnostics,
 }: {
   message: string;
   code?: ErrorCode | null;
   cancelled?: boolean;
   open?: boolean;
-  diagnostics?: ReactNode;
 }) {
   const t = useTranslations('Failure');
+  const diagnostic = `${code ? `${code}: ` : ''}${message}`;
+  const content = useRef<HTMLElement>(null);
+  const [result, setResult] = useState<{ text: string; copied: boolean } | null>(null);
+  const copied = result?.text === diagnostic ? result.copied : null;
+  const copy = async () => {
+    setResult(null);
+    setResult({ text: diagnostic, copied: await copyText(diagnostic, content.current) });
+  };
   // Older simulated settlements stored this fixed cancellation diagnostic without a code field.
   const reasonCode =
     code ?? (message === 'TARGET_TERMINAL: scope cancelled' ? 'TARGET_TERMINAL' : null);
@@ -70,10 +79,7 @@ export function FailureNotice({
     return (
       <div className="w-full text-caption">
         <p className="text-danger">{t('recorded')}</p>
-        <p className="mt-1 select-text text-foreground wrap-anywhere">
-          {code ? `${code}: ` : ''}
-          {message}
-        </p>
+        <p className="mt-1 select-text text-foreground wrap-anywhere">{diagnostic}</p>
       </div>
     );
   return (
@@ -82,18 +88,31 @@ export function FailureNotice({
         <p className={cancelled ? 'text-muted-foreground' : 'text-danger'}>{t(known)}</p>
       ) : null}
       {recovery ? <p className="mt-1 text-muted-foreground">{t(`recovery.${recovery}`)}</p> : null}
-      {diagnostics ?? (
-        <details
-          open={open || undefined}
-          className={`text-muted-foreground ${known ? 'mt-1' : ''}`}
-        >
-          <summary className="cursor-pointer">{t('diagnostics')}</summary>
-          <code className="select-text whitespace-pre-wrap break-words">
-            {code ? `${code}: ` : ''}
-            {message}
-          </code>
-        </details>
-      )}
+      <details open={open || undefined} className={`text-muted-foreground ${known ? 'mt-1' : ''}`}>
+        <summary className="cursor-pointer">{t('diagnostics')}</summary>
+        <code ref={content} className="select-text whitespace-pre-wrap wrap-anywhere">
+          {diagnostic}
+        </code>
+        <div className="mt-1">
+          <Button
+            type="button"
+            variant="tertiary"
+            size="compact"
+            className="pointer-coarse:min-h-11"
+            onClick={() => void copy()}
+          >
+            <SwapLabel
+              labels={[t('copyDiagnostics'), t('diagnosticsCopied')]}
+              shown={copied ? 1 : 0}
+            />
+          </Button>
+          {copied === false ? (
+            <p role="status" className="mt-1">
+              {t('diagnosticsCopyFailed')}
+            </p>
+          ) : null}
+        </div>
+      </details>
     </div>
   );
 }

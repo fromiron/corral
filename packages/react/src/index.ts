@@ -3,6 +3,7 @@ export { type DiffLine, diffLines } from './artifacts/diff.ts';
 export { FROZEN_INSTALL_COMMAND } from './check-preparation.ts';
 export { CriteriaBoard } from './components/CriteriaBoard.tsx';
 export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
+export { copyText } from './copy-text.ts';
 export { type FailureSentence, failureSentence, useFailureText } from './failure-text.ts';
 export { forgetKeptInputs, keepInput, keptInput } from './keptInputs.ts';
 export { default as enMessages } from './messages/en.json' with { type: 'json' };

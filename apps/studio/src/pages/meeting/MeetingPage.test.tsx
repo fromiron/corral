@@ -1063,6 +1063,18 @@ it('keeps the draft on unavailable image paste and attaches over-budget text unl
   });
 });
 
+it('attaches no more than five texts when long pastes arrive before the page redraws', async () => {
+  const f = await mount(view());
+  await f.type('Read these');
+  await act(async () => {
+    for (let index = 0; index < 7; index++) void paste(f.box, [], String(index).repeat(20_001));
+  });
+  await f.press({});
+  expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
+    attachments: ['0', '1', '2', '3', '4'].map((digit) => ({ text: digit.repeat(20_001) })),
+  });
+});
+
 it('the add menu attaches images, files and a result each in one step, and images go with the message', async () => {
   const image = {
     kind: 'image_attachment' as const,
