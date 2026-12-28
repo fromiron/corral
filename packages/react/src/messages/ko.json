@@ -6856,6 +6856,9 @@
     },
     "cancelled": "이 단계는 취소되었습니다.",
     "diagnostics": "진단 정보",
+    "copyDiagnostics": "진단 정보 복사",
+    "diagnosticsCopied": "복사됨",
+    "diagnosticsCopyFailed": "복사하지 못했습니다. 진단 내용을 선택해 복사하세요.",
     "recorded": "기록된 이유",
     "code": {
       "TARGET_NOT_FOUND": "요청한 파일·폴더 또는 대상을 찾을 수 없습니다.",

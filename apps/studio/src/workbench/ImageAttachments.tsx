@@ -1,8 +1,7 @@
-import { IMAGE_MAX_COUNT, type ImageAttachment } from '@corral/contracts';
-import { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from '@corral/react';
-import { Button } from '@corral/react/components';
-import { type RefObject, useEffect, useId, useRef, useState } from 'react';
-import { useFormatter, useTranslations } from 'use-intl';
+import type { ImageAttachment } from '@corral/contracts';
+import { normalizeBrowserImage } from '@corral/react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { RefusedFile } from './attachmentIntake.ts';
 
@@ -90,100 +89,4 @@ export function useImageUploads({
     return refused;
   };
   return { available: mode !== 'browser' && Boolean(workspaces), busy, upload };
-}
-
-export function ImageAttachmentPicker({
-  sessionId,
-  value,
-  disabled,
-  onChange,
-  onBusyChange,
-  inputRef,
-  enabled = true,
-  held = 0,
-}: {
-  sessionId: string;
-  value: ImageAttachment[];
-  /** Draft images shown elsewhere (a page note's screenshot): they count against the limit. */
-  held?: number;
-  disabled: boolean;
-  onChange(value: ImageAttachment[]): void;
-  onBusyChange(busy: boolean): void;
-  inputRef?: RefObject<HTMLInputElement | null>;
-  enabled?: boolean;
-}) {
-  const { mode } = useServices();
-  const t = useTranslations('Composer');
-  const format = useFormatter();
-  const id = useId(),
-    input = useRef<HTMLInputElement>(null);
-  const { busy, upload } = useImageUploads({ sessionId, value, onChange, onBusyChange });
-  const [error, setError] = useState<string | null>(null);
-  if (mode === 'browser') return null;
-  const pick = async (files: File[]) => {
-    if (!files.length || busy) return;
-    setError(null);
-    if (files.length + value.length + held > IMAGE_MAX_COUNT) {
-      setError(t('imageLimit'));
-      return;
-    }
-    const failed = await upload(files);
-    if (failed.length)
-      setError(
-        t('notAttached', {
-          items: format.list(
-            failed.map((item) =>
-              t('refusedFile', {
-                name: item.name,
-                reason: t(`refused.${item.reason}`, { max: IMAGE_MAX_COUNT }),
-              }),
-            ),
-          ),
-        }),
-      );
-  };
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <input
-        ref={inputRef ?? input}
-        id={id}
-        type="file"
-        multiple
-        accept={BROWSER_IMAGE_TYPES.join(',')}
-        aria-label={t('attachImages')}
-        className="sr-only"
-        disabled={disabled || !enabled || busy}
-        onChange={(event) => {
-          const files = [...(event.target.files ?? [])];
-          event.target.value = '';
-          void pick(files);
-        }}
-      />
-      {!inputRef ? (
-        <Button
-          variant="ghost"
-          disabled={disabled || busy || value.length + held >= IMAGE_MAX_COUNT}
-          onClick={() => input.current?.click()}
-        >
-          {t(busy ? 'imageUploading' : 'attachImages')}
-        </Button>
-      ) : null}
-      {value.map((image) => (
-        <Button
-          key={image.imageId}
-          variant="tertiary"
-          disabled={disabled || busy}
-          aria-label={t('removeImage', { name: image.name })}
-          onClick={() => onChange(value.filter((item) => item.imageId !== image.imageId))}
-        >
-          {image.name} · {image.width}×{image.height} ×
-        </Button>
-      ))}
-      {error ? (
-        <p role="alert" className="w-full text-caption text-danger">
-          {error}
-        </p>
-      ) : null}
-    </div>
-  );
 }

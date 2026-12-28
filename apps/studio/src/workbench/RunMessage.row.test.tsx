@@ -343,7 +343,8 @@ it('an unfinished turn says its state once in the head and its cause at the end 
   expect(end?.textContent).not.toContain('writer failed');
   expect(end?.textContent).toContain(messages.Failure.provider.RATE_LIMIT);
   expect(end?.textContent).toContain(messages.Failure.recovery.RATE_LIMIT);
-  expect(end?.querySelector('button')?.textContent).toBe('Retry request');
+  const actions = [...(end?.querySelectorAll('button') ?? [])].filter((b) => !b.closest('details'));
+  expect(actions.map((button) => button.textContent)).toEqual(['Retry request']);
   expect(end?.textContent).not.toContain(messages.Run.reasonPrefix);
   expect(f.container.querySelector('[data-testid="run-made-results"]')).toBeNull();
 });

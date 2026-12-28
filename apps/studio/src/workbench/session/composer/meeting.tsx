@@ -9,7 +9,12 @@ import {
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
-import { type MeetingResult, typedMentions, withoutTypedMentions } from '@corral/core';
+import {
+  type MeetingResult,
+  REQUEST_TEXT_MAX,
+  typedMentions,
+  withoutTypedMentions,
+} from '@corral/core';
 import {
   Button,
   Dialog,
@@ -32,7 +37,7 @@ import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { pickedReferences } from '../../composerMenu.ts';
 import { EarlierPinsDialog, EarlierPinsOffer } from '../../EarlierPins.tsx';
 import type { FileReference } from '../../FilePanel.tsx';
-import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
+import { useComposerDrop } from '../../fileDrop.ts';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
 import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
@@ -48,6 +53,7 @@ import {
 } from '../../sessionDraft.ts';
 import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerQueue } from '../ComposerQueue.tsx';
+import { ComposerAttachments } from './ComposerAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { MeetingPets, usePetRoom } from './MeetingPets.tsx';
@@ -59,6 +65,7 @@ import {
   toggleRecipient,
 } from './RecipientMenu.tsx';
 import { useFileReference } from './useComposerDraft.ts';
+import { useComposerPaste } from './useComposerPaste.tsx';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
 // sends to the meeting, and the menu in the tool line chooses the recipients — whoever
@@ -288,8 +295,9 @@ export function MeetingSend({
   const retry = missing && !edited;
   const active = view.rounds.some((round) => round.active);
   const [sentRevision, setSentRevision] = useState<number | null>(null);
+  const over = text.length - REQUEST_TEXT_MAX;
   const submit = async () => {
-    if (!request.text || inFlight.current || preparing || checking) return;
+    if (!request.text || over > 0 || inFlight.current || preparing || checking) return;
     if (notice?.phase === 'unknown' && !edited) return recovery.check();
     const message = recovery.begin();
     inFlight.current = true;
@@ -323,6 +331,26 @@ export function MeetingSend({
   };
   const held = sending || preparing;
   const cannotRequestMinutes = held || minutesDisabled;
+  const { drop, dropProps } = useComposerDrop();
+  const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
+  const paste = useComposerPaste({
+    intake: drop.intake,
+    limit: REQUEST_TEXT_MAX,
+    textAttachable,
+    attachBusy: held,
+    addAttachment(item) {
+      if (!textAttachable) return false;
+      const key = textAttachmentKey(item);
+      setAttachments((items) =>
+        items.length >= TEXT_ATTACHMENT_MAX_COUNT ||
+        items.some((entry) => textAttachmentKey(entry) === key)
+          ? items
+          : [...items, item],
+      );
+      return true;
+    },
+  });
+  const sources = attachments.filter((item) => item.provenance);
   const imageFiles = useRef<HTMLInputElement>(null);
   const textFiles = useRef<HTMLInputElement>(null);
   // One stop at a time: pressed again while it is on its way, it sends nothing.
@@ -386,7 +414,7 @@ export function MeetingSend({
     badge: null,
     meaning: t('send'),
     menu: null,
-    sendDisabled: held || checking || !text.trim(),
+    sendDisabled: held || checking || over > 0 || !text.trim(),
     send: () => {
       void submit();
     },
@@ -415,10 +443,15 @@ export function MeetingSend({
         <ComposerCard
           label={t('message')}
           placeholder={t('placeholder')}
-          maxLength={20000}
           inputRef={input}
           text={text}
-          onText={setText}
+          onText={(value) => {
+            paste.onEdit();
+            setText(value);
+          }}
+          onKeyDown={paste.onKeyDown}
+          onPaste={paste.onPaste}
+          {...dropProps}
           sendKey={sendKey}
           sendLabel={t('send')}
           target={meeting}
@@ -524,25 +557,47 @@ export function MeetingSend({
                   </Button>
                 </ComposerSurface.Notice>
               ) : null}
-              {attachments.length ? (
-                <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
+              {paste.notice}
+              {text.length >= REQUEST_TEXT_MAX * 0.9 ? (
+                <p
+                  role="status"
+                  className={
+                    over > 0 ? 'text-caption text-danger' : 'text-caption text-muted-foreground'
+                  }
+                >
+                  {tc(over > 0 ? 'textOver' : 'textCount', {
+                    length: text.length,
+                    max: REQUEST_TEXT_MAX,
+                    over,
+                  })}
+                </p>
               ) : null}
-              <ImageAttachmentPicker
-                inputRef={imageFiles}
+              {sources.length ? (
+                <EvidenceChips
+                  value={sources}
+                  onChange={(kept) =>
+                    setAttachments(
+                      attachments.filter((item) => !item.provenance || kept.includes(item)),
+                    )
+                  }
+                  disabled={held}
+                />
+              ) : null}
+              <ComposerAttachments
                 sessionId={view.sessionId}
-                value={images}
-                onChange={setImages}
-                onBusyChange={setImagesBusy}
-                disabled={sending}
-              />
-              <TextAttachmentPicker
-                inputRef={textFiles}
-                value={attachments}
-                onChange={setAttachments}
-                onLoading={setFilesLoading}
-                disabled={sending}
-                enabled
-                hideList
+                images={images}
+                heldImages={0}
+                attachments={attachments}
+                files={attachments.filter((item) => !item.provenance)}
+                disabled={sending || attachmentLoading}
+                dropping={drop.dragging}
+                intake={drop.intake}
+                imageFiles={imageFiles}
+                textFiles={textFiles}
+                onImages={setImages}
+                onAttachments={setAttachments}
+                onImagesBusy={setImagesBusy}
+                onAttachmentsBusy={setFilesLoading}
               />
             </>
           }
@@ -574,14 +629,15 @@ export function MeetingSend({
                   ) : null}
                   <MenuItem
                     icon={FileText}
-                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    disabled={held || !textAttachable}
                     onClick={() => textFiles.current?.click()}
                   >
                     {tc('attachText')}
                   </MenuItem>
+                  <MenuItem onClick={paste.inline}>{tc('paste.inlineAction')}</MenuItem>
                   <MenuItem
                     icon={History}
-                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    disabled={held || !textAttachable}
                     onClick={() => showEvidence(true)}
                   >
                     {t('evidenceResults')}
