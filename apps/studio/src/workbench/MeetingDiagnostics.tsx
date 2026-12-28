@@ -1,32 +1,47 @@
 import { Button, SwapLabel } from '@corral/react/components';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 
 export function MeetingDiagnostics({ text }: { text: string }) {
   const t = useTranslations('Meetings');
-  const [copied, setCopied] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const content = useRef<HTMLPreElement>(null);
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copy = async () => {
+    setStatus('idle');
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus('copied');
+    } catch {
+      // Leave exactly the diagnostic selected for manual copy if both methods fail.
+      const selection = window.getSelection();
+      if (selection && content.current) {
+        selection.selectAllChildren(content.current);
+        try {
+          if (document.execCommand('copy')) {
+            selection.removeAllRanges();
+            setStatus('copied');
+            return;
+          }
+        } catch {
+          // Some hosts also disable selection-based copying.
+        }
+      }
+      setStatus('failed');
+    }
+  };
   return (
     <details className="text-caption">
       <summary>{t('diagnostics')}</summary>
-      <pre className="select-text whitespace-pre-wrap wrap-anywhere py-2">{text}</pre>
-      <Button
-        variant="tertiary"
-        onClick={async () => {
-          setCopied(false);
-          setFailed(false);
-          try {
-            await navigator.clipboard.writeText(text);
-            setCopied(true);
-            setFailed(false);
-          } catch {
-            setFailed(true);
-          }
-        }}
-      >
-        <SwapLabel labels={[t('copyDiagnostics'), t('diagnosticsCopied')]} shown={copied ? 1 : 0} />
+      <pre ref={content} className="select-text whitespace-pre-wrap wrap-anywhere py-2">
+        {text}
+      </pre>
+      <Button type="button" variant="tertiary" onClick={copy}>
+        <SwapLabel
+          labels={[t('copyDiagnostics'), t('diagnosticsCopied')]}
+          shown={status === 'copied' ? 1 : 0}
+        />
       </Button>
-      {failed ? <p role="status">{t('diagnosticsCopyFailed')}</p> : null}
+      {status === 'failed' ? <p role="status">{t('diagnosticsCopyFailed')}</p> : null}
     </details>
   );
 }

@@ -1,4 +1,5 @@
 import type { ErrorCode } from '@corral/contracts';
+import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 
 const acpReasons = new Map([
@@ -23,11 +24,13 @@ export function FailureNotice({
   code,
   cancelled = false,
   open = false,
+  diagnostics,
 }: {
   message: string;
   code?: ErrorCode | null;
   cancelled?: boolean;
   open?: boolean;
+  diagnostics?: ReactNode;
 }) {
   const t = useTranslations('Failure');
   // Older simulated settlements stored this fixed cancellation diagnostic without a code field.
@@ -79,13 +82,18 @@ export function FailureNotice({
         <p className={cancelled ? 'text-muted-foreground' : 'text-danger'}>{t(known)}</p>
       ) : null}
       {recovery ? <p className="mt-1 text-muted-foreground">{t(`recovery.${recovery}`)}</p> : null}
-      <details open={open || undefined} className={`text-muted-foreground ${known ? 'mt-1' : ''}`}>
-        <summary className="cursor-pointer">{t('diagnostics')}</summary>
-        <code className="select-text whitespace-pre-wrap break-words">
-          {code ? `${code}: ` : ''}
-          {message}
-        </code>
-      </details>
+      {diagnostics ?? (
+        <details
+          open={open || undefined}
+          className={`text-muted-foreground ${known ? 'mt-1' : ''}`}
+        >
+          <summary className="cursor-pointer">{t('diagnostics')}</summary>
+          <code className="select-text whitespace-pre-wrap break-words">
+            {code ? `${code}: ` : ''}
+            {message}
+          </code>
+        </details>
+      )}
     </div>
   );
 }

@@ -269,7 +269,10 @@ export function AnswerCard({
         ) : null}
         {failed && answer.detail ? (
           answer.detail.startsWith('the model request failed: ') ? (
-            <FailureNotice message={answer.detail} />
+            <FailureNotice
+              message={answer.detail}
+              diagnostics={<MeetingDiagnostics text={answer.detail} />}
+            />
           ) : (
             <div className="text-caption">
               <p className="text-danger">
