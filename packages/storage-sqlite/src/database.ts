@@ -13,6 +13,12 @@ function definition(sql: string) {
 
 const migrations: Migrations = {
   2(db) {
+    if (
+      db
+        .prepare("SELECT 1 FROM pragma_table_info('work_sessions') WHERE name = 'playbook_json'")
+        .get()
+    )
+      db.exec('ALTER TABLE work_sessions DROP COLUMN playbook_json');
     db.exec(V2_ADDITIONS);
     const reference = new Database(':memory:');
     try {

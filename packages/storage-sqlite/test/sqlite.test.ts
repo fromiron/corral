@@ -154,6 +154,48 @@ describe('SQLite schema upgrades', () => {
     },
   );
 
+  it('drops the retired work_sessions.playbook_json column when migrating v1 to v2', async () => {
+    const file = tempFile();
+    const db = trackDatabase(new Database(file));
+    const legacyV1 = V1_SCHEMA.replace(
+      'project_id TEXT NOT NULL REFERENCES projects(id),\n  title TEXT NOT NULL,',
+      "project_id TEXT NOT NULL REFERENCES projects(id),\n  playbook_json TEXT CHECK (playbook_json IS NULL OR (json_valid(playbook_json) AND json_type(playbook_json)='object')),\n  title TEXT NOT NULL,",
+    );
+    expect(legacyV1).not.toBe(V1_SCHEMA);
+    db.exec(legacyV1);
+    db.pragma('application_id = 0x43524c50');
+    db.pragma('user_version = 1');
+    const created = await repository(db).createSession({
+      projectId: 'default',
+      title: 'Legacy alpha session',
+      objective: 'Keep history after dropping playbook_json',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    db.close();
+
+    const upgraded = openDatabase(file);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(2);
+    expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
+    expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
+      sessionId: created.session.sessionId,
+      title: 'Legacy alpha session',
+    });
+
+    const brokenFile = tempFile();
+    const broken = trackDatabase(new Database(brokenFile));
+    broken.exec(legacyV1);
+    broken.exec('ALTER TABLE work_requests DROP COLUMN indicator_json');
+    broken.pragma('application_id = 0x43524c50');
+    broken.pragma('user_version = 1');
+    const beforeBroken = rawState(broken);
+    broken.close();
+    expect(() => openDatabase(brokenFile)).toThrow(/incompatible table work_requests/i);
+    expect(rawState(trackDatabase(new Database(brokenFile, { readonly: true })))).toEqual(
+      beforeBroken,
+    );
+  });
+
   it('requires a writable upgrade before reading history and never repairs v2 on reopen', () => {
     const file = tempFile();
     legacyDatabase(file).close();
