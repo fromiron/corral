@@ -12,6 +12,7 @@ import { type ApprovalView, validToolPermissionPlan } from '@corral/core';
 import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
+import { FROZEN_INSTALL_COMMAND } from '../check-preparation.ts';
 import type { RunSessionStore } from '../run/session.ts';
 import { FirstRow, RowAction } from './FirstRow.tsx';
 import { useFreshDecisions } from './freshDecisions.ts';
@@ -1085,9 +1086,7 @@ function CheckPreparationStep({ preparation }: { preparation: CheckPlan['prepara
   return preparation ? (
     <div data-testid="check-preparation" className="flex min-w-0 flex-col gap-1 pb-1">
       <p>{t('checkPreparation', { minutes: preparation.timeoutMs / 60_000 })}</p>
-      <code className="whitespace-pre-wrap wrap-anywhere">
-        pnpm install --frozen-lockfile --ignore-scripts
-      </code>
+      <code className="whitespace-pre-wrap wrap-anywhere">{FROZEN_INSTALL_COMMAND}</code>
       <p className="text-muted-foreground">{t('checkPreparationNote')}</p>
     </div>
   ) : null;

@@ -43,7 +43,13 @@ import { rangeChanged, sideText } from '../../workbench/reviewComments.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { pendingWork } from '../../workbench/session/WorkResponse.tsx';
 import { useModelProfiles } from '../../workbench/useModels.ts';
-import { pendingReviewSend, type ReviewSend, SESSION_FULL, sendReview } from './reviewSend.ts';
+import {
+  ENTRY_CONFLICT,
+  pendingReviewSend,
+  type ReviewSend,
+  SESSION_FULL,
+  sendReview,
+} from './reviewSend.ts';
 
 const coarse = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -313,7 +319,9 @@ export function CommentsPanel({
         setRefusal(
           unrecorded === SESSION_FULL
             ? t('recordFull')
-            : t('recordRefused', { message: unrecorded }),
+            : t('recordRefused', {
+                message: unrecorded === ENTRY_CONFLICT ? t('recordConflict') : unrecorded,
+              }),
         );
       else setNote(sent ? t('sent') : detail);
       await onChange();
@@ -433,7 +441,7 @@ export function CommentsPanel({
             <CommentBody body={c.body} />
             {removal?.failed && removal.id === c.commentId ? (
               <span role="alert" className="text-destructive">
-                {t('changeFailed')}
+                {t('deleteFailed')}
               </span>
             ) : null}
           </span>
@@ -721,7 +729,7 @@ export function SentComments({
           ) : null}
           {change?.failed && change.id === c.commentId ? (
             <span role="alert" className="text-destructive">
-              {t('changeFailed')}
+              {t('stateFailed')}
             </span>
           ) : null}
         </li>

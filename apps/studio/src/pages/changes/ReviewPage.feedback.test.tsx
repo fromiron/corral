@@ -830,6 +830,28 @@ it.each(['en', 'ko'] as const)(
   },
 );
 
+it.each(['en', 'ko'] as const)(
+  'says in %s that the delivered request is already recorded with other content',
+  async (locale) => {
+    const copy = locale === 'en' ? messages : korean;
+    fixture.catalog = copy as typeof messages;
+    const view = await steering();
+    const entry = { intent: 'steer', text: 'Clarify.', state: 'sent', commandId: 'same' } as const;
+    const recorded = { ...view.session, entries: [{ ...entry, text: 'Another request.' }] };
+    view.addSessionEntry.mockResolvedValue(
+      planSessionEntry(recorded as never, view.session.sessionId, entry as never, {
+        now: date,
+        entryId: 'entry',
+      }) as never,
+    );
+    await view.clickSend();
+    expect(refusal(view)).toBe(
+      copy.Review.recordRefused.replace('{message}', copy.Review.recordConflict),
+    );
+    expect(pendingReviewSend(view.session.sessionId)).toBeNull();
+  },
+);
+
 it('retries only the record while storage is down, then ends it once the record is refused', async () => {
   const view = await steering();
   view.addSessionEntry.mockResolvedValueOnce({
@@ -902,10 +924,22 @@ it('keeps a draft that could not be deleted, says so beside it and leaves the ac
   view.setCommentState.mockRejectedValueOnce(new Error('offline'));
   await removeDraft(view, 'comment_1');
   const row = draftRow(view, 'comment_1');
-  expect(row?.querySelector('[role="alert"]')?.textContent).toBe('Review.changeFailed');
+  expect(row?.querySelector('[role="alert"]')?.textContent).toBe('Review.deleteFailed');
   expect(row?.contains(document.activeElement)).toBe(true);
   await removeDraft(view, 'comment_1');
   expect(draftRow(view, 'comment_1')).toBeNull();
+});
+
+it('keeps a sent comment open and says its status was not updated', async () => {
+  const view = await mount();
+  await view.clickSend();
+  view.setCommentState.mockRejectedValueOnce(new Error('offline'));
+  const button = [...view.container.querySelectorAll('button')].find(
+    (item) => item.textContent === 'Review.markAddressed',
+  );
+  await act(async () => button?.click());
+  expect(refusal(view)).toBe('Review.stateFailed');
+  expect(view.comments()[0]?.state).toBe('submitted');
 });
 
 it('returns to the request field once the send is confirmed', async () => {

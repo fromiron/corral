@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { frozenRecipe } from '../../../server/src/files/check-preparation.ts';
 import { PaddockSetupStatus } from '../workbench/PaddockSetupStatus.tsx';
 import { WORKSPACE_CHANGED, WorkFolderSection } from './FilesViews.tsx';
 
@@ -338,8 +339,8 @@ it('turns dependency installation on and off for one check, and omits it when of
   expect(field.closest('[data-settings-row]')?.getAttribute('data-settings-row')).toBe('checks');
   const about = document.querySelector('fieldset[aria-describedby]');
   const hint = document.getElementById(about?.getAttribute('aria-describedby') ?? '')?.textContent;
-  for (const fact of ['--frozen-lockfile', '--ignore-scripts', 'network', 'linux-bwrap'])
-    expect(hint).toContain(fact);
+  const command = ['pnpm', ...frozenRecipe.args].join(' ');
+  for (const fact of [command, 'network', 'linux-bwrap']) expect(hint).toContain(fact);
   expect(save.disabled).toBe(true);
   expect(await toggle('Unit')).toBe('true');
   expect(await toggle('Types')).toBe('false');

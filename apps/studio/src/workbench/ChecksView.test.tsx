@@ -1003,6 +1003,24 @@ it('forgets a refused snapshot request instead of sending it again', async () =>
   expect(requests[1]).not.toBe(requests[0]);
 });
 
+it.each([
+  { code: 'RUN_ALREADY_ACTIVE', status: 409, said: 'Files.snapshot.busy' },
+  { code: 'LIMIT_REACHED', status: 409, said: 'Files.snapshot.limit' },
+  { code: 'LIMIT_REACHED', status: 429, said: 'Errors.rate' },
+] as const)(
+  'explains a snapshot refused with $code and $status as $said',
+  async ({ code, status, said }) => {
+    const { container, press } = await mountDirect(
+      async () => {
+        throw new ApiError(status, code, 'refused');
+      },
+      () => [],
+    );
+    await press('Files.snapshot.run');
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(said);
+  },
+);
+
 it('names a snapshot result by its tree and time and never calls it current', async () => {
   const done = snapshotRecord('done');
   const running = snapshotRecord('running', {

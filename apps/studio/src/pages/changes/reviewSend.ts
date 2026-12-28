@@ -26,6 +26,7 @@ const pending = new Map<string, ReviewSend>();
 export const pendingReviewSend = (sessionId: string) => pending.get(sessionId) ?? null;
 
 export const SESSION_FULL = 'This session is full; start a new one.';
+export const ENTRY_CONFLICT = 'this request entry was already recorded with different content';
 
 const EVALUATED = [400, 404, 409, 422];
 

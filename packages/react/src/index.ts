@@ -1,5 +1,6 @@
 export { BROWSER_IMAGE_TYPES, normalizeBrowserImage } from './answer-files.ts';
 export { type DiffLine, diffLines } from './artifacts/diff.ts';
+export { FROZEN_INSTALL_COMMAND } from './check-preparation.ts';
 export { CriteriaBoard } from './components/CriteriaBoard.tsx';
 export { type ReadSkillBody, RequestCarried } from './components/RequestInputs.tsx';
 export { type FailureSentence, failureSentence, useFailureText } from './failure-text.ts';

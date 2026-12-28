@@ -258,7 +258,7 @@ it('gives the reason on the side without a verdict and its next step once opened
     'required tool version not available',
   );
   expect(textOf(head)).toBe(
-    'Head outputInstall the version this project asks for, then run the check again.No output was recorded.',
+    'Head outputCheck that the required tool version is installed, then run the check again.No output was recorded.',
   );
   expect(textOf(base)).toBe('Base outputbase ok');
 });
@@ -276,7 +276,7 @@ it.each([
     expect(sides[read]?.querySelector('pre')?.textContent).toBe(output);
     expect(sides[unread]?.querySelector('pre')).toBeNull();
     expect(textOf(sides[unread])).toBe(
-      `${unread === 'head' ? 'Head' : 'Base'} outputThe output of this check could not be found here.`,
+      `${unread === 'head' ? 'Head' : 'Base'} outputThe output for this check record is unavailable.`,
     );
   },
 );

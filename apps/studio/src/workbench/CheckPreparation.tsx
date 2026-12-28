@@ -1,12 +1,12 @@
 import type { PreparationOutput, VerificationReport } from '@corral/contracts';
-import { useFailureText } from '@corral/react';
+import { FROZEN_INSTALL_COMMAND, useFailureText } from '@corral/react';
 import { Button, cn, focusRing } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 
 export const INSTALL = {
-  command: 'pnpm install --frozen-lockfile --ignore-scripts',
+  command: FROZEN_INSTALL_COMMAND,
   version: 'pnpm 12',
   manifest: 'package.json',
   lockfile: 'pnpm-lock.yaml',
@@ -51,7 +51,7 @@ export function CheckPreparation({
   };
   const line = [
     t('preparation.title', {
-      method: method === 'pnpm_frozen' ? 'pnpm install --frozen-lockfile' : method,
+      method: method === 'pnpm_frozen' ? FROZEN_INSTALL_COMMAND : method,
     }),
     state && t(`preparation.state.${state}`),
     durationMs === undefined

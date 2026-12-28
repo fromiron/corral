@@ -26,6 +26,15 @@ const unanswered = (failure: unknown) =>
   failure.status >= 500 ||
   failure.code === 'REQUEST_OUTCOME_UNKNOWN';
 
+const refusedSnapshot = (failure: unknown) =>
+  !(failure instanceof ApiError)
+    ? null
+    : failure.code === 'RUN_ALREADY_ACTIVE'
+      ? 'busy'
+      : failure.code === 'LIMIT_REACHED' && failure.status !== 429
+        ? 'limit'
+        : null;
+
 export function useSnapshotChecks(sessionId: string, visible: boolean) {
   const { workspaces, mode } = useServices();
   const [asked, setAsked] = useState(0);
@@ -157,7 +166,8 @@ export function SnapshotChecks({
     } catch (failure) {
       if (!unanswered(failure)) {
         settled();
-        setError(explain(failure));
+        const refused = refusedSnapshot(failure);
+        setError(refused ? t(`snapshot.${refused}`) : explain(failure));
         if (failure instanceof ApiError && failure.code === 'REVISION_CONFLICT')
           readWorkspaceAgain();
       }

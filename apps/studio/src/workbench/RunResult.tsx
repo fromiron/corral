@@ -100,6 +100,7 @@ const OUTCOME_CARD = cn(
   'mb-1 rounded-xl border border-border/60 bg-background px-3.5 py-2',
 );
 const ROW_LINE = 'flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1';
+const FOLD = { className: '-mx-1', innerClassName: 'px-1 pt-2 pb-1' };
 const ROW_ACTIONS = 'ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5';
 
 function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: ReactNode }) {
@@ -193,7 +194,13 @@ export function RunResult({
         <div data-testid="run-outcome" data-work-phase={outcome.phase} className={OUTCOME_CARD}>
           <div className={ROW_LINE}>
             {outcome.details ? (
-              <TextAction aria-expanded={open} aria-controls={id} onClick={toggle} size="inherit">
+              <TextAction
+                aria-expanded={open}
+                aria-controls={id}
+                onClick={toggle}
+                size="inherit"
+                className={touchTarget}
+              >
                 <OutcomeWords outcome={outcome} />
                 <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
               </TextAction>
@@ -205,7 +212,7 @@ export function RunResult({
             <div className={ROW_ACTIONS}>{outcome.actions}</div>
           </div>
           {outcome.details ? (
-            <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
+            <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
               {seen ? outcome.details : null}
             </Collapse>
           ) : null}
@@ -296,6 +303,7 @@ export function RunResult({
           aria-controls={id}
           onClick={toggle}
           size="inherit"
+          className={touchTarget}
         >
           {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
           <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
@@ -337,7 +345,7 @@ export function RunResult({
           {outcome?.actions}
         </div>
       </div>
-      <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-2">
+      <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
             {labelLists ? (

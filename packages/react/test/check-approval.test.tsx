@@ -106,8 +106,12 @@ it.each([true, false])(
     const step = screen.queryByTestId('check-preparation');
     if (!prepared) return expect(step).toBeNull();
     expect(step).toHaveTextContent('Installs dependencies first · up to 5 min');
-    expect(step).toHaveTextContent('pnpm install --frozen-lockfile --ignore-scripts');
-    expect(step).toHaveTextContent('Install scripts do not run. May use the network.');
+    expect(step).toHaveTextContent(
+      'pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-runtime',
+    );
+    expect(step).toHaveTextContent(
+      'Installation scripts are disabled. Corral may use the network.',
+    );
     expect(step?.compareDocumentPosition(command)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   },
 );
