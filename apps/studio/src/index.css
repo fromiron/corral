@@ -80,7 +80,7 @@
   .settings-row:last-child {
     border-bottom: 0;
   }
-  .settings-row h3 {
+  .settings-row :is(h2, h3) {
     margin: 0 0 4px;
     font-size: var(--fs-body);
     line-height: var(--lh-body);
@@ -211,6 +211,13 @@
 }
 [data-chat-view][data-empty-centered] {
   --chat-composer-width: 672px;
+}
+/* The space under the empty session's composer. It depends on the view alone, half of it less half
+   of the title and the one-line composer (11.5rem), so a growing draft, an attachment or a notice
+   takes room above and the send button stays under the pointer. It gives way last. */
+[data-chat-view][data-empty-centered]::after {
+  content: "";
+  flex: 0 9999 calc(50% - 5.75rem);
 }
 /* A turn's icon row keeps its place and its buttons stay in the tab order. It shows on hover or
    focus within its message, while its turn holds the focus itself, always under the latest

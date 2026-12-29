@@ -1,6 +1,6 @@
 'use client';
 
-import { motion, useReducedMotion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   type ButtonHTMLAttributes,
   createContext,
@@ -15,6 +15,7 @@ import {
   useState,
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
+import { useReducedMotion } from '../../hooks/use-reduced-motion.ts';
 import { focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { shape } from '../../lib/shape.ts';
@@ -95,7 +96,7 @@ function PreviewCardGroup({
   // Registry only: the pictures' rects, in the group's coordinates, for the ring.
   const media = useFluidHover(ref);
   const [chosen, setChosen] = useState<number | null>(null);
-  const reduce = useReducedMotion() ?? false;
+  const reduce = useReducedMotion();
   const surface = useSurface();
   const known = useMemo(() => new Set(values), [values]);
   const noneChosen = typeof value === 'string' && !known.has(value);
@@ -164,6 +165,8 @@ function PreviewCardGroup({
         {children}
         {rect ? (
           <motion.div
+            // Motion elements keep the setting they mounted with, and a spring under way runs on.
+            key={reduce ? 'still' : 'moving'}
             aria-hidden
             data-preview-card-ring
             className={cn(
@@ -271,7 +274,7 @@ function PreviewCard({
   const registerHover = useContext(GridContext) ?? undefined;
   const card = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLDivElement>(null);
-  const reduce = useReducedMotion() ?? false;
+  const reduce = useReducedMotion();
   const surface = useSurface();
   const chosen = group.isChosen(value);
   useRegisterFluidHoverItem(registerHover, index, card);

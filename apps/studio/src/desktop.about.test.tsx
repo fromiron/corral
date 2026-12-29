@@ -34,7 +34,7 @@ async function version(serverVersion: string) {
   );
   const row = container.querySelector('section');
   return {
-    heading: row?.querySelector('h3')?.textContent,
+    heading: row?.querySelector('h2')?.textContent,
     value: row?.querySelector('p')?.textContent,
   };
 }

@@ -95,6 +95,51 @@ for (const colorScheme of ['light', 'dark'] as const) {
   });
 }
 
+test('the chosen assistant face keeps its ring centered at larger text and in forced colors', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/assistant');
+  await page.getByRole('button', { name: 'Secretary settings', exact: true }).click();
+  const faces = page.getByRole('group', { name: 'Face', exact: true });
+  const chosen = faces.locator('label:has(:checked)');
+  await expect(chosen).toBeVisible();
+  for (const scale of ['100%', '150%', '200%']) {
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size;
+    }, scale);
+    const offsets = await faces.locator('label').evaluateAll((labels) =>
+      labels.map((label) => {
+        const outer = label.getBoundingClientRect();
+        const inner = label.querySelector('[data-bot-face]')?.getBoundingClientRect();
+        if (!inner) return null;
+        return [
+          outer.x + outer.width / 2 - inner.x - inner.width / 2,
+          outer.y + outer.height / 2 - inner.y - inner.height / 2,
+        ].map(Math.round);
+      }),
+    );
+    expect(offsets.length).toBeGreaterThan(1);
+    expect(offsets.every((offset) => offset?.every((side) => Math.abs(side) === 0))).toBe(true);
+  }
+  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
+  const ring = (label: Locator) =>
+    label.evaluate((element) => {
+      const { borderTopStyle, borderTopWidth, content } = getComputedStyle(element, '::before');
+      return content === 'none' ? null : `${borderTopWidth} ${borderTopStyle}`;
+    });
+  await expect(chosen).not.toBeFocused();
+  expect(await ring(chosen)).toBe('2px solid');
+  expect(await ring(faces.locator('label:not(:has(:checked))').first())).toBeNull();
+  // Keyboard focus draws its own ring around the chosen one.
+  await expect(chosen).toHaveCSS('outline-style', 'none');
+  await chosen.getByRole('radio').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(chosen).toHaveCSS('outline-style', 'solid');
+  expect(await ring(chosen)).toBe('2px solid');
+  expect(corral.errors).toEqual([]);
+});
+
 test.describe('touch settings controls', () => {
   test.use({ hasTouch: true, deviceScaleFactor: 1.5, viewport: { width: 390, height: 844 } });
   test('standalone settings keep touch inputs and actions aligned', async ({ page, corral }) => {

@@ -14,10 +14,14 @@ import {
 
 const VALUES = ['dawn', 'noon', 'dusk'];
 
-// Motion reads the reduced-motion query on its first use and then follows its change event, so
-// the query is in place before anything renders.
+// The query is in place before anything renders; its change event reaches every listener, as the
+// system setting does.
 let reduce = false;
-let changed: (() => void) | null = null;
+const listeners = new Set<() => void>();
+function setReduce(next: boolean) {
+  reduce = next;
+  for (const listener of listeners) listener();
+}
 window.matchMedia = (query: string) =>
   ({
     get matches() {
@@ -25,9 +29,11 @@ window.matchMedia = (query: string) =>
     },
     media: query,
     addEventListener: (_: string, listener: () => void) => {
-      if (query.includes('reduced-motion')) changed = listener;
+      if (query.includes('reduced-motion')) listeners.add(listener);
     },
-    removeEventListener() {},
+    removeEventListener: (_: string, listener: () => void) => {
+      listeners.delete(listener);
+    },
   }) as unknown as MediaQueryList;
 
 function Cards({ initial = 'dawn' }: { initial?: string }) {
@@ -256,8 +262,7 @@ describe('the selection ring', () => {
   });
 
   it('springs to the next choice, so it is still travelling a moment later', async () => {
-    reduce = false;
-    changed?.();
+    setReduce(false);
     render(<Cards />);
     await frames(40);
     expect(ring()?.style.transform).toContain('translateX(-4px)');
@@ -267,13 +272,26 @@ describe('the selection ring', () => {
   });
 
   it('lands at once under reduced motion', async () => {
-    reduce = true;
-    changed?.();
+    setReduce(true);
     render(<Cards />);
     await frames(40);
     expect(await moveTo('Dusk')).toContain('translateX(396px)');
     expect(await moveTo('Noon')).toContain('translateX(196px)');
-    reduce = false;
-    changed?.();
+    setReduce(false);
+  });
+
+  it('follows the setting as it changes while the cards are shown', async () => {
+    setReduce(false);
+    render(<Cards />);
+    await frames(40);
+    expect(await moveTo('Dusk')).not.toContain('translateX(396px)');
+    // Turned on under way: the ring lands, and the next choice does not travel either.
+    act(() => setReduce(true));
+    expect(ring()?.style.transform).toContain('translateX(396px)');
+    expect(await moveTo('Dawn')).toContain('translateX(-4px)');
+    act(() => setReduce(false));
+    const moving = await moveTo('Dusk');
+    expect(moving).not.toContain('translateX(-4px)');
+    expect(moving).not.toContain('translateX(396px)');
   });
 });

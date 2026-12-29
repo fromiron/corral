@@ -1025,6 +1025,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       undefined,
       k.id,
     ]);
+  const Heading = editable ? 'h2' : 'h3';
   const groups = [
     {
       id: 'app',
@@ -1088,12 +1089,12 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
       ) : null}
       {groups.map((group) => (
         <section key={group.id}>
-          <h3
+          <Heading
             className={cn('mb-2', editable ? 'text-body' : 'text-subtitle')}
             style={{ fontVariationSettings: fontWeights.semibold }}
           >
             {t(`groups.${group.id}`)}
-          </h3>
+          </Heading>
           <dl className={editable ? 'settings-box' : 'grid gap-y-1.5'}>
             {group.rows.map(([what, keys, id, localId]) => (
               <div
