@@ -308,6 +308,7 @@ const USER = { kind: 'user', id: 'local_user' } as const;
 const RUNTIME = { kind: 'runtime', id: 'coordinator' } as const;
 /** Scope for run-creation commands, which have no run yet. */
 const START_SCOPE = '*';
+const CONTINUATION_SCOPE = '*restart';
 /** Recorded with every allowed tool call: agent allowlists plus argument checks. */
 const TOOL_POLICY_VERSION = 'role-allowlist@1';
 
@@ -951,6 +952,12 @@ interface PendingExtensionUi {
 }
 
 const WORKING: ReadonlySet<RunProjection['status']> = new Set(['running', 'awaiting_user']);
+
+function executionTarget(projection: RunProjection | null, id: string) {
+  return projection && Object.hasOwn(projection.executions, id)
+    ? projection.executions[id]
+    : undefined;
+}
 
 /** What a request delivers for a directive: its text, then its attachments. */
 const deliveredText = (directive: DirectiveView) =>
@@ -1601,7 +1608,12 @@ export class Coordinator {
       decision = this.continuations!.read(sourceRunId);
     }
     if (decision?.status !== 'continued') return refuse('CAPABILITY_DENIED');
-    const canonical = this.store.getCommand(START_SCOPE, this.continuationCommandId(sourceRunId))!;
+    const internalId = this.continuationCommandId(sourceRunId);
+    const canonical =
+      this.store.getCommand(CONTINUATION_SCOPE, internalId) ??
+      this.store.getCommand(START_SCOPE, internalId);
+    if (!canonical || canonical.runId !== decision.successorRunId)
+      return refuse('CAPABILITY_DENIED');
     this.persist(() =>
       this.store.putCommand({
         scope: START_SCOPE,
@@ -2348,7 +2360,8 @@ export class Coordinator {
       request.requestHash ??
       hashOf(withoutAsideConversation(request));
     const originalRequestHash = request.requestHash;
-    const previous = this.store.getCommand(START_SCOPE, request.commandId);
+    const scope = continuation ? CONTINUATION_SCOPE : START_SCOPE;
+    const previous = this.store.getCommand(scope, request.commandId);
     if (previous) {
       const cancelled =
         previous.runId === null &&
@@ -2363,7 +2376,7 @@ export class Coordinator {
         ...this.startIdentity(previous.runId),
       };
     }
-    if (!branch && this.branchOwnsCommand(request.commandId))
+    if (!branch && !continuation && this.branchOwnsCommand(request.commandId))
       return { runId: null, receipt: conflict(request.commandId, 'none') };
     if (this.storageError) {
       return { runId: null, receipt: unavailable(request.commandId, 'none', this.storageError) };
@@ -2374,6 +2387,7 @@ export class Coordinator {
       // Only a busy workspace can be retried with the same commandId.
       if (error.code !== 'RUN_ALREADY_ACTIVE') {
         this.recordStart({
+          scope,
           payloadHash,
           receipt,
           runId: null,
@@ -3369,7 +3383,7 @@ export class Coordinator {
             this.store.putArtifactText(runId, image.imageId, canonicalJson(image));
           this.store.putArtifactText(runId, snapshot.criteriaVersionId, input.criteria.join('\n'));
           this.store.putCommand({
-            scope: START_SCOPE,
+            scope,
             commandId: request.commandId,
             payloadHash,
             ...(originalRequestHash ? { originalRequestHash } : {}),
@@ -3781,6 +3795,7 @@ export class Coordinator {
   }
 
   private recordStart(record: {
+    scope?: string;
     payloadHash: string;
     receipt: Receipt;
     runId: string | null;
@@ -3938,9 +3953,9 @@ export class Coordinator {
       return refuse('TARGET_TERMINAL', 'compact_idle');
     if (command.expectedControlRevision !== run.projection.controlRevision)
       return refuse('STALE_CONTROL_REVISION', 'stale_revision');
-    const execution = run.projection.executions[command.payload.executionId];
+    const execution = executionTarget(run.projection, command.payload.executionId);
+    if (!execution) return refuse('TARGET_NOT_FOUND', 'stale_attempt');
     if (
-      !execution ||
       execution.attemptNo !== command.payload.attemptNo ||
       TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
       run.cancelRequested.has(execution.executionId)
@@ -4062,6 +4077,7 @@ export class Coordinator {
       );
       for (const q of run.questions.values()) q.deadline.resume();
       this.wake(run);
+      this.drainModelWaiters();
       return receipt;
     }
     const scope = command.payload.scope;
@@ -4069,7 +4085,7 @@ export class Coordinator {
       scope.kind === 'run'
         ? null
         : scope.kind === 'execution'
-          ? run.projection.executions[scope.executionId]
+          ? executionTarget(run.projection, scope.executionId)
           : Object.values(run.projection.executions)
               .filter((e) => e.taskId === scope.taskId)
               .at(-1);
@@ -4090,10 +4106,7 @@ export class Coordinator {
           ? [target.executionId]
           : [],
     );
-    for (const id of affected)
-      for (const e of Object.values(run.projection.executions))
-        if (e.parentExecutionId === id && !TERMINAL_EXECUTION_STATUSES.has(e.status))
-          affected.add(e.executionId);
+    this.includeDescendants(run, affected);
     const stopping = [...affected].filter((id) => !run.cancelRequested.has(id));
     const drafts: EventDraft[] = [
       {
@@ -4181,45 +4194,11 @@ export class Coordinator {
     this.wake(run);
     if (stopsRun && this.finishingRuns.has(run.runId)) return receipt;
     const ids = [...affected];
-    // Adapters must stop and confirm their workers within this outer deadline.
-    const cancelTimeout = this.timers.after(10_000, () => {
-      const unsettled = ids.filter((id) => {
-        const execution = run.projection.executions[id];
-        return execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status);
-      });
-      if (!unsettled.length || TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
-      const timedOut: EventDraft[] = unsettled.map((executionId) => ({
-        type: 'execution.settled',
-        executionId,
-        payload: {
-          executionId,
-          outcome: 'failed',
-          terminationMode: 'unconfirmed',
-          error: 'termination_unconfirmed',
-        },
-      }));
-      for (const executionId of unsettled) {
-        this.releaseSlots(run, executionId, false);
-        for (const effect of Object.values(run.projection.effects))
-          if (effect.scope === executionId && effect.status === 'admitted')
-            timedOut.push({
-              type: 'effect.settled',
-              payload: { effectId: effect.effectId, outcome: 'unknown' },
-            });
-      }
-      this.commit(run, timedOut);
-      this.terminationUnconfirmed = true;
-      if (!this.files?.acquireRun || !this.files.available(run.runId))
-        this.hostTerminationUnconfirmed = true;
-      this.failRun(run, 'termination_unconfirmed');
-      this.wake(run);
-    });
-    void Promise.all([
+    void this.waitForCancellation(run, ids, [
       ...ids.map((id) => run.executionOutcomes.get(id)),
       ...(stopsRun ? [this.stopOwnedServices(run), ...run.confirming.values()] : []),
     ])
       .then(() => {
-        cancelTimeout();
         if (TERMINAL_RUN_STATUSES.has(run.projection.status) || this.storageError) return;
         const settlements = this.settlements(run.runId).filter((e) =>
           ids.includes(e.payload.executionId),
@@ -4603,7 +4582,7 @@ export class Coordinator {
     const { runId } = command;
     const executionId = command.payload.targetExecutionId;
     const run = this.live.get(runId);
-    const execution = this.projectionOf(runId)?.executions[executionId];
+    const execution = executionTarget(this.projectionOf(runId), executionId);
     const record = (receipt: Receipt, directiveId: string | null = null): StoredCommand => ({
       scope: runId,
       commandId: command.commandId,
@@ -5085,7 +5064,9 @@ export class Coordinator {
     const record = this.store.getCommand(runId, commandId);
     if (record) return this.currentReceipt(record);
     const start = this.store.getCommand(START_SCOPE, commandId);
-    return start?.runId === runId ? start.receipt : null;
+    if (start?.runId === runId) return start.receipt;
+    const continuation = this.store.getCommand(CONTINUATION_SCOPE, commandId);
+    return continuation?.runId === runId ? continuation.receipt : null;
   }
 
   /** Null when the run does not exist. */
@@ -5118,7 +5099,7 @@ export class Coordinator {
     executionId: string,
     agent: number,
   ): ExternalAgentDetail | null | undefined {
-    const execution = this.projectionOf(runId)?.executions[executionId];
+    const execution = executionTarget(this.projectionOf(runId), executionId);
     if (!execution?.reportedAgents?.[agent]) return undefined;
     const id = execution.modelCallIds.at(-1);
     if (!id) return null;
@@ -5868,7 +5849,7 @@ export class Coordinator {
       },
     }));
     for (const d of Object.values(run.projection.directives))
-      if (d.queueEntry && (d.status === 'queued' || d.status === 'attached_to_request'))
+      if (d.status === 'queued' || d.status === 'attached_to_request')
         drafts.push({
           type: 'directive.undelivered',
           executionId: d.targetExecutionId,
@@ -6561,13 +6542,73 @@ export class Coordinator {
     );
   }
 
+  private includeDescendants(run: LiveRun, ids: Set<string>) {
+    for (const id of ids)
+      for (const child of this.liveChildren(run, id)) ids.add(child.executionId);
+  }
+
   private async cancelChildren(run: LiveRun, executionId: string, reason: string) {
-    const children = this.liveChildren(run, executionId);
-    for (const child of children) this.requestCancel(run, child.executionId, reason);
-    await Promise.all(children.map((child) => run.taskOutcomes.get(child.taskId)));
+    const affected = new Set([executionId]);
+    this.includeDescendants(run, affected);
+    const pending = [];
+    for (const id of affected) {
+      if (id === executionId) continue;
+      this.requestCancel(run, id, reason);
+      pending.push(run.executionOutcomes.get(id));
+    }
+    await this.waitForCancellation(run, [...affected], pending);
+  }
+
+  private waitForCancellation(
+    run: LiveRun,
+    ids: string[],
+    pending: (Promise<unknown> | undefined)[],
+  ) {
+    const settled = Promise.all(pending);
+    if (!pending.length) return settled;
+    // Adapters must stop and confirm their workers within this outer deadline.
+    let cancelTimeout = () => {};
+    const deadline = new Promise<void>((resolve) => {
+      cancelTimeout = this.timers.after(10_000, () => {
+        if (TERMINAL_RUN_STATUSES.has(run.projection.status) || this.storageError) return resolve();
+        const unsettled = ids.filter((id) => {
+          const execution = run.projection.executions[id];
+          return execution && !TERMINAL_EXECUTION_STATUSES.has(execution.status);
+        });
+        if (!unsettled.length) return;
+        resolve();
+        const timedOut: EventDraft[] = unsettled.map((executionId) => ({
+          type: 'execution.settled',
+          executionId,
+          payload: {
+            executionId,
+            outcome: 'failed',
+            terminationMode: 'unconfirmed',
+            error: 'termination_unconfirmed',
+          },
+        }));
+        for (const executionId of unsettled) {
+          this.releaseSlots(run, executionId, false);
+          for (const effect of Object.values(run.projection.effects))
+            if (effect.scope === executionId && effect.status === 'admitted')
+              timedOut.push({
+                type: 'effect.settled',
+                payload: { effectId: effect.effectId, outcome: 'unknown' },
+              });
+        }
+        this.commit(run, timedOut);
+        this.terminationUnconfirmed = true;
+        if (!this.files?.acquireRun || !this.files.available(run.runId))
+          this.hostTerminationUnconfirmed = true;
+        this.failRun(run, 'termination_unconfirmed');
+        this.wake(run);
+      });
+    });
+    return Promise.race([settled, deadline]).finally(cancelTimeout);
   }
 
   private requestCancel(run: LiveRun, executionId: string, reason: string) {
+    if (run.cancelRequested.has(executionId)) return;
     run.cancelRequested.add(executionId);
     for (const batch of run.itemBatches.values())
       if (batch.ownerExecutionId === executionId) batch.stopped = true;
@@ -6858,6 +6899,13 @@ export class Coordinator {
 
   private async acquireSlot(run: LiveRun, executionId: string): Promise<void> {
     if (
+      run.stop.aborted ||
+      run.cancelRequested.has(executionId) ||
+      run.closingExecutions.has(executionId)
+    )
+      throw new Error('scope cancelled');
+    if (
+      WORKING.has(run.projection.status) &&
       run.slots.free > 0 &&
       this.hostModels < this.policy.maxModelConcurrency &&
       !this.modelWaiters.length
@@ -6936,7 +6984,8 @@ export class Coordinator {
   private drainModelWaiters() {
     while (this.hostModels < this.policy.maxModelConcurrency) {
       const index = this.modelWaiters.findIndex(
-        (waiter) => !waiter.run || waiter.run.slots.free > 0,
+        (waiter) =>
+          !waiter.run || (WORKING.has(waiter.run.projection.status) && waiter.run.slots.free > 0),
       );
       if (index < 0) return;
       this.modelWaiters.splice(index, 1)[0]!.grant();
@@ -8301,6 +8350,7 @@ export class Coordinator {
       return null;
     };
     let issuedProtectedContext: ProtectedContext | undefined;
+    const compactionCalls = new Map<string, Set<string>>();
     let pendingObservation: Omit<
       Extract<EvidenceRef, { kind: 'runtime_context' }>,
       'contextRef'
@@ -8470,19 +8520,21 @@ export class Coordinator {
         throw new Error(`execution ${executionId} is not active`);
       }
     };
-    const requireOwned = () => {
+    const ownsExecution = () => {
       const execution = run.projection.executions[executionId];
-      if (
-        !execution ||
-        TERMINAL_EXECUTION_STATUSES.has(execution.status) ||
-        TERMINAL_RUN_STATUSES.has(run.projection.status) ||
-        run.cancelRequested.has(executionId) ||
-        run.closingExecutions.has(executionId) ||
-        execution.attemptNo !== input.attemptNo ||
-        run.projection.tasks[input.taskId]?.activeExecutionId !== executionId ||
-        this.storageError
-      )
-        throw new Error('execution owner is closed');
+      return (
+        execution &&
+        !TERMINAL_EXECUTION_STATUSES.has(execution.status) &&
+        !TERMINAL_RUN_STATUSES.has(run.projection.status) &&
+        !run.cancelRequested.has(executionId) &&
+        !run.closingExecutions.has(executionId) &&
+        execution.attemptNo === input.attemptNo &&
+        run.projection.tasks[input.taskId]?.activeExecutionId === executionId &&
+        !this.storageError
+      );
+    };
+    const requireOwned = () => {
+      if (!ownsExecution()) throw new Error('execution owner is closed');
     };
 
     // Authorized calls of this execution; each may run once.
@@ -9709,8 +9761,22 @@ export class Coordinator {
         return record;
       },
       reportCompaction: async (raw, summary) => {
-        if (TERMINAL_RUN_STATUSES.has(run.projection.status)) return;
         const report = CompactionReport.parse(raw);
+        if (!ownsExecution() || run.projection.executions[executionId]?.status !== 'active') {
+          if (this.storageError) throw new Error('execution owner is closed');
+          this.commit(run, [
+            {
+              type: 'observation.late',
+              executionId,
+              payload: {
+                originalEventType: 'context.compaction_changed',
+                originalRef: report.commandId,
+                whyIgnored: 'the compaction owner is no longer active',
+              },
+            },
+          ]);
+          return;
+        }
         const automatic = report.trigger === 'automatic';
         const recorded = run.projection.compactions?.[report.commandId];
         // An automatic compaction has no command: its record starts with its own `started`.
@@ -9740,30 +9806,23 @@ export class Coordinator {
         )
           throw new Error('compaction is already settled');
         if (report.phase === 'completed') {
-          const events = this.store.readEvents(run.runId, 0);
+          const owned = compactionCalls.get(report.commandId);
           if (
             previous.phase !== 'started' ||
             report.beforeHash !== previous.beforeHash ||
             !report.afterHash ||
             !report.modelCallIds.length ||
             new Set(report.modelCallIds).size !== report.modelCallIds.length ||
-            report.modelCallIds.some((id) => {
+            report.modelCallIds.some(
+              (id) => !owned?.has(id) || !run.projection.modelCalls[id]?.finished,
+            ) ||
+            !report.modelCallIds.some((id) => {
               const call = run.projection.modelCalls[id];
-              return (
-                !call?.finished ||
-                call.executionId !== executionId ||
-                !events.some(
-                  (event) =>
-                    event.type === 'model.request_recorded' &&
-                    event.payload.modelCallId === id &&
-                    event.payload.purpose === 'compaction',
-                )
-              );
+              return call?.responseRef && !call.failed && !call.interrupted;
             })
           )
-            throw new Error('compaction has no owned settled model evidence');
+            throw new Error('compaction requires a successful model call from this compaction');
         }
-        if (summary) requireOwned();
         this.commit(
           run,
           [
@@ -9778,6 +9837,8 @@ export class Coordinator {
             ? () => saveWindowSummary(this.store, input, summary, report.phase, automatic)
             : undefined,
         );
+        if (report.phase === 'started') compactionCalls.set(report.commandId, new Set());
+        else compactionCalls.delete(report.commandId);
       },
       protectedContext: () => {
         issuedProtectedContext = protectedContext();
@@ -9867,27 +9928,33 @@ export class Coordinator {
           // Wait for a model slot; a waiting execution is not in a request and holds none.
           const queuedAt = this.clock.monotonicMs();
           const modelCallId = this.ids.next('model_call');
-          await this.acquireModelSlot(run, input);
-          const queueWaitMs = Math.max(0, this.clock.monotonicMs() - queuedAt);
-          try {
-            do {
-              await this.boundary(run, executionId);
-            } while (!WORKING.has(run.projection.status));
-            requireActive();
-            if (
-              issuedProtectedContext &&
-              record?.sections.find((section) => section.name === 'corral_state')?.hash !==
-                protectedContext().hash
-            )
-              throw new Error('CONTEXT_STALE');
-            turn.admit(record);
-            if (this.meetingBudgets?.prepare(input.meeting, modelCallId) === false) {
-              this.endRun(run, 'cancelled', 'meeting_call_limit');
-              throw new Error('Meeting model call limit reached.');
+          let queueWaitMs: number;
+          for (;;) {
+            await this.acquireModelSlot(run, input);
+            queueWaitMs = Math.max(0, this.clock.monotonicMs() - queuedAt);
+            try {
+              if (WORKING.has(run.projection.status)) await this.boundary(run, executionId);
+              if (!WORKING.has(run.projection.status)) {
+                this.releaseSlot(run);
+                continue;
+              }
+              requireActive();
+              if (
+                issuedProtectedContext &&
+                record?.sections.find((section) => section.name === 'corral_state')?.hash !==
+                  protectedContext().hash
+              )
+                throw new Error('CONTEXT_STALE');
+              turn.admit(record);
+              if (this.meetingBudgets?.prepare(input.meeting, modelCallId) === false) {
+                this.endRun(run, 'cancelled', 'meeting_call_limit');
+                throw new Error('Meeting model call limit reached.');
+              }
+              break;
+            } catch (error) {
+              this.releaseSlot(run);
+              throw error;
             }
-          } catch (error) {
-            this.releaseSlot(run);
-            throw error;
           }
           // Corral sets no output cap of its own: the model's maximum, or the fallback estimate.
           const maxOutputTokens = input.model.maxOutputTokens ?? FALLBACK_OUTPUT_TOKENS;
@@ -9969,6 +10036,8 @@ export class Coordinator {
               },
             },
           ]);
+          if (record?.purpose === 'compaction')
+            [...compactionCalls.values()].at(-1)?.add(modelCallId);
           if (observation) {
             this.pushEvidence({ ...observation, contextRef: observedContextRef(modelCallId) });
             if (record?.purpose === 'compaction') pendingObservation ??= observation;

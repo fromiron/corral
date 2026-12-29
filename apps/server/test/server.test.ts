@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
 import { recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
+import { MAX_SSE_BUFFER_BYTES } from '../src/sse.ts';
 import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const TOKEN = 'test-bootstrap-token-0123456789abcdef';
@@ -961,6 +962,57 @@ describe('SSE event stream', () => {
     gate.open();
     await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
   }, 30_000); // Over 1 MiB of events through SSE: room for a loaded CI runner (#25); assertions unchanged.
+
+  it('replays a first domain frame exactly as large as the buffer after the opening comment', async () => {
+    const gate = new Gate();
+    const server = await start({
+      agents: new ScriptedAgentAdapter({ turns: 1, beforeReply: () => gate.wait() }),
+      clock: new FakeClock(),
+    });
+    const { call } = await browser(server);
+    const transport = new HttpSseTransport({ baseUrl: server.url, fetch: call });
+    const replay = async (reason: string) => {
+      const { runId } = server.coordinator.startRun(
+        buildRunRequest({
+          schemaVersion: '0.1',
+          commandId: 'start_' + reason.length,
+          ...task,
+          mode: 'mock',
+        }),
+      );
+      const before = await waitForProjection(
+        transport,
+        runId!,
+        (p) => Object.keys(p.modelCalls).length === 1,
+      );
+      const stop = server.coordinator.submit({
+        schemaVersion: '0.1',
+        commandId: 'stop',
+        runId: runId!,
+        type: 'cancel',
+        payload: { scope: { kind: 'run' }, reason },
+      });
+      expect(stop.status).toBe('accepted');
+      const response = await call(
+        `${server.url}/api/v1/runs/${runId}/events?after=${before.lastSeq}`,
+        {
+          signal: AbortSignal.timeout(3000),
+        },
+      );
+      const [frame] = await frames(response, 1);
+      expect(frame?.id).toBe(String(before.lastSeq + 1));
+      expect(frame?.data).toMatchObject({ type: 'cancel.requested', payload: { reason } });
+      return Buffer.byteLength(
+        `id: ${frame!.id}\nevent: domain\ndata: ${JSON.stringify(frame!.data)}\n\n`,
+      );
+    };
+    try {
+      const overhead = (await replay('x')) - 1;
+      expect(await replay('x'.repeat(MAX_SSE_BUFFER_BYTES - overhead))).toBe(MAX_SSE_BUFFER_BYTES);
+    } finally {
+      gate.open();
+    }
+  });
 
   it('replays an accepted cancellation larger than the outgoing buffer', async () => {
     const gate = new Gate();

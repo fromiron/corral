@@ -409,6 +409,45 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'pins each run to the executable fingerprint even when the path and end tree are unchanged',
+  async () => {
+    const s = await setup();
+    const binary = join(s.root, 'check');
+    const replace = (code: number) =>
+      writeFileSync(binary, `#!/bin/sh\nexit ${code}\n`, { mode: 0o700 });
+    replace(0);
+    await s.register([{ ...check('unit', ''), argv: [binary] }]);
+    const run = async () => {
+      const id = await s.finishRun();
+      await vi.waitFor(async () => expect((await s.bundle(id)).checkQueue).toEqual([]), WAIT);
+      return id;
+    };
+    const first = await run();
+    const pass = (await s.bundle(first)).checks[0]!;
+    expect(pass.verdict).toBe('pass');
+    const reused = await run();
+    expect(s.reports()).toHaveLength(1);
+    replace(1);
+    const changed = await run();
+    expect((await s.bundle(changed)).verdict?.checks).toMatchObject({
+      kind: 'evaluated',
+      passed: 0,
+    });
+    const fail = (await s.bundle(changed)).checks.find((c) => c.verdict === 'fail')!;
+    expect(fail.tree).toBe(pass.tree);
+    expect(fail.fingerprint).not.toBe(pass.fingerprint);
+    await s.reopen();
+    for (const id of [first, reused, changed]) {
+      const current = (await s.bundle(id)).checks.filter((c) => c.matchesQueue !== false);
+      expect(current.map((c) => c.verificationId)).toEqual([
+        id === changed ? fail.verificationId : pass.verificationId,
+      ]);
+    }
+    expect(await s.ws.verifications(s.sessionId)).toHaveLength(2);
+  },
+);
+
 it('uses distinct launch fingerprints but the same comparison across lockfile edits', async () => {
   const s = await setup({
     'check.cjs': "process.exit(require('node:fs').existsSync('bad') ? 1 : 0)",

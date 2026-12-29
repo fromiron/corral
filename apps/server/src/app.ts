@@ -6338,7 +6338,8 @@ async function createCorralServer(
         (event: RunEvent) => {
           if (closed) return;
           const frame = `id: ${event.runSeq}\nevent: domain\ndata: ${JSON.stringify(event)}\n\n`;
-          if (Buffer.byteLength(frame) <= MAX_SSE_BUFFER_BYTES) {
+          const openingBytes = event.runSeq === cursor + 1 ? res.writableLength : 0;
+          if (openingBytes + Buffer.byteLength(frame) <= MAX_SSE_BUFFER_BYTES) {
             send(frame);
             return;
           }

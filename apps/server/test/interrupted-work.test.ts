@@ -1693,6 +1693,26 @@ it.each(['missing directory', 'project unlinked'] as const)(
   },
 );
 
+it('replays a manual recovery with the internal continuation ID and still admits unrelated work', async () => {
+  const before = await boot(workspace());
+  const sessionId = await before.session();
+  const { host, input } = await before.start(sessionId);
+  await host.modelRequestDispatched!((await host.prepareModelRequest()).modelCallId);
+  const after = await reboot(before);
+  const route = `/runs/${input.runId}/resume-runtime`;
+  const body = {
+    commandId: `restart_continuation_${hash(input.runId).slice(0, 32)}`,
+    expectedSourceSeq: after.store.getRun(input.runId)!.projection.lastSeq,
+  };
+  const manual = await after.send('POST', route, body);
+  expect(manual.status).toBe(201);
+  await after.drain();
+  expect(await after.send('POST', route, body)).toEqual({ status: 200, body: manual.body });
+  expect(after.runs(sessionId)).toHaveLength(2);
+  expect(after.server.coordinator.admitting).toBe(true);
+  await after.start(await after.session());
+});
+
 it('joins a pending automatic recovery when manual resume supplies the saved checkpoint', async () => {
   const { before, sessionId, sourceId, point, original } = await source();
   const open = await original.host.prepareModelRequest();
