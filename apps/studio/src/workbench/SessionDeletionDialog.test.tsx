@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError, type SessionDeletionSummary } from '@corral/client';
+import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
@@ -10,6 +11,7 @@ import { dockMemoryKey } from './panel/dock.ts';
 import { panelMemoryKey } from './panel/memory.ts';
 import { memoryPromptStash } from './promptStash.testing.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
+import { readComposerDraft, writeComposerDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
@@ -145,6 +147,24 @@ async function mount(preview: SessionDeletionSummary, remove = vi.fn(async () =>
 }
 
 const memories = [panelMemoryKey, dockMemoryKey, fileSourceKey];
+
+it('identifies the deletion target and counts only its unsent attachments before cancellation', async () => {
+  fixture.documents = {};
+  fixture.recoveries = [];
+  const attachment = createTextAttachment('pasted-text.txt', 'text/plain', 'Private paste');
+  writeComposerDraft('session', { text: '', references: [], attachments: [attachment] });
+  writeComposerDraft('other', { text: 'Another conversation', references: [] });
+  const view = await mount(summary({ title: 'Release notes' }));
+  const dialog = view.dialog()!;
+  expect.soft(dialog.textContent).toContain('Release notes');
+  expect.soft(dialog.textContent).toContain(messages.Sessions.deleteDraft);
+  expect.soft(dialog.textContent).toContain('1 attachment');
+  expect(dialog.textContent).not.toContain('Private paste');
+  await act(async () => view.button(messages.Sessions.deleteKeep)?.click());
+  expect(view.remove).not.toHaveBeenCalled();
+  expect(readComposerDraft('session').attachments).toEqual([attachment]);
+  expect(readComposerDraft('other').text).toBe('Another conversation');
+});
 
 it('lists what this session would lose and waits while a run is unfinished', async () => {
   fixture.documents = {

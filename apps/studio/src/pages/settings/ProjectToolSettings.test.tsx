@@ -139,7 +139,7 @@ afterEach(async () => {
   for (const unmount of unmounts.splice(0)) await unmount();
   vi.unstubAllGlobals();
 });
-async function show(config: ReturnType<typeof toolConfig>, api: Partial<HarnessApi>) {
+async function show(config: ProjectToolConfigRevision, api: Partial<HarnessApi>) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -153,17 +153,19 @@ async function show(config: ReturnType<typeof toolConfig>, api: Partial<HarnessA
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <ProjectToolSettings
-        api={api as HarnessApi}
-        projectId="project"
-        config={config as unknown as ProjectToolConfigRevision}
-        onChange={() => {}}
-      />,
-    ),
-  );
-  return container;
+  const render = (next: ProjectToolConfigRevision) =>
+    act(async () =>
+      root.render(
+        <ProjectToolSettings
+          api={api as HarnessApi}
+          projectId={next.projectId}
+          config={next}
+          onChange={() => {}}
+        />,
+      ),
+    );
+  await render(config);
+  return { container, render };
 }
 const buttonNamed = (within: ParentNode, name: string) =>
   [...within.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -198,7 +200,7 @@ it('opens no empty language server form, and adds a server from the dialog the l
       revision: 4,
     }),
   );
-  const container = await show(config, { saveProjectTools } as Partial<HarnessApi>);
+  const { container } = await show(config, { saveProjectTools } as Partial<HarnessApi>);
   expect(document.body.textContent).not.toContain('Harness.lspId');
   await act(async () => buttonNamed(container, 'Harness.addLsp')?.click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -218,13 +220,54 @@ it('opens no empty language server form, and adds a server from the dialog the l
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
+it('ignores a late inspection after the same check changes and never reuses it across projects', async () => {
+  const config = (projectId: string, revision: number, flag: string) => ({
+    ...toolConfig([]),
+    projectId,
+    revision,
+    checks: [{ id: 'unit', name: 'Unit', argv: ['node', flag], timeoutMs: 1000 }],
+  });
+  const initial = config('first', 1, '--version');
+  const saved = config('first', 2, '--help');
+  const other = config('other', 2, '--check');
+  const launch = (value: ProjectToolConfigRevision, fingerprint: string) => ({
+    command: value.checks[0]!,
+    configRevision: value.revision,
+    fingerprint: fingerprint.repeat(64),
+    trustedAt: null,
+  });
+  const pending = Promise.withResolvers<ReturnType<typeof launch>>();
+  const inspectProjectTool = vi
+    .fn<HarnessApi['inspectProjectTool']>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(launch(saved, 'b'))
+    .mockResolvedValueOnce(launch(other, 'c'));
+  const { container, render } = await show(initial, { inspectProjectTool });
+  const toggle = () =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>('li button[aria-expanded]')!.click(),
+    );
+  await toggle();
+  await render(saved);
+  await act(async () => pending.resolve(launch(initial, 'a')));
+  expect(container.textContent).toContain('node --help');
+  expect(container.textContent).toContain('b'.repeat(64));
+  expect(container.textContent).not.toContain('a'.repeat(64));
+  await toggle();
+  await render(other);
+  await toggle();
+  expect(container.textContent).toContain('node --check');
+  expect(container.textContent).toContain('c'.repeat(64));
+  expect(container.textContent).not.toContain('b'.repeat(64));
+});
+
 it("reads a tool's command when its row first opens, and keeps edit and remove in the details", async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
-  const container = await show(toolConfig([languageServer]), {
+  const { container } = await show(toolConfig([languageServer]), {
     inspectProjectTool,
   } as unknown as Partial<HarnessApi>);
   const row = container.querySelector('li');
@@ -249,7 +292,7 @@ it('opening a saved language server to edit it is not an unsaved change until a 
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
-  const container = await show(toolConfig([languageServer]), {
+  const { container } = await show(toolConfig([languageServer]), {
     inspectProjectTool,
   } as unknown as Partial<HarnessApi>);
   const toggle = container.querySelector<HTMLButtonElement>('li button[aria-expanded]');

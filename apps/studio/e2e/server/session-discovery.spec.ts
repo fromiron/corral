@@ -60,6 +60,29 @@ test('settles a conversation with an attached paste and opens an editable invest
   ).toBeVisible({ timeout: 12_000 });
 });
 
+test('unsettling from the title menu restores the previous pin', async ({ page, corral }) => {
+  await corral.open('/');
+  await newConversation(page);
+  const endpoint = `${corral.server.url}/api/v1${new URL(page.url()).pathname}`;
+  const session = async () => (await page.request.get(endpoint)).json();
+  const action = async (name: string) => {
+    await page
+      .getByRole('banner')
+      .getByRole('button', { name: /Actions for/ })
+      .click();
+    await page.getByRole('menuitem', { name, exact: true }).click();
+  };
+  await action('Pin');
+  await expect.poll(session).toMatchObject({ pinned: true });
+  await action('Settle');
+  await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
+  expect(await session()).toMatchObject({ pinned: false, triage: { settled: true } });
+  await action('Unsettle');
+  await expect(page.getByText('Settled · your choice', { exact: true })).toBeHidden();
+  expect((await session()).pinned).toBe(true);
+  expect(corral.errors).toEqual([]);
+});
+
 test('a second conversation never takes over an attachment-only draft, even after reload', async ({
   page,
   corral,
@@ -87,6 +110,21 @@ test('a second conversation never takes over an attachment-only draft, even afte
   await expect(page).not.toHaveURL(first);
   await expect(box).toHaveValue('');
   await expect(attachment).toHaveCount(0);
+  const target = await (
+    await page.request.get(`${corral.server.url}/api/v1${new URL(first).pathname}`)
+  ).json();
+  const row = page.getByTestId('app-sidebar').locator(`[data-session-row="${target.sessionId}"]`);
+  await row.hover();
+  await row.getByRole('button', { name: /Actions for/ }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(target.title);
+  await expect(dialog).toContainText('My project');
+  await expect(dialog).toContainText('Unsent input in this browser');
+  await expect(dialog).toContainText('1 attachment');
+  await dialog.getByRole('button', { name: 'Keep conversation' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page).not.toHaveURL(first);
   await page.goto(first);
   await expect(attachment).toBeVisible();
   await expect(box).toHaveValue('');
