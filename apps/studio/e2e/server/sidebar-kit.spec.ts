@@ -75,6 +75,29 @@ test('source sidebar rail persists keyboard and pointer width changes and click 
   expect(corral.errors).toEqual([]);
 });
 
+for (const reducedMotion of ['reduce', 'no-preference'] as const)
+  test(`hiding and showing the sidebar keeps the keyboard focus on its control, motion ${reducedMotion}`, async ({
+    page,
+    corral,
+  }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await corral.open('/projects/default');
+    const hide = page.getByRole('button', { name: 'Hide the sidebar', exact: true });
+    const show = page.getByRole('button', { name: 'Show the sidebar', exact: true });
+    await hide.focus();
+    for (let round = 0; round < 2; round++) {
+      await page.keyboard.press('Enter');
+      await expect(show).toBeFocused();
+      // The closed pane turns hidden 300ms later; only then does showing it start from hidden.
+      await expect(page.locator('[data-sidebar-hide]')).toHaveCSS('visibility', 'hidden');
+      await page.keyboard.press('Enter');
+      await expect(hide).toBeFocused();
+      await expect(hide).toBeInViewport({ ratio: 1 });
+    }
+    expect(corral.errors).toEqual([]);
+  });
+
 test('the collapsed sidebar keeps every destination as an icon with its focus and tooltip', async ({
   page,
   corral,
