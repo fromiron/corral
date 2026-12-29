@@ -588,62 +588,68 @@ it('refreshes the parent configuration when Read again is pressed on a check rem
 });
 
 it('keeps an open setup draft bound to its opening binding and setupRevision across automatic refresh', async () => {
-  const { container, root } = mount();
-  let bindingId = 'binding_1';
-  let revision = 1;
-  let setupRevision = 1;
-  let setupCommand: string | null = 'echo initial';
-  const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
-  const configure = vi.fn(async () => {});
-  services.current = {
-    mode: 'server',
-    workspaces: {
-      binding: async () => ({
-        bindingId,
-        projectId: 'project',
-        path: '/folder',
-        isGit: true,
-        checksRevision: revision,
-        verifyCommands: [check],
-        setupCommand,
-        setupRevision,
-      }),
-      configure,
-    },
-    harnesses: {
-      projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
-      inspectProjectTool: async () => ({
-        command: check,
-        configRevision: revision,
-        fingerprint: String(revision).repeat(64),
-        trustedAt: null,
-      }),
-    },
-  };
-  await act(async () =>
-    root.render(
-      <>
-        <WorkFolderSection projectId="project" />
-        <WorkspaceToolSettings projectId="project" />
-      </>,
-    ),
-  );
-  await fill(container, 'Files.setupHeading', 'echo window-a');
-  bindingId = 'binding_2';
-  revision = 2;
-  setupRevision = 1;
-  setupCommand = 'echo window-b';
-  const checkToggle = container.querySelector<HTMLButtonElement>(
-    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
-  );
-  assert(checkToggle);
-  await act(async () => checkToggle.click());
-  await clickNamed(container, 'Files.saveSetup');
-  expect(configure).toHaveBeenCalledWith('project', {
-    setupCommand: 'echo window-a',
-    setupRevision: 1,
-    expectedBindingId: 'binding_1',
-  });
+  for (const scenario of [
+    { nextBindingId: 'binding_1', startSetupRevision: 0, nextSetupRevision: 1 },
+    { nextBindingId: 'binding_2', startSetupRevision: 1, nextSetupRevision: 1 },
+  ]) {
+    const { container, root } = mount();
+    let bindingId = 'binding_1';
+    let revision = 1;
+    let setupRevision = scenario.startSetupRevision;
+    let setupCommand: string | null = 'echo initial';
+    const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+    const configure = vi.fn(async () => {});
+    services.current = {
+      mode: 'server',
+      workspaces: {
+        binding: async () => ({
+          bindingId,
+          projectId: 'project',
+          path: '/folder',
+          isGit: true,
+          checksRevision: revision,
+          verifyCommands: [check],
+          setupCommand,
+          setupRevision,
+        }),
+        configure,
+      },
+      harnesses: {
+        projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
+        inspectProjectTool: async () => ({
+          command: check,
+          configRevision: revision,
+          fingerprint: String(revision).repeat(64),
+          trustedAt: null,
+        }),
+      },
+    };
+    await act(async () =>
+      root.render(
+        <>
+          <WorkFolderSection projectId="project" />
+          <WorkspaceToolSettings projectId="project" />
+        </>,
+      ),
+    );
+    await fill(container, 'Files.setupHeading', 'echo window-a');
+    bindingId = scenario.nextBindingId;
+    revision = 2;
+    setupRevision = scenario.nextSetupRevision;
+    setupCommand = 'echo window-b';
+    const checkToggle = container.querySelector<HTMLButtonElement>(
+      'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+    );
+    assert(checkToggle);
+    await act(async () => checkToggle.click());
+    await clickNamed(container, 'Files.saveSetup');
+    expect(configure).toHaveBeenCalledWith('project', {
+      setupCommand: 'echo window-a',
+      setupRevision: scenario.startSetupRevision,
+      expectedBindingId: 'binding_1',
+    });
+    await act(async () => root.unmount());
+  }
 });
 
 it('binds open LSP and deployment removal confirmations to their opening revision', async () => {
