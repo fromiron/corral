@@ -348,11 +348,22 @@ export function ContentSearch({
       else if (!hasMatches && phase !== 'searching') void search();
       return;
     }
+    if (
+      event.key === 'PageDown' ||
+      event.key === 'PageUp' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      pendingKey.current = null;
+      return;
+    }
     const count = result?.matches.length ?? 0;
     if (!count || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
     const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
-    pendingKey.current = next;
+    pendingKey.current = virtualRows(rows).visible.some((item) => item.index === next)
+      ? null
+      : next;
     setSelected(next);
     scroll.current?.scrollIntoView?.({ block: 'nearest' });
     rows.scrollToIndex(next, { align: 'auto' });

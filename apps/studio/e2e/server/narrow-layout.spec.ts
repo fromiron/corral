@@ -494,6 +494,10 @@ test('Replace all above the dock keeps wrapped and partially scrolled matches vi
     dock.y,
   );
   await page.setViewportSize({ width: 1280, height: 800 });
+  await list.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await expect(active).toHaveAccessibleName('Open a.txt:1:1');
   await list.hover();
   await page.mouse.wheel(0, 15);
   await page.mouse.wheel(0, 15);
@@ -501,6 +505,37 @@ test('Replace all above the dock keeps wrapped and partially scrolled matches vi
   await query.focus();
   await page.keyboard.press('Enter');
   await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('PageDown and End after visible arrow movement keep selection and focus on visible results', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { active, list, query } = await searchFiles(page, corral, {
+    'a.txt': 1,
+    'b.txt': 159,
+  });
+  await openDock(page);
+  await query.focus();
+  await tabToMatch(page, list.getByRole('option', { name: 'Open a.txt:1:1' }));
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open a.txt:1:1');
+  await page.keyboard.press('PageDown');
+  await expect(active).toContainText('b.txt:');
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(active).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  await showTree(page);
+  await query.focus();
+  await tabToMatch(page, active);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(active).toBeFocused();
   expect(corral.errors).toEqual([]);
 });
 
