@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { SCHEMA, V2_ADDITIONS } from './schema.ts';
+import { SCHEMA, V1_SCHEMA, V2_ADDITIONS, V3_ADDITIONS } from './schema.ts';
 import { CURRENT_VERSION, MIN_MIGRATABLE_VERSION } from './schema-version.ts';
 
 export type Db = Database.Database;
@@ -22,7 +22,7 @@ const migrations: Migrations = {
     db.exec(V2_ADDITIONS);
     const reference = new Database(':memory:');
     try {
-      reference.exec(SCHEMA);
+      reference.exec(V1_SCHEMA + V2_ADDITIONS);
       const expected = reference.prepare<[], { type: string; name: string; sql: string }>(
         'SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL',
       );
@@ -37,6 +37,9 @@ const migrations: Migrations = {
     } finally {
       reference.close();
     }
+  },
+  3(db) {
+    db.exec(V3_ADDITIONS);
   },
 };
 

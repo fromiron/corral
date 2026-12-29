@@ -98,6 +98,8 @@ export class InputRegistry {
   }
   importDocument(input: unknown) {
     const document = parse(DocumentInput, input);
+    if (/\p{Cs}/u.test(document.title) || /\p{Cs}/u.test(document.text))
+      throw new InputError('document title and text must be well-formed Unicode');
     if (Buffer.byteLength(document.text) > MAX_INPUT_BYTES || document.text.includes('\u0000'))
       throw new InputError('document must be text of at most 1 MiB');
     const documentId = `doc_${hash(JSON.stringify(document))}`;

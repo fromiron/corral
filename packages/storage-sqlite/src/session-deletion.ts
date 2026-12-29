@@ -42,8 +42,10 @@ export interface SessionDeletionPreview {
 
 export type SessionDeletionResult =
   | { ok: true }
-  | { ok: false; error: 'not_found' | 'conflict' }
+  | { ok: false; error: 'not_found' | 'conflict' | 'cleanup_pending' }
   | { ok: false; error: 'unfinished'; runIds: string[] };
+
+const DELETION_REVISION_BASE = 2 ** 52;
 
 const DELETE_TRIGGERS = [
   'run_events_no_delete',
@@ -53,6 +55,7 @@ const DELETE_TRIGGERS = [
 
 interface SessionRow {
   id: string;
+  project_id: string;
   revision: number;
   title: string;
   archived_at: string | null;
@@ -72,7 +75,9 @@ const countOf = (db: Db, sql: string, ...args: unknown[]) =>
 
 const runsOf = (db: Db, sessionId: string) =>
   db
-    .prepare<[string], { id: string }>('SELECT id FROM runs WHERE session_id=? ORDER BY id')
+    .prepare<[string], { id: string; status: string; last_seq: number }>(
+      'SELECT id,status,last_seq FROM runs WHERE session_id=? ORDER BY id',
+    )
     .all(sessionId);
 
 const terminalRuns = JSON.stringify([...TERMINAL_RUN_STATUSES]);
@@ -171,18 +176,69 @@ function copyGeneration(db: Db, sessionId: string) {
   return row && row.removed == null ? row.generation : null;
 }
 
-export function previewSessionDeletion(db: Db, sessionId: string): SessionDeletionPreview | null {
+function deletionState(db: Db, sessionId: string) {
   const row = db
-    .prepare(
-      `SELECT id, revision, title, archived_at, entries_json, meeting_json
+    .prepare<[string], SessionRow>(
+      `SELECT id, project_id, revision, title, archived_at, entries_json, meeting_json
        FROM work_sessions WHERE id=?`,
     )
-    .get(sessionId) as SessionRow | undefined;
+    .get(sessionId);
   if (!row) return null;
   const runs = runsOf(db, sessionId);
+  const owned = [
+    'SELECT request_id,record_json FROM work_requests WHERE session_id=? ORDER BY request_id',
+    'SELECT goal_id,record FROM conversation_goals WHERE session_id=? ORDER BY goal_id',
+    'SELECT id FROM input_images WHERE session_id=? ORDER BY id',
+    'SELECT id,state,manifest_hash,pinned FROM file_checkpoints WHERE session_id=? ORDER BY id',
+    'SELECT id FROM checkpoint_restores WHERE session_id=? ORDER BY id',
+    'SELECT id,state FROM file_operations WHERE session_id=? ORDER BY id',
+    'SELECT id,state FROM command_operations WHERE session_id=? ORDER BY id',
+    'SELECT id,dismissed,operation_id FROM file_edit_proposals WHERE session_id=? ORDER BY id',
+    'SELECT id,state FROM lsp_proposals WHERE session_id=? ORDER BY id',
+    'SELECT id,state FROM integrations WHERE session_id=? ORDER BY id',
+    `SELECT integration_id,path,outcome FROM integration_files WHERE integration_id IN
+       (SELECT id FROM integrations WHERE session_id=?) ORDER BY integration_id,path`,
+    'SELECT id,state,revert_json FROM run_integrations WHERE session_id=? ORDER BY id',
+    'SELECT scope_key,revision FROM execution_review_scopes WHERE session_id=? ORDER BY scope_key',
+    `SELECT origin_run_id,approval_id,state FROM conversation_grants
+       WHERE session_id=? ORDER BY origin_run_id,approval_id`,
+    'SELECT id FROM review_decisions WHERE session_id=? ORDER BY id',
+    'SELECT id,state,batch_id FROM review_comments WHERE session_id=? ORDER BY id',
+    'SELECT id FROM feedback_batches WHERE session_id=? ORDER BY id',
+    'SELECT id,state FROM verifications WHERE session_id=? ORDER BY id',
+    'SELECT id FROM proof_captures WHERE session_id=? ORDER BY id',
+    'SELECT source, native_session_id FROM imported_cli_sessions WHERE session_id=?',
+    `SELECT run_id,version_id FROM generated_media WHERE run_id IN
+       (SELECT id FROM runs WHERE session_id=?) ORDER BY run_id,version_id`,
+    `SELECT source_session_id,command_id,payload_json FROM meeting_handoffs
+       WHERE ? IN (source_session_id,target_session_id) ORDER BY source_session_id,command_id`,
+  ].map((sql) => db.prepare(sql).all(sessionId));
+  let revision = row.revision;
+  if (
+    runs.length ||
+    row.entries_json !== '[]' ||
+    row.meeting_json ||
+    owned.some((rows) => rows.length)
+  ) {
+    const digest = createHash('sha256')
+      .update(JSON.stringify([row, runs, owned]))
+      .digest('hex');
+    revision = DELETION_REVISION_BASE + Number.parseInt(digest.slice(0, 13), 16);
+  }
+  return { row, runs, revision };
+}
+
+export function previewSessionDeletion(db: Db, sessionId: string): SessionDeletionPreview | null {
+  return db.transaction(() => readDeletionPreview(db, sessionId))();
+}
+
+function readDeletionPreview(db: Db, sessionId: string): SessionDeletionPreview | null {
+  const state = deletionState(db, sessionId);
+  if (!state) return null;
+  const { row, runs, revision } = state;
   return {
     sessionId: row.id,
-    revision: row.revision,
+    revision,
     title: row.title,
     meeting: row.meeting_json != null,
     archived: row.archived_at != null,
@@ -427,36 +483,72 @@ function removeRows(db: Db, sessionId: string, runIds: string[], title: string) 
   restoreDeletes(db);
 }
 
+export function pendingSessionCleanups(db: Db, sessionId?: string) {
+  return db
+    .prepare<
+      [string | null, string | null],
+      { sessionId: string; projectId: string; revision: number }
+    >(`
+    SELECT session_id AS sessionId, project_id AS projectId, revision FROM pending_session_cleanup
+    WHERE (? IS NULL OR session_id=?) AND NOT EXISTS
+      (SELECT 1 FROM work_sessions WHERE id=pending_session_cleanup.session_id)`)
+    .all(sessionId ?? null, sessionId ?? null);
+}
+
+export function finishSessionCleanup(db: Db, sessionId: string, copiesRoot: string) {
+  const row = db
+    .prepare<[string], { copies_root: string; paths_json: string }>(`
+    SELECT copies_root,paths_json FROM pending_session_cleanup WHERE session_id=?
+    AND NOT EXISTS (SELECT 1 FROM work_sessions WHERE id=pending_session_cleanup.session_id)`)
+    .get(sessionId);
+  if (!row) return;
+  if (resolve(copiesRoot) !== row.copies_root) throw new Error('The worktree root changed.');
+  for (const path of JSON.parse(row.paths_json) as string[]) removeOwnedPath(path, copiesRoot);
+  db.prepare('DELETE FROM pending_session_cleanup WHERE session_id=?').run(sessionId);
+}
+
 export function deleteSessionRecords(
   db: Db,
   sessionId: string,
   expectedRevision: number,
   copiesRoot: string,
+  options: { deferCleanup?: boolean } = {},
 ): SessionDeletionResult {
-  const paths: string[] = [];
-  const result = db.transaction((): SessionDeletionResult => {
-    const row = db
-      .prepare('SELECT id, revision, title FROM work_sessions WHERE id=?')
-      .get(sessionId) as { id: string; revision: number; title: string } | undefined;
-    if (!row) return { ok: false, error: 'not_found' };
-    if (row.revision !== expectedRevision) return { ok: false, error: 'conflict' };
-    const runs = runsOf(db, sessionId);
-    const unfinished = unfinishedSessionRunIds(db, sessionId);
-    if (unfinished.length) return { ok: false, error: 'unfinished', runIds: unfinished };
-    paths.splice(
-      0,
-      paths.length,
-      ...ownedPaths(db, sessionId),
-      directCheckpointDirectory(copiesRoot, sessionId),
-    );
-    removeRows(
-      db,
-      sessionId,
-      runs.map((run) => run.id),
-      row.title,
-    );
-    return { ok: true };
-  })();
-  if (result.ok) for (const path of paths) removeOwnedPath(path, copiesRoot);
+  const result = db
+    .transaction((): SessionDeletionResult => {
+      const state = deletionState(db, sessionId);
+      if (!state) return { ok: false, error: 'not_found' };
+      const unfinished = unfinishedSessionRunIds(db, sessionId);
+      if (unfinished.length) return { ok: false, error: 'unfinished', runIds: unfinished };
+      const { row, runs, revision } = state;
+      if (revision !== expectedRevision) return { ok: false, error: 'conflict' };
+      const paths = [
+        ...ownedPaths(db, sessionId),
+        directCheckpointDirectory(copiesRoot, sessionId),
+      ];
+      db.prepare(`INSERT INTO pending_session_cleanup(session_id,project_id,revision,copies_root,paths_json)
+      VALUES (?,?,?,?,?)`).run(
+        sessionId,
+        row.project_id,
+        revision,
+        resolve(copiesRoot),
+        JSON.stringify(paths),
+      );
+      removeRows(
+        db,
+        sessionId,
+        runs.map((run) => run.id),
+        row.title,
+      );
+      return { ok: true };
+    })
+    .immediate();
+  if (result.ok && !options.deferCleanup) {
+    try {
+      finishSessionCleanup(db, sessionId, copiesRoot);
+    } catch {
+      return { ok: false, error: 'cleanup_pending' };
+    }
+  }
   return result;
 }

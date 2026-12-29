@@ -1,5 +1,9 @@
 export { SqliteGoalStore } from './conversation-goals.ts';
-export { publishedWorkSessions, SqliteCorralRepository } from './corral-repository.ts';
+export {
+  ownsSessionRun,
+  publishedWorkSessions,
+  SqliteCorralRepository,
+} from './corral-repository.ts';
 export {
   type Db,
   openDatabase,
@@ -26,6 +30,8 @@ export {
 export {
   deleteSessionRecords,
   directCheckpointDirectory,
+  finishSessionCleanup,
+  pendingSessionCleanups,
   previewSessionDeletion,
   type SessionDeletionHandoff,
   type SessionDeletionPreview,

@@ -160,6 +160,8 @@ import {
 } from '@corral/local-intelligence';
 import {
   deleteSessionRecords,
+  finishSessionCleanup,
+  pendingSessionCleanups,
   previewSessionDeletion,
   publishedWorkSessions,
   SqliteCorralRepository,
@@ -749,6 +751,21 @@ async function createCorralServer(
     db,
     clock,
     onFinished: (runId, sessionId) => void prBlockInputs?.record(runId, sessionId),
+    canContinueMeeting: (runId): boolean => {
+      const snapshot = coordinator.getRunSnapshot(runId);
+      const meeting = snapshot?.meeting;
+      return !!(
+        snapshot &&
+        meeting &&
+        coordinator.meetingContinuation(
+          runId,
+          meeting.sessionId,
+          meeting.participantId,
+          snapshot.main,
+          snapshot.mode,
+        )
+      );
+    },
     dataDir: join(workspace.root, '.corral-state'),
     liveRuns: () => coordinator.hasLiveRuns(),
     ...(options.evidence?.budgetBytes === undefined
@@ -5781,6 +5798,34 @@ async function createCorralServer(
         : fail(reply, checked.code, checked.message, undefined, checked.reason);
     },
   );
+  const cleanDeletedSession = async (sessionId: string, projectId: string) => {
+    try {
+      files.clearPreparationOutput(sessionId);
+      testLogins.removeSession(projectId, sessionId);
+      await previewTools.removePrivateEvidence(sessionId);
+      await proofBriefs.removeImages(sessionId);
+      await external.closeSession(sessionId);
+      finishSessionCleanup(db, sessionId, worktreeRoot);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const pending of pendingSessionCleanups(db))
+    await cleanDeletedSession(pending.sessionId, pending.projectId);
+  const deletionReply = async (reply: FastifyReply, sessionId: string, revision: number) => {
+    const [pending] = pendingSessionCleanups(db, sessionId);
+    if (!pending) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+    if (pending.revision !== revision)
+      return fail(reply, 'REVISION_CONFLICT', 'This deletion was confirmed at another revision.');
+    return (await cleanDeletedSession(sessionId, pending.projectId))
+      ? reply.code(204).send()
+      : fail(
+          reply,
+          'STORAGE_UNAVAILABLE',
+          'The conversation was deleted. Retry deletion to finish removing its files.',
+        );
+  };
   app.get<SessionParams>('/api/v1/sessions/:sessionId/deletion', async (request, reply) => {
     const preview = previewSessionDeletion(db, request.params.sessionId);
     if (!preview) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
@@ -5798,13 +5843,7 @@ async function createCorralServer(
     if (!body) return reply;
     const { sessionId } = request.params;
     const preview = previewSessionDeletion(db, sessionId);
-    if (!preview) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
-    if (preview.revision !== body.expectedRevision)
-      return fail(
-        reply,
-        'REVISION_CONFLICT',
-        'the session changed since this deletion was confirmed',
-      );
+    if (!preview) return deletionReply(reply, sessionId, body.expectedRevision);
     const live = coordinator
       .listRuns({ sessionId })
       .filter((run) => !TERMINAL_RUN_STATUSES.has(run.status));
@@ -5815,6 +5854,12 @@ async function createCorralServer(
       cleanup.settings().rules.worktreeOnDelete;
     if (busy && !automatic)
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
+    if (preview.revision !== body.expectedRevision)
+      return fail(
+        reply,
+        'REVISION_CONFLICT',
+        'the session changed since this deletion was confirmed',
+      );
     if (preview.copyGeneration !== null) {
       try {
         if (automatic) {
@@ -5845,11 +5890,9 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
-    const ownerProject = db
-      .prepare<[string], string>('SELECT project_id FROM work_sessions WHERE id=?')
-      .pluck()
-      .get(sessionId);
-    const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot);
+    const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot, {
+      deferCleanup: true,
+    });
     if (!removed.ok) {
       if (removed.error === 'not_found') return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
       if (removed.error === 'conflict')
@@ -5860,12 +5903,7 @@ async function createCorralServer(
         );
       return fail(reply, 'RUN_ALREADY_ACTIVE', 'a run in this session has not finished');
     }
-    files.clearPreparationOutput(sessionId);
-    if (ownerProject) testLogins.removeSession(ownerProject, sessionId);
-    await previewTools.removePrivateEvidence(sessionId);
-    await proofBriefs.removeImages(sessionId);
-    await external.closeSession(sessionId);
-    return reply.code(204).send();
+    return deletionReply(reply, sessionId, body.expectedRevision);
   });
   registerMeetingRoutes(app, { meetings, meetingDecisions, registry, parse, fail });
   app.post<{ Params: { sessionId: string } }>(

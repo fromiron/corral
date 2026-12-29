@@ -6,7 +6,13 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { type AgentSettlement, type RunEvidence, VerificationReport } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  deleteSessionRecords,
+  openDatabase,
+  previewSessionDeletion,
+  SqliteEvidenceStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import {
   agentConfig,
   FakeClock,
@@ -403,6 +409,7 @@ function ledger(
   options: {
     budgetBytes?: number;
     live?: () => boolean;
+    canContinueMeeting?: (runId: string) => boolean;
     onFinished?: (runId: string, sessionId: string) => void;
   } = {},
 ) {
@@ -415,6 +422,7 @@ function ledger(
     clock: new FakeClock(stamp),
     dataDir: tmpdir(),
     liveRuns: options.live ?? (() => false),
+    ...(options.canContinueMeeting ? { canContinueMeeting: options.canContinueMeeting } : {}),
     ...(options.budgetBytes === undefined ? {} : { budgetBytes: options.budgetBytes }),
     ...(options.onFinished ? { onFinished: options.onFinished } : {}),
   });
@@ -461,7 +469,15 @@ function ledger(
       .prepare('SELECT artifact_version_id FROM artifact_texts WHERE run_id=? ORDER BY 1')
       .pluck()
       .all(runId);
-  return { db, recorder, session, run, kept, bodies };
+  const checkpoint = (id: string) => {
+    db.prepare(`UPDATE runs SET projection_json=json_set(projection_json,'$.runtimeCheckpoints',json_object(
+      'cp',json_object('contextRef',?,'manifestRef',?))) WHERE id=?`).run(
+      'runtime_' + id,
+      'response_' + id,
+      id,
+    );
+  };
+  return { db, recorder, session, run, kept, bodies, checkpoint };
 }
 
 const read = (path: string, runId = 'run_a') =>
@@ -712,16 +728,66 @@ it('writes large arguments a few at a time instead of a whole batch of 64 at onc
   expect(Math.max(...write.mock.calls.map(([rows]) => rows.length))).toBeLessThanOrEqual(2);
 });
 
+it('reclaims deleted session evidence without losing other live reservations', async () => {
+  const { db, recorder, session, run } = ledger({ budgetBytes: 100, live: () => true });
+  session('deleted');
+  session('kept');
+  run('old', 'deleted');
+  run('pending', 'kept');
+  run('next', 'kept');
+  run('overflow', 'kept');
+  recorder.start();
+  expect(recorder.admitTierB('deleted', 'old', 80)).toBe(true);
+  recorder.ended('old');
+  await recorder.idle();
+  expect(recorder.admitTierB('kept', 'pending', 20)).toBe(true);
+  const preview = previewSessionDeletion(db, 'deleted')!;
+  const dir = mkdtempSync(join(tmpdir(), 'evidence-cleanup-'));
+  cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+  expect(deleteSessionRecords(db, 'deleted', preview.revision, dir)).toEqual({ ok: true });
+  expect(recorder.admitTierB('kept', 'next', 80)).toBe(true);
+  expect(recorder.admitTierB('kept', 'overflow', 1)).toBe(false);
+});
+
+it.each(['failed', 'blind', 'missing checkpoint', 'unusable checkpoint'] as const)(
+  'protects the prior meeting context after a later response with %s',
+  async (reason) => {
+    const { recorder, session, run, kept, bodies, checkpoint } = ledger({
+      budgetBytes: 0,
+      canContinueMeeting: () => reason !== 'unusable checkpoint',
+    });
+    session('meeting');
+    const meeting = { sessionId: 'meeting', participantId: 'speaker' };
+    run('answer', 'meeting', { meeting });
+    checkpoint('answer');
+    kept('answer', 'meeting', 60);
+    run(
+      'later',
+      'meeting',
+      { meeting: { ...meeting, blind: reason === 'blind' } },
+      reason === 'failed' ? 'failed' : 'succeeded',
+    );
+    kept('later', 'meeting', 60);
+    if (reason !== 'missing checkpoint') checkpoint('later');
+    recorder.start();
+    await recorder.idle();
+    expect(bodies('answer')).toContain('runtime_answer');
+    expect(recorder.read('answer', [])?.retention.tierB).toBe('kept');
+  },
+);
+
 it('prunes only idle sessions, oldest first, without run events, and keeps the latest meeting context', async () => {
   const live = { value: true };
-  const { db, recorder, session, run, kept, bodies } = ledger({
+  const { db, recorder, session, run, kept, bodies, checkpoint } = ledger({
     budgetBytes: 0,
     live: () => live.value,
   });
   for (const id of ['old', 'recent', 'pending']) session(id);
   run('run_old', 'old');
-  run('meeting_1', 'old', { mode: 'live', meeting: { participantId: 'p1' } });
-  run('meeting_2', 'old', { mode: 'live', meeting: { participantId: 'p1' } });
+  for (const id of ['meeting_1', 'meeting_2']) {
+    run(id, 'old', { mode: 'live', meeting: { sessionId: 'old', participantId: 'p1' } });
+    checkpoint(id);
+  }
   run('run_recent', 'recent');
   run('run_pending', 'pending', { mode: 'live' }, 'interrupted');
   kept('run_old', 'old', 60);

@@ -36,6 +36,19 @@ import { recordSessionTriageActivity } from './session-triage-activity.ts';
 export const publishedWorkSessions = `(SELECT s.* FROM work_sessions s WHERE NOT EXISTS (
   SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=s.id AND d.ready=0))`;
 
+export function ownsSessionRun(
+  db: Db,
+  sessionId: string,
+  runId?: string | null,
+  executionId?: string | null,
+) {
+  if (runId == null) return executionId == null;
+  return !!db
+    .prepare(`SELECT 1 FROM runs WHERE id=? AND session_id=?
+    AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(projection_json,'$.executions') WHERE key=?))`)
+    .get(runId, sessionId, executionId ?? null, executionId ?? null);
+}
+
 export class SqliteCorralRepository implements CorralRepository {
   private readonly db: Db;
   private readonly clock: Clock;
@@ -45,22 +58,29 @@ export class SqliteCorralRepository implements CorralRepository {
   constructor(db: Db, options: { clock: Clock; newProjectId?: () => string }) {
     this.db = db;
     this.clock = options.clock;
-    this.newProjectId =
-      options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID().slice(0, 8)}`);
+    this.newProjectId = options.newProjectId ?? (() => `project_${globalThis.crypto.randomUUID()}`);
     const visibleProjects = 'SELECT * FROM projects WHERE deleted_at IS NULL';
     const visibleSessions = `SELECT work_sessions.*,
        (SELECT origin_json FROM imported_cli_sessions WHERE session_id = work_sessions.id) AS import_json
        FROM ${publishedWorkSessions} AS work_sessions`;
+    const insertSession = `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
+           created_at, updated_at, archived_at, entries_json, choice_json, auto_title, meeting_json,
+           criteria_json, auto_start, advisor_json)
+         VALUES (@sessionId, @projectId, @title, @objective, @pinned, @revision,
+           @createdAt, @updatedAt, @archivedAt, @entries, @choiceJson, @autoTitle, @meetingJson,
+           @criteriaJson, @autoStartFlag, @advisorJson)`;
     this.sql = {
       projects: db.prepare(visibleProjects),
       project: db.prepare(`SELECT * FROM (${visibleProjects}) WHERE id = ?`),
-      upsertProject: db.prepare(
+      insertProject: db.prepare(
         `INSERT INTO projects (id, name, description, revision, created_at, updated_at,
            archived_at)
          VALUES (@projectId, @name, @description, @revision, @createdAt, @updatedAt, @archivedAt)
-         ON CONFLICT (id) DO UPDATE SET name = excluded.name,
-           description = excluded.description, revision = excluded.revision,
-           updated_at = excluded.updated_at, archived_at = excluded.archived_at`,
+         ON CONFLICT (id) DO NOTHING`,
+      ),
+      updateProject: db.prepare(
+        `UPDATE projects SET name=@name, description=@description, revision=@revision,
+           updated_at=@updatedAt, archived_at=@archivedAt WHERE id=@projectId`,
       ),
       sessions: db.prepare(`${visibleSessions} WHERE project_id = ?`),
       sessionTitles: db.prepare(
@@ -68,13 +88,9 @@ export class SqliteCorralRepository implements CorralRepository {
            WHERE project_id = CAST(? AS TEXT) ORDER BY pinned DESC, updated_at DESC, id ASC`,
       ),
       session: db.prepare(`${visibleSessions} WHERE id = ?`),
+      insertSession: db.prepare(`${insertSession} ON CONFLICT (id) DO NOTHING`),
       upsertSession: db.prepare(
-        `INSERT INTO work_sessions (id, project_id, title, objective, pinned, revision,
-           created_at, updated_at, archived_at, entries_json, choice_json, auto_title, meeting_json,
-           criteria_json, auto_start, advisor_json)
-         VALUES (@sessionId, @projectId, @title, @objective, @pinned, @revision,
-           @createdAt, @updatedAt, @archivedAt, @entries, @choiceJson, @autoTitle, @meetingJson,
-           @criteriaJson, @autoStartFlag, @advisorJson)
+        `${insertSession}
          ON CONFLICT (id) DO UPDATE SET title = excluded.title,
            choice_json = excluded.choice_json, auto_title = excluded.auto_title,
            meeting_json = excluded.meeting_json, criteria_json = excluded.criteria_json,
@@ -106,7 +122,8 @@ export class SqliteCorralRepository implements CorralRepository {
       now: this.clock.nowIso(),
       projectId: this.newProjectId(),
     });
-    if (planned.ok) this.sql.upsertProject.run(planned.project);
+    if (planned.ok && !this.sql.insertProject.run(planned.project).changes)
+      return { ok: false, error: 'revision_conflict', message: 'Project ID already in use.' };
     return planned;
   }
 
@@ -118,7 +135,7 @@ export class SqliteCorralRepository implements CorralRepository {
         change,
         this.clock.nowIso(),
       );
-      if (planned.ok) this.sql.upsertProject.run(planned.project);
+      if (planned.ok) this.sql.updateProject.run(planned.project);
       return planned;
     })();
   }
@@ -179,7 +196,8 @@ export class SqliteCorralRepository implements CorralRepository {
           return { ok: true, session };
         }
       }
-      const result = this.saveSession(
+      const result = this.writeSession(
+        this.sql.insertSession,
         planSessionCreate(input, { now: this.clock.nowIso(), sessionId: this.newId('session') }),
       );
       if (result.ok && input.operationId)
@@ -231,7 +249,8 @@ export class SqliteCorralRepository implements CorralRepository {
           : { ok: false, error: 'not_found', message: 'no matching CLI session in this project' };
       const refused = projectRefusal(this.project(projectId), projectId);
       if (refused) return refused;
-      const result = this.saveSession(
+      const result = this.writeSession(
+        this.sql.insertSession,
         planSessionCreate(
           { projectId, title },
           {
@@ -317,17 +336,13 @@ export class SqliteCorralRepository implements CorralRepository {
     return this.db.transaction(() => {
       const now = this.clock.nowIso();
       const current = this.session(sessionId);
-      const saved = this.saveSession(
-        planSessionEntry(current, sessionId, entry, {
-          now,
-          entryId: this.newId('entry'),
-        }),
-      );
-      if (
-        saved.ok &&
-        saved.session !== current &&
-        (entry.state === 'refused' || entry.state === 'undelivered')
-      )
+      const planned = planSessionEntry(current, sessionId, entry, {
+        now,
+        entryId: this.newId('entry'),
+      });
+      if (!planned.ok || planned.session === current) return planned;
+      const saved = this.saveEntry(planned, planned.session.entries.at(-1)!);
+      if (saved.ok && (entry.state === 'refused' || entry.state === 'undelivered'))
         recordSessionTriageActivity(this.db, sessionId, 'failure', now);
       return saved;
     })();
@@ -349,8 +364,11 @@ export class SqliteCorralRepository implements CorralRepository {
     return this.db.transaction(() => {
       const current = this.session(sessionId);
       const now = this.clock.nowIso();
-      const saved = this.saveSession(
-        planSessionEntryUpdate(current, sessionId, entryId, change, now),
+      const planned = planSessionEntryUpdate(current, sessionId, entryId, change, now);
+      if (!planned.ok || planned.session === current) return planned;
+      const saved = this.saveEntry(
+        planned,
+        planned.session.entries.find((entry) => entry.entryId === entryId)!,
       );
       if (
         saved.ok &&
@@ -362,15 +380,35 @@ export class SqliteCorralRepository implements CorralRepository {
     })();
   }
 
+  private saveEntry(
+    result: Extract<SessionResult, { ok: true }>,
+    entry: WorkSession['entries'][number],
+  ): SessionResult {
+    if (!ownsSessionRun(this.db, result.session.sessionId, entry.runId, entry.executionId))
+      return {
+        ok: false,
+        error: 'not_found',
+        message: 'No such run or execution in this session.',
+      };
+    return this.saveSession(result);
+  }
+
   private newId(prefix: string) {
-    return `${prefix}_${globalThis.crypto.randomUUID().slice(0, 8)}`;
+    return `${prefix}_${globalThis.crypto.randomUUID()}`;
   }
 
   /** Synchronous for services that atomically bind a session change to a durable receipt. */
   saveSession(result: SessionResult): SessionResult {
+    return this.writeSession(this.sql.upsertSession, result);
+  }
+
+  private writeSession(
+    statement: typeof this.sql.upsertSession,
+    result: SessionResult,
+  ): SessionResult {
     if (!result.ok) return result;
     const s = result.session;
-    this.sql.upsertSession.run({
+    const saved = statement.run({
       ...s,
       pinned: s.pinned ? 1 : 0,
       autoTitle: s.autoTitle ? 1 : 0,
@@ -381,6 +419,8 @@ export class SqliteCorralRepository implements CorralRepository {
       autoStartFlag: s.autoStart === false ? 0 : 1,
       advisorJson: s.advisor ? JSON.stringify(s.advisor) : null,
     });
+    if (!saved.changes)
+      return { ok: false, error: 'revision_conflict', message: 'Session ID already in use.' };
     return result;
   }
 

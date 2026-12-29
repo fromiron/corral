@@ -1,4 +1,4 @@
-import { PublicArchive, publicTimeline } from './public-history.ts';
+import { PublicArchive, publicRunAt, publicTimeline } from './public-history.ts';
 
 export { publicProof, publicRunAt } from './public-history.ts';
 
@@ -251,14 +251,28 @@ export function openRunArchive(input: unknown) {
     if (archive.lastSeq !== undefined && archive.lastSeq !== archive.events.length)
       throw new Error('Public replay is incomplete');
     const first = archive.events[0];
-    if (first && 'payload' in first && first.type !== 'run.started')
+    if (!first) throw new Error('Public replay is empty');
+    if ('payload' in first && first.type !== 'run.started')
       throw new Error('Public replay has no run start');
+    const eventIds = new Set<string>();
     for (const event of archive.events) {
-      if (first && Object.hasOwn(event, 'payload') !== Object.hasOwn(first, 'payload'))
+      if (Object.hasOwn(event, 'payload') !== Object.hasOwn(first, 'payload'))
         throw new Error('Public replay envelope mismatch');
-      if (first && 'runId' in first && 'runId' in event && first.runId !== event.runId)
+      if (!('eventId' in event)) continue;
+      if ('runId' in first && first.runId !== event.runId)
         throw new Error('Public replay run mismatch');
+      if (eventIds.has(event.eventId)) throw new Error('Duplicate public event ID');
+      eventIds.add(event.eventId);
     }
+    if (!('payload' in first)) return freeze(archive);
+    const replay = publicRunAt(archive, archive.events.length);
+    if (
+      archive.status !== replay.status ||
+      archive.counts.executions !== replay.executionOrder.length ||
+      archive.counts.artifacts !== Object.keys(replay.artifacts).length ||
+      archive.counts.modelCalls !== Object.keys(replay.modelCalls).length
+    )
+      throw new Error('Public archive metadata does not match replay');
     return freeze(archive);
   }
   const first = archive.events[0];

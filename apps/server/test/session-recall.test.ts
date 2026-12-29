@@ -1,7 +1,12 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deleteSessionRecords, openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  deleteSessionRecords,
+  openDatabase,
+  previewSessionDeletion,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import { Gate } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ProjectMaterials } from '../src/projects/materials.ts';
@@ -125,7 +130,14 @@ it('only recalls authorized same-project summaries and minutes, preserves curate
   expect(db.prepare("SELECT count(*) AS n FROM session_recalls WHERE run_id='past'").get()).toEqual(
     { n: 1 },
   );
-  expect(deleteSessionRecords(db, 'session_past', 1, dir)).toEqual({ ok: true });
+  expect(
+    deleteSessionRecords(
+      db,
+      'session_past',
+      previewSessionDeletion(db, 'session_past')!.revision,
+      dir,
+    ),
+  ).toEqual({ ok: true });
   expect((await ask('로그인')).hits).toEqual([]);
   expect(
     db
@@ -172,7 +184,14 @@ it('reranks text matches only, drops removed sources during inference and discar
   const query = () => index.search('owner', { query: 'cache', rerank: true }, live, () => {});
   const started = query();
   await entered.wait();
-  expect(deleteSessionRecords(db, 'session_past', 1, dir)).toEqual({ ok: true });
+  expect(
+    deleteSessionRecords(
+      db,
+      'session_past',
+      previewSessionDeletion(db, 'session_past')!.revision,
+      dir,
+    ),
+  ).toEqual({ ok: true });
   release.open();
   const page = await started;
   expect(page.hits.map((hit) => hit.runId)).toEqual(['right']);

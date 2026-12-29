@@ -310,3 +310,28 @@ it('rejects the private review guide field when exporting or opening a public Pr
   });
   expect(() => exportRunArchive(withSuppliedProof, runId)).toThrow();
 });
+
+it('rejects public replay metadata that disagrees with events and keeps legacy timelines readable', async () => {
+  const { store, runId } = await recordedRun();
+  const archive = exportRunArchive(store, runId);
+  if (archive.visibility !== 'public') throw new Error('expected public');
+  const first = archive.events[0];
+  if (!first || !('eventId' in first)) throw new Error('expected replay');
+  const duplicate = archive.events.map((event, i) =>
+    i === 1 ? { ...event, eventId: first.eventId } : event,
+  );
+  for (const change of [
+    { status: 'failed' },
+    ...Object.keys(archive.counts).map((key) => ({ counts: { ...archive.counts, [key]: 999 } })),
+    { events: duplicate },
+    { events: [], lastSeq: undefined },
+  ])
+    expect.soft(() => openRunArchive({ ...archive, ...change })).toThrow();
+  const events = archive.events.map(({ type, recordedAt, runSeq }) => ({
+    type,
+    recordedAt,
+    runSeq,
+  }));
+  const legacy = { ...archive, events, lastSeq: undefined, artifacts: undefined };
+  expect(openRunArchive(legacy).events).toEqual(events);
+});

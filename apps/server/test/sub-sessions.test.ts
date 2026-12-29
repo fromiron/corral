@@ -1529,7 +1529,7 @@ describe('conversation branch drafts', () => {
     writeFileSync(join(s.original, 'a.txt'), 'Changed after opening');
     const later = s.start('later', s.parent, 'Parent later', [], selected);
     await s.finish(later);
-    const old = await s.repository.getSession(s.parent);
+    const old = await s.repository.deletionPreview(s.parent);
     assert(old);
     await s.repository.deleteSession(s.parent, { expectedRevision: old.revision });
     await s.restart();
@@ -1565,7 +1565,7 @@ describe('conversation branch drafts', () => {
     const ref = { kind: 'result' as const, runId: other, artifactVersionId: version };
     const run = s.start('linked_request', s.parent, 'Edit this text', [ref]);
     await s.finish(run);
-    const state = await s.repository.getSession(peer.session.sessionId);
+    const state = await s.repository.deletionPreview(peer.session.sessionId);
     assert(state);
     await s.repository.deleteSession(peer.session.sessionId, { expectedRevision: state.revision });
     const open = await s.draft(s.parent, 'unavailable_input', { kind: 'request', runId: run });

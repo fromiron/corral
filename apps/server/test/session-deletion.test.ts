@@ -1,17 +1,37 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
+import { directCheckpointDirectory } from '@corral/storage-sqlite';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 
 // Lets a test make the final record delete refuse, as a run that started after the checks would.
-const storage = vi.hoisted(() => ({ refuseOnce: false }));
+const storage = vi.hoisted(() => ({ refuseOnce: false, blockedPath: '' }));
+vi.mock('node:fs', async (load) => {
+  const fs = await load<typeof import('node:fs')>();
+  return {
+    ...fs,
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (storage.blockedPath && args[0] === storage.blockedPath)
+        throw new Error('checkpoint is busy');
+      return fs.rmSync(...args);
+    },
+  };
+});
 vi.mock('@corral/storage-sqlite', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@corral/storage-sqlite')>();
   return {
@@ -40,6 +60,7 @@ afterEach(async () => {
   for (const close of cleanups.splice(0)) await close();
   vi.restoreAllMocks();
   storage.refuseOnce = false;
+  storage.blockedPath = '';
 });
 
 async function signedIn(prefix: string) {
@@ -326,5 +347,48 @@ it.each(['running', 'awaiting_user'])(
     } finally {
       db.close();
     }
+  },
+);
+
+it.each(['retry', 'restart'])(
+  'finishes pending checkpoint cleanup on %s after committing deletion',
+  async (recovery) => {
+    const { root, server, call, repository } = await signedIn('corral-pending-delete-');
+    const created = await repository.createSession({ projectId: 'default', title: 'Checkpoints' });
+    assert(created.ok);
+    const { sessionId } = created.session;
+    const preview = await repository.deletionPreview(sessionId);
+    const directory = directCheckpointDirectory(join(root, 'copies'), sessionId);
+    mkdirSync(directory, { recursive: true });
+    const body = join(directory, 'snapshot');
+    writeFileSync(body, 'pending');
+    const remove = (expectedRevision = preview.revision) =>
+      call(server.url + '/api/v1/sessions/' + sessionId, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expectedRevision }),
+      });
+    storage.blockedPath = directory;
+    expect((await remove()).status).toBe(503);
+    expect(await repository.getSession(sessionId)).toBeNull();
+    expect(existsSync(body)).toBe(true);
+    storage.blockedPath = '';
+    if (recovery === 'retry') {
+      expect((await remove(preview.revision + 1)).status).toBe(409);
+      expect(existsSync(body)).toBe(true);
+      expect((await remove()).status).toBe(204);
+      expect((await remove()).status).toBe(404);
+    } else {
+      await server.close();
+      const reopened = await startCorralServer({
+        workspace: join(root, 'workspace'),
+        worktreeRoot: join(root, 'copies'),
+        bootstrapToken: 'reopen-checkpoint-0123456789abcdef',
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+        port: 0,
+      });
+      await reopened.close();
+    }
+    expect(existsSync(body)).toBe(false);
   },
 );

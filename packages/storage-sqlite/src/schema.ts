@@ -1405,4 +1405,14 @@ CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(sessi
         WHERE decision='approved';
 `;
 
-export const SCHEMA = V1_SCHEMA + V2_ADDITIONS;
+export const V3_ADDITIONS = `
+CREATE TABLE pending_session_cleanup (
+  session_id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  copies_root TEXT NOT NULL,
+  paths_json TEXT NOT NULL CHECK(json_valid(paths_json) AND json_type(paths_json)='array')
+) STRICT;
+`;
+
+export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS;

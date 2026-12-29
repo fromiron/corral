@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { parseUpdateInfo, resolveFiles } from 'electron-updater/out/providers/Provider.js';
 import { expect, it } from 'vitest';
+import { CURRENT_VERSION } from '../../../packages/storage-sqlite/src/schema-version.ts';
 import { generateUpdateManifests } from '../scripts/update-manifest.ts';
 import { compatibleUpdate, updateChannel } from '../src/update-policy.ts';
 
@@ -63,7 +64,7 @@ it.each([
   { url: 'http://owner.invalid' },
   { publisherName: undefined },
   { storageMinVersion: 0 },
-  { storageMaxVersion: 3 },
+  { storageMaxVersion: CURRENT_VERSION + 1 },
   { storageMinVersion: 2, storageMaxVersion: 1 },
   { storageMinVersion: 1.5 },
   { storageMaxVersion: Number.NaN },

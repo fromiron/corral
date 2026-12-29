@@ -461,3 +461,16 @@ describe('registered documents and explicit search', () => {
     }
   });
 });
+
+it('rejects malformed Unicode before assigning a document hash', () => {
+  const db = openDatabase(':memory:');
+  try {
+    const inputs = new InputRegistry(db);
+    const document = { title: 'A', mimeType: 'text/plain', text: 'text' };
+    for (const change of [{ text: 'bad\ud83d' }, { title: '\udc00bad' }])
+      expect.soft(() => inputs.importDocument({ ...document, ...change })).toThrow();
+    expect(inputs.list()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});

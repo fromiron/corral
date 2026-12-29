@@ -628,7 +628,12 @@ export function planSessionEntry(
   if (entry.commandId) {
     const previous = current.entries.find((value) => value.commandId === entry.commandId);
     if (previous) {
-      return entryIdentity(previous) === entryIdentity(entry)
+      const same =
+        entry.intent === 'queue' && entry.state === 'queued' && !entry.runId && !entry.executionId
+          ? queueSubmissionRevision(sessionId, previous) ===
+            queueSubmissionRevision(sessionId, entry)
+          : entryIdentity(previous) === entryIdentity(entry);
+      return same
         ? { ok: true, session: current }
         : {
             ok: false,
