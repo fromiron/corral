@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { WorkSession } from '@corral/core';
 import { connectExecStudio, startCorralServer } from '@corral/server';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runCli } from '../src/index.ts';
+import { isProjectPath } from '../src/outside-work.ts';
 
 const PRIVATE = 'only the person reads this';
 const cleanup: (() => unknown)[] = [];
@@ -147,6 +148,15 @@ async function agent(root: string, cwd: string) {
     },
   };
 }
+
+it('infers a Windows project only for its own folder and descendants on the same drive', () => {
+  const root = 'C:\\work\\project';
+  expect(isProjectPath(root, root, win32)).toBe(true);
+  expect(isProjectPath(root, 'c:\\work\\project\\src', win32)).toBe(true);
+  expect(isProjectPath(root, 'C:\\work', win32)).toBe(false);
+  expect(isProjectPath(root, 'C:\\work\\other', win32)).toBe(false);
+  expect(isProjectPath(root, 'D:\\work\\project', win32)).toBe(false);
+});
 
 it('starts work in a new copy, returns its masked answer, and keeps it readable with Studio closed', async () => {
   const s = await studio();

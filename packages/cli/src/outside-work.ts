@@ -76,10 +76,14 @@ async function answered<T>(response: Response, refusals = REFUSALS): Promise<T> 
   throw new CliError(refusals[code] ?? 'Corral Studio refused the request.');
 }
 
+export function isProjectPath(root: string, path: string, paths = { relative, sep }) {
+  const rest = paths.relative(root, path);
+  return rest !== '..' && !rest.startsWith(`..${paths.sep}`);
+}
+
 function within(root: string, path: string) {
   try {
-    const rest = relative(realpathSync(root), realpathSync(path));
-    return rest !== '..' && !rest.startsWith(`..${sep}`);
+    return isProjectPath(realpathSync(root), realpathSync(path));
   } catch {
     return false;
   }
