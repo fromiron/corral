@@ -545,3 +545,36 @@ it.each([
     'directoryEntries' in scanLimits ? [] : ['Small control'],
   );
 });
+
+it('excludes a mixed-project Claude Code transcript even when later messages omit cwd', async () => {
+  const f = fixture();
+  const record = (cwd?: string) =>
+    JSON.stringify({
+      ...JSON.parse(f.claudeRecord('mixed', 'assistant', 'Unscoped answer')),
+      cwd,
+    });
+  writeFileSync(
+    join(f.claude, 'mixed.jsonl'),
+    [
+      f.claudeRecord('mixed', 'user', 'First request'),
+      record(join(f.root, 'elsewhere')),
+      record(),
+      record(f.project),
+    ].join('\n'),
+  );
+  const { send } = await f.boot();
+  await send('/projects/default/workspace', 'PUT', { path: f.project });
+  expect((await send(scanner, 'POST')).body.candidates).toEqual([]);
+});
+
+it('keeps the CLI title within the UTF-16 limit without splitting a supplementary character', async () => {
+  const f = fixture();
+  const title = 'x'.repeat(119);
+  writeFileSync(join(f.claude, 'emoji.jsonl'), f.claudeRecord('emoji', 'user', title + '🐾'));
+  const { send } = await f.boot();
+  await send('/projects/default/workspace', 'PUT', { path: f.project });
+  const [candidate] = (await send(scanner, 'POST')).body.candidates;
+  expect(candidate.title).toBe(title);
+  const imported = await send(importer, 'POST', { candidateId: candidate.candidateId });
+  expect(imported.body.title).toBe(candidate.title);
+});

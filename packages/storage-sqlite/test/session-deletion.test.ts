@@ -579,3 +579,41 @@ it('names the checkpoints, reviews and source folder changes the session would l
   ).toBe(1);
   db.close();
 });
+
+it('refuses a stale deletion after a completed run or an entry changed with no metadata edit', async () => {
+  const { db, dir, repository, runs } = database();
+  try {
+    const { sessionId } = await session(db, repository, 'New work');
+    const revision = () => previewSessionDeletion(db, sessionId)!.revision;
+    const before = revision();
+    addRun(runs, 'finished', sessionId, 'succeeded');
+    expect(deleteSessionRecords(db, sessionId, before, dir)).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    const afterRun = revision();
+    const saved = await repository.addSessionEntry(sessionId, {
+      intent: 'queue',
+      state: 'queued',
+      text: 'Keep me',
+    });
+    if (!saved.ok) throw new Error(saved.message);
+    expect(deleteSessionRecords(db, sessionId, afterRun, dir)).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    const afterEntry = revision();
+    await repository.updateSessionEntry(sessionId, saved.session.entries[0]!.entryId, {
+      state: 'started',
+      runId: 'finished',
+    });
+    expect(deleteSessionRecords(db, sessionId, afterEntry, dir)).toMatchObject({
+      ok: false,
+      error: 'conflict',
+    });
+    expect(runs.getRun('finished')).toBeTruthy();
+    expect(deleteSessionRecords(db, sessionId, revision(), dir)).toEqual({ ok: true });
+  } finally {
+    db.close();
+  }
+});

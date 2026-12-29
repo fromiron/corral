@@ -6,7 +6,13 @@ import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import { type AgentSettlement, type RunEvidence, VerificationReport } from '@corral/contracts';
 import { emptyProjection, type RunProjection } from '@corral/core';
-import { openDatabase, SqliteEvidenceStore, SqliteRunStore } from '@corral/storage-sqlite';
+import {
+  deleteSessionRecords,
+  openDatabase,
+  previewSessionDeletion,
+  SqliteEvidenceStore,
+  SqliteRunStore,
+} from '@corral/storage-sqlite';
 import {
   agentConfig,
   FakeClock,
@@ -711,6 +717,56 @@ it('writes large arguments a few at a time instead of a whole batch of 64 at onc
   expect(db.prepare('SELECT count(*) FROM run_tool_args').pluck().get()).toBe(12);
   expect(Math.max(...write.mock.calls.map(([rows]) => rows.length))).toBeLessThanOrEqual(2);
 });
+
+it('reclaims deleted session evidence without losing other live reservations', async () => {
+  const { db, recorder, session, run } = ledger({ budgetBytes: 100, live: () => true });
+  session('deleted');
+  session('kept');
+  run('old', 'deleted');
+  run('pending', 'kept');
+  run('next', 'kept');
+  run('overflow', 'kept');
+  recorder.start();
+  expect(recorder.admitTierB('deleted', 'old', 80)).toBe(true);
+  recorder.ended('old');
+  await recorder.idle();
+  expect(recorder.admitTierB('kept', 'pending', 20)).toBe(true);
+  const preview = previewSessionDeletion(db, 'deleted')!;
+  const dir = mkdtempSync(join(tmpdir(), 'evidence-cleanup-'));
+  cleanups.push(async () => rmSync(dir, { recursive: true, force: true }));
+  expect(deleteSessionRecords(db, 'deleted', preview.revision, dir)).toEqual({ ok: true });
+  expect(recorder.admitTierB('kept', 'next', 80)).toBe(true);
+  expect(recorder.admitTierB('kept', 'overflow', 1)).toBe(false);
+});
+
+it.each(['failed', 'blind', 'missing checkpoint'] as const)(
+  'protects the prior meeting context after a later response with %s',
+  async (reason) => {
+    const { db, recorder, session, run, kept, bodies } = ledger({ budgetBytes: 0 });
+    session('meeting');
+    const meeting = { sessionId: 'meeting', participantId: 'speaker' };
+    run('answer', 'meeting', { meeting });
+    const store = new SqliteRunStore(db);
+    const previous = store.getRun('answer')!;
+    db.prepare("UPDATE runs SET projection_json=? WHERE id='answer'").run(
+      JSON.stringify({
+        ...previous.projection,
+        runtimeCheckpoints: { cp: { contextRef: 'runtime_answer' } },
+      }),
+    );
+    kept('answer', 'meeting', 60);
+    run(
+      'later',
+      'meeting',
+      { meeting: { ...meeting, blind: reason === 'blind' } },
+      reason === 'failed' ? 'failed' : 'succeeded',
+    );
+    recorder.start();
+    await recorder.idle();
+    expect(bodies('answer')).toContain('runtime_answer');
+    expect(recorder.read('answer', [])?.retention.tierB).toBe('kept');
+  },
+);
 
 it('prunes only idle sessions, oldest first, without run events, and keeps the latest meeting context', async () => {
   const live = { value: true };

@@ -23,7 +23,7 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initialize } from '../src/database.ts';
 import {
   openReadOnlyDatabase,
@@ -345,6 +345,49 @@ describe('SQLite database', () => {
     expect(await reopened.createSession(input)).toMatchObject({ ok: false, error: 'not_found' });
     expect(await reopened.listSessions('default')).toHaveLength(0);
   });
+  it('does not overwrite a project when its generated ID is already taken', async () => {
+    const db = openDatabase(':memory:');
+    const repo = new SqliteCorralRepository(db, {
+      clock: new FakeClock(),
+      newProjectId: () => 'project_same',
+    });
+    const first = await repo.createProject({ name: 'First' });
+    expect(first.ok).toBe(true);
+    expect((await repo.createProject({ name: 'Second' })).ok).toBe(false);
+    expect((await repo.listProjects()).find((row) => row.projectId === 'project_same')?.name).toBe(
+      'First',
+    );
+  });
+
+  it('keeps sessions with identical UUID prefixes separate and refuses an exact collision', async () => {
+    const db = openDatabase(':memory:');
+    const repo = repository(db);
+    const id = '00abc123-0000-4000-8000-111111111111';
+    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID');
+    try {
+      uuid.mockReturnValueOnce(id);
+      const first = await repo.createSession({ projectId: 'default', title: 'First' });
+      if (!first.ok) throw new Error(first.message);
+      const saved = await repo.addSessionEntry(first.session.sessionId, {
+        intent: 'queue',
+        state: 'queued',
+        text: 'Keep me',
+      });
+      if (!saved.ok) throw new Error(saved.message);
+      uuid.mockReturnValueOnce('00abc123-2222-4000-8000-222222222222');
+      const second = await repo.createSession({ projectId: 'default', title: 'Second' });
+      if (!second.ok) throw new Error(second.message);
+      expect(second.session.sessionId).not.toBe(first.session.sessionId);
+      uuid.mockReturnValueOnce(id);
+      expect((await repo.createSession({ projectId: 'default', title: 'Collision' })).ok).toBe(
+        false,
+      );
+      expect(await repo.getSession(first.session.sessionId)).toEqual(saved.session);
+    } finally {
+      uuid.mockRestore();
+    }
+  });
+
   it('keeps pending automatic titles across restart', async () => {
     const file = tempFile();
     const original = openDatabase(file);

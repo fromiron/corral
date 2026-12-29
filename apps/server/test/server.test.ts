@@ -1605,6 +1605,44 @@ describe('review feedback', () => {
     return { ws, sessionId, commentId, batch, draft, db, ids, server, call, options };
   }
 
+  it('rejects a late review comment after the owning conversation is deleted', async () => {
+    const { sessionId, draft, options, db } = await feedback();
+    const repository = new RestCorralRepository(options);
+    const preview = await repository.deletionPreview(sessionId);
+    await repository.deleteSession(sessionId, { expectedRevision: preview.revision });
+    await expect(draft('Late draft')).rejects.toMatchObject({
+      status: 404,
+      code: 'TARGET_NOT_FOUND',
+    });
+    expect(db.prepare('SELECT id FROM review_comments').all()).toEqual([]);
+  });
+
+  it('keeps feedback in draft for foreign runs and missing execution targets', async () => {
+    const { sessionId, ws, server, call, batch, options, ids } = await feedback();
+    const other = await newSession(server, call);
+    const transport = new HttpSseTransport(options);
+    const { runId } = await transport.startRun({
+      schemaVersion: '0.1',
+      commandId: 'cmd_other',
+      sessionId: other,
+      ...task,
+      mode: 'mock',
+    });
+    if (!runId) throw new Error('expected run');
+    await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
+    const commandId = 'cmd_review';
+    for (const refs of [{ runId }, { runId: 'missing' }, { runId: null, executionId: 'missing' }]) {
+      await expect(
+        ws.recordFeedback(sessionId, { ...batch, commandId, ...refs }),
+      ).rejects.toMatchObject({ status: 404, code: 'TARGET_NOT_FOUND' });
+    }
+    expect(ids.all()).toEqual([]);
+    expect(await ws.comments(sessionId)).toMatchObject([{ state: 'draft', batchId: null }]);
+    const request = { ...batch, commandId, runId: null };
+    const receipt = await ws.recordFeedback(sessionId, request);
+    expect(await ws.recordFeedback(sessionId, request)).toEqual(receipt);
+  });
+
   it('keeps the command available to the owning session after rejecting foreign feedback', async () => {
     const { ws, server, call, sessionId, commentId, batch, ids } = await feedback();
     const other = await newSession(server, call);
