@@ -5625,7 +5625,7 @@
     "draft": "이 파일에 미저장 초안이 있습니다. 저장하거나 버린 뒤 검색 결과로 이동하세요.",
     "unavailable": "검색을 완료하지 못했습니다.",
     "openFailed": "검색 결과를 열지 못했습니다.",
-    "open": "{path}:{line} 열기",
+    "open": "{path}:{line}:{column} 열기",
     "needsCopyPreparation": "파일 내용을 검색하려면 먼저 워크트리를 준비하세요.",
     "prepareCopy": "워크트리 준비",
     "selectCopy": "워크트리 선택"

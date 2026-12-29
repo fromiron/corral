@@ -5625,7 +5625,7 @@
     "draft": "This file has an unsaved draft. Save or discard it before jumping to a saved-file result.",
     "unavailable": "Search could not be completed.",
     "openFailed": "This result could not be opened.",
-    "open": "Open {path}:{line}",
+    "open": "Open {path}:{line}:{column}",
     "needsCopyPreparation": "Prepare a worktree before searching file contents.",
     "prepareCopy": "Prepare a worktree",
     "selectCopy": "Select a worktree"
