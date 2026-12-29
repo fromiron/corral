@@ -86,6 +86,6 @@ claude mcp add corral -- corral mcp --workspace /path/to/workspace
 
 Open Studio for the same workspace. Work uses the project’s model and permissions. A person handles questions and approvals in Studio.
 
-1. Call `start_work` once. It opens a conversation in a new Git worktree from the project’s last commit. It excludes uncommitted source changes and leaves its own changes uncommitted unless asked to commit. Pass `projectId` to override the project inferred from the server’s working directory, or `sessionId` to queue a follow-up.
+1. Call `start_work` once. It opens a conversation in a new Git worktree from the project’s last commit. It excludes uncommitted source changes and leaves its own changes uncommitted unless asked to commit. Pass `projectId` to choose a project or `sessionId` to queue a follow-up. Without either ID, the MCP server looks for a linked project folder containing its working directory after resolving symlinks. A folder on another Windows drive cannot match.
 2. Use the returned `workId` with `work_status` for the status, verdicts, branch and eventual answer, or `stop_work` to stop it. These tools only operate on work the agent started. `work_status` and `run_status` can wait up to 50 seconds per call.
 3. Use `run_checks` to run registered checks in a conversation’s working copy. If `done` is false, pass the returned `checkRunId` to keep waiting without launching the checks again.
