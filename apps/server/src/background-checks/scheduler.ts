@@ -11,14 +11,20 @@ import type {
   BackgroundCheckPlan,
   WorkspaceService,
 } from '../files/service.ts';
-import { directRunTree, isBaseCheck, queueReason } from './queue-read.ts';
+import {
+  directRunTree,
+  isBaseCheck,
+  queueReason,
+  repeatedRunTree,
+  resolvedChecks,
+} from './queue-read.ts';
 import type { ScanTarget } from './scan-trees.ts';
 
 const SETTLE_MS = 3000;
 
 const replaceBaseCheck = `ON CONFLICT(session_id,tree,command_id,config_revision) DO UPDATE SET
   id=excluded.id, run_id=excluded.run_id, state='waiting', attempts=0,
-  reason=NULL, verification_id=NULL, fingerprint=NULL,
+  reason=NULL, verification_id=NULL, fingerprint=excluded.fingerprint,
   enqueued_at=excluded.enqueued_at, updated_at=excluded.updated_at
   WHERE ${isBaseCheck('background_checks')}`;
 
@@ -167,8 +173,9 @@ export class BackgroundChecks {
         if (!base || signal.aborted || this.closed) return;
         const reports = this.db
           .prepare<[string, string], { base: string; head: string }>(
-            `SELECT json_set(b.report_json,'$.output.text','') base, json_set(h.report_json,'$.output.text','') head
-          FROM background_checks q
+            `WITH ${resolvedChecks}
+          SELECT json_set(b.report_json,'$.output.text','') base, json_set(h.report_json,'$.output.text','') head
+          FROM resolved_checks q
           JOIN verifications b ON b.id=q.verification_id AND b.tree=q.tree AND b.session_id=q.session_id
           JOIN verifications h ON h.id=? AND h.session_id=q.session_id AND h.command_id=q.command_id
             AND json_extract(h.command_json,'$.argv','$.timeoutMs','$.preparation')=json_extract(b.command_json,'$.argv','$.timeoutMs','$.preparation')
@@ -200,14 +207,19 @@ export class BackgroundChecks {
   }
 
   private settledCheck(sessionId: string, check: WorkCheck, tree: string, signal: AbortSignal) {
-    const read = this.db.prepare<[string, string, string, number], { id: string; state: string }>(
-      'SELECT id,state FROM background_checks WHERE session_id=? AND tree=? AND command_id=? AND config_revision=?',
+    const read = this.db.prepare<
+      [string, string, string, number, string],
+      { id: string; state: string }
+    >(
+      `WITH ${resolvedChecks}
+       SELECT id,state FROM resolved_checks WHERE session_id=? AND tree=? AND command_id=? AND config_revision=?
+       ORDER BY run_id=? DESC, seq DESC LIMIT 1`,
     );
     return new Promise<string | null>((resolve) => {
       const inspect = () => {
         const row =
           !this.closed && !signal.aborted
-            ? read.get(sessionId, tree, check.commandId, check.configRevision!)
+            ? read.get(sessionId, tree, check.commandId, check.configRevision!, check.runId)
             : null;
         if (row?.state === 'waiting' || row?.state === 'running') return;
         this.comparisons.delete(inspect);
@@ -271,11 +283,34 @@ export class BackgroundChecks {
     if (this.closed) return;
     const checks = await this.files.automaticChecks(runId);
     if (!checks || this.closed) return;
+    if (this.db.prepare('SELECT 1 FROM run_check_revisions WHERE run_id=?').get(runId)) return;
+    const prior = this.db.prepare(
+      'SELECT 1 FROM background_checks WHERE session_id=? AND tree=? AND command_id=? AND config_revision=?',
+    );
+    const entries: { id: string; commandId: string; plan: BackgroundCheckPlan | null }[] = [];
+    for (const commandId of checks.commandIds) {
+      const id = this.newId();
+      const plan =
+        checks.tree && prior.get(checks.sessionId, checks.tree, commandId, checks.revision)
+          ? await this.plan({
+              id,
+              runId,
+              commandId,
+              tree: checks.tree,
+              sessionId: checks.sessionId,
+              revision: checks.revision,
+              attempt: 0,
+              baseFor: null,
+            })
+          : null;
+      if (this.closed) return;
+      entries.push({ id, commandId, plan });
+    }
     const now = this.clock.nowIso();
     const insert = this.db.prepare(
       `INSERT OR IGNORE INTO background_checks
-        (id, session_id, run_id, tree, command_id, config_revision, state, reason, enqueued_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, session_id, run_id, tree, command_id, config_revision, fingerprint, state, reason, enqueued_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ${replaceBaseCheck}`,
     );
     this.db
@@ -303,19 +338,24 @@ export class BackgroundChecks {
           )
           .run(runId, checks.revision);
         if (!selected.changes) return;
-        for (const commandId of checks.commandIds) {
-          insert.run(
-            this.newId(),
-            checks.sessionId,
-            runId,
-            checks.tree ?? directRunTree(runId),
-            commandId,
-            checks.revision,
-            checks.tree ? 'waiting' : 'skipped',
-            checks.tree ? null : 'direct_mode',
-            now,
-            now,
-          );
+        for (const { id, commandId, plan } of entries) {
+          const enqueue = (tree: string) =>
+            insert.run(
+              id,
+              checks.sessionId,
+              runId,
+              tree,
+              commandId,
+              checks.revision,
+              plan && 'fingerprint' in plan ? plan.fingerprint : null,
+              checks.tree ? 'waiting' : 'skipped',
+              checks.tree ? null : 'direct_mode',
+              now,
+              now,
+            );
+          if (!enqueue(checks.tree ?? directRunTree(runId)).changes && checks.tree)
+            enqueue(repeatedRunTree(runId));
+          if (plan && !('start' in plan)) this.finishPlan(id, plan);
         }
       })
       .immediate();
@@ -343,11 +383,12 @@ export class BackgroundChecks {
     this.beginScan();
     const waiting = this.db
       .prepare<[], QueueRow>(
-        `SELECT q.*, h.verification_id base_for FROM background_checks q
+        `WITH ${resolvedChecks}
+         SELECT q.*, h.verification_id base_for FROM resolved_checks q
           LEFT JOIN result_run_targets t ON t.run_id=q.run_id AND t.end_tree<>q.tree
-          LEFT JOIN background_checks h ON h.run_id=t.run_id AND h.tree=t.end_tree
+          LEFT JOIN resolved_checks h ON h.run_id=t.run_id AND h.tree=t.end_tree
             AND h.command_id=q.command_id AND h.config_revision=q.config_revision
-          WHERE q.state='waiting' ORDER BY base_for IS NOT NULL, q.enqueued_at, q.rowid`,
+          WHERE q.state='waiting' ORDER BY base_for IS NOT NULL, q.enqueued_at, q.seq`,
       )
       .all();
     for (const row of waiting) {
@@ -452,10 +493,11 @@ export class BackgroundChecks {
     const now = this.clock.nowIso();
     const queued = this.db
       .prepare(`
+      WITH ${resolvedChecks}
       INSERT OR IGNORE INTO background_checks
         (id, session_id, run_id, tree, command_id, config_revision, state, enqueued_at, updated_at)
       SELECT ?, q.session_id, q.run_id, coalesce(?,w.base_tree), q.command_id, q.config_revision, 'waiting', ?, ?
-      FROM background_checks q JOIN verifications v ON v.id=q.verification_id
+      FROM resolved_checks q JOIN verifications v ON v.id=q.verification_id
       JOIN result_run_targets t ON t.run_id=q.run_id AND t.end_tree=q.tree
       JOIN session_worktrees w ON w.session_id=q.session_id AND w.removed_at IS NULL
         AND w.copy_generation=json_extract(t.target_json,'$.copyGeneration')
@@ -476,9 +518,25 @@ export class BackgroundChecks {
     for (const id of verificationIds) back.run(now, id);
   }
 
+  private plan(entry: BackgroundCheckEntry) {
+    return this.files
+      .planBackgroundCheck(entry)
+      .catch((): BackgroundCheckPlan => ({ skip: 'start_failed' }));
+  }
+
+  private finishPlan(id: string, plan: Exclude<BackgroundCheckPlan, { start: unknown }>) {
+    if ('skip' in plan)
+      return this.settle(id, 'skipped', {
+        reason: plan.skip,
+        missingCommand: plan.missingCommand,
+      });
+    this.settle(id, 'done', { verificationId: plan.reuse, fingerprint: plan.fingerprint });
+    this.compareFailure(id);
+  }
+
   private async begin(row: QueueRow) {
-    if (!row.run_id) return this.settle(row.id, 'skipped', { reason: 'start_failed' });
-    const entry: BackgroundCheckEntry = {
+    if (!row.run_id || !row.tree) return this.settle(row.id, 'skipped', { reason: 'start_failed' });
+    const plan = await this.plan({
       id: row.id,
       attempt: row.attempts,
       sessionId: row.session_id,
@@ -487,25 +545,18 @@ export class BackgroundChecks {
       commandId: row.command_id,
       revision: row.config_revision,
       baseFor: row.base_for,
-    };
-    const plan = await this.files
-      .planBackgroundCheck(entry)
-      .catch((): BackgroundCheckPlan => ({ skip: 'start_failed' }));
+    });
     if (this.closed) return;
-    if ('skip' in plan)
-      return this.settle(row.id, 'skipped', {
-        reason: plan.skip,
-        missingCommand: plan.missingCommand,
-      });
-    if ('reuse' in plan) {
-      this.settle(row.id, 'done', {
-        verificationId: plan.reuse,
-        fingerprint: plan.fingerprint,
-      });
-      this.compareFailure(row.id);
-      return;
-    }
+    if (!('start' in plan)) return this.finishPlan(row.id, plan);
     if (this.stopped) return;
+    if (
+      this.db
+        .prepare(`WITH ${resolvedChecks}
+        SELECT 1 FROM resolved_checks WHERE state='running' AND session_id=? AND tree=?
+          AND command_id=? AND config_revision=? AND fingerprint=?`)
+        .get(row.session_id, row.tree, row.command_id, row.config_revision, plan.fingerprint)
+    )
+      return;
     const blocked = this.blocked();
     if (blocked) return this.wait(blocked);
     let started: ReturnType<typeof plan.start>;
