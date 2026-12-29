@@ -57,6 +57,7 @@ it('editing language tools preserves deployment configuration with the same revi
   );
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
@@ -264,6 +265,7 @@ it('ignores a late inspection after the same check changes and never reuses it a
 it("reads a tool's command when its row first opens, and keeps edit and remove in the details", async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
@@ -289,6 +291,7 @@ it("reads a tool's command when its row first opens, and keeps edit and remove i
 it('opening a saved language server to edit it is not an unsaved change until a field changes', async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));

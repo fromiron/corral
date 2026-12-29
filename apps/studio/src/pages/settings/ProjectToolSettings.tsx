@@ -5,6 +5,7 @@ import { Plus } from '@corral/react/icons';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useReading } from '../../workbench/reading.ts';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
@@ -26,11 +27,13 @@ export function ProjectToolSettings({
   api,
   projectId,
   config,
+  refreshing = false,
   onChange,
 }: {
   api: HarnessApi;
   projectId: string;
   config: ProjectToolConfigRevision | null;
+  refreshing?: boolean;
   onChange(config: ProjectToolConfigRevision): void;
 }) {
   const target = useSettingsRowTarget();
@@ -44,8 +47,6 @@ export function ProjectToolSettings({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [notice, setNotice] = useState('');
-  const [launches, setLaunches] = useState<Record<string, Launch>>({});
-  const [unread, setUnread] = useState<Record<string, true>>({});
   const runSettingsTask = useSettingsTask(`project-tools:${projectId}`);
   async function work(task: () => Promise<void>) {
     setBusy(true);
@@ -67,7 +68,6 @@ export function ProjectToolSettings({
       lspServers: servers,
     });
     onChange(saved);
-    setLaunches({});
     setEditing(null);
     setDraft(empty);
     setNotice(t('toolsSaved', { revision: saved.revision }));
@@ -100,17 +100,6 @@ export function ProjectToolSettings({
     setEditing(null);
     setDraft(empty);
     setError('');
-  }
-  function inspect(kind: ToolKind, id: string) {
-    const key = `${kind}:${id}`;
-    if (launches[key]) return;
-    setUnread(({ [key]: _, ...rest }) => rest);
-    void work(async () => {
-      const inspected = await api.inspectProjectTool(projectId, kind, id);
-      setLaunches((current) => ({ ...current, [key]: inspected }));
-    }).then((read) => {
-      if (!read) setUnread((current) => ({ ...current, [key]: true }));
-    });
   }
   const tools: [ToolKind, { id: string; name: string }[]][] = [
     ['check', config?.checks ?? []],
@@ -158,13 +147,12 @@ export function ProjectToolSettings({
               >
                 {list.map((tool) => (
                   <ToolRow
-                    key={`${kind}:${tool.id}`}
+                    key={`${projectId}:${kind}:${tool.id}`}
                     name={tool.name}
                     id={tool.id}
-                    launch={launches[`${kind}:${tool.id}`]}
-                    unread={Boolean(unread[`${kind}:${tool.id}`])}
-                    busy={busy}
-                    onRead={() => inspect(kind, tool.id)}
+                    revision={config?.revision ?? 0}
+                    busy={busy || refreshing}
+                    onRead={() => api.inspectProjectTool(projectId, kind, tool.id)}
                     {...(kind === 'lsp' && 'languageIds' in tool
                       ? {
                           onEdit: () => {
@@ -284,8 +272,7 @@ export function ProjectToolSettings({
 function ToolRow({
   name,
   id,
-  launch,
-  unread,
+  revision,
   busy,
   onRead,
   onEdit,
@@ -293,23 +280,31 @@ function ToolRow({
 }: {
   name: string;
   id: string;
-  launch: Launch | undefined;
-  unread: boolean;
+  revision: number;
   busy: boolean;
-  onRead: () => void;
+  onRead: () => Promise<Launch>;
   onEdit?: () => void;
   onRemove?: () => void;
 }) {
   const t = useTranslations('Harness');
-  const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState<{ open: boolean; revision: number }>();
+  const [retry, setRetry] = useState(0);
+  const open = detail?.open ?? false;
+  const inspect = open || detail?.revision === revision;
+  const read = useReading(inspect ? String(revision) : '', String(retry), async () =>
+    inspect ? onRead() : null,
+  );
+  const launch = !busy && read.value?.configRevision === revision ? read.value : null;
+  const unread =
+    !busy && (read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
   return (
     <SettingsRow
       name={name}
       meta={id}
       open={open}
       onToggle={() => {
-        if (!open) onRead();
-        setOpen(!open);
+        if (!open && unread) setRetry((n) => n + 1);
+        setDetail({ open: !open, revision });
       }}
     >
       {launch ? (
@@ -320,13 +315,18 @@ function ToolRow({
           </p>
         </>
       ) : (
-        <p className="text-caption text-muted-foreground">
+        <p role={unread ? 'alert' : 'status'} className="text-caption text-muted-foreground">
           {t(unread ? 'launchUnread' : 'readingLaunch')}
         </p>
       )}
       <SettingsRowActions>
         {!launch && unread ? (
-          <Button variant="tertiary" size="compact" disabled={busy} onClick={onRead}>
+          <Button
+            variant="tertiary"
+            size="compact"
+            disabled={busy}
+            onClick={() => setRetry((n) => n + 1)}
+          >
             {t('readLaunchAgain')}
           </Button>
         ) : null}
@@ -352,34 +352,41 @@ function ToolRow({
 export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
   const { harnesses: api } = useServices();
   const t = useTranslations('Harness');
-  const [config, setConfig] = useState<ProjectToolConfigRevision | null>(null),
-    [loaded, setLoaded] = useState(false),
+  const [config, setConfig] = useState<ProjectToolConfigRevision | null>(),
+    [refreshing, setRefreshing] = useState(false),
     [error, setError] = useState('');
   useEffect(() => {
-    let active = true;
+    if (!api) return;
+    let latest = 0;
     const refresh = () => {
-      if (api)
-        void api.projectTools(projectId).then(
-          (value) => {
-            if (active) {
-              setConfig(value);
-              setLoaded(true);
-              setError('');
-            }
-          },
-          () => active && setError(t('loadFailed')),
-        );
+      const request = ++latest;
+      setRefreshing(true);
+      void api.projectTools(projectId).then(
+        (value) => {
+          if (request !== latest) return;
+          setConfig(value);
+          setRefreshing(false);
+          setError('');
+        },
+        () => request === latest && setError(t('loadFailed')),
+      );
     };
     refresh();
     window.addEventListener(WORKSPACE_CHANGED, refresh);
     return () => {
-      active = false;
+      latest++;
       window.removeEventListener(WORKSPACE_CHANGED, refresh);
     };
   }, [api, projectId, t]);
   return error ? (
     <p role="alert">{error}</p>
-  ) : api && loaded ? (
-    <ProjectToolSettings api={api} projectId={projectId} config={config} onChange={setConfig} />
+  ) : api && config !== undefined && (!config || config.projectId === projectId) ? (
+    <ProjectToolSettings
+      api={api}
+      projectId={projectId}
+      config={config}
+      refreshing={refreshing}
+      onChange={setConfig}
+    />
   ) : null;
 }

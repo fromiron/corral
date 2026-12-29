@@ -56,9 +56,20 @@ test('saving a registered check refreshes the open command and fingerprint witho
     const row = page.getByRole('button', { name: 'Unit check_1', exact: true });
     await row.click();
     await expect(page.getByText(`SHA-256 ${previous}`)).toBeVisible();
-    const current = await save('node --help');
-    expect(current).not.toBe(previous);
     const details = page.getByRole('list', { name: 'Registered checks' });
+    const refresh = Promise.withResolvers<void>();
+    await page.route('**/api/v1/harness/projects/default/tools', async (route) => {
+      await refresh.promise;
+      await route.continue();
+    });
+    let current: string;
+    try {
+      current = await save('node --help');
+      expect(current).not.toBe(previous);
+      await expect(details).not.toContainText(previous);
+    } finally {
+      refresh.resolve();
+    }
     await expect(details).toContainText('node --help');
     await expect(details).toContainText(current);
     await row.click();

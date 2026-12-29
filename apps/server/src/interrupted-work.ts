@@ -9,6 +9,7 @@ export class RunContinuations implements RestartContinuations {
   private readonly db: Db;
   private readonly session: (id: string) => WorkSession | null;
   private readonly protectedRuns: () => readonly string[];
+  private closed = false;
   readonly dispatch: RestartContinuations['dispatch'];
 
   constructor(
@@ -20,9 +21,20 @@ export class RunContinuations implements RestartContinuations {
     this.db = db;
     this.session = session;
     this.protectedRuns = protectedRuns;
-    this.dispatch = (job) => {
-      if (this.pending(job.sourceRunId)[0]?.automaticReason !== undefined) dispatch(job);
+    const active = () => !this.closed && db.open;
+    this.dispatch = ({ sourceRunId, run }) => {
+      if (!active() || this.pending(sourceRunId)[0]?.automaticReason === undefined) return;
+      dispatch({
+        sourceRunId,
+        async run() {
+          if (active()) await run();
+        },
+      });
     };
+  }
+
+  close() {
+    this.closed = true;
   }
 
   settings() {

@@ -867,10 +867,10 @@ it('leaves an older pending interruption without an eligibility decision availab
 
 it('leaves a recovery for the next boot when shutdown starts during the end capture', async () => {
   const { before, sessionId, sourceId, original } = await source();
-  const capture = Promise.withResolvers<string | null>();
+  const capture = new Gate();
   const pending = vi
     .spyOn(WorkspaceService.prototype, 'captureRunEnd')
-    .mockReturnValueOnce(capture.promise);
+    .mockImplementationOnce(() => capture.wait().then(() => null));
   try {
     original.settle({
       outcome: 'failed',
@@ -878,12 +878,12 @@ it('leaves a recovery for the next boot when shutdown starts during the end capt
       terminationMode: 'normal',
       interruption: { kind: 'adapter_worker_lost' },
     });
-    await vi.waitFor(() => expect(pending).toHaveBeenCalledWith(sourceId), wait);
+    await vi.waitFor(() => expect(capture.waiting).toBe(1), wait);
     const closing = before.close();
-    capture.resolve(null);
+    capture.open();
     await closing;
   } finally {
-    capture.resolve(null);
+    capture.open();
     pending.mockRestore();
   }
   expect(before.jobs).toHaveLength(0);
