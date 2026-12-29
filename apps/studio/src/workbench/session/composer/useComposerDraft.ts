@@ -29,12 +29,16 @@ import {
   CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
   type ComposerDraft,
+  composerDraftSnapshot,
   joinCarriedAnswer,
   mergeTakenBack,
   requestTools,
+  serializeComposerDraft,
+  storeComposerDraft,
   trackDraftSelection,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
+import { queueEditLimit } from './queue.ts';
 
 // The composer's draft: its text, intent lock, references and attachments, kept in the
 // session's stored draft and filled by captures, "edit the request again" and a sent draft.
@@ -54,6 +58,8 @@ export function useComposerDraft({
   session,
   runs = [],
   restored,
+  pendingCommandId,
+  protectDraft,
   branchDraft,
   busy,
   input,
@@ -64,6 +70,8 @@ export function useComposerDraft({
   runs?: readonly RunSummary[];
   /** The stored draft read when the composer mounted. */
   restored: ComposerDraft;
+  pendingCommandId: string | undefined;
+  protectDraft: boolean;
   branchDraft?: ConversationBranchDraft | undefined;
   busy: boolean;
   input: RefObject<HTMLTextAreaElement | null>;
@@ -76,6 +84,15 @@ export function useComposerDraft({
   const [tools, setTools] = useState(() => requestTools(restored));
   const [skill, setSkill] = useState(restored.skill);
   const [attachments, setAttachmentsState] = useState<TextAttachment[]>(restored.attachments ?? []);
+  const [delivery, setDelivery] = useState(() => {
+    const held = restored.steeringFiles;
+    return held && held.commandId === pendingCommandId
+      ? {
+          commandId: held.commandId,
+          files: attachments.filter((_, index) => held.indexes.includes(index)),
+        }
+      : null;
+  });
   const attachmentsRef = useRef<TextAttachment[]>(restored.attachments ?? []);
   const [pinTokens, setPinTokensState] = useState<Record<string, string>>(restored.pinTokens ?? {});
   const pinTokensRef = useRef<Record<string, string>>(restored.pinTokens ?? {});
@@ -89,6 +106,7 @@ export function useComposerDraft({
   const [picked, setPicked] = useState<MentionItem[]>(restored.references);
   const [unavailable, setMissing] = useState<Set<string>>(new Set());
   const tw = useTranslations('Workbench');
+  const sessions = useTranslations('Sessions');
   const shared = useTranslations();
   const names: MentionNames = {
     run: (runId) => {
@@ -96,13 +114,27 @@ export function useComposerDraft({
       return number ? tw('runNumber', { number }) : null;
     },
   };
-  const restoreChips = (value: string, references: RunReference[], kept: MentionItem[] = []) => {
-    const items = restoredMentions(value, references, names);
+  const restoredChips = (value: string, references: RunReference[], kept: MentionItem[] = []) => {
+    const inline = restoredMentions(value, references, names);
+    const items = references
+      .filter((ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment')
+      .map((ref): MentionItem => {
+        const key = JSON.stringify(ref);
+        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
+        if (matched) return matched;
+        const label =
+          ref.kind === 'file' || ref.kind === 'folder'
+            ? ref.path
+            : ref.kind === 'run'
+              ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
+              : shared('Desktop.result');
+        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
+      });
     const held = new Set(kept.flatMap((item) => [item.id, JSON.stringify(item.reference)]));
-    setPicked([
+    return [
       ...kept,
       ...items.filter((item) => !held.has(item.id) && !held.has(JSON.stringify(item.reference))),
-    ]);
+    ];
   };
 
   /** A new set of attachment pickers: nothing is loading any more. */
@@ -117,6 +149,9 @@ export function useComposerDraft({
     const activePinTokens = Object.fromEntries(
       Object.entries(pinTokens).filter(([key]) => activeKeys.has(key)),
     );
+    const indexes = attachments.flatMap((item, index) =>
+      delivery?.files.includes(item) ? [index] : [],
+    );
     return {
       text,
       ...(steering ? { steering } : {}),
@@ -127,8 +162,11 @@ export function useComposerDraft({
       ...(attachments.length ? { attachments } : {}),
       ...(Object.keys(activePinTokens).length ? { pinTokens: activePinTokens } : {}),
       ...(images.length ? { images } : {}),
+      ...(delivery && indexes.length
+        ? { steeringFiles: { commandId: delivery.commandId, indexes } }
+        : {}),
     };
-  }, [text, steering, queued, attachments, pinTokens, images, skill, tools]);
+  }, [text, steering, queued, attachments, delivery, pinTokens, images, skill, tools]);
   const composerDraft = useMemo(
     () => ({
       ...inputDraft,
@@ -137,10 +175,11 @@ export function useComposerDraft({
     [inputDraft, picked],
   );
   const draftRevision = useRef(0);
-  const currentDraft = useRef({ draft: composerDraft, busy: false });
+  const currentDraft = useRef({ draft: composerDraft, busy: false, protectDraft });
   currentDraft.current = {
     draft: composerDraft,
     busy: busy || attachmentsBusy || imagesBusy,
+    protectDraft,
   };
   const setAttachments = (
     next: TextAttachment[] | ((items: TextAttachment[]) => TextAttachment[]),
@@ -226,7 +265,11 @@ export function useComposerDraft({
       }
       currentDraft.current.draft = draft;
       attachmentsRef.current = draft.attachments ?? [];
-      draftRevision.current = writeComposerDraft(session.sessionId, draft);
+      draftRevision.current = writeComposerDraft(
+        session.sessionId,
+        draft,
+        currentDraft.current.protectDraft ? { onChanged: null } : undefined,
+      );
       setAttachmentsState(draft.attachments ?? []);
       if (request.image !== undefined) setImages(draft.images ?? []);
       request.result = { ok: true };
@@ -237,15 +280,41 @@ export function useComposerDraft({
   }, [services.workspaceId, session.projectId, session.sessionId, input]);
   const lastInputDraft = useRef<typeof inputDraft | null>(null);
   const nextWrite = useRef<{ onChanged: (() => void) | null } | undefined>(undefined);
+  const bindSteering = (commandId: string, revision: number) => {
+    if (
+      draftRevision.current !== revision ||
+      (!composerDraft.references.length && !attachments.length)
+    )
+      return revision;
+    const references = composerDraft.references.map((item) => ({
+      ...item,
+      inline: false as const,
+    }));
+    const snapshot = {
+      ...composerDraft,
+      references,
+      ...(attachments.length
+        ? { steeringFiles: { commandId, indexes: attachments.map((_, i) => i) } }
+        : {}),
+    };
+    currentDraft.current.draft = snapshot;
+    nextWrite.current = { onChanged: null };
+    draftRevision.current = writeComposerDraft(session.sessionId, snapshot, nextWrite.current);
+    setPicked(references);
+    setDelivery(attachments.length ? { commandId, files: attachments } : null);
+    return draftRevision.current;
+  };
   useEffect(() => {
     const guard = nextWrite.current;
     nextWrite.current = undefined;
-    const sameInput = lastInputDraft.current === inputDraft;
+    const guarded =
+      lastInputDraft.current &&
+      (lastInputDraft.current === inputDraft || currentDraft.current.protectDraft);
     lastInputDraft.current = inputDraft;
     draftRevision.current = writeComposerDraft(
       session.sessionId,
       composerDraft,
-      guard ?? (sameInput ? { onChanged: null } : undefined),
+      guard ?? (guarded ? { onChanged: null } : undefined),
     );
   }, [session.sessionId, composerDraft, inputDraft]);
   useEffect(() => {
@@ -255,20 +324,31 @@ export function useComposerDraft({
           sessionId: string;
           revision: number;
           preserveAttachments?: boolean;
-          preserveImages?: boolean;
+          preserveForNext?: boolean;
+          references: MentionItem[];
+          remaining?: TextAttachment[];
+          pinTokens?: Record<string, string>;
         }>
       ).detail;
       if (detail.sessionId !== session.sessionId || detail.revision !== draftRevision.current)
         return;
       nextWrite.current = { onChanged: null };
-      setPicked([]);
+      setDelivery(null);
+      if (detail.remaining) {
+        attachmentsRef.current = detail.remaining;
+        setAttachmentsState(detail.remaining);
+        pinTokensRef.current = detail.pinTokens ?? {};
+        setPinTokensState(pinTokensRef.current);
+        return;
+      }
+      setPicked(detail.references);
       if (!detail.preserveAttachments) {
         attachmentsRef.current = [];
         setAttachmentsState([]);
         pinTokensRef.current = {};
         setPinTokensState({});
       }
-      if (!detail.preserveImages) {
+      if (!detail.preserveForNext) {
         setImages([]);
         setTools(undefined);
       }
@@ -367,38 +447,65 @@ export function useComposerDraft({
     setSkill(undefined);
     setAttachments(request.attachments ?? []);
     setImages(request.images ?? []);
-    restoreChips(request.text, request.references ?? []);
+    setPicked(restoredChips(request.text, request.references ?? []));
   };
   const restoreInputs = (seed: NonNullable<ConversationBranchDraft['composer']>) => {
     setText(seed.text);
     setAttachments(seed.references.filter((ref) => ref.kind === 'text_attachment'));
     setImages(seed.references.filter((ref) => ref.kind === 'image_attachment'));
-    const references = seed.references.filter(
-      (ref) => ref.kind !== 'text_attachment' && ref.kind !== 'image_attachment',
-    );
-    const inline = restoredMentions(seed.text, references, names);
-    setPicked(
-      references.map((ref) => {
-        const key = JSON.stringify(ref);
-        const matched = inline.find((item) => JSON.stringify(item.reference) === key);
-        if (matched) return matched;
-        const label =
-          ref.kind === 'file' || ref.kind === 'folder'
-            ? ref.path
-            : ref.kind === 'run'
-              ? (names.run(ref.runId) ?? shared('Composer.groupRun'))
-              : shared('Desktop.result');
-        return { id: `${ref.kind}:${key}`, kind: ref.kind, reference: ref, inline: false, label };
-      }),
-    );
+    setPicked(restoredChips(seed.text, seed.references));
   };
-  const bringBack = (request: TakenBackRequest) => {
+  const bringBack = (
+    request: TakenBackRequest & Pick<SessionEntry, 'start'>,
+    mode?: 'move' | 'restore',
+  ) => {
+    const latest =
+      mode === 'restore' && !serializeComposerDraft(composerDraft) && !queued && !steering
+        ? composerDraftSnapshot(session.sessionId)
+        : null;
+    if (latest?.draft.steeringFiles) return sessions('queueHeldDraftChanged');
+    const base = latest?.draft ?? composerDraft;
+    const merged = mergeTakenBack(
+      { text: base.text, attachments: base.attachments ?? [], images: base.images ?? [] },
+      request,
+    );
+    const references = restoredChips(request.text, request.references ?? [], base.references);
+    if (mode) {
+      const limit = queueEditLimit(merged, sessions, true);
+      if (limit) return limit;
+      const nextTools = requestTools(base) ?? requestTools(request.start);
+      const next: ComposerDraft = {
+        text: merged.text,
+        queue: true,
+        references,
+        ...(base.skill ? { skill: base.skill } : {}),
+        ...nextTools,
+        ...(merged.attachments.length ? { attachments: merged.attachments } : {}),
+        ...(base.pinTokens ? { pinTokens: base.pinTokens } : {}),
+        ...(merged.images.length ? { images: merged.images } : {}),
+      };
+      const saved = storeComposerDraft(session.sessionId, next, latest?.stamp);
+      if (saved === 'unavailable') return sessions('queueHeldStorage');
+      if (saved === 'changed')
+        return sessions(
+          mode === 'restore' && !latest ? 'queueHeldDraftBlocked' : 'queueHeldDraftChanged',
+        );
+      nextWrite.current = { onChanged: null };
+      if (latest) {
+        setSkill(base.skill);
+        pinTokensRef.current = base.pinTokens ?? {};
+        setPinTokensState(pinTokensRef.current);
+      }
+      setTools(nextTools);
+      setQueued(true);
+      setSteering(undefined);
+    }
     resetAttachments();
-    const merged = mergeTakenBack({ text, attachments, images }, request);
     setText(merged.text);
     setAttachments(merged.attachments);
     setImages(merged.images);
-    restoreChips(request.text, request.references ?? [], merged.fresh ? [] : picked);
+    setPicked(references);
+    return null;
   };
   const applyRestored = (restored: {
     text: string;
@@ -417,14 +524,10 @@ export function useComposerDraft({
   bringBackNow.current = bringBack;
 
   /** Editing a queued task takes it back into the box; sending again records a new version. */
-  const takeBack = useCallback((entry: SessionEntry) => {
-    bringBackNow.current(entry);
-    setTools(requestTools(entry.start));
-    // Sent again, it is a next request: it waits while a run is going, else it starts. The send
-    // key sends it as one, never as a join that would drop its permission mode and images.
-    setQueued(true);
-    setSteering(undefined);
-  }, []);
+  const takeBack = useCallback(
+    (entry: SessionEntry, retry = false) => bringBackNow.current(entry, retry ? 'restore' : 'move'),
+    [],
+  );
 
   const references = pickedReferences(text, picked);
   const chips = picked.filter(
@@ -460,6 +563,7 @@ export function useComposerDraft({
     missingChips,
     text,
     setText,
+    bindSteering,
     attachments,
     attachmentsRef,
     setAttachments,
@@ -482,6 +586,7 @@ export function useComposerDraft({
     picked,
     setPicked,
     missing,
+    draftRevision,
     revision: () => draftRevision.current,
   };
 }

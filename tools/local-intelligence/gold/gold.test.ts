@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -154,6 +163,37 @@ test('private storage refuses a repository and keeps files owner-only', () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('private storage rejects an alias into a repository before creating directories', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'gold-alias-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const repo = join(root, 'repo');
+  const inside = join(repo, 'nested');
+  mkdirSync(inside, { recursive: true });
+  mkdirSync(join(repo, '.git'));
+  const alias = join(root, 'alias');
+  symlinkSync(inside, alias, 'junction');
+
+  assert.throws(() => assertPrivateDirectory(join(alias, 'new', 'gold')), /repository/);
+  assert.equal(existsSync(join(inside, 'new')), false);
+  assert.throws(() => assertPrivateDirectory(alias), /repository/);
+});
+
+test('a linked items file cannot redirect extracted text into a repository', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'gold-items-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = assertPrivateDirectory(join(root, 'gold'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  writeFileSync(join(repo, '.git'), 'gitdir: elsewhere');
+  const original = join(repo, 'notes');
+  writeFileSync(original, 'original');
+  const items = join(dir, 'items.jsonl');
+  symlinkSync(original, items, 'file');
+
+  assert.throws(() => writePrivate(items, 'private'), /repository/);
+  assert.equal(readFileSync(original, 'utf8'), 'original');
 });
 
 let server: Server;

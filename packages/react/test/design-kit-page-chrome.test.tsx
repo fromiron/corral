@@ -40,7 +40,7 @@ it('an empty state lines its title action up with the first line of its title', 
   const row = title.parentElement as HTMLElement;
   expect(row).not.toBe(container.querySelector('[data-slot="empty-state"]'));
   expect(title.nextElementSibling).toBe(screen.getByRole('button'));
-  expect(row).toHaveClass('items-start', 'leading-[var(--lh-body,20px)]');
+  expect(row).toHaveClass('items-start', 'text-body');
   expect(row).not.toHaveClass('items-center');
 });
 

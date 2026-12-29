@@ -1,4 +1,4 @@
-import { ASSISTANT_PROJECT_ID, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID, type ModelChoice, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import {
   type DirectiveView,
   type RunSummary,
@@ -7,7 +7,7 @@ import {
   type SessionEntry,
   type SessionEntryDismissal,
 } from '@corral/core';
-import { runPresence } from '@corral/react';
+import { runPresence, useModelDisplayName } from '@corral/react';
 import {
   Badge,
   Button,
@@ -25,11 +25,13 @@ import { Pencil, Settings, Users } from '@corral/react/icons';
 import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useExternalAgents } from '../automation.ts';
 import { anchorBrief } from '../briefAnchor.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
+import { sessionRunMode } from '../modelChoice.ts';
 import { openNewMeeting } from '../newMeetingRequest.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
@@ -39,7 +41,9 @@ import { type RunInstruction, RunMessage } from '../RunMessage.tsx';
 import { countsChangedFiles, RunResult, useRunResult } from '../RunResult.tsx';
 import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
+import type { ReviewOpening } from '../runReview.ts';
 import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
+import { useModelProfiles } from '../useModels.ts';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus, FailedStarts } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
@@ -54,10 +58,35 @@ import {
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
 
+function ChosenModel({ choice }: { choice: ModelChoice }) {
+  const services = useServices();
+  const tq = useTranslations('Reasoning');
+  const profiles = useModelProfiles();
+  const agents = useExternalAgents().value?.agents;
+  const simulationName = useModelDisplayName();
+  const { externalAgent, modelProfile, reasoning } = choice;
+  const mode = sessionRunMode(services.mode, services.live);
+  const profile =
+    mode === 'live' ? profiles?.find((item) => item.profileId === modelProfile) : undefined;
+  const name = externalAgent
+    ? (agents?.find((item) => item.agentId === externalAgent.agentId)?.name ??
+      externalAgent.agentId)
+    : (profile?.label ?? simulationName(modelProfile, mode));
+  const effort =
+    reasoning &&
+    tq(reasoning.mode === 'fixed' ? (`level.${reasoning.level}` as const) : reasoning.mode);
+  return (
+    <p data-testid="entry-model" className="text-caption text-muted-foreground">
+      {[name, effort].filter(Boolean).join(' · ')}
+    </p>
+  );
+}
+
 export const EntryCard = memo(function EntryCard({
   projectId,
   sessionId,
   entry,
+  alreadyShown = false,
   runs,
   artifactMetadataVersion,
   resultRef,
@@ -77,11 +106,12 @@ export const EntryCard = memo(function EntryCard({
 }: {
   projectId: string;
   sessionId: string;
+  alreadyShown?: boolean;
   entry: SessionEntry;
   runs: RunSummary[];
   artifactMetadataVersion: string;
   resultRef?: RefObject<ResultActions | null> | undefined;
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
+  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
   /** An instruction's directive in its run's record: undefined while unread, null if absent. */
   record?: SteerRecord | null | undefined;
   /** The request an instruction was carried over to, in whatever state the session has it. */
@@ -114,7 +144,6 @@ export const EntryCard = memo(function EntryCard({
     : entry.text;
   const { workspaces } = useServices();
   const tm = useTranslations('MessageBody');
-  const tq = useTranslations('Reasoning');
   const format = useFormatter();
   const now = useNow();
   const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
@@ -154,18 +183,6 @@ export const EntryCard = memo(function EntryCard({
   const full = format.dateTime(created, { timeStyle: 'short', dateStyle: 'short' });
   const when = day(created) === day(now) ? format.dateTime(created, { timeStyle: 'short' }) : full;
   const choice = entry.start?.choice;
-  const details = choice
-    ? [
-        choice.externalAgent?.agentId ?? choice.modelProfile,
-        choice.reasoning?.mode === 'fixed'
-          ? tq(`level.${choice.reasoning.level}`)
-          : choice.reasoning
-            ? tq(choice.reasoning.mode)
-            : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : null;
   const unfinished =
     run &&
     !superseded &&
@@ -237,12 +254,10 @@ export const EntryCard = memo(function EntryCard({
     >
       <div className="flex flex-col items-end">
         {failedStarts ? <FailedStarts entries={failedStarts} /> : null}
-        {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
-            entrance but not its position animation: the conversation holds every row in place
-            itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
-            follows its end or while the line's words change would slide the message. */}
+        {/* The timeline owns positions. A message shown while sending has already animated in. */}
         <ChatMessage
           from="user"
+          {...(alreadyShown ? { initial: false } : {})}
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
           // whole at a desktop width. It stays right-aligned and runs out to the left.
@@ -303,7 +318,7 @@ export const EntryCard = memo(function EntryCard({
                   disabled={!TERMINAL_RUN_STATUSES.has(requestRun.status)}
                 />
               ) : null}
-              {details ? (
+              {choice ? (
                 <Popover>
                   <PopoverTrigger
                     title={t('runSettings')}
@@ -311,10 +326,8 @@ export const EntryCard = memo(function EntryCard({
                   >
                     <Settings />
                   </PopoverTrigger>
-                  <PopoverPopup align="end" width="md">
-                    <p data-testid="entry-model" className="text-caption text-muted-foreground">
-                      {details}
-                    </p>
+                  <PopoverPopup align="end" width="md" aria-label={t('runSettings')}>
+                    <ChosenModel choice={choice} />
                   </PopoverPopup>
                 </Popover>
               ) : null}
@@ -422,7 +435,7 @@ export const RunCard = memo(function RunCard({
   resultRef?: RefObject<ResultActions | null> | undefined;
   nested?: boolean;
   runs?: readonly RunSummary[];
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>) => void;
+  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: (continuable: boolean) => ReactNode;
   readWithin?: readonly RunInstruction[] | undefined;
@@ -522,7 +535,10 @@ export const RunCard = memo(function RunCard({
             onPanel('changes', { brief: true });
           }}
           onOpenPanel={(panel) => onPanel(panel)}
-          onOpenChanges={(review) => onPanel('changes', { review: true, ...review })}
+          onOpenChanges={(review, opening) => {
+            anchorBrief(sessionId, undefined);
+            onPanel('changes', { review: true, ...review }, opening);
+          }}
           onInspect={() => onPanel('run', { run: run.runId, trace: true })}
         />
       ) : null}

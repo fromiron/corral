@@ -156,7 +156,7 @@ export function FileTree({
                 height: item.size,
                 paddingInlineStart: `${0.25 + (row.level - 1) * 0.875}rem`,
               }}
-              className={`flex items-center gap-1.5 rounded-lg pr-2 text-left ${size.text} text-foreground transition-colors duration-(--duration-fast) focus-visible:-outline-offset-2 ${row.path === active ? 'bg-[var(--tint)] hover:bg-[var(--tint-hover)]' : 'hover:bg-hover'}`}
+              className={`flex items-center gap-1.5 rounded-lg pr-2 text-left ${size.text} text-foreground transition-colors duration-(--duration-fast) ${row.path === active ? 'bg-tint hover:bg-tint-hover' : 'hover:bg-hover'}`}
             >
               <ChevronRight
                 size={size.icon}
@@ -168,7 +168,7 @@ export function FileTree({
               {row.loading ? (
                 <span className="ml-auto shrink-0 text-muted-foreground">{t('folderLoading')}</span>
               ) : row.failed ? (
-                <span className="ml-auto shrink-0 text-danger">{t('folderFailed')}</span>
+                <span className="ml-auto shrink-0 text-destructive">{t('folderFailed')}</span>
               ) : row.truncated ? (
                 <span className="ml-auto shrink-0 text-muted-foreground">
                   {t('folderTruncated')}

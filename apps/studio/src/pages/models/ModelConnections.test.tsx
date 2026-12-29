@@ -19,6 +19,7 @@ import {
   click,
   control,
   field,
+  key,
   provider,
   settle,
   stubBrowser,
@@ -162,9 +163,6 @@ const catalog: CatalogProvider[] = [
 
 let root: Root;
 let container: HTMLElement;
-const onMakeProfile = vi.fn();
-const onOpenProfile = vi.fn();
-
 async function show(
   list = providers,
   {
@@ -181,8 +179,6 @@ async function show(
             catalog={catalog}
             profiles={models}
             config={settings}
-            onMakeProfile={onMakeProfile}
-            onOpenProfile={onOpenProfile}
           />
         </DesignKitProvider>
       </IntlProvider>,
@@ -231,6 +227,88 @@ afterEach(async () => {
 });
 
 describe('Connections tab', () => {
+  it('can star a model without changing availability or reloading settings', async () => {
+    await show();
+    await toggle('OpenAI');
+    await click(control('Add GPT-6 Mini 3 to favorites'));
+    expect(control('Remove GPT-6 Mini 3 from favorites')?.getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    const availability = control('Remove GPT-6 Mini 3 from favorites')
+      ?.closest('li')
+      ?.querySelector('[role="switch"]');
+    expect(availability?.getAttribute('aria-checked')).toBe('true');
+    expect(fixture.refresh).not.toHaveBeenCalled();
+    await click(control('Remove GPT-6 Mini 3 from favorites'));
+    expect(control('Add GPT-6 Mini 3 to favorites')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('keeps switched-off models in place and limits bulk changes to the filtered connection', async () => {
+    fixture.models.setModelAvailability = vi.fn(async () => ({
+      revision: 'r3',
+      disabledModels: [],
+    }));
+    const luna = () =>
+      all('li', row('OpenAI'))
+        .find((item) => visibleText(item).startsWith('GPT-6 Luna'))
+        ?.querySelector('[role="switch"]');
+    await show();
+    await toggle('OpenAI');
+    expect(luna()?.getAttribute('aria-checked')).toBe('true');
+    await click(luna());
+    expect(fixture.models.setModelAvailability).toHaveBeenCalledWith({
+      revision: 'r1',
+      provider: 'openai',
+      models: ['gpt-6-luna'],
+      enabled: false,
+    });
+    await show(providers, {
+      models: profiles.map((item) =>
+        item.modelId === 'gpt-6-luna' ? { ...item, available: false, disabled: true } : item,
+      ),
+      settings: {
+        ...config,
+        revision: 'r2',
+        disabledModels: [{ provider: 'openai', model: 'gpt-6-luna' }],
+      },
+    });
+    expect(luna()?.getAttribute('aria-checked')).toBe('false');
+    expect(visibleText(row('OpenAI'))).toContain('13 of 14 enabled');
+    await click(luna());
+    expect(fixture.models.setModelAvailability).toHaveBeenLastCalledWith({
+      revision: 'r2',
+      provider: 'openai',
+      models: ['gpt-6-luna'],
+      enabled: true,
+    });
+    await type(field(messages.Connections.filter), 'Mini 1');
+    await click(control('Disable matches'));
+    expect(fixture.models.setModelAvailability).toHaveBeenLastCalledWith({
+      revision: 'r2',
+      provider: 'openai',
+      models: expect.arrayContaining(['gpt-6-1', 'gpt-6-10', 'gpt-6-11', 'gpt-6-12']),
+      enabled: false,
+    });
+    expect(vi.mocked(fixture.models.setModelAvailability).mock.lastCall?.[0].models).toHaveLength(
+      4,
+    );
+  });
+
+  it('refreshes a stale toggle without retrying it or changing the displayed setting', async () => {
+    fixture.models.setModelAvailability = vi
+      .fn()
+      .mockRejectedValue(new ApiError(409, 'REVISION_CONFLICT', 'Changed'));
+    await show([hive()]);
+    await toggle('Hive');
+    await click(row('Hive')?.querySelector('[role="switch"]'));
+    expect(fixture.refresh).toHaveBeenCalledOnce();
+    expect(fixture.models.setModelAvailability).toHaveBeenCalledOnce();
+    expect(row('Hive')?.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    expect(row('Hive')?.querySelector('[role="alert"]')?.textContent).toContain('Changed');
+  });
+
   it('reads quota on demand and gives a meter only to a reported positive limit', async () => {
     fixture.models.providerQuota = vi.fn(async () => ({
       providerId: 'openai',
@@ -358,11 +436,10 @@ describe('Connections tab', () => {
     expect(mini?.querySelector('[data-mark="context"]')?.textContent).toBe('128k');
     expect(mini?.querySelector('[data-mark="reasoning"]')).not.toBeNull();
     expect(mini?.querySelector('[data-mark="image"]')).not.toBeNull();
-    // A model a profile already uses opens that profile instead of making another.
-    await click(control('Open profile model-a'));
-    expect(onOpenProfile).toHaveBeenCalledWith('model-a');
-    await click(control('Make a profile for GPT-6 Mini 3'));
-    expect(onMakeProfile).toHaveBeenCalledWith('openai', 'gpt-6-3');
+    expect(control('Add GPT-6 Luna to favorites', list)).toBeDefined();
+    expect(control('Add GPT-6 Mini 3 to favorites', list)).toBeDefined();
+    expect(control(/^(Open profile|Make a profile)/, list)).toBeUndefined();
+    expect(list?.textContent).not.toContain('model-a');
 
     const filter = field('Filter models', row('OpenAI'));
     expect(filter).toBeDefined();
@@ -391,23 +468,8 @@ describe('Connections tab', () => {
       ...config,
       modelProfiles: [{ id: 'old-codex', provider: 'openai-codex', model: 'gpt-6' }],
     };
-    await act(async () =>
-      root.render(
-        <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <DesignKitProvider>
-            <ModelConnections
-              providers={[codex]}
-              catalog={catalog}
-              profiles={profiles}
-              config={named}
-              onMakeProfile={onMakeProfile}
-              onOpenProfile={onOpenProfile}
-            />
-          </DesignKitProvider>
-        </IntlProvider>,
-      ),
-    );
-    expect(visibleText(row('Codex CLI'))).toBe('Codex CLI Used by old-codex');
+    await show([codex], { settings: named });
+    expect(visibleText(row('Codex CLI'))).toBe('Codex CLI Used by saved models · old-codex');
   });
 
   it("an endpoint's values say where they came from unless the config set them", async () => {
@@ -520,7 +582,9 @@ describe('Connections tab', () => {
     await click(control('Remove Hive'));
     expect(fixture.models.saveConfig).not.toHaveBeenCalled();
     expect(fixture.models.logout).not.toHaveBeenCalled();
-    expect(row('Hive')?.querySelector('[role="alert"]')?.textContent).toBe('Used by fast');
+    expect(row('Hive')?.querySelector('[role="alert"]')?.textContent).toBe(
+      'Used by saved models · fast',
+    );
   });
 
   it('refreshes models again on the new revision when only the revision moved', async () => {
@@ -567,21 +631,46 @@ describe('Connections tab', () => {
     await show(providers, { models: profiles.slice(0, 5) });
     expect(field('Filter models', row('OpenAI'))).toBeUndefined();
     expect(all('li', list()).length).toBe(5);
-    // One row keeps the list's tab stop.
-    expect(all('[data-model-action]', list()).filter((el) => el.tabIndex === 0)).toHaveLength(1);
+    expect(all('[role="switch"]', list()).filter((el) => el.tabIndex === 0)).toHaveLength(1);
   });
 
   it('keeps the list’s tab stop on a row that is still there when the list shrinks', async () => {
     await show();
     await toggle('OpenAI');
     const list = () => all('ul').find((el) => el.getAttribute('aria-label') === 'Models of OpenAI');
-    const actions = () => all('[data-model-action]', list());
-    actions()[10]?.focus();
-    await act(async () => {
-      actions()[10]?.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-    });
+    const actions = () => all('[role="switch"]', list());
+    await act(async () => actions()[10]?.focus());
+    expect(document.activeElement).toBe(actions()[10]);
     await show(providers, { models: profiles.slice(0, 4) });
     expect(actions().filter((el) => el.tabIndex === 0)).toHaveLength(1);
+    expect(actions().at(-1)?.tabIndex).toBe(0);
+  });
+
+  it('keeps keyboard navigation on the same control and falls back to the switch for a disabled star', async () => {
+    await show([hive()]);
+    await toggle('Hive');
+    const list = all('ul', row('Hive')).find(
+      (el) => el.getAttribute('aria-label') === 'Models of Hive',
+    );
+    const move = async (from: HTMLElement | undefined, direction: string) => {
+      await act(async () => from?.focus());
+      await key(from, direction);
+      await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    };
+    const [first, second] = all('[data-mark="context"]', list);
+    await move(first, 'ArrowDown');
+    expect(document.activeElement).toBe(second);
+    const deepseek = control('Add deepseek-v4 to favorites', list);
+    await move(deepseek, 'End');
+    expect(document.activeElement).toBe(control('Add qwen-4 to favorites', list));
+    await show([hive()], {
+      settings: { ...config, disabledModels: [{ provider: 'hive', model: 'qwen-4' }] },
+    });
+    await move(deepseek, 'ArrowDown');
+    const switches = all('[role="switch"]', list);
+    expect(document.activeElement).toBe(switches[1]);
+    await move(switches[1], 'Home');
+    expect(document.activeElement).toBe(switches[0]);
   });
 
   it('announces a connection that changed, not every row on first load or a busy action', async () => {

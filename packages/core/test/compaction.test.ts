@@ -126,6 +126,43 @@ it('compaction is attempt-scoped, idempotent, and completed only with an owned s
     expect(coordinator.getSnapshot(input.runId).projection.tasks[input.taskId]?.status).not.toBe(
       'completed',
     );
+    const second = {
+      ...command,
+      commandId: 'compact_2',
+      expectedControlRevision: coordinator.getSnapshot(input.runId).projection.controlRevision,
+    };
+    expect(coordinator.submit(second).status).toBe('accepted');
+    const next = { commandId: second.commandId, beforeHash: hash };
+    await host.reportCompaction!({ ...next, phase: 'started', modelCallIds: [] });
+    const complete = (modelCallIds: string[]) =>
+      host.reportCompaction!({
+        ...next,
+        phase: 'completed',
+        afterHash: 'c'.repeat(64),
+        modelCallIds,
+      });
+    await expect.soft(complete([permit.modelCallId])).rejects.toThrow();
+    const failed = await host.prepareModelRequest(record);
+    await host.modelRequestDispatched!(failed.modelCallId);
+    await host.observe({
+      kind: 'model_completed',
+      modelCallId: failed.modelCallId,
+      failed: true,
+      text: '',
+      usage: { inputTokens: 100, outputTokens: null },
+    });
+    await expect(complete([failed.modelCallId])).rejects.toThrow();
+    expect(coordinator.submit(second).status).toBe('accepted');
+    const retry = await host.prepareModelRequest(record);
+    await host.modelRequestDispatched!(retry.modelCallId);
+    await host.observe({
+      kind: 'model_completed',
+      modelCallId: retry.modelCallId,
+      text: 'new summary',
+      usage: { inputTokens: 100, outputTokens: 5 },
+    });
+    await complete([failed.modelCallId, retry.modelCallId]);
+    expect(coordinator.submit(second).status).toBe('applied');
   } finally {
     done.open();
   }
@@ -352,6 +389,39 @@ it('an automatic compaction is recorded from started without a command and keeps
         payload: { executionId: next.input.executionId, attemptNo: next.input.attemptNo },
       }).status,
     ).toBe('accepted');
+    const child = { commandId: 'compact_after_auto', beforeHash: hash };
+    await next.host.reportCompaction!({ ...child, phase: 'started', modelCallIds: [] });
+    const childCall = await settledCall(next.host);
+    const stop = coordinator.submit({
+      schemaVersion: '0.1',
+      commandId: 'stop_child',
+      runId,
+      type: 'cancel',
+      payload: {
+        scope: { kind: 'execution', executionId: next.input.executionId },
+        reason: 'stop',
+      },
+    });
+    expect(stop.status).toBe('accepted');
+    await vi.waitFor(() =>
+      expect(coordinator.getReceipt(runId, child.commandId)?.status).toBe('expired'),
+    );
+    await next.host.reportCompaction!({
+      ...child,
+      phase: 'completed',
+      afterHash: completed.afterHash,
+      modelCallIds: [childCall],
+    });
+    expect(coordinator.getReceipt(runId, child.commandId)?.status).toBe('expired');
+    expect(coordinator.getSnapshot(runId).projection.compactions?.[child.commandId]?.phase).toBe(
+      'started',
+    );
+    expect(store.readEvents(runId, 0)).toContainEqual(
+      expect.objectContaining({
+        type: 'observation.late',
+        payload: expect.objectContaining({ originalRef: child.commandId }),
+      }),
+    );
   } finally {
     failFirst.open();
     done.open();

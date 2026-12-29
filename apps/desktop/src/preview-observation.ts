@@ -21,8 +21,8 @@ function readElement(x: number, y: number, keyboard: boolean): SelectedPreviewEl
     element === document.documentElement
   )
     return null;
-  const protectedSelector =
-    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), script, style, noscript';
+  const fields = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+  const protectedSelector = `${fields}, script, style, noscript`;
   const protectedElement = Boolean(element.closest(protectedSelector));
   const rect = element.getBoundingClientRect();
   const left = Math.max(0, rect.left),
@@ -91,19 +91,17 @@ function readElement(x: number, y: number, keyboard: boolean): SelectedPreviewEl
     'justify-content',
   ])
     styles[name] = style.getPropertyValue(name).slice(0, 200);
-  const screenshotSafe =
-    !protectedElement &&
-    !element.querySelector(
-      'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-    ) &&
-    ![
-      ...document.querySelectorAll(
-        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-      ),
-    ].some((field) => {
-      const box = field.getBoundingClientRect();
-      const style = getComputedStyle(field);
-      return (
+  let nodesLeft = 100_000;
+  let fieldsLeft = 5000;
+  const safeToCapture = (root: ParentNode, outerHost?: Element): boolean => {
+    for (const node of root.querySelectorAll('*')) {
+      if (--nodesLeft < 0) return false;
+      if (node.shadowRoot && !safeToCapture(node.shadowRoot, outerHost ?? node)) return false;
+      if (!node.matches(fields)) continue;
+      if (--fieldsLeft < 0 || element.contains(outerHost ?? node)) return false;
+      const box = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      if (
         style.display !== 'none' &&
         style.visibility !== 'hidden' &&
         box.width > 0 &&
@@ -112,8 +110,11 @@ function readElement(x: number, y: number, keyboard: boolean): SelectedPreviewEl
         box.right > left &&
         box.top < bottom &&
         box.bottom > top
-      );
-    });
+      )
+        return false;
+    }
+    return true;
+  };
   return {
     element: {
       tag: element.tagName.toLowerCase().slice(0, 80),
@@ -123,7 +124,7 @@ function readElement(x: number, y: number, keyboard: boolean): SelectedPreviewEl
       bounds,
       styles,
     },
-    screenshotSafe,
+    screenshotSafe: !protectedElement && safeToCapture(document),
   };
 }
 
@@ -162,4 +163,18 @@ export function safeObservationText(value: string, target: DesktopPreviewTarget)
       result = result.replaceAll(part, '[redacted]');
   }
   return result;
+}
+
+export function appendPreviewConsole(
+  messages: { level: string; message: string }[],
+  target: DesktopPreviewTarget,
+  level: unknown,
+  message: unknown,
+) {
+  if (typeof message !== 'string') return;
+  messages.push({
+    level: String(level).slice(0, 20),
+    message: safeObservationText(message, target).slice(0, 1000),
+  });
+  if (messages.length > 20) messages.shift();
 }

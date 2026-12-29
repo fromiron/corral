@@ -258,7 +258,8 @@ export function registerHarnessRoutes(
           .parse(request.body);
         const projectId = Identifier.parse(request.params.projectId);
         if (body.action === 'sign_out') {
-          const revision = body.configRevision ?? files.projectTools.latest(projectId)?.revision;
+          const latest = files.projectTools.latest(projectId)?.revision;
+          const revision = body.configRevision ?? latest;
           const server = configuredMcp(
             projectId,
             Identifier.parse(request.params.commandId),
@@ -271,7 +272,7 @@ export function registerHarnessRoutes(
           )
             throw new WorkspaceError('REVISION_CONFLICT', 'MCP authentication target changed');
           if (server.transport === 'http' && server.auth.kind !== 'none')
-            await mcp().credentials.delete(projectId, server);
+            await mcp().credentials.delete(projectId, server, revision === latest);
           return mcp().credentials.status(projectId, server);
         }
         const { server, check } = await mcp().authentication(

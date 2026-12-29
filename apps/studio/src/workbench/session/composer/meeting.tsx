@@ -9,7 +9,12 @@ import {
   type TextAttachment,
   textAttachmentKey,
 } from '@corral/contracts';
-import { type MeetingResult, typedMentions, withoutTypedMentions } from '@corral/core';
+import {
+  type MeetingResult,
+  REQUEST_TEXT_MAX,
+  typedMentions,
+  withoutTypedMentions,
+} from '@corral/core';
 import {
   Button,
   Dialog,
@@ -28,31 +33,33 @@ import { FileText, History, ImageIcon, Pin, Plus, X } from '@corral/react/icons'
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { newCommandId } from '../../../sessionActions.ts';
 import { ComposerSurface } from '../../ComposerSurface.tsx';
 import { pickedReferences } from '../../composerMenu.ts';
 import { EarlierPinsDialog, EarlierPinsOffer } from '../../EarlierPins.tsx';
 import type { FileReference } from '../../FilePanel.tsx';
-import { ImageAttachmentPicker } from '../../ImageAttachments.tsx';
+import { useComposerDrop } from '../../fileDrop.ts';
 import { MeetingActivity } from '../../MeetingActivity.tsx';
 import { MeetingEvidencePicker } from '../../MeetingEvidence.tsx';
 import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
 import { activeMeetingRound } from '../../meetingActivity.ts';
 import { useMeetingPeople } from '../../meetingPeople.ts';
 import { usePreferences } from '../../preferences.ts';
+import { usePromptSuggestion } from '../../promptSuggestion.ts';
 import {
   CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
-  clearSentComposerDraft,
   joinCarriedAnswer,
   readComposerDraft,
   writeComposerDraft,
 } from '../../sessionDraft.ts';
 import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerQueue } from '../ComposerQueue.tsx';
+import { type OnSent, useSendPreview } from '../OutgoingMessage.tsx';
+import { ComposerAttachments } from './ComposerAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
 import { MeetingPets, usePetRoom } from './MeetingPets.tsx';
+import { type MeetingMessage, useMeetingRecovery } from './meetingRecovery.ts';
 import {
   type AnswerMethod,
   RecipientMenu,
@@ -60,6 +67,7 @@ import {
   toggleRecipient,
 } from './RecipientMenu.tsx';
 import { useFileReference } from './useComposerDraft.ts';
+import { useComposerPaste } from './useComposerPaste.tsx';
 
 // A meeting's send target (features/composer-flow.md, the send table's meeting row): every key
 // sends to the meeting, and the menu in the tool line chooses the recipients — whoever
@@ -80,9 +88,11 @@ export interface MeetingComposerProps {
   onReferenceUsed?: () => void;
   /** Stops the replies running and waiting; absent while nothing runs. */
   onStop?: (() => Promise<unknown> | undefined) | undefined;
+  recoveryScope: string | null;
+  checkReceipt(): Promise<MeetingView | null>;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
   /** The person sent. The conversation follows the end again. */
-  onSent?: () => void;
+  onSent?: OnSent;
   requestMinutes(): Promise<void>;
   minutesDisabled: boolean;
   sendQueued(): Promise<MeetingResult | null>;
@@ -154,6 +164,8 @@ export function MeetingSend({
   reference = null,
   onReferenceUsed,
   onStop,
+  recoveryScope,
+  checkReceipt,
   send,
   onSent,
   requestMinutes,
@@ -163,20 +175,28 @@ export function MeetingSend({
   editQueued,
 }: MeetingComposerProps) {
   const t = useTranslations('Meetings');
+  const ts = useTranslations('Sessions');
   const tb = useTranslations('MeetingBoard');
   const tc = useTranslations('Composer');
   const serverMode = useServices().mode === 'server';
   const model = useMeetingModelLabel(mode);
-  const { sendKey } = usePreferences();
-  const [method, setMethod] = useState<AnswerMethod>('chat');
-  const [verify, setVerify] = useState(false);
+  const { sendKey, promptSuggestions } = usePreferences();
+  const [restored] = useState(() => readComposerDraft(view.sessionId));
+  const [method, setMethod] = useState<AnswerMethod>(
+    isAlone(view.config) ? 'chat' : (restored.meetingMethod ?? 'chat'),
+  );
+  const [verify, setVerify] = useState(!isAlone(view.config) && !!restored.meetingVerify);
   const collaboration = method !== 'together' ? null : verify ? 'verify' : 'synthesize';
   const people = useMeetingPeople(view.config);
-  const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [text, setText] = useState(restored.text);
   const [picked, setPicked] = useState(restored.references);
   const [recipients, setRecipients] = useState<Recipients>(() =>
     restoredRecipients(restored, view.config),
+  );
+  const [participantsChanged, setParticipantsChanged] = useState(
+    () =>
+      (restored.meetingMentions?.length ?? 0) !== (recipients === 'auto' ? 0 : recipients.length) ||
+      (!!restored.meetingMethod && method === 'chat'),
   );
   const [attachments, setAttachments] = useState(restored.attachments ?? []);
   const [images, setImages] = useState(restored.images ?? []);
@@ -184,11 +204,13 @@ export function MeetingSend({
     () => ({
       text,
       meetingMentions: recipients === 'auto' ? [] : [...recipients],
+      ...(method === 'chat' ? {} : { meetingMethod: method }),
+      ...(verify ? { meetingVerify: true as const } : {}),
       attachments,
       images,
       references: picked.filter((item) => pickedReferences(text, [item]).length > 0),
     }),
-    [text, recipients, attachments, images, picked],
+    [text, recipients, method, verify, attachments, images, picked],
   );
   const input = useRef<HTMLTextAreaElement>(null);
   useFileReference({ reference, input, text, write: setText, setPicked, onReferenceUsed });
@@ -214,6 +236,8 @@ export function MeetingSend({
       setText('');
       setPicked([]);
       setRecipients('auto');
+      setMethod('chat');
+      setVerify(false);
       setAttachments([]);
       setImages([]);
     };
@@ -243,35 +267,17 @@ export function MeetingSend({
   const preparing = attachmentLoading || filesLoading || imagesBusy;
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
-  // A message whose answer was lost keeps its command ID, so sending it again is the same command.
-  const pending = useRef<{ key: string; commandId: string } | null>(null);
-  const active = view.rounds.some((round) => round.active);
-  const dispatch = async (
-    request: Omit<Extract<MeetingRoundRequest, { kind: 'message' }>, 'commandId' | 'mode'>,
-  ) => {
-    if (inFlight.current || preparing) return;
-    onSent?.();
-    const key = JSON.stringify([request, mode]);
-    if (pending.current?.key !== key) pending.current = { key, commandId: newCommandId() };
-    inFlight.current = true;
-    setSending(true);
-    try {
-      const result = await send({ ...request, commandId: pending.current.commandId, mode });
-      if (result?.ok) pending.current = null;
-      return result;
-    } finally {
-      inFlight.current = false;
-      setSending(false);
-    }
-  };
-  const [sentRevision, setSentRevision] = useState<number | null>(null);
-  const submit = async () => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    const submittedRevision = draftRevision.current;
-    const result = await dispatch({
+  const { preview, onEdit, visibleText } = useSendPreview(
+    view.sessionId,
+    text,
+    draftRevision,
+    onSent,
+  );
+  const request = useMemo<MeetingMessage>(
+    () => ({
       kind: 'message',
-      text: trimmed,
+      mode,
+      text: text.trim(),
       ...(collaboration
         ? { collaboration }
         : method === 'apart'
@@ -281,14 +287,42 @@ export function MeetingSend({
             : { mentions: [...recipients] }),
       ...(attachments.length ? { attachments } : {}),
       ...(images.length ? { images } : {}),
-    });
-    if (result?.ok) {
-      if (collaboration) {
-        setMethod('chat');
-        setVerify(false);
-      }
-      if (active && draftRevision.current === submittedRevision) setSentRevision(submittedRevision);
-      clearSentComposerDraft(view.sessionId, submittedRevision);
+    }),
+    [mode, text, collaboration, method, recipients, attachments, images],
+  );
+  const recovery = useMeetingRecovery({
+    scope: recoveryScope,
+    view,
+    request,
+    draftRevision,
+    checkReceipt,
+  });
+  const { notice, edited } = recovery;
+  const checking = notice?.phase === 'checking';
+  const missing = notice?.phase === 'missing';
+  const retry = missing && !edited;
+  const active = view.rounds.some((round) => round.active);
+  const [sentRevision, setSentRevision] = useState<number | null>(null);
+  const over = text.length - REQUEST_TEXT_MAX;
+  const submit = async () => {
+    if (!request.text || over > 0 || inFlight.current || preparing || checking) return;
+    if (notice?.phase === 'unknown' && !edited) return recovery.check();
+    const message = recovery.begin();
+    inFlight.current = true;
+    setSending(true);
+    setParticipantsChanged(false);
+    const finish = preview({ ...request, commandId: message.commandId, kind: 'meeting' });
+    let accepted = false;
+    try {
+      const result = await send({ ...request, commandId: message.commandId });
+      accepted = result?.ok === true;
+      if (accepted && active && draftRevision.current === message.revision)
+        setSentRevision(message.revision);
+      recovery.finish(message, result);
+    } finally {
+      finish(accepted);
+      inFlight.current = false;
+      setSending(false);
     }
   };
   const latestMinutes = view.minutes?.at(-1);
@@ -308,6 +342,26 @@ export function MeetingSend({
   };
   const held = sending || preparing;
   const cannotRequestMinutes = held || minutesDisabled;
+  const { drop, dropProps } = useComposerDrop();
+  const textAttachable = attachments.length < TEXT_ATTACHMENT_MAX_COUNT;
+  const paste = useComposerPaste({
+    intake: drop.intake,
+    limit: REQUEST_TEXT_MAX,
+    textAttachable,
+    attachBusy: held,
+    addAttachment(item) {
+      if (!textAttachable) return false;
+      const key = textAttachmentKey(item);
+      setAttachments((items) =>
+        items.length >= TEXT_ATTACHMENT_MAX_COUNT ||
+        items.some((entry) => textAttachmentKey(entry) === key)
+          ? items
+          : [...items, item],
+      );
+      return true;
+    },
+  });
+  const sources = attachments.filter((item) => item.provenance);
   const imageFiles = useRef<HTMLInputElement>(null);
   const textFiles = useRef<HTMLInputElement>(null);
   // One stop at a time: pressed again while it is on its way, it sends nothing.
@@ -351,6 +405,7 @@ export function MeetingSend({
   );
   const addressed: Recipients = called.length ? called : 'auto';
   const address = (next: Recipients) => {
+    setParticipantsChanged(false);
     const kept = next === 'auto' ? [] : next;
     setText(withoutTypedMentions(text, view.config, (id) => !kept.includes(id)));
     const picked = kept.filter((id) => !typed.has(id));
@@ -366,11 +421,26 @@ export function MeetingSend({
       docked={docked}
     />
   );
+  const suggestion = usePromptSuggestion(
+    { view },
+    {
+      text,
+      predict: promptSuggestions && mode === 'live',
+      available:
+        !active &&
+        !held &&
+        !notice &&
+        !error &&
+        !attachments.length &&
+        !images.length &&
+        !picked.length,
+    },
+  );
   const meeting: SendTarget = {
     badge: null,
     meaning: t('send'),
     menu: null,
-    sendDisabled: held || !text.trim(),
+    sendDisabled: held || checking || over > 0 || !text.trim(),
     send: () => {
       void submit();
     },
@@ -399,10 +469,17 @@ export function MeetingSend({
         <ComposerCard
           label={t('message')}
           placeholder={t('placeholder')}
-          maxLength={20000}
+          suggestion={suggestion}
           inputRef={input}
-          text={text}
-          onText={setText}
+          text={visibleText}
+          onText={(value) => {
+            onEdit(value);
+            paste.onEdit();
+            setText(value);
+          }}
+          onKeyDown={paste.onKeyDown}
+          onPaste={paste.onPaste}
+          {...dropProps}
           sendKey={sendKey}
           sendLabel={t('send')}
           target={meeting}
@@ -433,6 +510,47 @@ export function MeetingSend({
           stop={sendStop}
           notices={
             <>
+              <span role="status" className="sr-only">
+                {recovery.confirmed ? t('receiptConfirmed') : ''}
+              </span>
+              {notice ? (
+                <ComposerSurface.Notice
+                  role={checking ? 'status' : 'alert'}
+                  status="warning"
+                  contrast="high"
+                  title={t(
+                    checking
+                      ? 'receiptChecking'
+                      : missing
+                        ? edited
+                          ? 'receiptMissingEdited'
+                          : 'receiptMissing'
+                        : edited
+                          ? 'receiptEdited'
+                          : 'receiptUnknown',
+                  )}
+                  details={notice.volatile && !missing ? <p>{ts('recoveryUnavailable')}</p> : null}
+                >
+                  {checking || (missing && edited) ? null : (
+                    <Button
+                      variant="tertiary"
+                      disabled={held}
+                      onClick={() => {
+                        toInput();
+                        if (retry) void submit();
+                        else recovery.check();
+                      }}
+                    >
+                      {t(retry ? 'sendAgain' : 'checkReceipt')}
+                    </Button>
+                  )}
+                </ComposerSurface.Notice>
+              ) : null}
+              {participantsChanged ? (
+                <p role="status" className="text-caption text-warning">
+                  {t('draftParticipantsChanged')}
+                </p>
+              ) : null}
               {collaboration ? (
                 <div className="flex flex-wrap items-center gap-2 px-2 py-1 text-caption">
                   <span className="min-w-0 flex-1 basis-48 text-muted-foreground">
@@ -467,25 +585,49 @@ export function MeetingSend({
                   </Button>
                 </ComposerSurface.Notice>
               ) : null}
-              {attachments.length ? (
-                <EvidenceChips value={attachments} onChange={setAttachments} disabled={held} />
+              {paste.notice}
+              {text.length >= REQUEST_TEXT_MAX * 0.9 ? (
+                <p
+                  role="status"
+                  className={
+                    over > 0
+                      ? 'text-caption text-destructive'
+                      : 'text-caption text-muted-foreground'
+                  }
+                >
+                  {tc(over > 0 ? 'textOver' : 'textCount', {
+                    length: text.length,
+                    max: REQUEST_TEXT_MAX,
+                    over,
+                  })}
+                </p>
               ) : null}
-              <ImageAttachmentPicker
-                inputRef={imageFiles}
+              {sources.length ? (
+                <EvidenceChips
+                  value={sources}
+                  onChange={(kept) =>
+                    setAttachments(
+                      attachments.filter((item) => !item.provenance || kept.includes(item)),
+                    )
+                  }
+                  disabled={held}
+                />
+              ) : null}
+              <ComposerAttachments
                 sessionId={view.sessionId}
-                value={images}
-                onChange={setImages}
-                onBusyChange={setImagesBusy}
-                disabled={sending}
-              />
-              <TextAttachmentPicker
-                inputRef={textFiles}
-                value={attachments}
-                onChange={setAttachments}
-                onLoading={setFilesLoading}
-                disabled={sending}
-                enabled
-                hideList
+                images={images}
+                heldImages={0}
+                attachments={attachments}
+                files={attachments.filter((item) => !item.provenance)}
+                disabled={sending || attachmentLoading}
+                dropping={drop.dragging}
+                intake={drop.intake}
+                imageFiles={imageFiles}
+                textFiles={textFiles}
+                onImages={setImages}
+                onAttachments={setAttachments}
+                onImagesBusy={setImagesBusy}
+                onAttachmentsBusy={setFilesLoading}
               />
             </>
           }
@@ -517,14 +659,15 @@ export function MeetingSend({
                   ) : null}
                   <MenuItem
                     icon={FileText}
-                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    disabled={held || !textAttachable}
                     onClick={() => textFiles.current?.click()}
                   >
                     {tc('attachText')}
                   </MenuItem>
+                  <MenuItem onClick={paste.inline}>{tc('paste.inlineAction')}</MenuItem>
                   <MenuItem
                     icon={History}
-                    disabled={held || attachments.length >= TEXT_ATTACHMENT_MAX_COUNT}
+                    disabled={held || !textAttachable}
                     onClick={() => showEvidence(true)}
                   >
                     {t('evidenceResults')}
@@ -540,7 +683,14 @@ export function MeetingSend({
                 alone={SECRETARY_ID}
                 disabled={sending}
                 method={method}
-                onMethod={isAlone(view.config) ? undefined : setMethod}
+                onMethod={
+                  isAlone(view.config)
+                    ? undefined
+                    : (next) => {
+                        setParticipantsChanged(false);
+                        setMethod(next);
+                      }
+                }
                 toInput={toInput}
               />
             </>
@@ -548,7 +698,7 @@ export function MeetingSend({
         />
       </div>
       {error ? (
-        <p role="alert" className="px-4 pt-1 text-caption text-danger wrap-anywhere">
+        <p role="alert" className="px-4 pt-1 text-caption text-destructive wrap-anywhere">
           {error}
         </p>
       ) : null}
@@ -623,7 +773,7 @@ function EvidenceChips({
         ) : (
           <li
             key={textAttachmentKey(item)}
-            className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
+            className="flex max-w-full items-center gap-1 rounded-lg bg-hover py-0.5 pr-0.5 pl-2 text-caption"
           >
             <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
             <span className="truncate" title={item.name}>

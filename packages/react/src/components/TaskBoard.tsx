@@ -16,6 +16,7 @@ import {
   TableHeader,
   TableRow,
 } from './index.ts';
+import { linkClass } from './interactive.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 /**
@@ -91,7 +92,7 @@ export function TaskBoard({
                     </TableCell>
                     <TableCell>
                       {parent ? (
-                        <a href={`#execution-${parent.executionId}`} className="underline">
+                        <a href={`#execution-${parent.executionId}`} className={linkClass}>
                           {labelOf(parent.purpose, parent.name)}
                         </a>
                       ) : (

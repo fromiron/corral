@@ -192,7 +192,7 @@ export const openProjectSettings = (page: Page, project = 'My project') =>
 /** In Settings › Models: one of its groups; Connections says how many there are after its name. */
 export async function modelSettingsGroup(
   page: Page,
-  name: 'Connections' | 'Profiles' | 'Image generation' | 'Local AI',
+  name: 'Connections' | 'Image generation' | 'Local AI',
 ) {
   const group = settingsScreen(page).getByRole('region', { name: new RegExp(`^${name}( \\d+)?$`) });
   await expect(group).toBeVisible();
@@ -222,12 +222,6 @@ export async function addConnection(page: Page, provider?: string) {
   await expect(face).toBeVisible();
   return face;
 }
-
-/**
- * In Settings › Models: the list of named profiles, edited in place (each row a name and a model;
- * Save and Cancel show once something changed).
- */
-export const editModels = (page: Page) => modelSettingsGroup(page, 'Profiles');
 
 /**
  * Chooses a model in a form's model field (a meeting participant,
@@ -543,6 +537,50 @@ export async function openPane(page: Page, name: keyof typeof PANE_TAB) {
       if (name !== 'Changes') await expect(changes.getByTestId('changes-view')).toHaveText(name);
     }
   }
+}
+
+const paddock = en.Terms.paddock;
+const about = en.Terms.about.replace('{term}', paddock.name);
+const popup = (page: Page) => page.locator('[data-term-popup]');
+
+/** The term of each info icon on the screen, counted. */
+async function icons(page: Page) {
+  const all = await page
+    .locator('[data-term-hint]')
+    .evaluateAll((found) => found.map((icon) => (icon as HTMLElement).dataset.termHint ?? ''));
+  const counts: Record<string, number> = {};
+  for (const term of all) counts[term] = (counts[term] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * The icon is named for its term, reads the meaning when pressed, stands right after the title
+ * outside it, and the title's line is as tall with it as without it.
+ */
+export async function expectWorktreeHint(page: Page, title: Locator) {
+  await expect(page.getByRole('button', { name: about, exact: true })).toHaveCount(1);
+  // Located by its term, so it is found while taken out of the line too.
+  const icon = page.locator('[data-term-hint="paddock"]');
+  await expect(icon).toHaveAccessibleDescription(paddock.meaning);
+  expect(await title.evaluate((node) => node.nextElementSibling?.matches('[data-term-hint]'))).toBe(
+    true,
+  );
+  const line = title.locator('xpath=..');
+  const height = async () => (await line.boundingBox())?.height;
+  const withIcon = await height();
+  await icon.evaluate((node) => {
+    (node as HTMLElement).style.display = 'none';
+  });
+  const without = await height();
+  await icon.evaluate((node) => {
+    (node as HTMLElement).style.display = '';
+  });
+  expect(withIcon).toBe(without);
+  await icon.click();
+  await expect(popup(page).locator('[data-term-meaning]')).toHaveText(paddock.meaning);
+  await page.keyboard.press('Escape');
+  await expect(popup(page)).toHaveCount(0);
+  expect(await icons(page)).toEqual({ paddock: 1 });
 }
 
 /** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */

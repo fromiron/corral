@@ -67,6 +67,7 @@ export function ComposerNotices({
   sessionId,
   intent,
   blockedModel,
+  modelRead,
   connectRef,
   refusal,
   prepareActions,
@@ -89,6 +90,7 @@ export function ComposerNotices({
   intent: SessionIntent;
   /** The auto model that is not connected; null when it is. */
   blockedModel: string | null;
+  modelRead?: ReactNode;
   connectRef?: RefObject<HTMLButtonElement | null>;
   refusal: Refusal | null;
   prepareActions?: ReactNode;
@@ -150,6 +152,7 @@ export function ComposerNotices({
   return (
     <>
       {intent !== 'steer' ? <TerminalWriterNotice sessionId={sessionId} /> : null}
+      {modelRead}
       {blockedModel !== null ? (
         <ConnectModels
           testId="models-not-ready"
@@ -222,7 +225,7 @@ export function ComposerNotices({
         />
       ) : null}
       {overLimit > 0 ? (
-        <p role="alert" data-testid="start-items-limit" className="text-caption text-danger">
+        <p role="alert" data-testid="start-items-limit" className="text-caption text-destructive">
           {tc('tooManyItems', { max: START_ITEMS_MAX, over: overLimit })}
         </p>
       ) : null}
@@ -230,13 +233,13 @@ export function ComposerNotices({
         <p
           data-testid="request-text-count"
           {...(count.over ? { role: 'status' } : {})}
-          className={`text-caption tabular-nums ${count.over ? 'text-danger' : 'text-muted-foreground'}`}
+          className={`text-caption tabular-nums ${count.over ? 'text-destructive' : 'text-muted-foreground'}`}
         >
           {count.over ? tc('textOver', count) : tc('textCount', count)}
         </p>
       ) : null}
       {missingChipCount ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {tc('missingReferences', { count: missingChipCount })}
         </p>
       ) : null}
@@ -249,7 +252,7 @@ export function ComposerNotices({
             <li
               key={id}
               data-missing={missing.has(id) || undefined}
-              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(id) ? 'bg-danger/10 text-danger line-through' : 'bg-subtle'}`}
+              className={`flex max-w-full items-center gap-1 rounded-lg py-0.5 pr-0.5 pl-2 text-caption ${missing.has(id) ? 'bg-destructive/10 text-destructive line-through' : 'bg-hover'}`}
             >
               <span className="truncate font-mono" title={label}>
                 {label}

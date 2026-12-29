@@ -143,7 +143,7 @@ export function ProjectMaterialPicker({
         }}
       />
       {error ? (
-        <span role="alert" className="text-danger">
+        <span role="alert" className="text-destructive">
           {error}
         </span>
       ) : null}
@@ -278,7 +278,7 @@ export function ProjectMaterials({ projectId }: { projectId: string }) {
         </div>
       </form>
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

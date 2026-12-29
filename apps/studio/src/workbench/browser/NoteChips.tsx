@@ -47,7 +47,7 @@ export function NoteChips({
           <li
             key={key}
             data-note-chip={view.n}
-            className="flex max-w-full items-center gap-0.5 rounded-lg bg-subtle p-0.5 text-caption"
+            className="flex max-w-full items-center gap-0.5 rounded-lg bg-hover p-0.5 text-caption"
           >
             <Popover>
               <PopoverTrigger

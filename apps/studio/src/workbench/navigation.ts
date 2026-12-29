@@ -48,11 +48,13 @@ export const SettingsNavigationContext = createContext<{
   section?: string;
   /** What the link that led here chose, read from history state; never in the address. */
   item?: string;
+  candidate?: string;
   link: (
     section: SettingsSection | LibraryView,
     projectId?: string,
     /** A row or a resource for the section to choose once on opening. */
     item?: string,
+    candidate?: string,
   ) => {
     to: string;
     search: Record<string, unknown>;
@@ -127,12 +129,13 @@ type SettingsHistoryState = HistoryState & {
   settingsOneShot?: boolean;
   /** The row or resource a link chose. */
   settingsItem?: string;
+  settingsCandidate?: string;
 };
 /** History state for a link into settings. A section change inside them keeps who opened them
  * and drops the chosen row, which belongs to the section that was opened. */
 export function settingsOpenState(
   previous: HistoryState,
-  open: { overlay?: boolean; owner: string; oneShot: boolean; item?: string },
+  open: { overlay?: boolean; owner: string; oneShot: boolean; item?: string; candidate?: string },
 ): HistoryState {
   const rest = withoutSettingsItem(previous);
   const base: SettingsHistoryState = open.overlay
@@ -144,10 +147,15 @@ export function settingsOpenState(
         settingsOneShot: open.oneShot,
       };
   if (open.item) base.settingsItem = open.item;
+  if (open.candidate) base.settingsCandidate = open.candidate;
   return base;
 }
 export function withoutSettingsItem(previous: HistoryState): HistoryState {
-  const { settingsItem: _item, ...rest } = previous as SettingsHistoryState;
+  const {
+    settingsItem: _item,
+    settingsCandidate: _candidate,
+    ...rest
+  } = previous as SettingsHistoryState;
   return rest;
 }
 export function settingsClosedState(previous: HistoryState): HistoryState {
@@ -156,6 +164,7 @@ export function settingsClosedState(previous: HistoryState): HistoryState {
     settingsOrigin: _origin,
     settingsOneShot: _oneShot,
     settingsItem: _item,
+    settingsCandidate: _candidate,
     ...rest
   } = previous as SettingsHistoryState;
   return rest;
@@ -163,6 +172,10 @@ export function settingsClosedState(previous: HistoryState): HistoryState {
 export function settingsItemOf(state: unknown): string | undefined {
   const item = (state as { settingsItem?: unknown } | undefined)?.settingsItem;
   return typeof item === 'string' && item.length > 0 && item.length <= 1024 ? item : undefined;
+}
+export function settingsCandidateOf(state: unknown): string | undefined {
+  const candidate = (state as { settingsCandidate?: unknown } | undefined)?.settingsCandidate;
+  return typeof candidate === 'string' && candidate.length <= 100 ? candidate : undefined;
 }
 const USAGE_PROVIDER = 'provider:';
 export const usageProviderItem = (provider: string) => `${USAGE_PROVIDER}${provider}`;

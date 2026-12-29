@@ -6,15 +6,15 @@
 import { forwardRef, type HTMLAttributes, type ReactNode, useEffect, useState } from 'react';
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Badge } from '../ui/badge.tsx';
+import { Kbd } from '../ui/kbd.tsx';
 import {
   AgentCard,
   AgentIdentity,
   type AgentMark,
-  Keycap,
   SizeScope,
   ToolStack,
 } from './agent-primitives.tsx';
@@ -84,7 +84,6 @@ function OptionButton({
   readOnly?: boolean;
 }) {
   const size = useSize();
-  const shape = useShape();
   const Tag = readOnly ? 'div' : 'button';
   return (
     <Tag
@@ -95,7 +94,7 @@ function OptionButton({
       aria-pressed={readOnly ? undefined : active}
       data-selected={active || undefined}
       className={cn(
-        'grid gap-0.5 border px-3 py-2 text-left transition-colors duration-160',
+        'grid gap-0.5 border px-3 py-2 text-left transition-colors duration-(--duration-moderate)',
         shape.bg,
         !readOnly && focusRing,
         pick || (readOnly && active) ? 'border-emphasis' : 'border-border',
@@ -103,7 +102,7 @@ function OptionButton({
       )}
     >
       <span className="flex flex-wrap items-center gap-2">
-        {n !== undefined && <Keycap>{n}</Keycap>}
+        {n !== undefined && <Kbd look="cap">{n}</Kbd>}
         {option.icon && <ToolStack tools={[option.icon]} size={18} />}
         <span
           className={cn(compact ? size.type.caption : size.type.body, 'text-foreground')}
@@ -249,7 +248,7 @@ const DecisionTreeBody = forwardRef<HTMLDivElement, Omit<DecisionTreeProps, 'siz
               <div
                 key={o.id}
                 className={cn(
-                  'grid items-center gap-6 @min-[620px]/decision:grid-cols-[minmax(0,184px)_minmax(0,1fr)] transition-opacity duration-160',
+                  'grid items-center gap-6 @min-[620px]/decision:grid-cols-[minmax(0,184px)_minmax(0,1fr)] transition-opacity duration-(--duration-moderate)',
                   !readOnly && !active && 'opacity-40',
                 )}
               >
@@ -278,7 +277,7 @@ const DecisionTreeBody = forwardRef<HTMLDivElement, Omit<DecisionTreeProps, 'siz
                         <div
                           key={s.id}
                           className={cn(
-                            'transition-opacity duration-160',
+                            'transition-opacity duration-(--duration-moderate)',
                             !readOnly && active && sub && sub !== s.id && 'opacity-40',
                           )}
                         >

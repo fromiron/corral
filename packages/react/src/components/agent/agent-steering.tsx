@@ -16,19 +16,19 @@ import {
 } from 'react';
 import { useNow } from '../../hooks/use-now.ts';
 import { formatDuration, formatLatency } from '../../lib/agent-format.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import { Button } from '../ui/button.tsx';
+import { Kbd } from '../ui/kbd.tsx';
 import {
   AgentCard,
   type AgentMark,
   AgentStatusIcon,
-  Keycap,
   LiveDot,
   MetaDot,
   resolveMark,
@@ -194,7 +194,6 @@ export function AgentSteeringPlan({
   wrapTitles = false,
   className,
 }: AgentSteeringPlanProps) {
-  const shape = useShape();
   const size = useSize();
   const icons = useIcons();
   const CornerIcon = icons['corner-down-right'];
@@ -330,7 +329,6 @@ const AgentSteeringBody = forwardRef<HTMLDivElement, Omit<AgentSteeringProps, 's
     },
     ref,
   ) => {
-    const shape = useShape();
     const size = useSize();
     const icons = useIcons();
     const now = useNow(1000, status === 'running' && startedAt !== undefined);
@@ -437,9 +435,7 @@ const AgentSteeringBody = forwardRef<HTMLDivElement, Omit<AgentSteeringProps, 's
             aria-label={labels.activity}
             tabIndex={activityMaxHeight ? 0 : undefined}
             className={
-              activityMaxHeight
-                ? cn('overflow-y-auto overscroll-contain', focusRingInset)
-                : undefined
+              activityMaxHeight ? cn('overflow-y-auto overscroll-contain', focusRing) : undefined
             }
             style={activityMaxHeight ? { maxHeight: activityMaxHeight } : undefined}
           >
@@ -488,7 +484,7 @@ const AgentSteeringBody = forwardRef<HTMLDivElement, Omit<AgentSteeringProps, 's
                         >
                           <span
                             aria-hidden
-                            className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r"
+                            className="absolute top-2 bottom-2 left-0 w-0.5 rounded-r-xs"
                             style={{ backgroundColor: 'var(--emphasis)' }}
                           />
                           <div
@@ -572,12 +568,12 @@ const AgentSteeringBody = forwardRef<HTMLDivElement, Omit<AgentSteeringProps, 's
                 )}
               >
                 <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                  <Keycap>↵</Keycap> {labels.nextHint}
+                  <Kbd look="cap">↵</Kbd> {labels.nextHint}
                 </span>
                 {onInterrupt ? (
                   <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <Keycap>Ctrl</Keycap>
-                    <Keycap>↵</Keycap> {labels.interruptHint}
+                    <Kbd look="cap">Ctrl</Kbd>
+                    <Kbd look="cap">↵</Kbd> {labels.interruptHint}
                   </span>
                 ) : null}
               </div>

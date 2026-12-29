@@ -26,11 +26,11 @@ const wrap = (node: React.ReactNode) =>
   ).container;
 
 const TONES = [
-  ['neutral', 'bg-muted-foreground/60', 'text-muted-foreground/60', 'gray'],
-  ['active', 'bg-primary', 'text-primary', 'gray'],
+  ['neutral', 'bg-muted-foreground/60', 'text-muted-foreground', 'gray'],
+  ['active', 'bg-emphasis', 'text-emphasis', 'blue'],
   ['success', 'bg-success', 'text-success', 'green'],
   ['warning', 'bg-warning', 'text-warning', 'amber'],
-  ['danger', 'bg-danger', 'text-danger', 'red'],
+  ['danger', 'bg-destructive', 'text-destructive', 'red'],
 ] as const;
 
 describe('tone to colour', () => {
@@ -44,7 +44,7 @@ describe('tone to colour', () => {
     const failed = wrap(<PresenceDot presence={run('failed')} label />);
     const dot = failed.querySelector('[role="img"]');
     expect(dot?.getAttribute('aria-label')).toBe('Failed');
-    expect(dot?.className).toContain('bg-danger');
+    expect(dot?.className).toContain('bg-destructive');
     const quiet = wrap(<PresenceDot presence={run('paused')} />);
     expect(quiet.querySelector('[aria-hidden="true"]')?.className).toContain('bg-warning');
     expect(quiet.querySelector('[role="img"]')).toBeNull();
@@ -56,20 +56,20 @@ describe('badge', () => {
     wrap(<PresenceBadge presence={presence} {...(target ? { target } : {})} />);
 
   it.each([
-    ['failed', '#ef4444'],
-    ['paused', '#f59e0b'],
-    ['succeeded', '#22c55e'],
-  ] as const)('tints a %s badge by its tone (%s)', (status, hex) => {
+    ['failed', '--hue-red'],
+    ['paused', '--hue-amber'],
+    ['succeeded', '--hue-green'],
+  ] as const)('tints a %s badge by its tone (%s)', (status, hue) => {
     const container = badge(run(status));
     const tinted = container.querySelector<HTMLElement>(`[data-presence="${status}"]`);
-    expect(tinted?.getAttribute('style') ?? '').toContain(hex);
+    expect(tinted?.getAttribute('style') ?? '').toContain(hue);
   });
 
   it('colours its glyph by the tone, never the kit’s own colour', () => {
     const container = badge(run('failed'));
     const svg = container.querySelector('svg');
     expect(svg?.getAttribute('style')).toBeNull();
-    expect(svg?.parentElement?.className).toContain('text-danger');
+    expect(svg?.parentElement?.className).toContain('text-destructive');
   });
 
   it('labels the state name alone with its target; the detail stands beside it', () => {
@@ -92,6 +92,6 @@ describe('label', () => {
     expect(container.textContent).toContain('Working · Waiting for a reply');
     const svg = container.querySelector('svg');
     expect(svg?.getAttribute('style')).toBeNull();
-    expect(svg?.parentElement?.className).toContain('text-primary');
+    expect(svg?.parentElement?.className).toContain('text-emphasis');
   });
 });

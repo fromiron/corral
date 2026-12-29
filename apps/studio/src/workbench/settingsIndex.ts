@@ -68,6 +68,12 @@ export function findSettings(query: string, available: Availability): SettingRow
     ...(available.server
       ? [
           row(
+            'prompt-suggestions',
+            'general',
+            (m) => m.Desktop.promptSuggestions,
+            'autocomplete next message prediction composer 자동완성 다음 메시지 추천 문장 예측',
+          ),
+          row(
             'auto-resume',
             'general',
             (m) => m.InterruptedWork.setting,
@@ -155,7 +161,12 @@ export function findSettings(query: string, available: Availability): SettingRow
           ),
           ...(available.tools
             ? [
-                row('checks', 'project', (m) => m.Harness.projectChecks, 'checks 검사'),
+                row(
+                  'checks',
+                  'project',
+                  (m) => m.Files.checksHeading,
+                  'registered checks 등록 검사',
+                ),
                 row('lsp', 'project', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
               ]
             : []),
@@ -185,14 +196,14 @@ export function findSettings(query: string, available: Availability): SettingRow
     ),
     ...(available.models
       ? [
-          ...(['connections', 'profiles', 'localAi', 'images'] as const).map((id) =>
+          ...(['connections', 'localAi', 'images'] as const).map((id) =>
             row(`models:${id}`, 'models', (m) => m.Models.parts[id], 'models 모델'),
           ),
           row(
             'models:meetingJudge',
             'models',
             (m) => m.Models.parts.meetingJudge,
-            'meeting selector classifier decisions embeddinggemma 응답자 선정 자동 정리 판정 모델',
+            'meeting selector classifier decisions embeddinggemma typesafe jev openrouter cloudflare 타입세이프 응답자 선정 자동 정리 판정 모델 판정 공급자 판정 전용 API 키',
           ),
           row('usage:limits', 'usage', (m) => m.WorkspaceUsage.limits, 'quota limits 한도 사용량'),
           row(

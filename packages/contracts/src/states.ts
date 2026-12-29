@@ -97,3 +97,15 @@ export const TERMINAL_EXECUTION_STATUSES = new Set<ExecutionStatus>([
   'failed',
   'cancelled',
 ]);
+
+export const CheckQueueReason = z.enum([
+  'run_live',
+  'slots_held',
+  'untrusted_content',
+  'command_not_found',
+  'fingerprint_unavailable',
+  'direct_mode',
+  'copy_unavailable',
+  'start_failed',
+]);
+export type CheckQueueReason = z.infer<typeof CheckQueueReason>;

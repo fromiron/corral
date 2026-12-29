@@ -22,7 +22,7 @@ import {
   DisclosureChevron,
   ExecutionToolGroup,
   FailureNotice,
-  focusRingInset,
+  focusRing,
   fontWeights,
   MetaDot,
   ReasoningLevelLabel,
@@ -107,7 +107,7 @@ const PHASE_STATUS = {
 const NAMED_IN_TOGGLE = new Set(['role', 'status']);
 const HEAD_LINE =
   'relative flex h-full min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden';
-const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-solid has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-[color:var(--focus-ring)]`;
+const TOGGLE_LINE = `${HEAD_LINE} rounded-sm hover:text-foreground has-[button:focus-visible]:focus-ring-outside`;
 const HEAD_LEAD = 'flex h-full max-w-full min-w-0 items-center gap-1.5';
 const ENDED_SHORT = new Set<Presence['kind']>(['failed', 'cancelled']);
 const ENDED = new Set<Presence['kind']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
@@ -218,7 +218,7 @@ function CompactStep({
         <span
           className={cn(
             'max-w-[55%] text-right [overflow-wrap:anywhere]',
-            icon === 'x' && 'text-danger',
+            icon === 'x' && 'text-destructive',
           )}
         >
           {' '}
@@ -253,7 +253,7 @@ function CompactStep({
               className={cn(
                 line,
                 'group/log-step cursor-pointer rounded-sm text-left hover:text-foreground',
-                focusRingInset,
+                focusRing,
               )}
             >
               {header}
@@ -301,7 +301,7 @@ function RowAction({
       size="inherit"
       aria-label={`${step} · ${children}`}
       onClick={onClick}
-      className={cn(size.type.body, 'min-h-6 px-1.5', focusRingInset)}
+      className={cn(size.type.body, 'min-h-6 px-1.5', focusRing)}
     >
       {children}
     </TextAction>
@@ -544,7 +544,9 @@ export function TurnProcess({
     failed
       ? {
           key: 'failed',
-          node: <span className="shrink-0 text-danger">{t('failedCount', { count: failed })}</span>,
+          node: (
+            <span className="shrink-0 text-destructive">{t('failedCount', { count: failed })}</span>
+          ),
         }
       : null,
     ...activities,
@@ -827,7 +829,7 @@ export function TurnProcess({
               aria-expanded={shown}
               aria-controls={panel}
               onClick={() => onOpenChange(!shown)}
-              className={`${HEAD_LEAD} cursor-pointer text-left outline-none after:absolute after:inset-0 after:z-[1]`}
+              className={`${HEAD_LEAD} cursor-pointer text-left outline-none after:absolute after:inset-0 after:z-1`}
             >
               {chevron}
               <MetaLine values={inToggle} />

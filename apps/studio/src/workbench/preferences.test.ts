@@ -21,6 +21,7 @@ describe('workbench preferences', () => {
       sidebarOpen: false,
       sendKey: 'enter',
       followUp: 'join',
+      promptSuggestions: false,
       notify: false,
       inAppNotifications: true,
       chatDensity: 'basic',
@@ -46,6 +47,7 @@ describe('workbench preferences', () => {
         sidebarOpen: true,
         sendKey: 'enter',
         followUp: 'join',
+        promptSuggestions: false,
         notify: false,
         inAppNotifications: true,
         chatDensity: 'basic',
@@ -66,12 +68,20 @@ describe('workbench preferences', () => {
     for (const palette of ['monokai', 'builtin:', 'custom:Bad Id', 'theme:x', 7, { id: 'x' }])
       expect(parsePreferences(JSON.stringify({ version: 1, palette })).palette).toBeNull();
   });
-  it('keeps the advisor a new conversation starts with, and reads anything else as none', () => {
+  it('keeps advisor effort, upgrades old profile IDs and rejects invalid or external choices', () => {
     const read = (value: object) => parsePreferences(JSON.stringify({ version: 1, ...value }));
-    expect(read({ newAdvisor: 'terra' })).toMatchObject({
-      newAdvisor: 'terra',
-    });
-    for (const value of [3, '', { id: 'terra' }])
+    const choice = { modelProfile: 'terra' };
+    expect(read({ newAdvisor: 'terra' }).newAdvisor).toEqual(choice);
+    expect(read({ newAdvisor: choice }).newAdvisor).toEqual(choice);
+    const newAdvisor = { ...choice, reasoning: { mode: 'fixed', level: 'high' } };
+    expect(read({ newAdvisor }).newAdvisor).toEqual(newAdvisor);
+    for (const value of [
+      3,
+      '',
+      { id: 'terra' },
+      { ...choice, reasoning: { mode: 'fixed', level: 'invalid' } },
+      { ...choice, externalAgent: { agentId: 'external' } },
+    ])
       expect(read({ newAdvisor: value })).toMatchObject({ newAdvisor: null });
   });
   it('keeps the chosen send key and reads anything else as Enter', () => {
@@ -163,4 +173,18 @@ it('restores the saved follow-up destination and syncs changes across tabs', () 
   preferences.setState({ followUp: 'join' });
   syncSharedPreferences({ key: PREFERENCES_KEY } as StorageEvent);
   expect(preferences.getState().followUp).toBe('queue');
+});
+
+it('requires explicit opt-in and picks up another tab turning off AI suggestions', () => {
+  expect(parsePreferences('{"version":1,"promptSuggestions":"yes"}').promptSuggestions).toBe(false);
+  const stored = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => stored.set(key, value),
+  });
+  changePreferences({ promptSuggestions: true });
+  expect(parsePreferences(stored.get(PREFERENCES_KEY) ?? null).promptSuggestions).toBe(true);
+  stored.clear();
+  syncSharedPreferences({ key: PREFERENCES_KEY } as StorageEvent);
+  expect(preferences.getState().promptSuggestions).toBe(false);
 });

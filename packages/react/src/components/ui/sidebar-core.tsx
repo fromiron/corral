@@ -21,16 +21,17 @@ import {
   useRef,
   useState,
 } from 'react';
-import { focusRing, focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { typeClass, useSize, useSizeVariant } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { surfaceClasses } from '../../lib/surface-classes.ts';
 import { SurfaceProvider, useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Button, type ButtonProps } from './button.tsx';
+import { Kbd } from './kbd.tsx';
 import { Tooltip } from './tooltip.tsx';
 
 // SSR-safe layout effect (client components still server-render in Next).
@@ -503,12 +504,12 @@ export function SlotElement({
 // the rail in CSS (no pre-hydration flash) and fade it out: `display` rides the
 // opacity transition with allow-discrete, and @starting-style fades it back in.
 const BREAKPOINT_FADE_BASE =
-  'transition-[opacity,display] ease-out [transition-behavior:allow-discrete] motion-reduce:transition-none';
+  'transition-[opacity,display] ease-(--ease-out-soft) [transition-behavior:allow-discrete] motion-reduce:transition-none';
 const BREAKPOINT_HIDDEN: Record<number, string> = {
-  640: 'max-sm:hidden max-sm:opacity-0 max-sm:duration-160 sm:duration-240 sm:starting:opacity-0',
-  768: 'max-md:hidden max-md:opacity-0 max-md:duration-160 md:duration-240 md:starting:opacity-0',
-  1024: 'max-lg:hidden max-lg:opacity-0 max-lg:duration-160 lg:duration-240 lg:starting:opacity-0',
-  1280: 'max-xl:hidden max-xl:opacity-0 max-xl:duration-160 xl:duration-240 xl:starting:opacity-0',
+  640: 'max-sm:hidden max-sm:opacity-0 max-sm:duration-(--duration-moderate) sm:duration-(--duration-slow) sm:starting:opacity-0',
+  768: 'max-md:hidden max-md:opacity-0 max-md:duration-(--duration-moderate) md:duration-(--duration-slow) md:starting:opacity-0',
+  1024: 'max-lg:hidden max-lg:opacity-0 max-lg:duration-(--duration-moderate) lg:duration-(--duration-slow) lg:starting:opacity-0',
+  1280: 'max-xl:hidden max-xl:opacity-0 max-xl:duration-(--duration-moderate) xl:duration-(--duration-slow) xl:starting:opacity-0',
 };
 
 // Props Motion redefines with incompatible signatures; they must not
@@ -571,7 +572,6 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
       scheduleDismissPeek,
       cancelPeekTimer,
     } = useSidebar();
-    const shape = useShape();
     const shellRef = useRef<HTMLDivElement | null>(null);
 
     // `!isResizing`: a drag can preview the collapsed state; swapping to the
@@ -738,7 +738,7 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
               <span
                 aria-hidden="true"
                 className={cn(
-                  'absolute inset-y-0 w-px bg-border opacity-0 transition-opacity duration-80 group-hover/peek-strip:opacity-100 group-focus-visible/peek-strip:opacity-100',
+                  'absolute inset-y-0 w-px bg-border opacity-0 transition-opacity duration-(--duration-fast) group-hover/peek-strip:opacity-100 group-focus-visible/peek-strip:opacity-100',
                   side === 'left' ? 'left-0' : 'right-0',
                 )}
               />
@@ -832,8 +832,8 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
                 style={
                   variant !== 'sidebar'
                     ? ({
-                        '--rail-fade-start': `${shape.bgRadius >= 20 ? 24 : 12}px`,
-                        '--rail-fade-end': `${(shape.bgRadius >= 20 ? 24 : 12) + 24}px`,
+                        '--rail-fade-start': '12px',
+                        '--rail-fade-end': '36px',
                       } as CSSProperties)
                     : undefined
                 }
@@ -850,15 +850,6 @@ SidebarShell.displayName = 'SidebarShell';
 // ─── SidebarTrigger ──────────────────────────────────────────────────────────
 
 export type SidebarTriggerProps = ButtonProps;
-
-/** Keystroke chip rendered inside the (inverted) tooltip surface. */
-function ShortcutKbd({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="-my-1 flex h-4 min-w-4 items-center justify-center rounded border border-background/30 px-1 font-sans text-[length:var(--fs-micro-compact,10px)] leading-[var(--lh-micro-compact,12px)] text-background">
-      {children}
-    </kbd>
-  );
-}
 
 /** The tooltips always show the toggle keystroke, falling back to the
  *  side's default key even when the provider's binding is disabled. */
@@ -904,7 +895,7 @@ const SidebarTrigger = forwardRef<HTMLButtonElement, SidebarTriggerProps>(
             {/* A flex row escapes the tooltip's text-box trim, so the label
                 re-applies it. */}
             <span className="trim-label">{collapsed ? 'Expand sidebar' : 'Collapse sidebar'}</span>
-            <ShortcutKbd>{shortcutKey}</ShortcutKbd>
+            <Kbd tone="inverse">{shortcutKey}</Kbd>
           </span>
         }
       >
@@ -1053,7 +1044,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
                 <span className="trim-label">
                   <span style={semibold}>Click</span> to collapse
                 </span>
-                <ShortcutKbd>{shortcutKey}</ShortcutKbd>
+                <Kbd tone="inverse">{shortcutKey}</Kbd>
               </span>
             </span>
           )
@@ -1088,12 +1079,12 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
             // touch-none: without it the browser claims a touch drag for
             // scrolling and pointercancels the resize mid-gesture.
             'absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none outline-none',
-            focusRingInset,
+            focusRing,
             // Positioned from context (not group-data selectors) so variant
             // offsets passed via className can win the merge.
             side === 'left' ? 'right-0' : 'left-0',
             // Hover (or a pinned tooltip) brightens the edge border.
-            'after:absolute after:inset-y-0 after:w-px after:bg-transparent hover:after:bg-foreground/25 after:transition-colors after:duration-80',
+            'after:absolute after:inset-y-0 after:w-px after:bg-transparent hover:after:bg-foreground/25 after:transition-colors after:duration-(--duration-fast)',
             tooltipOpen && 'after:bg-foreground/25',
             side === 'left' ? 'after:right-0' : 'after:left-0',
             className,
@@ -1111,7 +1102,6 @@ SidebarRail.displayName = 'SidebarRail';
 export type SidebarInsetProps = HTMLAttributes<HTMLElement>;
 
 const SidebarInset = forwardRef<HTMLElement, SidebarInsetProps>(({ className, ...props }, ref) => {
-  const shape = useShape();
   return (
     <main
       ref={ref}
@@ -1122,11 +1112,8 @@ const SidebarInset = forwardRef<HTMLElement, SidebarInsetProps>(({ className, ..
         // With the rail collapsed away, restore the sidebar-side margin so
         // the card keeps symmetric insets.
         'peer-data-[variant=inset]:peer-data-[state=collapsed]:peer-data-[side=left]:ml-2 peer-data-[variant=inset]:peer-data-[state=collapsed]:peer-data-[side=right]:mr-2',
-        'transition-[margin] duration-80',
-        // Literal classes so Tailwind's scanner emits both.
-        shape.bgRadius >= 20
-          ? 'peer-data-[variant=inset]:rounded-3xl'
-          : 'peer-data-[variant=inset]:rounded-xl',
+        'transition-[margin] duration-(--duration-fast)',
+        'peer-data-[variant=inset]:rounded-xl',
         'peer-data-[variant=inset]:bg-surface-2 peer-data-[variant=inset]:shadow-surface-2',
         className,
       )}
@@ -1142,7 +1129,6 @@ export type SidebarInputProps = React.InputHTMLAttributes<HTMLInputElement>;
 
 const SidebarInput = forwardRef<HTMLInputElement, SidebarInputProps>(
   ({ className, ...props }, ref) => {
-    const shape = useShape();
     const size = useSize();
     return (
       <input
@@ -1150,7 +1136,7 @@ const SidebarInput = forwardRef<HTMLInputElement, SidebarInputProps>(
         data-sidebar="input"
         className={cn(
           'w-full bg-transparent px-3 text-foreground placeholder:text-muted-foreground',
-          'ring-1 ring-transparent transition-[background-color,box-shadow] duration-80',
+          'ring-1 ring-inset ring-transparent transition-[background-color,box-shadow] duration-(--duration-fast)',
           'hover:bg-muted/50 hover:ring-border',
           'focus:bg-card focus:ring-border',
           focusRing,
@@ -1268,8 +1254,8 @@ const SidebarGroup = forwardRef<HTMLDivElement, SidebarGroupProps>(
       return () => ro.disconnect();
     }, [collapsible]);
     const measured = contentHeight !== null;
-    // Clip only while animating; a permanent clip would shave the focus ring
-    // off the first and last rows.
+    // Clip only while animating; a permanent clip would shave
+    // whatever a row draws past its edge.
     const [settled, setSettled] = useState(open);
     if (!open && settled) setSettled(false);
 
@@ -1377,7 +1363,6 @@ const SidebarGroupLabel = forwardRef<HTMLDivElement, SidebarGroupLabelProps>(
     const sizeVariant = useSizeVariant();
     const sizeClasses = useSize();
     const group = useContext(SidebarGroupContext);
-    const shape = useShape();
     const icons = useIcons();
     const ChevronRightIcon = icons['chevron-right'];
     const { template, content } = resolveSlotTemplate(render, asChild, children);
@@ -1424,9 +1409,9 @@ const SidebarGroupLabel = forwardRef<HTMLDivElement, SidebarGroupLabelProps>(
                 : undefined,
             className: cn(
               'flex h-8 w-full shrink-0 cursor-pointer select-none items-center gap-2 px-2 text-left text-muted-foreground',
-              'transition-colors duration-80 hover:text-muted-foreground',
+              'transition-colors duration-(--duration-fast) hover:text-muted-foreground',
               group.actionsCount > 0 && 'pr-[var(--group-actions-pad)]',
-              focusRingInset,
+              focusRing,
               shape.item,
               typeClass('caption', sizeVariant),
               className,
@@ -1495,7 +1480,6 @@ const GroupActionsContext = createContext(false);
 
 const SidebarGroupAction = forwardRef<HTMLButtonElement, SidebarGroupActionProps>(
   ({ className, render, asChild, children, ...props }, ref) => {
-    const shape = useShape();
     const sizeClasses = useSize();
     const inCluster = useContext(GroupActionsContext);
     const { template, content } = resolveSlotTemplate(render, asChild, children);
@@ -1512,10 +1496,10 @@ const SidebarGroupAction = forwardRef<HTMLButtonElement, SidebarGroupActionProps
               ? 'relative flex size-6 items-center justify-center text-muted-foreground'
               : // right-3.5 centres the 24px box on the rows' badge/action axis.
                 'absolute right-3.5 top-3 flex size-6 items-center justify-center text-muted-foreground',
-            'hover:bg-hover hover:text-foreground transition-colors duration-80',
+            'hover:bg-hover hover:text-foreground transition-colors duration-(--duration-fast)',
             focusRing,
             // Normalize bare icons to a 1.5 stroke, thickening to 2 on hover.
-            '[&_svg]:size-[var(--icon-size)] [&_svg]:shrink-0 [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 hover:[&_svg]:stroke-[2]',
+            '[&_svg]:size-[var(--icon-size)] [&_svg]:shrink-0 [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-(--duration-fast) hover:[&_svg]:stroke-[2]',
             shape.item,
             className,
           ),

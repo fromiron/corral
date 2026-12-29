@@ -1,4 +1,4 @@
-import { Button, cn, Kbd, Select, useShape } from '@corral/react/components';
+import { Button, cn, Kbd, Select, shape } from '@corral/react/components';
 import { FolderOpen } from '@corral/react/icons';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
@@ -125,7 +125,6 @@ const readQuitHint = () => quitHintShown;
 export function QuitHoldHint() {
   const shown = useSyncExternalStore(subscribeQuitHint, readQuitHint, readQuitHint);
   const t = useTranslations('Desktop');
-  const shape = useShape();
   if (!shown) return null;
   const mac = /Mac/.test(navigator.platform);
   return (
@@ -135,7 +134,7 @@ export function QuitHoldHint() {
     >
       <p
         className={cn(
-          'inline-flex items-center gap-2 bg-foreground px-3 py-2 text-background text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] shadow-lg',
+          'inline-flex items-center gap-2 bg-foreground px-3 py-2 text-background text-body shadow-surface-4',
           shape.bg,
         )}
       >
@@ -172,7 +171,7 @@ export function DesktopWorkspace() {
         <h3>{t('appWorkspace')}</h3>
         <p>{t('switchWorkspaceHint')}</p>
         {error ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-destructive">
             {error}
           </p>
         ) : null}
@@ -347,7 +346,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
         </section>
       ) : null}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {t('desktopUnavailable')}
         </p>
       ) : null}

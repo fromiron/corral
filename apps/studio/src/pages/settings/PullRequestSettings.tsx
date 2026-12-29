@@ -4,7 +4,7 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  focusRingInset,
+  focusRing,
   fontWeights,
   SafeMarkdown,
   Switch,
@@ -53,7 +53,7 @@ export function PullRequestSettings({ projectId }: { projectId: string }) {
   const sections = useMemo(() => (settings ? samplePrBody(settings, via) : []), [settings, via]);
   if (!automation || !settings)
     return read.state === 'failed' ? (
-      <p role="alert" className="text-body text-danger">
+      <p role="alert" className="text-body text-destructive">
         {read.message}
       </p>
     ) : null;
@@ -171,7 +171,7 @@ export function PullRequestSettings({ projectId }: { projectId: string }) {
           onClick={() => setOpen(!open)}
         />
         {failed ? (
-          <p role="alert" className="flex items-center gap-2 px-4 pb-3 text-body text-danger">
+          <p role="alert" className="flex items-center gap-2 px-4 pb-3 text-body text-destructive">
             {t('saveFailed')}
             <Button size="compact" variant="tertiary" onClick={() => change(failed)}>
               {t('retry')}

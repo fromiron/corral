@@ -240,7 +240,7 @@ export const Splitter = forwardRef<HTMLDivElement, SplitterProps>(
           { right: '-mr-2', left: '-ml-2', bottom: '-mb-2', top: '-mt-2' }[side],
           // The line is the panel's first pixel. Keyboard focus draws it 2px in the focus colour;
           // forced colours keep an outline.
-          'after:pointer-events-none after:absolute after:bg-border after:transition-colors after:duration-80',
+          'after:pointer-events-none after:absolute after:bg-border after:transition-colors after:duration-(--duration-fast)',
           horizontal ? 'after:inset-x-0 after:h-px' : 'after:inset-y-0 after:w-px',
           {
             right: 'after:left-0',
@@ -250,7 +250,7 @@ export const Splitter = forwardRef<HTMLDivElement, SplitterProps>(
           }[side],
           'hover:after:bg-foreground/25 data-[dragging]:after:bg-foreground/25',
           horizontal ? 'focus-visible:after:h-0.5' : 'focus-visible:after:w-0.5',
-          'focus-visible:after:bg-[color:var(--focus-ring)]',
+          'focus-visible:after:bg-focus-ring',
           'forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-solid forced-colors:focus-visible:-outline-offset-2',
           className,
         )}

@@ -5,6 +5,7 @@ import {
   type ExternalAgentView,
   type RegressionEval,
   type SharedScenarioLaunch,
+  updatedAgentAvailability,
 } from '@corral/contracts';
 import { ABSENT, type ProjectAutomationClient } from '../workbench/automation.ts';
 
@@ -139,6 +140,7 @@ export function createDemoAutomation({
             }
           : {}),
         ...(input.customModels ? { customModels: input.customModels } : {}),
+        ...updatedAgentAvailability(agent.disabledModels, input.modelAvailability),
       });
     },
     externalAgentRegistry: async () => ({ agents: [] }),

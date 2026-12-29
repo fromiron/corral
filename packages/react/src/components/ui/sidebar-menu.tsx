@@ -28,10 +28,11 @@ import { type ItemRect, useFluidHover } from '../../hooks/use-fluid-hover.ts';
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import { resolveSlotTemplate, SlotElement } from './sidebar-core.tsx';
 
@@ -196,16 +197,7 @@ interface MenuScope {
   overlays: ReactNode;
 }
 
-interface MenuScopeOptions {
-  /** Draw the traveling keyboard focus ring. Off, keyboard focus moves the
-   *  hover background only. @default true */
-  focusRing?: boolean;
-}
-
-function useMenuScope(
-  containerRef: RefObject<HTMLElement | null>,
-  { focusRing = true }: MenuScopeOptions = {},
-): MenuScope {
+function useMenuScope(containerRef: RefObject<HTMLElement | null>): MenuScope {
   const {
     activeIndex,
     setActiveIndex,
@@ -218,27 +210,31 @@ function useMenuScope(
   } = useFluidHover(containerRef, { isItemDisabled: rowSkipped });
 
   // A virtualized host moves rows by their inline position without resizing them, which no
-  // ResizeObserver reports. Re-measure when a row's own style changes so the active and hover
-  // backgrounds follow the row instead of staying where it used to be.
+  // ResizeObserver reports. The global reduced-motion rule makes that move a 0.01ms transition,
+  // so the next frame still measures the old place: measure again once it ends.
   useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof MutationObserver === 'undefined') return;
     let frame: number | null = null;
-    const observer = new MutationObserver((mutations) => {
-      const moved = mutations.some(
-        (m) =>
-          m.target instanceof HTMLElement &&
-          m.target.matches('[data-sidebar="menu-item"],[data-sidebar="menu-sub-item"]'),
+    const follow = (moved: { target: EventTarget | null }[]) => {
+      const rowMoved = moved.some(
+        ({ target }) =>
+          target instanceof HTMLElement &&
+          target.matches('[data-sidebar="menu-item"],[data-sidebar="menu-sub-item"]'),
       );
-      if (!moved || frame !== null) return;
+      if (!rowMoved || frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;
         measureItems();
       });
-    });
+    };
+    const settled = (event: TransitionEvent) => follow([event]);
+    const observer = new MutationObserver(follow);
     observer.observe(container, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    container.addEventListener('transitionend', settled);
     return () => {
       observer.disconnect();
+      container.removeEventListener('transitionend', settled);
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [containerRef, measureItems]);
@@ -451,7 +447,6 @@ function useMenuScope(
     ],
   );
 
-  const shape = useShape();
   // One background per active row, keyed by level + occurrence so the usual
   // one-active-per-level case keeps a stable key and glides between rows.
   const levelOccurrence = new Map<number, number>();
@@ -465,7 +460,7 @@ function useMenuScope(
     if (rect) activeRects.push({ key: `${levelId}:${occurrence}`, rect, row });
   }
   const hoverRect = overlayRect(hoveredRowEl);
-  const focusRect = focusRing ? overlayRect(focusedRowEl) : null;
+  const focusRect = overlayRect(focusedRowEl);
 
   // Moving to a different row springs; the same row moving (e.g. a sub-tree
   // collapsing above it) snaps, or the overlay trails behind its row. Tracked
@@ -521,24 +516,7 @@ function useMenuScope(
         className={shape.bg}
         transition={hoverRowChanged ? undefined : false}
       />
-
-      {/* Focus ring */}
-      <AnimatePresence>
-        {focusRect && (
-          <motion.div
-            className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
-            initial={false}
-            animate={{
-              left: focusRect.left - 2,
-              top: focusRect.top - 2,
-              width: focusRect.width + 4,
-              height: focusRect.height + 4,
-            }}
-            exit={{ opacity: 0, transition: spring.fast.exit }}
-            transition={focusRowChanged ? { ...spring.fast, opacity: tween.fast } : { duration: 0 }}
-          />
-        )}
-      </AnimatePresence>
+      <FluidFocusRing rect={focusRect} transition={focusRowChanged ? undefined : false} />
     </>
   ) : null;
 
@@ -566,15 +544,12 @@ export interface SidebarMenuProps extends HTMLAttributes<HTMLUListElement> {
   /** Pins the menu's rows to one step of the size ladder. Omitted, they
    *  follow the surrounding SizeProvider. */
   size?: SizeVariant;
-  /** Draw the traveling keyboard focus ring. Off, keyboard focus moves the
-   *  hover background only. @default true */
-  focusRing?: boolean;
 }
 
 const SidebarMenu = forwardRef<HTMLUListElement, SidebarMenuProps>(
-  ({ className, size, focusRing, children, ...props }, ref) => {
+  ({ className, size, children, ...props }, ref) => {
     const containerRef = useRef<HTMLUListElement>(null);
-    const { value, containerProps, overlays } = useMenuScope(containerRef, { focusRing });
+    const { value, containerProps, overlays } = useMenuScope(containerRef);
 
     const content = (
       <MenuScopeContext.Provider value={value}>
@@ -816,7 +791,7 @@ function MenuRowLabel({
     return (
       <span
         className={cn(
-          'flex min-w-0 flex-1 items-center gap-2 transition-colors duration-80',
+          'flex min-w-0 flex-1 items-center gap-2 transition-colors duration-(--duration-fast)',
           lit ? 'text-foreground' : 'text-muted-foreground',
           textClass,
         )}
@@ -842,7 +817,7 @@ function MenuRowLabel({
         {/* Visible: animates between weights in the same cell */}
         <span
           className={cn(
-            'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-80',
+            'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-(--duration-fast)',
             lit ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{
@@ -863,7 +838,7 @@ export const sidebarMenuButtonVariants = cva(
   // Trailing padding comes from rowGutter via --row-gutter (rest) and
   // --row-gutter-hover (actions revealed). Disabled buttons pass pointer
   // events through, since browsers send none to a disabled button.
-  'peer/menu-button relative z-10 flex w-full cursor-pointer select-none items-center gap-2 pl-2 text-left outline-none disabled:opacity-50 disabled:pointer-events-none transition-[padding] duration-80 pr-[var(--row-gutter)] group-hover/menu-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-item:pr-[var(--row-gutter-hover)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
+  'peer/menu-button relative z-10 flex w-full cursor-pointer select-none items-center gap-2 pl-2 text-left outline-none disabled:opacity-50 disabled:pointer-events-none transition-[padding] duration-(--duration-fast) pr-[var(--row-gutter)] group-hover/menu-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-item:pr-[var(--row-gutter-hover)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
   {
     variants: {
       variant: {
@@ -909,7 +884,6 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
   ) => {
     const scope = useContext(MenuScopeContext);
     const item = useContext(MenuItemContext);
-    const shape = useShape();
     const sizeClasses = useSize();
     const buttonRef = useRef<HTMLElement | null>(null);
 
@@ -968,7 +942,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
             size={sizeClasses.icon}
             strokeWidth={lit ? 2 : 1.5}
             className={cn(
-              'shrink-0 transition-[color,stroke-width] duration-80',
+              'shrink-0 transition-[color,stroke-width] duration-(--duration-fast)',
               lit ? 'text-foreground' : 'text-muted-foreground',
             )}
           />
@@ -980,7 +954,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
           >
             <span
               className={cn(
-                'size-2 rounded-full transition-colors duration-80',
+                'size-2 rounded-full transition-colors duration-(--duration-fast)',
                 resolvedDot === 'filled'
                   ? lit
                     ? 'bg-foreground/60'
@@ -1041,7 +1015,6 @@ export interface SidebarMenuActionProps extends ButtonHTMLAttributes<HTMLButtonE
 
 const SidebarMenuAction = forwardRef<HTMLButtonElement, SidebarMenuActionProps>(
   ({ className, showOnHover = false, render, asChild, children, onClick, ...props }, ref) => {
-    const shape = useShape();
     const sizeClasses = useSize();
     const item = useContext(MenuItemContext);
     const inCluster = useContext(MenuActionsClusterContext);
@@ -1075,10 +1048,10 @@ const SidebarMenuAction = forwardRef<HTMLButtonElement, SidebarMenuActionProps>(
                 : 'group-has-[>[data-sidebar=menu-badge]]/menu-item:right-8.5'),
             !inCluster &&
               (item?.isSubRow || sizeClasses.variant === 'compact' ? 'top-0.5' : 'top-1'),
-            'hover:bg-hover hover:text-foreground transition-[color,background-color,opacity] duration-80',
+            'hover:bg-hover hover:text-foreground transition-[color,background-color,opacity] duration-(--duration-fast)',
             focusRing,
             // Normalize icon size and stroke (1.5, 2 on hover); icon libraries vary.
-            '[&_svg]:size-[var(--icon-size)] [&_svg]:shrink-0 [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 hover:[&_svg]:stroke-[2]',
+            '[&_svg]:size-[var(--icon-size)] [&_svg]:shrink-0 [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-(--duration-fast) hover:[&_svg]:stroke-[2]',
             shape.item,
             // Reveal on the own row only: the parent <li> also wraps the sub-tree.
             !inCluster &&
@@ -1141,9 +1114,9 @@ const SidebarMenuActions = forwardRef<HTMLDivElement, SidebarMenuActionsProps>(
           item?.isSubRow || sizeClasses.variant === 'compact' ? 'top-0.5' : 'top-1',
           showOnHover &&
             (item?.isSubRow
-              ? 'opacity-0 transition-opacity duration-80 group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-popup-open]]:opacity-100'
+              ? 'opacity-0 transition-opacity duration-(--duration-fast) group-hover/menu-sub-item:opacity-100 group-focus-within/menu-sub-item:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-popup-open]]:opacity-100'
               : // Peer-scoped, as for a lone action.
-                'opacity-0 transition-opacity duration-80 peer-hover/menu-button:opacity-100 peer-focus-visible/menu-button:opacity-100 hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-popup-open]]:opacity-100'),
+                'opacity-0 transition-opacity duration-(--duration-fast) peer-hover/menu-button:opacity-100 peer-focus-visible/menu-button:opacity-100 hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-popup-open]]:opacity-100'),
           className,
         )}
         {...props}
@@ -1180,7 +1153,7 @@ const SidebarMenuBadge = forwardRef<HTMLDivElement, SidebarMenuBadgeProps>(
           'pointer-events-none absolute right-2 z-10 flex h-5 min-w-5 items-center justify-center px-1 tabular-nums',
           sizeClasses.variant === 'compact' ? 'top-1' : 'top-1.5',
           typeClass('micro', sizeClasses.variant),
-          'transition-[color,font-variation-settings] duration-80',
+          'transition-[color,font-variation-settings] duration-(--duration-fast)',
           lit ? 'text-foreground' : 'text-muted-foreground',
           className,
         )}
@@ -1206,7 +1179,6 @@ const SKELETON_WIDTHS = ['62%', '74%', '55%', '82%', '68%'];
 const SidebarMenuSkeleton = forwardRef<HTMLDivElement, SidebarMenuSkeletonProps>(
   ({ className, showIcon = false, ...props }, ref) => {
     const sizeClasses = useSize();
-    const shape = useShape();
     const id = useId();
     let sum = 0;
     for (let i = 0; i < id.length; i++) sum += id.charCodeAt(i);
@@ -1451,7 +1423,6 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
     ref,
   ) => {
     const item = useContext(MenuItemContext);
-    const shape = useShape();
     const sizeClasses = useSize();
     const buttonRef = useRef<HTMLElement | null>(null);
 
@@ -1498,7 +1469,7 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
           tabIndex: tabIdx,
           className: cn(
             'relative z-10 flex w-full cursor-pointer select-none items-center gap-2 pl-2 text-left outline-none',
-            'transition-[padding] duration-80 pr-[var(--row-gutter)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
+            'transition-[padding] duration-(--duration-fast) pr-[var(--row-gutter)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
             size === 'sm' ? 'h-6' : sizeClasses.variant === 'compact' ? 'h-6' : 'h-7',
             shape.item,
             className,
@@ -1513,7 +1484,7 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
               size={sizeClasses.icon}
               strokeWidth={lit ? 2 : 1.5}
               className={cn(
-                'shrink-0 transition-[color,stroke-width] duration-80',
+                'shrink-0 transition-[color,stroke-width] duration-(--duration-fast)',
                 lit ? 'text-foreground' : 'text-muted-foreground',
               )}
             />

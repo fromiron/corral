@@ -460,3 +460,33 @@ it('passes only explicitly supported absolute cache locations to the setup shell
   for (const key of ['npm_config_cache', 'NPM_TOKEN', 'UV_INDEX_PASSWORD'])
     expect(env).not.toHaveProperty(key);
 });
+
+it('admits only one concurrent setup on a shared copy', async () => {
+  const s = await setup({ shared: true });
+  const { target, path } = await s.copy();
+  await s.command('echo ran >> count; sleep 0.2');
+  const result = await Promise.allSettled(
+    ['first', 'second'].map((operationId) => s.service.startSetup('s1', { operationId, target })),
+  );
+  await s.settled();
+  expect(result.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+  expect(result.find((r) => r.status === 'rejected')?.reason).toMatchObject({
+    code: 'RUN_ALREADY_ACTIVE',
+  });
+  expect(readFileSync(join(path, 'count'), 'utf8').trim()).toBe('ran');
+});
+
+it('cancels setup before shell resolution completes', async () => {
+  const s = await setup({ shared: true });
+  const { target, path } = await s.copy();
+  await s.command('echo ran > marker');
+  const operationId = 'early_setup';
+  const start = s.service.startSetup('s1', { target, operationId });
+  for (let attempt = 0; !s.service.worktreeView('s1')?.setup && attempt < 500; attempt++)
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  const stopped = await s.service.stopSetup('s1', operationId, target);
+  await start;
+  await s.settled();
+  expect(stopped).toMatchObject({ state: 'cancelled', reason: 'stopped' });
+  expect(existsSync(join(path, 'marker'))).toBe(false);
+});

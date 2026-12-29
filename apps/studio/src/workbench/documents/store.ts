@@ -58,7 +58,7 @@ export interface DocumentStore extends StoreApi<{ documents: Record<string, Docu
   save(key: string): Promise<boolean>;
   checkSave(key: string): Promise<boolean>;
   refresh(key: string): Promise<void>;
-  resolveConflict(key: string, choice: 'ours' | 'theirs'): boolean;
+  resolveConflict(key: string, choice: 'ours' | 'theirs'): Promise<boolean>;
   restoreRecovery(key: string, recoveryId: string): Promise<void>;
   discardRecovery(key: string, recoveryId: string): Promise<void>;
   sessionRecoveries(scope: RecoveryScope): Promise<RecoveryDraft[]>;
@@ -308,7 +308,18 @@ export function documentStore(
         dirty: false,
         editVersion: entry.editVersion + 1,
       });
-    } else patch(key, { file });
+    } else patch(key, { file, conflict: null });
+  };
+  const readDisk = async (key: string, start: DocumentBuffer) => {
+    const sequence = (refreshes.get(key) ?? 0) + 1;
+    refreshes.set(key, sequence);
+    try {
+      const file = await client.readDocument(start.target.sessionId, start.path);
+      if (refreshes.get(key) === sequence) return file;
+    } catch (error) {
+      if (refreshes.get(key) === sequence) patch(key, { error: message(error) });
+    }
+    return null;
   };
   const consume = async (
     key: string,
@@ -530,20 +541,14 @@ export function documentStore(
     async refresh(key: string) {
       const start = get(key);
       if (!start) return;
-      const sequence = (refreshes.get(key) ?? 0) + 1;
-      refreshes.set(key, sequence);
-      try {
-        const file = await client.readDocument(start.target.sessionId, start.path);
-        if (refreshes.get(key) !== sequence) return;
-        applyFile(key, file, start);
-        await Promise.all([ensureModel(key), loadRecoveries(key)]);
-      } catch (error) {
-        patch(key, { error: message(error) });
-      }
+      const file = await readDisk(key, start);
+      if (!file) return;
+      applyFile(key, file, start);
+      await Promise.all([ensureModel(key), loadRecoveries(key)]);
     },
-    resolveConflict(key: string, choice: 'ours' | 'theirs') {
+    async resolveConflict(key: string, choice: 'ours' | 'theirs') {
       const entry = get(key);
-      const file = entry?.conflict;
+      let file = entry?.conflict;
       if (
         !entry ||
         !file ||
@@ -553,6 +558,26 @@ export function documentStore(
       ) {
         patch(key, { error: 'This conflict cannot be applied to the current document' });
         return false;
+      }
+      if (choice === 'theirs') {
+        const disk = await readDisk(key, entry);
+        const current = get(key);
+        if (
+          !disk ||
+          current?.conflict !== file ||
+          current.pendingSave ||
+          current.editVersion !== entry.editVersion
+        )
+          return false;
+        if (
+          documentKey(disk.target, disk.path) !== key ||
+          disk.version?.sha256 !== file.version?.sha256 ||
+          disk.content.kind !== file.content.kind
+        ) {
+          applyFile(key, disk, entry);
+          return false;
+        }
+        file = disk;
       }
       const baseText = textOf(file);
       const text = choice === 'theirs' ? baseText : entry.text;

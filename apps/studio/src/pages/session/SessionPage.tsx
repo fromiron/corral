@@ -35,6 +35,7 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
+import { heldReview, type ReviewOpening } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import {
   useConversationVisit,
@@ -268,11 +269,7 @@ function useCurrentCopy(sessionId: string) {
 
 function SessionMain({ children }: { children: ReactNode }) {
   return (
-    <main
-      id="studio-main"
-      tabIndex={-1}
-      className="flex h-full min-h-0 flex-col focus-visible:-outline-offset-2"
-    >
+    <main id="studio-main" tabIndex={-1} className="flex h-full min-h-0 flex-col">
       {children}
     </main>
   );
@@ -424,7 +421,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
   const previews = useSessionPreviews(session.sessionId);
   const workspaceVersion = useWorkspaceVersion();
+  const [reviewOrigin, setReviewOrigin] = useState<string>();
   const frame = usePanelFrame({
+    returnToChatAt: reviewOrigin,
     origin: {
       version: JSON.stringify([session.projectId, workspaceVersion]),
       read: async () =>
@@ -659,9 +658,17 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // per conversation, opening through the latest `open`.
   const openNow = useRef(open);
   openNow.current = open;
-  const openFromChat = useCallback((panel: SessionPanel, run?: Partial<SessionSearch>) => {
-    openNow.current({ ...run, panel });
-  }, []);
+  const [reviewOpening, setReviewOpening] = useState(() =>
+    heldReview(router.state.location.state, session.sessionId),
+  );
+  const openFromChat = useCallback(
+    (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => {
+      setReviewOrigin(opening ? router.state.location.state.__TSR_key : undefined);
+      setReviewOpening(opening);
+      openNow.current({ ...run, panel });
+    },
+    [router],
+  );
   const previewTabs = useMemo<PreviewTabs | null>(
     () =>
       browserTabs
@@ -935,12 +942,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       else side.current?.querySelector<HTMLElement>('ul button')?.focus();
       return;
     }
-    if (was && !onScreen) {
+    if (was && (!onScreen || (frame.returnedToChat && operable))) {
       const focused = document.activeElement;
       if (focused && focused !== document.body && !side.current?.contains(focused)) return;
       // Withdrawn for want of room, nothing was closed: the focus is handed on in the frame's
       // order, the input first (features/session-panel.md 접근성).
-      if (presentation === 'withdrawn') {
+      if (presentation === 'withdrawn' && !frame.returnedToChat) {
         const input = document.querySelector<HTMLTextAreaElement>(
           '[data-testid="chat-composer"] textarea',
         );
@@ -965,6 +972,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     onScreen,
     operable,
     frame.entered,
+    frame.returnedToChat,
     session.sessionId,
   ]);
 
@@ -1150,6 +1158,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             visible={onScreen && selectedKind === 'changes' && !auxiliary}
             checksRunId={checksRunId}
             copyChanged={runStates(runs)}
+            opening={reviewOpening}
             reviewSearch={
               search.review && selectedKind === 'changes'
                 ? {
@@ -1170,7 +1179,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                   : undefined
             }
             mergeBranch={search.merge}
-            onReviewChange={(review) =>
+            onReviewChange={(review) => {
               frame.writeTab({
                 panel: 'changes',
                 review: review ? true : undefined,
@@ -1181,8 +1190,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                 otherRunId: review?.otherRunId,
                 file: review?.file,
                 compare: review?.compare,
-              })
-            }
+              });
+            }}
             onViewChange={(next) => {
               const view = next === 'checks' || next === 'git' ? next : 'changes';
               frame.writeTab({

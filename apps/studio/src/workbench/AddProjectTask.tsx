@@ -112,7 +112,7 @@ export function AddProjectTask({ projectId, onSaved }: { projectId: string; onSa
               />
             </InputGroup>
             {error ? (
-              <p role="alert" className="text-caption text-danger">
+              <p role="alert" className="text-caption text-destructive">
                 {error}
               </p>
             ) : null}

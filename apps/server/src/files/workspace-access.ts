@@ -15,7 +15,8 @@ export interface WorkspaceAccess {
   tree: string | null;
 }
 
-const exclusiveId = (id: string) => id.startsWith('@integration/') || id.startsWith('@run-end/');
+const exclusiveId = (id: string) =>
+  id.startsWith('@integration/') || id.startsWith('@run-end/') || id.startsWith('@snapshot/');
 
 type Holder = NonNullable<CommandError['owner']>;
 
@@ -43,7 +44,7 @@ export class WorkspaceAccessStore {
   recover() {
     this.db
       .prepare(
-        "DELETE FROM workspace_access WHERE owner_kind='user' AND substr(owner_id,1,9)='@run-end/'",
+        "DELETE FROM workspace_access WHERE owner_kind='user' AND (owner_id GLOB '@run-end/*' OR owner_id GLOB '@snapshot/*')",
       )
       .run();
     this.db.prepare("UPDATE workspace_access SET state='uncertain' WHERE state='active'").run();

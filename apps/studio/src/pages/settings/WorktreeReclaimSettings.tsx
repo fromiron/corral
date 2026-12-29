@@ -7,11 +7,13 @@ import type {
 import {
   Badge,
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogTitle,
   EmptyView,
+  linkClass,
   TabItem,
   TabPanel,
   Tabs,
@@ -92,7 +94,7 @@ function History({ projectId, version }: { projectId: string; version: number })
   );
   if (history.state === 'failed')
     return (
-      <p role="alert" className="text-body text-danger">
+      <p role="alert" className="text-body text-destructive">
         {t('readHistoryFailed')}
       </p>
     );
@@ -107,7 +109,7 @@ function History({ projectId, version }: { projectId: string; version: number })
             <div className="flex flex-wrap items-center gap-2">
               {title ? (
                 <Link
-                  className="break-words text-body underline"
+                  className={cn(linkClass, 'break-words text-body')}
                   to="/sessions/$sessionId"
                   params={{ sessionId: receipt.sessionId }}
                 >
@@ -239,7 +241,7 @@ function Candidates({
   return (
     <>
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {t(error)}
         </p>
       ) : null}
@@ -250,7 +252,7 @@ function Candidates({
         </div>
       ) : null}
       {reading.state === 'failed' ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {old('failed')}
         </p>
       ) : !reading.value ? (
@@ -274,7 +276,7 @@ function Candidates({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Link
-                      className="break-words text-body underline"
+                      className={cn(linkClass, 'break-words text-body')}
                       to="/sessions/$sessionId"
                       params={{ sessionId: candidate.sessionId }}
                     >
@@ -323,7 +325,7 @@ function Candidates({
               })}
             </DialogDescription>
             {attempt.retry ? (
-              <p role="alert" className="text-caption text-danger">
+              <p role="alert" className="text-caption text-destructive">
                 {t('lostResponse')}
               </p>
             ) : null}

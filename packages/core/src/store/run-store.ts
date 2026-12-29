@@ -86,7 +86,7 @@ export interface StoredRun {
 }
 
 export interface StoredCommand {
-  /** runId, or "*" for run-creation commands that have no run yet. */
+  /** Run ID, "*" for public starts or "*restart" for internal continuations. */
   scope: string;
   commandId: string;
   payloadHash: string;

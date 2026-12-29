@@ -141,6 +141,16 @@ test.describe('visual review guide', () => {
     await page.keyboard.press('Escape');
     await expect(expanded).toBeHidden();
     await expect(enlarge).toBeFocused();
+    const nav = page.getByTestId('review-guide-nav');
+    const toggle = nav.getByRole('button', { name: /^Review guide/ });
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    const stop = nav.getByRole('button', { name: /Read the layout marker.*README.md:35–36/ });
+    await stop.click();
+    await expect(stop).toHaveAttribute('aria-current', 'step');
+    await expect(nav.getByText('Read the marker beside the changed line.')).toBeVisible();
+    const readerUrl = `${corral.server.url}/review/${sessionId}`;
+    await page.goto(readerUrl);
+    await expect(guide.getByRole('button', { name: 'README.md:35–36', exact: true })).toBeVisible();
     writeFileSync(readme, `Worktree-only line\n${compared}`);
     await guide.getByRole('button', { name: 'README.md:35–36', exact: true }).click();
     const excerpt = page.getByRole('dialog', { name: 'README.md:35–36', exact: true });
@@ -153,7 +163,7 @@ test.describe('visual review guide', () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.evaluate(() => localStorage.setItem('corral:locale', 'ko'));
-    await page.goto(`${corral.server.url}/review/${sessionId}`);
+    await page.goto(readerUrl);
     await expect(guide.getByText('변경 파일 3개 중 1개 다룸', { exact: true })).toBeVisible();
     await expect(guide.getByRole('img', { name: /Layout changes/ })).toBeVisible();
     await expect(guide.locator('[data-provenance="agent_summary"]:visible')).toHaveCount(1);

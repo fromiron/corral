@@ -429,7 +429,7 @@ export function QuickOpen({
         </CommandMenuList>
         {unreadTarget ? (
           <div className="flex flex-col items-start gap-2 px-4 py-2">
-            <p role="alert" className="m-0 text-caption text-danger">
+            <p role="alert" className="m-0 text-caption text-destructive">
               {unreadTarget}
             </p>
             <Button
@@ -444,7 +444,7 @@ export function QuickOpen({
           </div>
         ) : null}
         {error && results.length ? (
-          <p role="alert" className="px-4 py-2 text-caption text-danger">
+          <p role="alert" className="px-4 py-2 text-caption text-destructive">
             {error}
           </p>
         ) : null}

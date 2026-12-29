@@ -112,7 +112,7 @@ export function StepLine({
         ) : null}
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground tabular-nums">
           {failed || exitCode ? (
-            <span className="text-danger">
+            <span className="text-destructive">
               {failed ? tt(`tool.${step.status}`) : tc('exitCode', { code: exitCode ?? 1 })}
             </span>
           ) : null}

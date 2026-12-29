@@ -159,6 +159,7 @@ it('reviews conflict sides, opens the existing draft without overwriting and onl
   await f.click('GitConflicts.stage');
   expect(f.onStage).toHaveBeenCalledWith({
     kind: 'stage',
+    workingHashes: [conflict.currentHash],
     target,
     expect: { head: state.head, indexHash: state.indexHash },
     paths: ['a.ts'],

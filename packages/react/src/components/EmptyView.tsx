@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from 'react';
-import { Button, cn, EmptyState } from './index.ts';
+import { EmptyState } from './blocks/page-chrome.tsx';
+import { Button, cn } from './index.ts';
 
 /** The one next step an empty view offers. */
 export interface EmptyViewAction {
@@ -37,7 +38,7 @@ export function EmptyView({
       ref={action.ref}
       variant="secondary"
       size="compact"
-      className={action.before ? undefined : 'mt-2'}
+      className={cn('pointer-coarse:min-h-11', !action.before && 'mt-2')}
       disabled={action.disabled}
       onClick={action.onClick}
       render={action.render}

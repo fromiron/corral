@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
   DisclosureChevron,
-  focusRingInset,
+  focusRing,
   fontWeights,
   ScrollArea,
 } from '@corral/react/components';
@@ -46,7 +46,7 @@ export function SettingsRow({
           aria-expanded={open}
           aria-controls={details}
           aria-labelledby={`${nameId} ${metaId}`}
-          className={`absolute inset-0 cursor-pointer ${focusRingInset}`}
+          className={`absolute inset-0 cursor-pointer ${focusRing}`}
           onClick={onToggle}
         />
         <span className="pointer-events-none flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -216,7 +216,7 @@ export function SettingsFormDialog({
           </ScrollArea>
           <div>
             {error ? (
-              <p role="alert" className="mt-4 text-body text-danger">
+              <p role="alert" className="mt-4 text-body text-destructive">
                 {error}
               </p>
             ) : null}

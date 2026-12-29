@@ -80,7 +80,7 @@ export function GitCloneFolder({
             aria-describedby={folderRefusal ? folderRefusalId : undefined}
           />
           {folderRefusal ? (
-            <span id={folderRefusalId} role="alert" className="text-danger">
+            <span id={folderRefusalId} role="alert" className="text-destructive">
               {folderRefusal}
             </span>
           ) : null}
@@ -131,7 +131,7 @@ export function GitCloneFolder({
                     className={cn(
                       'wrap-anywhere',
                       op.state === 'failed' || op.state === 'interrupted'
-                        ? 'text-danger'
+                        ? 'text-destructive'
                         : 'text-muted-foreground',
                     )}
                   >
@@ -202,7 +202,7 @@ export function GitCloneFolder({
             ))}
         </ul>
         {error ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-destructive">
             {error}
           </p>
         ) : null}

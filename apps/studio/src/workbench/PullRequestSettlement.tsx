@@ -170,7 +170,7 @@ function Actions({
       <BusyStatus busy={busy && Boolean(record?.pending)}>{t('sending')}</BusyStatus>
       {hideCopy ? null : <CopyTextButton text={url} label={t('copy')} />}
       {failure ? (
-        <span role="alert" className="text-caption text-danger">
+        <span role="alert" className="text-caption text-destructive">
           {failure === 'ghMissing'
             ? pr('ghMissing')
             : failure === 'signedOut'

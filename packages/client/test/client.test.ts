@@ -641,6 +641,21 @@ describe('HTTP boundaries and replay', () => {
 });
 
 describe('a meeting command', () => {
+  it('keeps a gateway failure distinct from a rejected meeting request', async () => {
+    const meetings = new MeetingsApi({
+      baseUrl: 'http://localhost',
+      fetch: async (input) =>
+        String(input).endsWith('/session')
+          ? Response.json({ ok: true, csrfToken: 'csrf-test' })
+          : new Response('Bad Gateway', { status: 502 }),
+    });
+    const request = { kind: 'message', commandId: 'message_1', mode: 'mock', text: 'Go' } as const;
+    await expect(meetings.send('session 1', request)).resolves.toMatchObject({
+      ok: false,
+      error: 'storage_unavailable',
+    });
+  });
+
   it('posts the request it was given, and a refusal says why', async () => {
     const requests: { path: string; method: string; body: unknown }[] = [];
     let refuse = false;
@@ -696,4 +711,62 @@ it('parses explicit new goal text into the same read, clear and typed set intent
   });
   expect(parseGoalCommand('/goals ordinary')).toBeNull();
   expect(parseGoalCommand('> /goal quoted')).toBeNull();
+});
+
+it('keeps direct snapshot listing and the exact launch intent on the session route', async () => {
+  const { WorkspacesApi } = await import('../src/index.ts');
+  const target = { bindingId: 'binding_a', identity: 'a'.repeat(64), checksRevision: 3 };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ target, records: [] }))
+    .mockResolvedValueOnce(Response.json({ csrfToken: 'csrf' }))
+    .mockResolvedValueOnce(Response.json({ verificationId: 'verify_a' }, { status: 202 }));
+  const client = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  expect(await client.snapshotVerifications('s/id')).toEqual({ target, records: [] });
+  const url = '/api/v1/sessions/s%2Fid/snapshot-verifications';
+  expect(fetcher.mock.calls[0]?.[0]).toBe(url);
+  const body = {
+    operationId: 'request',
+    commandId: 'lint',
+    expectedBindingId: target.bindingId,
+    expectedIdentity: target.identity,
+    expectedChecksRevision: target.checksRevision,
+  };
+  expect(await client.startSnapshotVerification('s/id', body)).toEqual({
+    verificationId: 'verify_a',
+  });
+  expect(fetcher.mock.calls[2]).toMatchObject([
+    url,
+    { method: 'POST', body: JSON.stringify(body) },
+  ]);
+});
+
+it('discovers project checks before a session and keeps the original revision on a rejected save', async () => {
+  const { WorkspacesApi } = await import('../src/index.ts');
+  const snapshot = {
+    bindingId: 'binding_a',
+    checksRevision: 3,
+    packageManager: 'bun',
+    candidates: [{ name: 'lint', argv: ['bun', 'run', 'lint'] }],
+  };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(snapshot))
+    .mockResolvedValueOnce(Response.json({ csrfToken: 'csrf' }))
+    .mockResolvedValueOnce(
+      Response.json({ error: { code: 'REVISION_CONFLICT', message: 'stale' } }, { status: 409 }),
+    );
+  const client = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  expect(await client.checkCandidates('p/id')).toEqual(snapshot);
+  expect(fetcher.mock.calls[0]?.[0]).toBe('/api/v1/projects/p%2Fid/workspace/check-candidates');
+  const change = { verifyCommands: [], expectedBindingId: 'binding_a', expectedChecksRevision: 3 };
+  await expect(client.configure('p/id', change)).rejects.toMatchObject({
+    status: 409,
+    code: 'REVISION_CONFLICT',
+  });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[2]?.[1]).toMatchObject({
+    method: 'PATCH',
+    body: JSON.stringify(change),
+  });
 });

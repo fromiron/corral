@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { channel } from 'node:diagnostics_channel';
+import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,8 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import { changeProject, projectTasks } from '../src/project-lifecycle.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 // Real child processes share CI workers; this is a runaway limit, not a latency assertion.
 vi.setConfig({ testTimeout: 40_000 });
@@ -95,6 +98,7 @@ async function setup(scripts: Record<string, string> = {}) {
       // The old service is abandoned with its child running, as after a host crash.
       service = make();
     },
+    db,
     root,
     copy,
     port,
@@ -215,6 +219,7 @@ it('lists scripts without running them, runs one on request, attests its port an
 it('a check runs from its snapshot while a task holds the copy', async () => {
   const s = await setup();
   await s.service.configure('default', {
+    ...checkVersion(await s.service.view('default')),
     verifyCommands: [
       {
         id: 'ok',
@@ -274,4 +279,149 @@ it('a session without a working copy has no task candidates, not an error', asyn
   await s.service.removeWorktree('s1');
   expect(await s.service.taskCandidates('s1')).toEqual({ packageManager: null, scripts: [] });
   expect(await s.service.tasks('s1')).toEqual([]);
+});
+
+it('reads only bounded project scripts, without launching a manager or changing the task launcher', async () => {
+  const s = await setup({ test: 'echo original' });
+  const root = join(s.root, 'original');
+  const path = join(root, 'package.json');
+  const write = (scripts: Record<string, string>, packageManager?: string) =>
+    writeFileSync(path, JSON.stringify({ scripts, packageManager }));
+  const read = () => s.service.checkCandidates('default');
+  const empty = (reason: string) => ({
+    bindingId: s.target.bindingId,
+    checksRevision: 0,
+    packageManager: null,
+    candidates: [],
+    reason,
+  });
+  const launches = vi.fn();
+  const processes = channel('child_process.spawn');
+  processes.subscribe(launches);
+  try {
+    write(
+      {
+        lint: 'eslint .',
+        'test:ci': 'vitest run',
+        'test:coverage': 'vitest --run --coverage',
+        'test:interactive': 'vitest',
+        'test:local': 'vitest src',
+        'build:preview': 'vite preview',
+        'test:watch': 'vitest',
+        'test:dev': 'vitest run',
+        'lint:fix': 'eslint .',
+        'check=bad': 'echo',
+        'test:\nextra': 'echo',
+        'test:\u2028bad': 'echo',
+        'test:serve': 'node app',
+        'check:ci': 'pnpm run deploy',
+        'build:ci': 'npm publish',
+        'lint:ci': 'eslint --fix .',
+        'test:unit': 'jest --watchAll',
+        'build:prod': 'prettier --write src',
+        'test:release': 'jest',
+        test: 'jest',
+        pretest: 'pnpm deploy',
+        build: 'tsc',
+        postbuild: 'npm run release',
+        typecheck: 'tsc --noEmit',
+        check: 'vitest --watch',
+        start: 'node app',
+      },
+      'bun@1.2.0',
+    );
+    expect(await read()).toEqual({
+      bindingId: s.target.bindingId,
+      checksRevision: 0,
+      packageManager: 'bun',
+      candidates: ['lint', 'test:ci', 'test:coverage', 'typecheck'].map((name) => ({
+        name,
+        argv: ['bun', 'run', name],
+      })),
+    });
+    write({ test: 'echo one' });
+    expect(await read()).toEqual(empty('manager_ambiguous'));
+    writeFileSync(join(root, 'yarn.lock'), '');
+    expect(await read()).toMatchObject({
+      packageManager: 'yarn',
+      candidates: [{ name: 'test', argv: ['yarn', 'run', 'test'] }],
+    });
+    write({ test: 'echo one' }, 'unknown@4');
+    expect(await read()).toEqual(empty('manager_ambiguous'));
+    write({ test: 'echo one' }, 'pnpm@12.2.1');
+    expect(await read()).toEqual(empty('manager_ambiguous'));
+    writeFileSync(join(root, 'pnpm-lock.yaml'), '');
+    write({ test: 'echo one' });
+    expect(await read()).toEqual(empty('manager_ambiguous'));
+    rmSync(join(root, 'pnpm-lock.yaml'));
+    rmSync(join(root, 'yarn.lock'));
+    writeFileSync(join(root, 'package-lock.json'), '');
+    writeFileSync(join(root, 'npm-shrinkwrap.json'), '');
+    write(
+      Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`test:unit-${i}`, 'jest --ci'])),
+    );
+    expect((await read()).candidates).toHaveLength(10);
+    write({ test: 'x'.repeat(512 * 1024) });
+    expect(await read()).toEqual(empty('manifest_unavailable'));
+    writeFileSync(
+      path,
+      Buffer.concat([Buffer.from('{"scripts":{"test":"'), Buffer.of(0xff), Buffer.from('"}}')]),
+    );
+    expect(await read()).toEqual(empty('manifest_unavailable'));
+    rmSync(path);
+    symlinkSync(join(s.copy, 'package.json'), path);
+    expect(await read()).toEqual(empty('manifest_unavailable'));
+    expect(launches).not.toHaveBeenCalled();
+    expect(s.service.projectTools.latest('default')).toBeNull();
+  } finally {
+    processes.unsubscribe(launches);
+  }
+  expect(await s.service.taskCandidates('s1')).toMatchObject({
+    packageManager: 'npm',
+    scripts: expect.arrayContaining([{ name: 'test', command: 'echo original' }]),
+  });
+});
+
+it('cancels an admitted task while resolving its shell', async () => {
+  const s = await setup();
+  const command = {
+    type: 'define_task' as const,
+    commandId: 'project_task',
+    name: 'create',
+    command: 'echo ran > marker',
+    expectedRevision: projectTasks(s.db, 'default')!.revision,
+  };
+  expect(changeProject(s.db, new FakeClock(), 'default', command).ok).toBe(true);
+  const operationId = 'early_stop';
+  const start = s.service.startTask('s1', {
+    operationId,
+    script: command.name,
+    target: s.target,
+    projectTaskId: command.commandId,
+  });
+  const stop = await s.service.stopTask('s1', operationId);
+  await start;
+  await s.service.previewProcessCompletion(operationId, 's1', 'task');
+  expect(stop).toMatchObject({ state: 'cancelled', cleanupConfirmed: true });
+  expect(existsSync(join(s.copy, 'marker'))).toBe(false);
+});
+
+it('replays manual system checks and refuses another command with the same operation ID', async () => {
+  const s = await setup();
+  s.service.configureProjectTools('default', 0, {
+    checks: ['one', 'two'].map((id) => ({
+      id,
+      name: id,
+      argv: [process.execPath, '--version'],
+      timeoutMs: 5000,
+    })),
+    lspServers: [],
+  });
+  const verify = (command: string) => s.service.verify('s1', 'default', command, 'manual_check');
+  const first = await verify('one');
+  await s.service.waitVerification(first);
+  expect(await verify('one')).toBe(first);
+  await expect(verify('two')).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(s.service.verifications('s1', null)).toHaveLength(1);
+  expect(s.service.verifications('s1', null)[0]).not.toHaveProperty('executionTrust');
 });

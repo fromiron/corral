@@ -14,7 +14,7 @@ import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
 
-const check = (name: string, verdict: 'pass' | 'fail' = 'pass') => ({
+const check = (name: string, verdict: 'pass' | 'fail' | 'inconclusive' = 'pass') => ({
   commandId: `command_${name}`,
   name,
   verificationId: `verification_${name}`,
@@ -119,7 +119,10 @@ it('lists only explicitly linked checks in a row and the rest below, not tied to
       sessionId="session"
       block={criteriaBlock({
         rows: [row({ linkedChecks: [check('lint')] })],
-        unlinkedChecks: [{ ...check('e2e', 'fail'), provenance: stale() }],
+        unlinkedChecks: [
+          { ...check('e2e', 'fail'), provenance: stale() },
+          { ...check('perf', 'inconclusive'), reason: 'timed_out' as const },
+        ],
       })}
     />,
   );
@@ -130,6 +133,9 @@ it('lists only explicitly linked checks in a row and the rest below, not tied to
   expect(textOf(rest?.querySelector('h4'))).toBe('Not tied to a criterion');
   expect(textOf(rest)).toContain('Check failed · e2e');
   expect(rest?.querySelector('[data-provenance="stale"]')).not.toBeNull();
+  expect(textOf(rest?.querySelector('[data-check="verification_perf"]'))).toBe(
+    'Check inconclusive · perftime limit reached',
+  );
 });
 
 it('links a criterion back to the meeting that adopted it, with its dissent', async () => {
@@ -198,6 +204,18 @@ it('lets the host draw the end of each criterion row', async () => {
   );
   expect(textOf(table(container).querySelector('[data-testid="end"]'))).toBe('end 1');
   expect(table(container).querySelector('[data-meeting]')).toBeNull();
+});
+
+it('can still read and highlight a saved criterion without a review or check', async () => {
+  const { container } = await render(
+    <CriteriaMatrix
+      sessionId="session"
+      block={criteriaBlock({ rows: [row()], provenance: unavailable('not_run') })}
+      anchor={{ criterion: 1, at: 1 }}
+    />,
+  );
+  expect(textOf(container.querySelector('[aria-current="true"]'))).toContain(row().text);
+  expect(textOf(container)).not.toContain('Passed');
 });
 
 it('replaces the matrix with the reason and next step when no review was recorded', async () => {

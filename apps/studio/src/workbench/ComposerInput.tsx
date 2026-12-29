@@ -1,6 +1,11 @@
 import { ApiError } from '@corral/client';
 import { rankFuzzy } from '@corral/core';
-import { fontWeights, type InputMessageInputProps, Kbd } from '@corral/react/components';
+import {
+  fontWeights,
+  type InputMessageInputProps,
+  InputMessageSuggestion,
+  Kbd,
+} from '@corral/react/components';
 import {
   Archive,
   ArchiveRestore,
@@ -53,6 +58,7 @@ import {
 } from './composerMenu.ts';
 import { useSkillDescription } from './harness/skillText.ts';
 import { type Preferences, sendKeyRole } from './preferences.ts';
+import type { PromptSuggestion } from './promptSuggestion.ts';
 import { useCompositionKeys } from './useCompositionKeys.ts';
 
 const ICON: Record<MentionKind | PinItem['kind'], LucideIcon> = {
@@ -107,6 +113,7 @@ export function ComposerInput({
   placeholder,
   label,
   textareaProps,
+  suggestion,
   menus = true,
 }: {
   value: string;
@@ -129,6 +136,7 @@ export function ComposerInput({
   label: string;
   /** InputMessage owns field appearance, focus feedback and measured height. */
   textareaProps?: InputMessageInputProps;
+  suggestion?: PromptSuggestion | null | undefined;
   /**
    * Whether `/` and `@` open the command and reference menu. Without it the box is a plain text
    * box: `/` and `@` are text, and the send keys always send.
@@ -140,6 +148,8 @@ export function ComposerInput({
   const format = useFormatter();
   const listId = useId();
   const [caret, setCaret] = useState(value.length);
+  const promptHint = useId();
+  const [dismissedPrompt, dismissPrompt] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [index, setIndex] = useState(0);
@@ -299,6 +309,18 @@ export function ComposerInput({
     document.getElementById(`${listId}-${selected}`)?.scrollIntoView?.({ block: 'nearest' });
   }, [open, selected, listId]);
 
+  const candidate =
+    suggestion &&
+    !trigger &&
+    suggestion.text.length > value.length &&
+    suggestion.text.startsWith(value) &&
+    (value === '' || (focused && caret === value.length)) &&
+    dismissedPrompt !== suggestion.id
+      ? suggestion
+      : null;
+  const promptRow = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const prompt = clipped ? null : candidate;
   const pendingInsertion = useRef<{ text: string; caret: number } | null>(null);
   useLayoutEffect(() => {
     const box = inputRef.current;
@@ -313,7 +335,15 @@ export function ComposerInput({
       box.focus();
       box.setSelectionRange(next.caret, next.caret);
     }
-  }, [value, inputRef, textareaProps]);
+    const row = promptRow.current;
+    if (!row || !candidate?.text) return;
+    const measure = () => setClipped(row.scrollWidth > row.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [value, inputRef, textareaProps, candidate?.text]);
 
   const put = (next: { text: string; caret: number }) => {
     pendingInsertion.current = next;
@@ -321,6 +351,11 @@ export function ComposerInput({
     onChange(next.text);
     setDismissed(null);
     setRead(null);
+  };
+  const acceptPrompt = () => {
+    if (!prompt || composition.isComposing()) return;
+    dismissPrompt(prompt.id);
+    put({ text: prompt.text, caret: prompt.text.length });
   };
   const choose = (row: Row | RetryRow | undefined) => {
     if (!row || !trigger) return;
@@ -383,7 +418,7 @@ export function ComposerInput({
                 if (event.button === 1) event.preventDefault();
               }}
               style={placement}
-              className="dropdown-glass z-[130] overflow-auto rounded-xl p-1 shadow-popup"
+              className="dropdown-glass z-130 overflow-auto rounded-xl p-1 shadow-surface-4"
             >
               {count === 0 &&
               (kind === 'mention' || current || (kind === 'slash' && !skillOnly)) ? (
@@ -401,7 +436,7 @@ export function ComposerInput({
                 // biome-ignore lint/a11y/useSemanticElements: a listbox's option groups are ARIA groups
                 <div key={group.title} role="group" aria-label={group.title}>
                   <p
-                    className="px-2 pt-1.5 pb-0.5 text-2xs text-muted-foreground"
+                    className="px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground"
                     style={{ fontVariationSettings: fontWeights.semibold }}
                   >
                     {group.title}
@@ -453,7 +488,7 @@ export function ComposerInput({
                         onClick={(event) => {
                           if (event.button === 0) choose(row);
                         }}
-                        className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-subtle' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
+                        className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-hover' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
                       >
                         <Icon
                           className="size-4 shrink-0 text-muted-foreground"
@@ -490,7 +525,7 @@ export function ComposerInput({
                   onClick={(event) => {
                     if (event.button === 0) choose(retry);
                   }}
-                  className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-subtle' : ''}`}
+                  className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-hover' : ''}`}
                 >
                   <RefreshCw className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">
@@ -515,7 +550,6 @@ export function ComposerInput({
         aria-label={label}
         {...(menus
           ? {
-              'aria-autocomplete': 'list' as const,
               'aria-haspopup': 'listbox' as const,
               'aria-controls': open && placement ? listId : undefined,
               'aria-activedescendant':
@@ -523,10 +557,22 @@ export function ComposerInput({
             }
           : {})}
         value={value}
-        placeholder={placeholder}
+        placeholder={prompt ? undefined : placeholder}
+        aria-describedby={
+          [textareaProps?.['aria-describedby'], prompt ? promptHint : null]
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
+        aria-autocomplete={prompt ? 'inline' : menus ? 'list' : undefined}
         rows={1}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onFocus={(e) => {
+          setFocused(true);
+          textareaProps?.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          textareaProps?.onBlur?.(e);
+        }}
         onPaste={onPaste}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
         onChange={(e) => {
@@ -575,6 +621,28 @@ export function ComposerInput({
               return;
             }
           }
+          if (
+            prompt &&
+            !open &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            !e.altKey &&
+            !e.shiftKey &&
+            e.currentTarget.selectionStart === value.length &&
+            e.currentTarget.selectionEnd === value.length
+          ) {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              dismissPrompt(prompt.id);
+              return;
+            }
+            if (e.key === 'Tab' || e.key === 'ArrowRight') {
+              e.preventDefault();
+              if (!e.repeat) acceptPrompt();
+              return;
+            }
+          }
           const role = sendKeyRole(e, sendKey);
           if (role) {
             e.preventDefault();
@@ -589,6 +657,20 @@ export function ComposerInput({
           'block max-h-60 min-h-11 w-full resize-none rounded-none border-0 bg-transparent px-2 py-2 text-subtitle outline-none placeholder:text-muted-foreground focus-visible:outline-none'
         }
       />
+      {candidate ? (
+        <InputMessageSuggestion
+          rowRef={promptRow}
+          clipped={clipped}
+          prefix={value}
+          text={candidate.text}
+          action={{ label: t('prompts.insert'), onAccept: acceptPrompt }}
+        />
+      ) : null}
+      {prompt ? (
+        <span className="sr-only" id={promptHint}>
+          {t('prompts.hint', { text: prompt.text })}
+        </span>
+      ) : null}
     </div>
   );
 }

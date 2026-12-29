@@ -47,6 +47,46 @@ const schedule: Scheduler['after'] = (ms, callback) => {
   return () => clearTimeout(timer);
 };
 
+const maxFrame = 16 * 1024 * 1024;
+
+function graphFrames(binding: CodeBinding, { files, ...query }: Operation) {
+  if (files.length > 128) throw new Error('Code input too large');
+  const hash = createHash('sha256').update(JSON.stringify([PARSER_VERSION, binding, query]));
+  const envelope =
+    Buffer.byteLength(JSON.stringify({ ...query, files: [], id: Number.MAX_SAFE_INTEGER })) + 1;
+  const frames: CodeFile[][] = [];
+  let batch: CodeFile[] = [];
+  let size = envelope;
+  for (const file of files) {
+    if (Buffer.byteLength(file.text) > 1024 * 1024) throw new Error('Code input too large');
+    const encoded = JSON.stringify(file);
+    const length = Buffer.byteLength(encoded);
+    if (length + envelope > maxFrame) throw new Error('Code input too large');
+    hash.update(encoded);
+    if (size + length + Number(!!batch.length) > maxFrame) {
+      frames.push(batch);
+      batch = [];
+      size = envelope;
+    }
+    size += length + Number(!!batch.length);
+    batch.push(file);
+  }
+  frames.push(batch);
+  return { key: hash.digest('hex'), frames };
+}
+
+function graphCoverage(reply: CodeResponse, files: CodeFile[], op: Operation['op']) {
+  const paths = new Set(files.map((file) => file.path));
+  const missing = [...reply.unsupported, ...reply.summary.errors];
+  if (
+    reply.summary.files + missing.length !== paths.size ||
+    reply.summary.matches !== reply.items.length ||
+    missing.some((path) => !paths.delete(path)) ||
+    reply.items.some((item) => !paths.has(item.file) || (op === 'scan') !== 'ruleId' in item)
+  )
+    throw new Error('Code helper returned invalid coverage');
+}
+
 class Resident {
   readonly child: ChildProcessWithoutNullStreams;
   readonly ended: Promise<void>;
@@ -90,7 +130,7 @@ class Resident {
     if (this.current || this.closed) throw new Error('Code helper unavailable');
     const id = ++this.seq;
     const line = JSON.stringify({ ...data, id }) + '\n';
-    if (Buffer.byteLength(line) > 16 * 1024 * 1024) throw new Error('Code input too large');
+    if (Buffer.byteLength(line) > maxFrame) throw new Error('Code input too large');
     return new Promise<Wire>((resolve, reject) => {
       this.current = { id, resolve, reject };
       this.child.stdin.write(line);
@@ -296,9 +336,7 @@ export class CodeEngine {
     signal?.throwIfAborted();
     if (this.closing) throw new Error('Code helper closed');
     authorize();
-    const key = createHash('sha256')
-      .update(JSON.stringify([PARSER_VERSION, binding, request]))
-      .digest('hex');
+    const { key, frames } = graphFrames(binding, request);
     const cached = this.cache.get(key);
     if (cached) return structuredClone(cached);
     this.cancelIdle();
@@ -324,18 +362,27 @@ export class CodeEngine {
           throw new Error('Code helper protocol mismatch');
       }
       signal?.throwIfAborted();
-      const reply = CodeResponse.parse(await worker.send(request));
-      const paths = new Set(request.files.map((file) => file.path));
-      if (
-        reply.summary.files + reply.unsupported.length + reply.summary.errors.length !==
-          paths.size ||
-        reply.summary.matches !== reply.items.length ||
-        reply.items.some(
-          (item) => !paths.has(item.file) || (request.op === 'scan') !== 'ruleId' in item,
-        ) ||
-        [...reply.unsupported, ...reply.summary.errors].some((path) => !paths.has(path))
-      )
-        throw new Error('Code helper returned invalid coverage');
+      const parts: CodeResponse[] = [];
+      for (const files of frames) {
+        signal?.throwIfAborted();
+        if (parts.length) authorize();
+        const part = CodeResponse.parse(await worker.send({ ...request, files }));
+        graphCoverage(part, files, request.op);
+        parts.push(part);
+      }
+      const items = parts.flatMap((part) => part.items);
+      const reply = CodeResponse.parse({
+        id: parts[0]!.id,
+        rules: [...new Set(parts.flatMap((part) => part.rules))].sort(),
+        items: items.slice(0, 512),
+        unsupported: parts.flatMap((part) => part.unsupported),
+        truncated: items.length > 512 || parts.some((part) => part.truncated),
+        summary: {
+          files: parts.reduce((count, part) => count + part.summary.files, 0),
+          errors: parts.flatMap((part) => part.summary.errors),
+          matches: Math.min(512, items.length),
+        },
+      });
       signal?.throwIfAborted();
       if (this.cache.size >= 8) this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key, structuredClone(reply));

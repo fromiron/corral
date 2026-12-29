@@ -11,6 +11,7 @@ import {
   requestOpen,
   runResults,
   useAgentName,
+  useSimulatedText,
 } from '@corral/react';
 import {
   ApprovalPanel,
@@ -28,6 +29,7 @@ import {
   RunReason,
   SafeMarkdown,
   Skeleton,
+  Spinner,
   ThinkingIndicator,
   ThinkingStep,
   ThinkingStepDetails,
@@ -39,7 +41,7 @@ import {
   useSize,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { ChevronRight, FileText, LoaderCircle, Pause } from '@corral/react/icons';
+import { ChevronRight, FileText, Pause } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {
   type ReactNode,
@@ -360,6 +362,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const say = useSimulatedText(projection?.mode);
   const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
@@ -388,7 +391,7 @@ export function RunMessage({
         tail={<RunTail />}
       >
         {state.streamError ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {state.streamError}
           </p>
         ) : (
@@ -402,11 +405,11 @@ export function RunMessage({
     return (
       <div className="flex min-w-0 flex-col gap-3">
         {state.streamError ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {state.streamError}
           </p>
         ) : (
-          <div className="h-4 w-24 animate-pulse rounded-sm bg-muted motion-reduce:animate-none" />
+          <Skeleton className="h-4 w-24" />
         )}
         {/* Recovery stays reachable even when the run's record cannot be read. */}
         {endActions ? <div className="flex flex-wrap gap-2">{endActions}</div> : null}
@@ -473,13 +476,7 @@ export function RunMessage({
     // turn's record, which keeps the answer: the text read stays until that record is read.
     const shown =
       text ?? (waitingForTurn ? answersRead.current.get(result.artifactVersionId) : undefined);
-    return projection.mode === 'mock' &&
-      shown &&
-      /^Simulated response from .+\. No model was called\. This example demonstrates the conversation flow; connect a model for an answer to your request\.$/.test(
-        shown,
-      )
-      ? tturn('simulatedReply')
-      : shown;
+    return shown && say(shown);
   };
   // What a model is writing right now, shown in the conversation; never a fact.
   // A turn finishing here hands its last reply (if any) over to the result once the result's
@@ -506,12 +503,19 @@ export function RunMessage({
   const lead = projection.executionOrder.find(
     (id) => projection.executions[id]?.purpose === 'main',
   );
+  const callsInOrder = sessionId && lead ? projection.executions[lead]?.modelCallIds : null;
+  const replies = callsInOrder?.length
+    ? callsInOrder.flatMap((id) => {
+        const stream = state.streams[id];
+        return stream ? [[id, stream] as [string, typeof stream]] : [];
+      })
+    : Object.entries(state.streams);
   // Responses an interrupt cut, in call order: interrupted output, never the answer. In a
   // conversation they stay where they stood, through later replies and the run's end; what the
   // run writes after them comes below.
   const stopped =
     sessionId && chatDensity !== 'results'
-      ? Object.entries(state.streams).filter(([id, stream]) => {
+      ? replies.filter(([id, stream]) => {
           const call = projection.modelCalls[id];
           return (
             call?.interrupted === true &&
@@ -520,36 +524,33 @@ export function RunMessage({
           );
         })
       : [];
-  const lastCut = stopped.length
-    ? Object.keys(state.streams).indexOf(stopped[stopped.length - 1]?.[0] ?? '')
-    : -1;
+  const lastCut = stopped.length ? replies.findLastIndex(([id]) => id === stopped.at(-1)?.[0]) : -1;
   const streams =
     working || handoff || !projection.output
-      ? Object.entries(state.streams).filter(([id], index) => {
+      ? replies.filter(([id, stream], index) => {
           const owner = projection.modelCalls[id]?.executionId;
           return (
             index > lastCut &&
+            /\S/.test(stream.text) &&
             (!sessionId || !owner || owner === lead) &&
             (working ||
               handoff ||
               // A conversation turn that ended with no result keeps the last words it showed
               // in their place; elsewhere only an unfinished response stays.
-              ((sessionId !== null || !projection.modelCalls[id]?.responseRef) &&
-                Boolean(state.streams[id]?.text)))
+              sessionId !== null ||
+              !projection.modelCalls[id]?.responseRef)
           );
         })
       : [];
   const current = working
-    ? streams
-        .filter(
-          ([id, stream]) =>
-            !stream.completed && !stream.broken && !projection.modelCalls[id]?.finished,
-        )
-        .at(-1)
+    ? streams.findLast(
+        ([id, stream]) =>
+          !stream.completed && !stream.broken && !projection.modelCalls[id]?.finished,
+      )
     : undefined;
   // Between model calls the last reply keeps its place until the run ends, so the block
   // does not vanish and return with every call.
-  const writing = current ?? streams.filter(([, stream]) => stream.text).at(-1);
+  const writing = current ?? streams.at(-1);
   const writer = writing ? projection.modelCalls[writing[0]]?.executionId : undefined;
   // The head is the same in every density: it opens the log whenever the log holds something.
   const processShown = Boolean(sessionId);
@@ -560,7 +561,7 @@ export function RunMessage({
     Boolean(sessionId) &&
     (presence.kind === 'starting' || presence.kind === 'working') &&
     interactions.length === 0 &&
-    !streams.some(([, stream]) => stream.text) &&
+    !writing &&
     stopped.length === 0 &&
     visible.length === 0;
   // The wait says what goes on as the record has it; the head already says the state.
@@ -639,7 +640,7 @@ export function RunMessage({
         return (
           <li key={row.id} className="flex flex-wrap gap-x-2">
             <code>{row.name}</code>
-            <span className="text-danger">{t(`toolPhase.${row.tone}`)}</span>
+            <span className="text-destructive">{t(`toolPhase.${row.tone}`)}</span>
             {call?.reason ? (
               <FailureNotice
                 message={call.reason}
@@ -980,7 +981,7 @@ export function RunMessage({
               data-testid="stopped-text"
               runId={runId}
               modelCallId={id}
-              text={stream.text}
+              text={say(stream.text)}
             >
               {index < stopped.length - 1 || shownText || shownResults.length || !working ? (
                 <CutNote truncated={stream.truncated} />
@@ -995,7 +996,7 @@ export function RunMessage({
               aria-live="off"
               runId={runId}
               modelCallId={shownText[0]}
-              text={shownText[1].text}
+              text={say(shownText[1].text)}
             >
               {cutOff ? <CutNote truncated={shownText[1].truncated} /> : null}
             </ReplyText>
@@ -1004,7 +1005,7 @@ export function RunMessage({
             <p
               key="result-error"
               role="alert"
-              className="flex items-center gap-2 text-caption text-danger"
+              className="flex items-center gap-2 text-caption text-destructive"
             >
               {t('resultUnavailable')}
               <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
@@ -1049,7 +1050,7 @@ export function RunMessage({
           />
         ) : null}
         {state.streamError ? (
-          <p role="alert" className="text-caption text-danger">
+          <p role="alert" className="text-caption text-destructive">
             {state.streamError}
           </p>
         ) : null}
@@ -1097,7 +1098,7 @@ export function RunMessage({
             <details className="group/agents">
               <summary className="flex cursor-pointer list-none items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground">
                 {summary.working > 0 && presence.kind === 'working' ? (
-                  <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />
+                  <Spinner />
                 ) : (
                   <Pause size={13} />
                 )}
@@ -1208,18 +1209,18 @@ export function RunMessage({
           </p>
           <StreamingReply>
             {!working && !handoff ? <p role="note">{tm('interrupted')}</p> : null}
-            <SafeMarkdown text={writing[1].text} />
+            <SafeMarkdown text={say(writing[1].text)} />
             {current ? (
               <span
                 aria-hidden="true"
-                className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-muted align-text-bottom motion-reduce:animate-none"
+                className="ml-0.5 inline-block h-4 w-1.5 pulse-soft bg-muted align-text-bottom"
               />
             ) : null}
           </StreamingReply>
         </div>
       ) : null}
       {resultError ? (
-        <p role="alert" className="flex items-center gap-2 text-caption text-danger">
+        <p role="alert" className="flex items-center gap-2 text-caption text-destructive">
           {t('resultUnavailable')}
           <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
             {t('retryResult')}
@@ -1241,7 +1242,7 @@ export function RunMessage({
         />
       ))}
       {state.streamError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {state.streamError}
         </p>
       ) : null}

@@ -878,3 +878,19 @@ describe('comparison search (features/transparent-context.md 비교 검색)', ()
     expect([none.status, none.body.error.code]).toEqual([404, 'TARGET_NOT_FOUND']);
   });
 });
+
+it('pins a conversation containing NULs as safe text', async () => {
+  const s = await setup();
+  const source = await s.repository.createSession({
+    projectId: 'default',
+    title: 'Notes',
+    objective: 'before\0after',
+  });
+  if (!source.ok) throw new Error(source.message);
+  const pinned = await s.pin(await s.session('Asker'), {
+    kind: 'thread',
+    sessionId: source.session.sessionId,
+  });
+  expect(pinned.status).toBe(200);
+  expect(pinned.body.attachment.text).toContain('before�after');
+});

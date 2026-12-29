@@ -544,7 +544,7 @@ it('baselines in-app notifications and delivers only new visible completions whi
     expectedRevision: (await s.ok('/sessions/' + archived)).revision,
   });
   await s.ok('/sessions/' + removed, 'DELETE', {
-    expectedRevision: (await s.ok('/sessions/' + removed)).revision,
+    expectedRevision: (await s.ok('/sessions/' + removed + '/deletion')).revision,
   });
   const failed = await s.run(sessionId, 'failure');
   const page = await api.runCompletions(initial.cursor, { inApp: true });
@@ -664,7 +664,7 @@ it('preserves a new short completion when the conversation at the notification c
   await s.run(removed, 'newest in deleted conversation');
   const feed = '/notifications/run-completions',
     before = await s.ok(feed);
-  const { revision } = await s.ok('/sessions/' + removed);
+  const { revision } = await s.ok('/sessions/' + removed + '/deletion');
   expect(
     (await s.call('/sessions/' + removed, 'DELETE', { expectedRevision: revision })).status,
   ).toBe(204);

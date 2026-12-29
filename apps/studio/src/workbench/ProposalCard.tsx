@@ -13,10 +13,10 @@ import {
   BusyStatus,
   Button,
   cn,
-  focusRingInset,
   fontWeights,
   MessageBody,
   presenceTextClass,
+  rowClass,
   Skeleton,
   useSize,
 } from '@corral/react/components';
@@ -53,10 +53,7 @@ type Of<K extends AssistantProposal['kind']> = Extract<AssistantProposal, { kind
 type Conversation = Extract<AssistantProposalView['target'], { kind: 'conversation' }>;
 
 const CARD = 'flex min-w-0 flex-col rounded-xl bg-card shadow-surface-3';
-const ROW = cn(
-  'flex w-full min-w-0 cursor-pointer items-center rounded-xl text-left transition-colors hover:bg-hover motion-reduce:transition-none',
-  focusRingInset,
-);
+const ROW = cn(rowClass, 'flex w-full min-w-0 items-center rounded-xl');
 const FILES_SHOWN = 6;
 
 const openingOf = (said: string | null) =>
@@ -135,7 +132,7 @@ export function ProposalCard({ runId, callId }: { runId: string; callId: string 
   if (target?.kind === 'bot')
     return <MadeBot target={target} onClosed={() => setVersion((now) => now + 1)} />;
   const alert = problem ? (
-    <p role="alert" className="m-0 text-caption text-danger wrap-anywhere">
+    <p role="alert" className="m-0 text-caption text-destructive wrap-anywhere">
       {problem}
     </p>
   ) : null;
@@ -427,8 +424,11 @@ function EndedWork({ proposal, target }: { proposal: Of<'work'>; target: Convers
   const bundle = useRunResultBundle(target.sessionId, target.runId ?? '', status).value;
   const opening = openingOf(target.said);
   const files = bundle?.changes.kind === 'snapshot' ? bundle.changes.files : [];
-  const checks = bundle ? checkCoverage(bundle) : { pass: 0, fail: 0, advised: [] };
-  const advised = useWorkWords().advised(checks.advised);
+  const checks = bundle
+    ? checkCoverage(bundle)
+    : { pass: 0, fail: 0, advised: [], unconfirmed: [] };
+  const say = useWorkWords();
+  const advised = [...say.advised(checks.advised), ...say.unconfirmed(checks.unconfirmed)];
   return (
     <div data-work-state={status} className={cn(CARD, 'gap-4 p-5')}>
       <Heading title={target.title} projectId={proposal.projectId} />

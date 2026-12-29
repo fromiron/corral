@@ -206,6 +206,34 @@ it('only links a delegated attempt owned by the parent and reads its exact origi
   });
 });
 
+it('preflights editing mode and image profile for each comparison and keeps the chosen mode', async () => {
+  const s = await setup();
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const input = {
+    commandId: 'compare_modes',
+    prompt: 'Compare',
+    mode: 'mock',
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
+  };
+  for (const settings of [
+    { editingMode: 'hashline', taskScope: 'review_only' },
+    { imageProfile: 'missing' },
+  ]) {
+    const response = await s.post(path, { ...input, ...settings });
+    expect(await response.json()).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
+    expect(await attemptGroups(s, s.parent)).toEqual([]);
+  }
+  const result = await s.post(path, { ...input, editingMode: 'hashline' });
+  expect(result.status).toBe(201);
+  const { sides } = await result.json();
+  expect(
+    sides.map(
+      ({ runId }: { runId: string }) =>
+        s.server.coordinator.getRunSnapshot(runId)?.main.editingMode,
+    ),
+  ).toEqual(['hashline', 'hashline']);
+});
+
 it('starts two different model runs with one exact prompt, independent copies and stable receipt IDs', async () => {
   const s = await setup();
   await s.workspaces.createWorktree(s.parent);
@@ -248,7 +276,11 @@ it('starts two different model runs with one exact prompt, independent copies an
     expect(readFileSync(join(s.copy(sessionId), 'ready.txt'), 'utf8')).toBe('ready\n');
   }
   expect((await (await s.post(path, input)).json()).sides).toEqual(sides);
-  expect((await s.post(path, { ...input, prompt: 'Different request' })).status).toBe(409);
+  const changed = await s.post(path, { ...input, prompt: 'Different request' });
+  expect(changed.status).toBe(409);
+  expect(await changed.json()).toEqual({
+    error: { code: 'REVISION_CONFLICT', message: 'the comparison command changed' },
+  });
 });
 
 type Served = Pick<Awaited<ReturnType<typeof setup>>, 'call' | 'server'>;
@@ -425,6 +457,12 @@ it('keeps a side that could not start, with its reason, when the attempt group i
     for (const [i, side] of sides.entries())
       if (side.runId) expect(retried[i]?.runId).toBe(side.runId);
     expect(retried.every((side) => side.runId)).toBe(true);
+    expect(s.server.coordinator.listRuns()).toHaveLength(3);
+    const repository = new RestCorralRepository({ baseUrl: s.server.url, fetch: s.call });
+    for (const [index, side] of sides.entries()) {
+      const session = await repository.getSession(side.sessionId);
+      expect(session?.entries.map((entry) => entry.runId)).toEqual([retried[index]?.runId]);
+    }
     const [group] = await attemptGroups(s, s.parent);
     expect(group.members.map((member: { status: string }) => member.status)).toEqual([
       'started',
@@ -1491,7 +1529,7 @@ describe('conversation branch drafts', () => {
     writeFileSync(join(s.original, 'a.txt'), 'Changed after opening');
     const later = s.start('later', s.parent, 'Parent later', [], selected);
     await s.finish(later);
-    const old = await s.repository.getSession(s.parent);
+    const old = await s.repository.deletionPreview(s.parent);
     assert(old);
     await s.repository.deleteSession(s.parent, { expectedRevision: old.revision });
     await s.restart();
@@ -1527,7 +1565,7 @@ describe('conversation branch drafts', () => {
     const ref = { kind: 'result' as const, runId: other, artifactVersionId: version };
     const run = s.start('linked_request', s.parent, 'Edit this text', [ref]);
     await s.finish(run);
-    const state = await s.repository.getSession(peer.session.sessionId);
+    const state = await s.repository.deletionPreview(peer.session.sessionId);
     assert(state);
     await s.repository.deleteSession(peer.session.sessionId, { expectedRevision: state.revision });
     const open = await s.draft(s.parent, 'unavailable_input', { kind: 'request', runId: run });

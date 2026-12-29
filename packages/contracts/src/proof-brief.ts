@@ -5,6 +5,11 @@ import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
+import {
+  CheckComparisonChange,
+  CheckComparisonReason,
+  VerificationReason,
+} from './verification.ts';
 
 export const TreeHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export type TreeHash = z.infer<typeof TreeHash>;
@@ -140,6 +145,7 @@ const Check = z.strictObject({
   name: z.string(),
   verificationId: Identifier,
   verdict: z.enum(['pass', 'fail', 'inconclusive']),
+  reason: VerificationReason.optional(),
   provenance: ProofProvenance,
 });
 export const CriteriaMatrixBlock = z.strictObject({
@@ -168,8 +174,21 @@ export const CriteriaMatrixBlock = z.strictObject({
   provenance: ProofProvenance,
 });
 export type CriteriaMatrixBlock = z.infer<typeof CriteriaMatrixBlock>;
+
+export const shownCriteria = <Row extends CriteriaMatrixBlock['rows'][number]>(
+  rows: readonly Row[],
+): Row[] =>
+  rows.filter(
+    (row) =>
+      !row.isDefault ||
+      row.reviewFindings.length ||
+      row.counterFindings.length ||
+      row.linkedChecks.length,
+  );
+
 const Side = z.strictObject({
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
+  reason: VerificationReason.optional(),
   provenance: ProofProvenance,
 });
 export const StructuralPair = z.strictObject({
@@ -193,7 +212,8 @@ export const ChecksCompareBlock = z.strictObject({
       name: z.string(),
       base: Side,
       head: Side,
-      change: z.enum(['newly_failing', 'fixed', 'unchanged', 'only_on_head', 'not_run']),
+      change: CheckComparisonChange,
+      comparisonReason: CheckComparisonReason.optional(),
     }),
   ),
   provenance: ProofProvenance,
@@ -385,6 +405,7 @@ export const MeetingCriteriaSource = z.strictObject({
 export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
 export const ProofBriefView = z.strictObject({
   authProfiles: z.array(ProofAuthProfile).max(16).optional(),
+  criteriaRef: z.strictObject({ runId: Identifier, versionId: Identifier }).optional(),
   criteriaSource: MeetingCriteriaSource.optional(),
   reviewComparison: z
     .strictObject({
@@ -430,6 +451,7 @@ export const ProofBriefView = z.strictObject({
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
   authProfiles: true,
+  criteriaRef: true,
   criteriaSource: true,
   reviewGuide: true,
   guideContext: true,

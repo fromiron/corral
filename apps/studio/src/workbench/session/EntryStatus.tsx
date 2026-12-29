@@ -25,7 +25,7 @@ import { entryKind, type SteerMeta } from './entryMeta.ts';
 // that does not fit is cut with its whole words in the title; buttons never wrap or shrink.
 
 const Text = ({ children, danger = false }: { children: string; danger?: boolean }) => (
-  <span className={`min-w-0 truncate ${danger ? 'text-danger' : ''}`} title={children}>
+  <span className={`min-w-0 truncate ${danger ? 'text-destructive' : ''}`} title={children}>
     {children}
   </span>
 );
@@ -212,7 +212,12 @@ function RefusalLine({
       <Popover>
         <PopoverTrigger
           title={reason}
-          render={<Button variant="ghost" className={`${SHRINKS} text-danger hover:text-danger`} />}
+          render={
+            <Button
+              variant="ghost"
+              className={`${SHRINKS} text-destructive hover:text-destructive`}
+            />
+          }
         >
           <span className="truncate">{reason}</span>
         </PopoverTrigger>

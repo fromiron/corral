@@ -16,7 +16,9 @@ import {
   Collapse,
   type Connection,
   Input,
+  ModelFavoriteButton,
   Provenance,
+  Switch,
   Textarea,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
@@ -28,10 +30,12 @@ import {
   agentMark,
   allObserved,
   externalCatalogModels,
+  externalModelOptionId,
   registryForMissingPreset,
   registryId,
   useObservedWords,
 } from '../../workbench/externalModelOptions.ts';
+import { useModelFavorites } from '../../workbench/modelFavorites.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { readExternalAgentsAgain } from '../../workbench/workspaceEvents.ts';
@@ -313,6 +317,55 @@ export function AgentObservations({ agent }: { agent: ExternalAgentView }) {
 
 export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?: AgentWork }) {
   const t = useTranslations('ExternalAgents');
+  const tc = useTranslations('Connections');
+  const { favorites, toggleFavorite, favorite } = useModelFavorites();
+  const { automation } = useServices();
+  const runTask = useSettingsTask('external-agents');
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const changeModel = async (modelId: string, enabled: boolean) => {
+    if (!automation || saving || work) return;
+    setSaving(true);
+    setFailed(false);
+    try {
+      await runTask(
+        () =>
+          automation.configureExternalAgent(agent.agentId, {
+            modelAvailability: { modelId, enabled },
+          }),
+        agent.agentId,
+      );
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+      readExternalAgentsAgain();
+    }
+  };
+  const modelActions = ({ modelId, name }: { modelId: string; name: string }) => {
+    const off = agent.disabledModels?.includes(modelId) ?? false;
+    const choiceId = externalModelOptionId(agent.agentId, modelId);
+    const starred = favorites.includes(choiceId);
+    return (
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        <ModelFavoriteButton
+          label={favorite(name, starred)}
+          starred={starred}
+          disabled={off && !starred}
+          onClick={() => toggleFavorite(choiceId)}
+        />
+        <Switch
+          className="shrink-0 px-1"
+          size="compact"
+          label={tc('useModel', { model: name })}
+          labelHidden
+          disabled={!automation || saving || work !== undefined}
+          checked={!off}
+          onToggle={() => void changeModel(modelId, off)}
+        />
+      </div>
+    );
+  };
   const catalog = agent.observed.catalog;
   const prefix = useId();
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -341,6 +394,11 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
   );
   return (
     <div className="grid gap-2" data-catalog={catalog.state}>
+      {failed ? (
+        <p role="alert" className="m-0 text-caption text-destructive">
+          {tc('switchFailed')}
+        </p>
+      ) : null}
       {work === 'discover' ? (
         <p role="status" className="shimmer-text m-0 text-caption text-muted-foreground">
           {t('discovering')}
@@ -352,7 +410,7 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
       ) : catalog.failure ? (
         <p
           role="alert"
-          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-danger' : 'text-warning'}`}
+          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-destructive' : 'text-warning'}`}
         >
           {t(`failure.${catalog.failure.reason}`)}
         </p>
@@ -399,31 +457,34 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
               const id = `${prefix}-options-${index}`;
               return (
                 <li key={model.modelId} className="min-w-0" data-model={model.modelId}>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="compact"
-                    className="w-full min-w-0 justify-start gap-2"
-                    aria-expanded={open}
-                    aria-controls={id}
-                    onClick={() => setExpanded(open ? null : model.modelId)}
-                  >
-                    <ChevronRight
-                      aria-hidden
-                      className={`size-3.5 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
-                    />
-                    <span className="truncate text-body text-foreground" title={model.name}>
-                      {model.name}
-                    </span>
-                    {model.modelId === catalog.defaultModelId && (
-                      <Badge color="gray">{t('defaultModel')}</Badge>
-                    )}
-                    {ran && (
-                      <span className="ml-auto truncate text-caption text-muted-foreground">
-                        {t('confirmedShort')}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="compact"
+                      className="min-w-0 flex-1 justify-start gap-2"
+                      aria-expanded={open}
+                      aria-controls={id}
+                      onClick={() => setExpanded(open ? null : model.modelId)}
+                    >
+                      <ChevronRight
+                        aria-hidden
+                        className={`size-3.5 shrink-0 transition-transform duration-(--duration-fast) motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+                      />
+                      <span className="truncate text-body text-foreground" title={model.name}>
+                        {model.name}
                       </span>
-                    )}
-                  </Button>
+                      {model.modelId === catalog.defaultModelId && (
+                        <Badge color="gray">{t('defaultModel')}</Badge>
+                      )}
+                      {ran && (
+                        <span className="ml-auto truncate text-caption text-muted-foreground">
+                          {t('confirmedShort')}
+                        </span>
+                      )}
+                    </Button>
+                    {modelActions(model)}
+                  </div>
                   {incomplete(model.modelId) ? (
                     <span className="text-caption text-warning">{t('optionsIncomplete')}</span>
                   ) : null}
@@ -469,12 +530,17 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
       {customModels.length ? (
         <ul aria-label={t('customModels')} className="m-0 grid list-none gap-1.5 p-0">
           {customModels.map((model) => (
-            <li key={model.modelId} className="flex min-w-0 flex-wrap items-center gap-2">
+            <li
+              key={model.modelId}
+              data-model={model.modelId}
+              className="flex min-w-0 flex-wrap items-center gap-2"
+            >
               <span className="break-all text-body">{model.modelId}</span>
               <Badge color="gray">{t('customModelSource')}</Badge>
               {confirmed(model.modelId, catalog.modelConfigId ?? 'model', model.modelId) ? (
                 <span className="text-caption text-muted-foreground">{t('confirmedShort')}</span>
               ) : null}
+              {modelActions(model)}
             </li>
           ))}
         </ul>
@@ -620,7 +686,7 @@ function AgentDetails({
         </Accordion>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-caption text-danger">
+        <p role="alert" className="m-0 text-caption text-destructive">
           {error}
         </p>
       ) : null}
@@ -756,7 +822,7 @@ export function AgentRegisterFace({
         </code>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -812,7 +878,7 @@ export function AgentFoundFace({
         </p>
       )}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}

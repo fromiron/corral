@@ -4,6 +4,7 @@ import { Toast, type ToastManager } from '@base-ui/react/toast';
 import { type ReactNode, useMemo } from 'react';
 import { Elevated } from '../../lib/elevated.tsx';
 import { focusRing } from '../../lib/focus.ts';
+import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Button } from './button.tsx';
@@ -107,7 +108,7 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
               render={({ 'aria-modal': _modal, ...props }) => <Elevated offset={2} {...props} />}
               className={cn(
                 'flex items-start gap-1 rounded-xl border border-border p-1 text-foreground data-[limited]:hidden',
-                'transition-opacity duration-160 ease-(--ease-out-soft) data-[starting-style]:opacity-0 motion-reduce:transition-none',
+                'transition-opacity duration-(--duration-moderate) ease-(--ease-out-soft) data-[starting-style]:opacity-0 motion-reduce:transition-none',
                 focusRing,
               )}
             >
@@ -125,7 +126,10 @@ export function ToastViewport({ labels }: { labels: ToastLabels }) {
                   <Icon size={16} />
                 </span>
                 <span className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-                  <Toast.Title render={<span />} className="font-medium" />{' '}
+                  <Toast.Title
+                    render={<span />}
+                    style={{ fontVariationSettings: fontWeights.semibold }}
+                  />{' '}
                   <Toast.Description
                     render={<span />}
                     className="text-caption text-muted-foreground"

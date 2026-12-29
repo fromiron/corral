@@ -1,8 +1,9 @@
-import type { SessionEntry, SessionLocation } from '@corral/core';
-import { type SetStateAction, useState } from 'react';
+import type { SessionEntry, SessionLocation, WorkSession } from '@corral/core';
+import { type SetStateAction, useMemo, useState } from 'react';
 import { createStore, useStore } from 'zustand';
 import { createPendingSessionCommands } from '../../../pendingCommands.ts';
 import type { StudioServices } from '../../../services.tsx';
+import type { QueueLimitError } from './queue.ts';
 import { submissionRecovery } from './recovery.ts';
 import type { ComposerSend, PendingStart, Refusal } from './send.ts';
 
@@ -12,9 +13,10 @@ interface SubmissionState {
   confirmingMessage: boolean;
   acceptedRunId: string | null;
   edited: SessionEntry | null;
+  editError: string | null;
   refusal: Refusal | null;
   notice: string | null;
-  error: string | null;
+  error: string | QueueLimitError | null;
   noticeRunId: string | null;
 }
 
@@ -30,6 +32,7 @@ function createSubmission(sessionId: string, recovery: ReturnType<typeof submiss
     confirmingMessage: false,
     acceptedRunId: null,
     edited: null,
+    editError: null,
     refusal: restored?.retry?.withdrawal
       ? { message: '', withdrawal: true }
       : restored
@@ -56,15 +59,24 @@ function createSubmission(sessionId: string, recovery: ReturnType<typeof submiss
     setSending: (busy: boolean, confirmingMessage = false) =>
       state.setState({ busy, confirmingMessage }),
     setAcceptedRun: (acceptedRunId: string | null) => state.setState({ acceptedRunId }),
-    stageEdit: (edited: SessionEntry) => state.setState({ edited }),
-    consumeEdit: (entry: SessionEntry) => {
+    rememberEdit: recovery.rememberEdit,
+    readEdit: recovery.readEdit,
+    stageEdit: (edited: SessionEntry) => state.setState({ edited, error: null }),
+    consumeEdit: (entry: SessionEntry, apply: (entry: SessionEntry) => string | null) => {
       if (state.getState().edited !== entry) return false;
-      state.setState({ edited: null });
+      const editError = apply(entry);
+      if (editError) {
+        state.setState({ editError });
+        return false;
+      }
+      recovery.rememberEdit(null);
+      state.setState({ edited: null, editError: null });
       return true;
     },
     setStarting: (starting: SubmissionState['starting']) => state.setState({ starting }),
-    setError: (error: string | null) => state.setState({ error }),
-    clearFeedback: () => state.setState({ error: null, notice: null, noticeRunId: null }),
+    setError: (error: SubmissionState['error']) => state.setState({ error }),
+    clearFeedback: () =>
+      state.setState({ error: null, editError: null, notice: null, noticeRunId: null }),
     setNotice: (notice: string | null, noticeRunId: string | null = null) =>
       state.setState({ notice, noticeRunId }),
     setRefusal: (next: SetStateAction<Refusal | null>) =>
@@ -98,13 +110,19 @@ export function forgetSubmissions(session: SessionLocation, workspaceId?: string
     });
     active.delete(recovery.scope);
     recovery.clear();
+    recovery.rememberEdit(null);
   }
 }
 
-export function useSubmission(session: SessionLocation, services: StudioServices) {
+export function useSubmission(session: WorkSession, services: StudioServices) {
   const [submission] = useState(() => {
     const recovery = submissionRecovery(session, services);
     return active.get(recovery.scope) ?? createSubmission(session.sessionId, recovery);
   });
-  return { ...submission, ...useStore(submission.state) };
+  const state = useStore(submission.state);
+  const recoveredEdit = useMemo(
+    () => (state.edited || state.busy ? null : submission.readEdit(session.entries)),
+    [state.edited, state.busy, submission, session.entries],
+  );
+  return { ...submission, ...state, recoveredEdit };
 }

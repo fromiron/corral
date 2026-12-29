@@ -12,7 +12,6 @@ import {
   type ReviewGuideRequest,
   type Scheduler,
   StructuralPair,
-  VerificationReport,
   VisualCompareBlock,
 } from '@corral/contracts';
 import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@corral/core';
@@ -25,8 +24,9 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
-import { metricRecords, reportMetrics } from './metrics.ts';
+import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
+import { proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { extraBlocks } from './visual-artifacts.ts';
 
@@ -115,7 +115,14 @@ export class ProofBriefService {
           (id) => store.getArtifactText(run.runId, id),
           store.getWorkRequest(run.snapshot.requestId),
         )
-      : { lines: [], findings: [], verdict: null, itemMap: [], defaultCriteria: false };
+      : {
+          version: null,
+          lines: [],
+          findings: [],
+          verdict: null,
+          itemMap: [],
+          defaultCriteria: false,
+        };
     return { run, inputs };
   }
   generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
@@ -146,26 +153,7 @@ export class ProofBriefService {
     const { baseTree, headTree, directory } = trees;
     const { run, inputs } = this.review(sessionId);
     const config = files.projectTools.latest(projectId);
-    const rows = db
-      .prepare(
-        `SELECT json_extract(report_json,'$.owner.base') AS is_base, json_extract(command_json,'$.name') AS name, CASE WHEN instr(report_json, 'corralMetrics') > 0
-         THEN report_json ELSE json_set(report_json, '$.output.text', '') END AS report FROM verifications
-       WHERE session_id=? AND (is_base IS NOT 1 OR (tree=? AND tree<>?))
-        AND report_json IS NOT NULL AND json_extract(report_json,'$.state')='completed'
-       ORDER BY json_extract(report_json,'$.endedAt') DESC, rowid DESC`,
-      )
-      .iterate(sessionId, baseTree, headTree) as Iterable<{
-      is_base: number | null;
-      name: string;
-      report: string;
-    }>;
-    const reports = [];
-    for (const row of rows) {
-      const report = VerificationReport.parse(JSON.parse(row.report));
-      const measurements = reportMetrics(report);
-      report.output.text = '';
-      reports.push({ name: row.name, report, measurements, baseOnly: row.is_base === 1 });
-    }
+    const reports = proofReports(db, sessionId, baseTree, headTree, 'brief');
     const extras = await extraBlocks(
       directory,
       headTree,
@@ -226,7 +214,10 @@ export class ProofBriefService {
           pair.provenance =
             pair.base.provenance.kind === 'stale' ? pair.base.provenance : pair.head.provenance;
         }
-        block.provenance = block.pairs[0]?.provenance ?? block.provenance;
+        block.provenance =
+          block.pairs.find((pair) => pair.provenance.kind === 'stale')?.provenance ??
+          block.pairs[0]?.provenance ??
+          block.provenance;
       }
       return { scenario, block };
     });
@@ -243,7 +234,9 @@ export class ProofBriefService {
         pairs: blocks.flatMap(({ block }) => block.pairs),
         scenarioStatuses: statuses,
         provenance:
-          statuses.find((s) => s.provenance.kind !== 'observed')?.provenance ?? visual.provenance,
+          statuses.find((s) => s.provenance.kind === 'stale')?.provenance ??
+          statuses.find((s) => s.provenance.kind !== 'observed')?.provenance ??
+          visual.provenance,
       };
     }
     const sources = [criteria.provenance, checks.provenance, visual.provenance];
@@ -284,6 +277,9 @@ export class ProofBriefService {
       latestVerdict: criteria.latestVerdict,
       overallProvenance: provenance,
       criteriaMatrix: criteria,
+      ...(run && inputs.version
+        ? { criteriaRef: { runId: run.runId, versionId: inputs.version } }
+        : {}),
       criteriaSource: meetingCriteriaSource(db, run?.projection.meetingHandoff, criteria.rows),
       checksCompare: checks,
       visualCompare: visual,

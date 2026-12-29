@@ -29,6 +29,7 @@ import { Composer } from './Composer.tsx';
 import { ConversationFind } from './ConversationFind.tsx';
 import { unseenAnswerRun } from './entryLanding.ts';
 import { inConversation, placeEntries, type SteerRecord } from './entryMeta.ts';
+import { OutgoingBubble, useOutgoingMessage } from './OutgoingMessage.tsx';
 import { PendingTray } from './PendingTray.tsx';
 import { useRunRecords } from './runRecords.ts';
 import { EntryCard, RunCard } from './SessionEntries.tsx';
@@ -188,13 +189,16 @@ export function WorkTab({
     `${session.revision}:${runs.map((run) => `${run.runId}:${run.status}`).join(',')}`,
   ).filter((reading) => sentFrom(session.sessionId, reading));
   // Nothing asked and nothing run: the conversation is the kit home composition.
+  const { sent, onSent, outgoing, commandId } = useOutgoingMessage(session.sessionId, (id) =>
+    session.entries.some((entry) => entry.commandId === id),
+  );
   const home =
+    !outgoing &&
     !branch &&
     !session.imported &&
     session.entries.length === 0 &&
     loose.length === 0 &&
     groups.length === 0;
-  const [sent, setSent] = useState(0);
   const [goalOpen, setGoalOpen] = useState(false);
   const folder = useFolderAccess(
     session.sessionId,
@@ -274,6 +278,7 @@ export function WorkTab({
         projectId={session.projectId}
         sessionId={session.sessionId}
         entry={entry}
+        alreadyShown={!!commandId && entry.commandId === commandId}
         runs={runs}
         artifactMetadataVersion={artifactMetadataVersion}
         onPanel={onPanel}
@@ -443,6 +448,14 @@ export function WorkTab({
                     (session.entries.filter(inConversation).at(-1)?.createdAt ?? ''),
                 )
                 .map(groupItem),
+              ...(outgoing
+                ? [
+                    {
+                      id: `sending:${outgoing.commandId}`,
+                      content: <OutgoingBubble sessionId={session.sessionId} message={outgoing} />,
+                    },
+                  ]
+                : []),
             ]}
             tray={
               <PendingTray
@@ -488,7 +501,7 @@ export function WorkTab({
                 }}
                 queued={queued}
                 onChange={onChange}
-                onSent={() => setSent((count) => count + 1)}
+                onSent={onSent}
                 onGoalShown={() => setGoalOpen(true)}
                 reference={reference}
                 onReferenceUsed={onReferenceUsed}
@@ -513,7 +526,7 @@ export function WorkTab({
                   </h2>
                   {/* The purpose given when the session was made, not an explanation. */}
                   {session.objective ? (
-                    <p className="m-0 max-w-md text-ui text-muted-foreground">
+                    <p className="m-0 max-w-md text-body text-muted-foreground">
                       {session.objective}
                     </p>
                   ) : null}

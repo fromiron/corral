@@ -100,7 +100,12 @@ export const WorkCheck = z.strictObject({
   tree: WorkTarget.shape.tree,
   verdict: z.enum(['pass', 'fail', 'unverified']),
   advisory: z.enum(['already_failing', 'baseline_unavailable', 'unavailable']).optional(),
-  reason: z.string().optional(),
+  reason: z
+    .string()
+    .describe(
+      'checked_earlier_tree for a clean earlier snapshot, target_changed for a modified check copy or ambiguous legacy record, setup_changed_tree for preparation changes',
+    )
+    .optional(),
 });
 export type WorkCheck = z.infer<typeof WorkCheck>;
 

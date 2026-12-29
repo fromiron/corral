@@ -1,5 +1,6 @@
 import {
   closeSync,
+  fchmodSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -50,10 +51,13 @@ export function writeReviewedFile(
 ) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = join(dirname(path), `.corral-edit-${id()}`);
-  const fd = openSync(temporary, 'wx', lstatSync(path, { throwIfNoEntry: false })?.mode ?? 0o600);
+  const existing =
+    baseContentHash === null ? undefined : lstatSync(path, { throwIfNoEntry: false });
+  const fd = openSync(temporary, 'wx', 0o600);
   try {
     try {
       writeFileSync(fd, text);
+      if (existing?.isFile() && process.platform !== 'win32') fchmodSync(fd, existing.mode & 0o777);
     } finally {
       closeSync(fd);
     }

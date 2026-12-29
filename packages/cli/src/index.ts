@@ -29,6 +29,7 @@ import { executeOnce, loadSuite, runSuite, summaryTable } from './exec.ts';
 import { writeProof } from './headless.ts';
 import { CliError, readInput, readJson } from './input.ts';
 import { serveMcp } from './mcp.ts';
+import { resolveModelChoice } from './model-choice.ts';
 import { RUN_LIST_LIMIT, type RunView, runReader } from './observe.ts';
 import { workDesk } from './outside-work.ts';
 
@@ -231,26 +232,28 @@ export async function runWorkspaceCommand(
       const brief = briefFrom(values, io.cwd);
       if (!brief?.trim()) throw new CliError(`${command} needs --input <file> or --text <brief>.`);
       if (brief.trim().length > 20_000) throw new CliError('The brief exceeds 20,000 characters.');
-      const modelProfile = values['model-profile'] ?? 'model-a';
-      if (!Identifier.safeParse(modelProfile).success)
+      const modelProfile = values['model-profile'];
+      if (modelProfile !== undefined && !Identifier.safeParse(modelProfile).success)
         throw new CliError('Invalid --model-profile ID.');
       if (values.session !== undefined && !Identifier.safeParse(values.session).success)
         throw new CliError('Invalid --session ID.');
-      const choice = {
-        modelProfile,
-        ...(values.effort !== undefined
-          ? { reasoning: { mode: 'fixed' as const, level: effortLevel(values.effort) } }
-          : {}),
-      };
-      const needsSession = !!values.session;
+      const effort = values.effort === undefined ? undefined : effortLevel(values.effort);
+      const choose = (connection: StudioConnection) =>
+        resolveModelChoice(connection, {
+          session: values.session,
+          modelProfile,
+          demo: values.demo,
+          effort,
+        });
       const session = values.session ? { sessionId: values.session } : {};
       if (io.signal.aborted) return 130;
       if (command === 'run') {
         server = await startServer(values, workspace, io);
         if (io.signal.aborted) return 130;
         const transport = new InProcessTransport(server.coordinator);
-        const connection = needsSession ? await localConnection(server) : null;
-        const starter = connection?.transport ?? transport;
+        const connection = await localConnection(server);
+        const choice = await choose(connection);
+        const starter = values.session ? connection.transport : transport;
         if (io.signal.aborted) return 130;
         const result = await starter.startRun({
           schemaVersion: '0.1',
@@ -302,22 +305,29 @@ export async function runWorkspaceCommand(
         !goal && values.answers
           ? UserAnswerFile.parse(readJson(resolve(io.cwd, values.answers), 'The --answers file'))
           : [];
-      if (!studio) server = await startHeadless(values, workspace);
-      const connection = studio ?? (goal || needsSession ? await localConnection(server!) : null);
+      let connection = studio;
+      if (!connection) {
+        server = await startHeadless(values, workspace);
+        connection = await localConnection(server);
+      }
       if (io.signal.aborted) return 130;
-      if (goal && connection) {
+      if (goal) {
         return await runGoal(
           connection,
           !!studio,
           goal,
           values.session,
-          { choice, mode },
+          async () => ({ choice: await choose(connection), mode }),
           io.newCommandId ?? commandId,
           io,
         );
       }
+      const choice = await choose(connection);
+      if (io.signal.aborted) return 130;
       const result = await executeOnce(
-        connection?.transport ?? new InProcessTransport(server!.coordinator),
+        server && !values.session
+          ? new InProcessTransport(server.coordinator)
+          : connection.transport,
         { brief, choice },
         mode,
         {

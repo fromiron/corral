@@ -2,12 +2,14 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type {
+  AuthOperationOptions,
   Credential,
   CredentialInfo,
   CredentialStore,
   OAuthCredential,
 } from '@earendil-works/pi-ai';
 import { privatePermissions } from '../private-files.ts';
+import type { ModelCredentialStore } from './credential-store.ts';
 import { DEFAULT_PROFILES, type ProfileConfig } from './registry.ts';
 
 // reuse the Codex CLI login, read only. Its access token works with pi-ai's
@@ -85,12 +87,12 @@ export function readCodexLogin(path: string): CodexLogin {
  * login read fresh from its file each time (Codex may have refreshed it meanwhile).
  */
 export class LayeredCredentialStore implements CredentialStore {
-  private readonly own: CredentialStore;
+  private readonly own: ModelCredentialStore;
   private readonly codexPath: string;
   private readonly codexProvider: string;
 
   /** `codexProvider` is the provider the Codex login serves; tests point it at a fake. */
-  constructor(own: CredentialStore, codexPath: string, codexProvider = CODEX_PROVIDER) {
+  constructor(own: ModelCredentialStore, codexPath: string, codexProvider = CODEX_PROVIDER) {
     this.own = own;
     this.codexPath = codexPath;
     this.codexProvider = codexProvider;
@@ -122,14 +124,14 @@ export class LayeredCredentialStore implements CredentialStore {
     return login.state !== 'found' || login.permissionsOk;
   }
 
-  async read(providerId: string): Promise<Credential | undefined> {
-    const own = await this.own.read(providerId);
+  async read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+    const own = await this.own.read(providerId, options);
     this.ownCache.set(providerId, own !== undefined);
     return own ?? this.codex(providerId);
   }
 
-  async list(): Promise<readonly CredentialInfo[]> {
-    const own = await this.own.list();
+  async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+    const own = await this.own.list(options);
     for (const info of own) this.ownCache.set(info.providerId, true);
     const codex = this.codex(this.codexProvider);
     return codex && !own.some((c) => c.providerId === this.codexProvider)
@@ -140,20 +142,27 @@ export class LayeredCredentialStore implements CredentialStore {
   async modify(
     providerId: string,
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
+    options?: AuthOperationOptions,
   ): Promise<Credential | undefined> {
-    const own = await this.own.read(providerId);
+    const own = await this.own.read(providerId, options);
     const codex = own === undefined ? this.codex(providerId) : undefined;
     // A borrowed Codex login is never refreshed or replaced here.
     if (codex) return codex;
-    const next = await this.own.modify(providerId, fn);
+    const next = await this.own.modify(providerId, fn, options);
     this.ownCache.set(providerId, next !== undefined);
     return next;
   }
 
-  async delete(providerId: string): Promise<void> {
+  async delete(providerId: string, options?: AuthOperationOptions): Promise<void> {
     // Signing out removes Corral's own sign-in only; the Codex file is Codex's.
-    await this.own.delete(providerId);
+    await this.own.delete(providerId, options);
     this.ownCache.set(providerId, false);
+  }
+
+  async moveToDecisions(provider: string) {
+    const moved = await this.own.moveToDecisions?.(provider);
+    if (moved) this.ownCache.set(provider, false);
+    return moved ?? false;
   }
 }
 

@@ -3,6 +3,7 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { canonicalJson } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
+import { frozenRecipe, preparationInputs } from '../files/check-preparation.ts';
 import { readBytes, scopedPath } from './paths.ts';
 
 export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -68,6 +69,7 @@ export function executionContent(
   command: DisplayCommand,
   cwd = '.',
   read?: (path: string) => Buffer | null,
+  tree?: string,
 ): EntryContent {
   const inputs: EntryContent['inputs'] = {};
   let dynamic = false,
@@ -249,7 +251,19 @@ export function executionContent(
     if (script) entry(script);
     else dynamic = true;
   };
+  let preparation: { recipe: typeof frozenRecipe; inputDigest: string } | undefined;
   try {
+    if (
+      kind === 'check' &&
+      definition &&
+      typeof definition === 'object' &&
+      'preparation' in definition &&
+      definition.preparation === 'pnpm_frozen'
+    ) {
+      const frozen = preparationInputs(root, tree);
+      preparation = { recipe: frozenRecipe, inputDigest: frozen.inputDigest };
+      for (const [path, hash] of Object.entries(frozen.files)) if (hash) inputs[path] = { hash };
+    }
     if (typeof command === 'string') inspectShell(command, 0);
     else inspectArgv(command, 0);
     if (kind === 'mcp' && definition && typeof definition === 'object' && 'browser' in definition) {
@@ -276,6 +290,14 @@ export function executionContent(
     inputs,
     dynamic,
     valid,
-    digest: hashValue({ kind, id, definition, files, dynamic, valid }),
+    digest: hashValue({
+      kind,
+      id,
+      definition,
+      files,
+      dynamic,
+      valid,
+      ...(preparation ? { preparation } : {}),
+    }),
   };
 }

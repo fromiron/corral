@@ -3,7 +3,7 @@ import {
   type AttemptGroupMember,
   TERMINAL_WORK_PHASES,
 } from '@corral/contracts';
-import { focusRing } from '@corral/react/components';
+import { focusRingOutside } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { Fragment } from 'react';
 import { useTranslations } from 'use-intl';
@@ -40,7 +40,7 @@ export function AttemptRounds({ member }: { member: AttemptGroupMember }) {
                 params={{ sessionId }}
                 search={{ scope: 'runs', runId: before, otherRunId: runId }}
                 aria-label={t('between', { from: index, to: index + 1 })}
-                className={`rounded-sm text-muted-foreground hover:text-foreground ${focusRing}`}
+                className={`rounded-sm text-muted-foreground hover:text-foreground ${focusRingOutside}`}
               >
                 →
               </Link>
@@ -49,7 +49,7 @@ export function AttemptRounds({ member }: { member: AttemptGroupMember }) {
               to="/sessions/$sessionId"
               params={{ sessionId }}
               search={{ panel: 'run', run: runId, trace: true }}
-              className={`rounded-sm underline underline-offset-2 ${focusRing}`}
+              className={`rounded-sm underline underline-offset-2 ${focusRingOutside}`}
               aria-label={t('round', { index: index + 1 })}
             >
               {index ? index + 1 : t('round', { index: 1 })}

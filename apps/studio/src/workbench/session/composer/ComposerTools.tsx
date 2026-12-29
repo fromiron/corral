@@ -20,6 +20,7 @@ import { stashKeyLabel } from '../../../shortcuts.ts';
 import { AutoModelMenu } from '../../AutoModelMenu.tsx';
 import { useExternalAgents } from '../../automation.ts';
 import { GitBranchPicker } from '../../GitBranchPicker.tsx';
+import { NO_MODEL } from '../../implicitChoice.ts';
 import { PermissionChip } from '../../PermissionModePicker.tsx';
 import type { ProfileInfo } from '../../useModels.ts';
 import { FolderAccessNotice, type FolderState } from '../../WorkFolderNotice.tsx';
@@ -281,7 +282,7 @@ function ExternalAgentModelMenu(props: ComponentProps<typeof AutoModelMenu>) {
   return <AutoModelMenu {...props} {...(agents ? { agents } : {})} />;
 }
 
-const startsRun = (intent: SessionIntent) => intent === 'next' || intent === 'queue';
+export const startsRun = (intent: SessionIntent) => intent === 'next' || intent === 'queue';
 
 export function RequestModel({
   intent,
@@ -291,6 +292,7 @@ export function RequestModel({
   readOnly = false,
   choice,
   profiles,
+  unread,
   busy,
   open,
   onOpenChange,
@@ -303,21 +305,24 @@ export function RequestModel({
   readOnly?: boolean;
   choice: ModelChoice;
   profiles: ProfileInfo[] | null;
+  unread: boolean;
   busy: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onChange: (value: ModelChoice) => void;
 }) {
   const ModelMenu = externalAgents ? ExternalAgentModelMenu : AutoModelMenu;
+  const t = useTranslations('Sessions');
   if (!startsRun(intent) || !(profiles || browserMode)) return null;
   return (
     <ModelMenu
       limitShortcut
       readOnly={readOnly}
-      value={choice}
+      value={unread ? NO_MODEL : choice}
+      {...(unread ? { missingName: t('autoModel') } : {})}
       profiles={profiles ?? []}
       simulation={simulatedDefault ? (browserMode ? 'demo' : 'server') : null}
-      showReasoning
+      showReasoning={!unread}
       disabled={busy}
       open={open}
       onOpenChange={onOpenChange}

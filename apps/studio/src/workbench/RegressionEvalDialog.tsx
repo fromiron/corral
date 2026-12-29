@@ -139,7 +139,7 @@ function EvalDialog({
     form?.name.trim() && form.passesWhen.trim() && form.context.whatWentWrong.trim(),
   );
   const failure = error ? (
-    <p role="alert" className="text-danger">
+    <p role="alert" className="text-destructive">
       {error}
     </p>
   ) : null;

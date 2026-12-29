@@ -6,7 +6,7 @@ import type {
 } from '@corral/client';
 import { ApiError } from '@corral/client';
 import { DeploymentReadback } from '@corral/contracts';
-import { Button, Checkbox, fontWeights, Select } from '@corral/react/components';
+import { Button, Checkbox, cn, fontWeights, linkClass, Select } from '@corral/react/components';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { WorkspacesClient } from '../demo/workspaces-client.ts';
@@ -249,7 +249,7 @@ function Tasks({
     });
   if (!list)
     return error ? (
-      <p role="alert" className="text-caption text-danger">
+      <p role="alert" className="text-caption text-destructive">
         {error}
       </p>
     ) : null;
@@ -359,7 +359,7 @@ function Tasks({
           ) : null}
           {result?.url ? (
             <a
-              className="break-all underline"
+              className={cn(linkClass, 'break-all')}
               href={result.url}
               target="_blank"
               rel="noopener noreferrer"
@@ -460,7 +460,7 @@ function Tasks({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="break-words text-caption text-danger">
+        <p role="alert" className="break-words text-caption text-destructive">
           {error}
         </p>
       ) : null}

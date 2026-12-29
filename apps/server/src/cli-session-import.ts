@@ -181,17 +181,15 @@ function transcriptParser(
     } catch {
       return;
     }
-    if (
-      source === 'claude_code' &&
-      !record.isSidechain &&
-      (record.type === 'user' || record.type === 'assistant')
-    ) {
-      const id = string(record.sessionId);
+    if (source === 'claude_code' && !record.isSidechain) {
       const directory = string(record.cwd);
-      if ((id && nativeSessionId && id !== nativeSessionId) || (directory && !inProject(directory)))
-        return;
-      nativeSessionId ||= id;
-      cwd ||= directory;
+      if (Object.hasOwn(record, 'cwd') && !inProject(directory)) return 'foreign';
+      if (record.type === 'user' || record.type === 'assistant') {
+        const id = string(record.sessionId);
+        if (id && nativeSessionId && id !== nativeSessionId) return 'foreign';
+        nativeSessionId ||= id;
+        cwd ||= directory;
+      }
     } else if (source === 'codex' && record.type === 'session_meta') {
       const payload = object(record.payload);
       const id = string(payload.id ?? payload.session_id);
@@ -236,7 +234,10 @@ function transcriptParser(
       if (!firstUser || !/^[A-Za-z0-9_-]{1,120}$/.test(nativeSessionId)) return null;
       const messages =
         firstUser.index < (recent[0]?.index ?? 0) ? [firstUser, ...recent.slice(1)] : recent;
-      const title = (firstUser.text.split('\n', 1)[0] ?? '').slice(0, 120).trim();
+      const title = (firstUser.text.split('\n', 1)[0] ?? '')
+        .slice(0, 120)
+        .replace(/\p{Cs}$/u, '')
+        .trim();
       return {
         nativeSessionId,
         title,

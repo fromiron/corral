@@ -21,6 +21,7 @@ import {
   useAgentName,
   useRunDisplay,
   useRunPast,
+  useSimulatedText,
 } from '@corral/react';
 import {
   Accordion,
@@ -35,6 +36,7 @@ import {
   FailureNotice,
   fontWeights,
   formatClock,
+  linkClass,
   Menu,
   MenuItem,
   MenuPopup,
@@ -405,6 +407,7 @@ function RunWorkspace({
   const releasedAt =
     evidence?.retention.tierB === 'released' ? evidence.retention.releasedAt : null;
   const shown = past ? past.snapshot.projection : projection;
+  const say = useSimulatedText(shown?.mode);
   const graph = useMemo(() => buildRunAgentGraph(shown), [shown]);
   const graphNode = (executionId: string) =>
     graph.nodes.find((node) => node.executionIds.includes(executionId))?.id ?? null;
@@ -779,14 +782,14 @@ function RunWorkspace({
         projection={shown}
         events={shownEvents}
         snapshot={snapshot}
-        progressText={progressText}
+        progressText={progressText && say(progressText)}
         output={
           outputRef
             ? {
                 readable: readableOutput(outputRef),
                 ...(outputText === undefined || shown.artifacts[outputRef]?.media
                   ? {}
-                  : { text: outputText }),
+                  : { text: say(outputText) }),
                 open: () => openArtifact(outputRef),
               }
             : null
@@ -1801,7 +1804,7 @@ function RunFacts({
           to="/runs/$runId"
           params={{ runId: projection.startedFrom.runId }}
           search={{ artifact: projection.startedFrom.artifactVersionId }}
-          className="underline"
+          className={linkClass}
         >
           {t('startedFromLink', {
             name: projection.startedFrom.artifactVersionId,

@@ -4,6 +4,7 @@ import {
   Button,
   cn,
   DisclosureChevron,
+  focusRing,
   Provenance,
   StatusBadge,
   shortTree,
@@ -13,6 +14,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -23,10 +25,11 @@ type Side = Row['base'];
 
 const RANK: Record<Row['change'], number> = {
   newly_failing: 0,
-  fixed: 1,
-  unchanged: 2,
-  only_on_head: 2,
-  not_run: 2,
+  comparison_unavailable: 1,
+  fixed: 2,
+  unchanged: 3,
+  only_on_head: 3,
+  not_run: 3,
 };
 
 const STATUS: Record<Side['verdict'], string> = {
@@ -47,7 +50,7 @@ export function ChecksCompare({
   block,
   baseTree,
   headTree,
-  reports = new Map(),
+  reports,
 }: {
   block: ChecksCompareBlock;
   baseTree: string;
@@ -55,6 +58,8 @@ export function ChecksCompare({
   reports?: ReadonlyMap<string, VerificationResultView>;
 }) {
   const t = useTranslations('ProofBrief.checks');
+  const unavailable = useTranslations('ProofBrief.unavailable');
+  const { next } = useUnconfirmedChecks();
   const id = useId();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const rows = block.rows.toSorted((a, b) => RANK[a.change] - RANK[b.change]);
@@ -66,7 +71,7 @@ export function ChecksCompare({
     });
   const report = (side: Side) => {
     const source = sourceOf(side);
-    return source ? reports.get(source) : undefined;
+    return source ? reports?.get(source) : undefined;
   };
   const columns = [
     { key: 'check', label: t('check') },
@@ -98,27 +103,65 @@ export function ChecksCompare({
             ? 'text-destructive'
             : row.change === 'fixed'
               ? 'text-foreground'
-              : 'text-muted-foreground',
+              : row.change === 'comparison_unavailable'
+                ? 'text-warning'
+                : 'text-muted-foreground',
         )}
       >
-        {t(`changes.${row.change}`)}
+        {row.change === 'comparison_unavailable'
+          ? unavailable('title')
+          : t(`changes.${row.change}`)}
+        {row.comparisonReason ? (
+          <span className="block text-caption text-muted-foreground">
+            {t(`conditions.${row.comparisonReason}`)}
+          </span>
+        ) : null}
       </span>
     ),
   });
   const output = (row: Row, place: string) => {
-    const shown = report(row.head) ?? report(row.base);
+    const ran = (['head', 'base'] as const).filter((side) => row[side].verdict !== 'not_run');
     return (
-      <section
+      <div
         id={`${id}-${place}-${row.commandId}`}
-        aria-label={t('output', { name: row.name })}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls and must be reachable by keyboard
-        tabIndex={0}
-        className="max-h-64 min-w-0 overflow-auto rounded-lg bg-muted p-2"
+        className="flex min-w-0 flex-col gap-3 text-caption"
       >
-        <pre className="m-0 font-mono text-caption whitespace-pre-wrap wrap-anywhere">
-          {shown?.output || t('noOutput')}
-        </pre>
-      </section>
+        {ran.length ? null : <p className="m-0 text-muted-foreground">{t('noOutput')}</p>}
+        {ran.map((side) => {
+          const shown = report(row[side]);
+          const step = next(row[side].reason);
+          return (
+            <div
+              key={side}
+              data-output-side={side}
+              aria-busy={!reports || undefined}
+              className="flex min-w-0 flex-col gap-1"
+            >
+              <p className="m-0 text-muted-foreground">{t(`output.${side}`)}</p>
+              {step ? <p className="m-0">{step}</p> : null}
+              {shown?.output ? (
+                <section
+                  aria-label={`${t(`output.${side}`)} · ${row.name}`}
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: the output scrolls and must be reachable by keyboard
+                  tabIndex={0}
+                  className={cn(
+                    'max-h-64 min-w-0 overflow-auto rounded-lg bg-muted p-2',
+                    focusRing,
+                  )}
+                >
+                  <pre className="m-0 font-mono whitespace-pre-wrap wrap-anywhere">
+                    {shown.output}
+                  </pre>
+                </section>
+              ) : !reports ? null : (
+                <p className="m-0 text-muted-foreground">
+                  {t(shown ? 'noOutput' : 'outputUnread')}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
     );
   };
   return (
@@ -172,7 +215,7 @@ export function ChecksCompare({
                 <li
                   key={row.commandId}
                   data-check-row={row.commandId}
-                  className="flex min-w-0 flex-col gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0"
+                  className="flex min-w-0 flex-col gap-2 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 last:pb-0"
                 >
                   <dl className="m-0 flex min-w-0 flex-col gap-2">
                     {columns.map((column) => (
@@ -269,6 +312,7 @@ function StructuralChecks({ pair }: { pair: NonNullable<ChecksCompareBlock['stru
 
 function SideCell({ side, report }: { side: Side; report: VerificationResultView | undefined }) {
   const t = useTranslations('ProofBrief.checks');
+  const { reason } = useUnconfirmedChecks();
   const format = useFormatter();
   const seconds =
     side.verdict !== 'not_run' && report?.durationMs != null
@@ -289,6 +333,11 @@ function SideCell({ side, report }: { side: Side; report: VerificationResultView
         <span className="text-caption tabular-nums text-muted-foreground">{seconds}</span>
       ) : null}
       {side.provenance.kind === 'stale' ? <Provenance provenance={side.provenance} /> : null}
+      {side.reason ? (
+        <span className="basis-full text-caption text-warning wrap-anywhere">
+          {reason({ name: '', reason: side.reason })}
+        </span>
+      ) : null}
     </span>
   );
 }

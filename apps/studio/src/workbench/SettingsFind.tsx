@@ -114,7 +114,7 @@ export function SettingsFind({
         />
       </div>
       {query.trim() ? (
-        <div className="absolute top-full left-0 mt-1 max-h-96 w-full min-w-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-lg">
+        <div className="absolute top-full left-0 mt-1 max-h-96 w-full min-w-72 overflow-auto rounded-lg border border-border bg-card p-1 shadow-surface-4">
           {results.length ? (
             <ul ref={list} className="m-0 list-none p-0">
               {sections.map((section) => (
@@ -127,7 +127,8 @@ export function SettingsFind({
                         <li key={item.id}>
                           <Button
                             variant="ghost"
-                            className="w-full justify-start"
+                            size="row"
+                            className="w-full"
                             aria-label={`${item.labels[locale]} (${label(section)})`}
                             onKeyDown={onKeyDown}
                             onClick={() => void choose(item)}
@@ -141,7 +142,7 @@ export function SettingsFind({
               ))}
             </ul>
           ) : (
-            <p role="status" className="m-2 text-ui text-muted-foreground">
+            <p role="status" className="m-2 text-body text-muted-foreground">
               {t('noSettings')}
             </p>
           )}

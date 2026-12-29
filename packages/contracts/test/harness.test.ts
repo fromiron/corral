@@ -57,7 +57,9 @@ it('resource entries stay relative to immutable bundles', () => {
   ).toBe(false);
 });
 
-import { RegisteredMcpServer } from '../src/project-tools.ts';
+import { RegisteredCheck, RegisteredMcpServer } from '../src/project-tools.ts';
+import { SharedItem } from '../src/repo-config.ts';
+import { CheckPlan, VerificationOwner } from '../src/verification.ts';
 
 it('MCP server IDs cannot contain the tool namespace separator', () => {
   const server = {
@@ -195,4 +197,129 @@ describe('model-visible tools', () => {
       expect(tools).not.toContain(tool);
     }
   });
+});
+
+it('binds a direct snapshot to a session and operation without accepting a Run or caller tree', async () => {
+  const owner = {
+    kind: 'direct_snapshot',
+    sessionId: 'session',
+    operationId: 'check_1',
+    bindingId: 'binding',
+    identity: 'a'.repeat(64),
+    capturedAt: '2026-01-01T00:00:00.000Z',
+  };
+  expect(VerificationOwner.parse(owner)).toEqual(owner);
+  for (const invalid of [{ runId: 'run' }, { identity: 'a' }, { capturedAt: 'yesterday' }])
+    expect(VerificationOwner.safeParse({ ...owner, ...invalid }).success).toBe(false);
+  const { StartSnapshotVerification } = await import('../src/verification.ts');
+  const body = {
+    operationId: owner.operationId,
+    commandId: 'unit',
+    expectedBindingId: owner.bindingId,
+    expectedIdentity: owner.identity,
+    expectedChecksRevision: 1,
+  };
+  expect(StartSnapshotVerification.parse(body)).toEqual(body);
+  for (const invalid of [
+    { operationId: undefined },
+    { expectedChecksRevision: -1 },
+    { tree: 'a'.repeat(40) },
+    { argv: ['true'] },
+  ])
+    expect(StartSnapshotVerification.safeParse({ ...body, ...invalid }).success).toBe(false);
+});
+
+it('limits frozen installation to local checks with a host-selected plan and deadline', () => {
+  const command = {
+    id: 'test',
+    name: 'Test',
+    argv: ['pnpm', 'test'],
+    timeoutMs: 60000,
+    preparation: 'pnpm_frozen',
+  };
+  expect(RegisteredCheck.parse(command)).toEqual(command);
+  expect(
+    SharedItem.safeParse({ kind: 'check', path: 'checks.json', definition: command }).success,
+  ).toBe(false);
+  const preparation = { method: 'pnpm_frozen', inputDigest: 'a'.repeat(64), timeoutMs: 300000 };
+  const plan = {
+    commandId: command.id,
+    name: command.name,
+    argv: command.argv,
+    timeoutMs: command.timeoutMs,
+    configRevision: 1,
+    tree: 'd'.repeat(40),
+    fingerprint: 'e'.repeat(64),
+    preparation,
+  };
+  expect(CheckPlan.parse(plan)).toEqual(plan);
+  for (const invalid of [
+    { method: 'npm' },
+    { timeoutMs: 1 },
+    { argv: ['install'] },
+    { inputDigest: 'a' },
+  ])
+    expect(
+      CheckPlan.safeParse({ ...plan, preparation: { ...preparation, ...invalid } }).success,
+    ).toBe(false);
+  const lsp = {
+    ...plan,
+    purpose: 'lsp',
+    query: { operation: 'diagnostics', serverId: command.id, path: 'test.ts' },
+  };
+  expect(CheckPlan.safeParse(lsp).success).toBe(false);
+  expect(CheckPlan.safeParse({ ...lsp, preparation: undefined }).success).toBe(true);
+});
+
+it('bounds registration candidates to a single editable check and keeps observed commands private', async () => {
+  const { CheckRegistrationCandidate, ObservedRunCommand } = await import('../src/index.ts');
+  const candidate = { name: 'test:ci', argv: ['pnpm', 'run', 'test:ci'] };
+  expect(CheckRegistrationCandidate.parse(candidate)).toEqual(candidate);
+  for (const invalid of [
+    { name: 'a=b' },
+    { name: 'x\n' },
+    { name: '\tname' },
+    { name: 'a\u2028b' },
+    { name: 'x'.repeat(81) },
+    { argv: ['a\rb'] },
+    { argv: ['a\u2029b'] },
+    { argv: ['\x1b'] },
+    { argv: ['x'.repeat(501)] },
+    { argv: Array(31).fill('x') },
+    { argv: [] },
+    { preparation: 'pnpm_frozen' },
+  ])
+    expect(CheckRegistrationCandidate.safeParse({ ...candidate, ...invalid }).success).toBe(false);
+  const fact = {
+    operationId: 'op',
+    outcome: 'exited',
+    exitCode: 1,
+    signal: null,
+    endedAt: '2026-12-01T00:00:00Z',
+    durationMs: null,
+    changedDuring: false,
+    differsFromEnd: null,
+  };
+  const summary = {
+    ...fact,
+    display: 'pnpm run test:ci',
+    cwd: '.',
+    kind: 'test',
+    registrationCandidate: candidate,
+    earlier: [fact],
+    truncated: false,
+  };
+  expect(ObservedRunCommand.parse(summary)).toEqual(summary);
+  for (const invalid of [
+    { argv: candidate.argv },
+    { output: 'log' },
+    { env: {} },
+    { executable: '/bin/sh' },
+    { display: 'x'.repeat(513) },
+    { cwd: '../repo' },
+    { earlier: Array(4).fill(fact) },
+    { earlier: [{ ...fact, display: 'extra' }] },
+    { endedAt: 'yesterday' },
+  ])
+    expect(ObservedRunCommand.safeParse({ ...summary, ...invalid }).success).toBe(false);
 });

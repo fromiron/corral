@@ -733,6 +733,27 @@ it.each([
         );
       }, WAIT);
       expect(work.checks?.some((check) => check.commandId === 'missing')).toBe(false);
+      await f.handoffs.rediscuss(f.id, started.commandId, {
+        commandId: 'discuss_checks',
+        mode: 'mock',
+      });
+      const meeting = await new MeetingsApi(f.options).view(f.id);
+      expect(meeting?.rounds.at(-1)?.workResult).toMatchObject({
+        diagnostics: { runId: work.currentRunId },
+        phase: 'completed',
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: 'unit', verdict: 'pass' }),
+          expect.objectContaining({ name: 'lint', verdict: 'fail', reason: 'already_failing' }),
+        ]),
+        additionalChecks: [
+          {
+            name: 'missing',
+            reason: 'command_not_found',
+            missingCommand: 'corral-missing-handoff-check',
+          },
+        ],
+      });
+      expect(current().runIds).toEqual(work.runIds);
     }
     const status = await f.options.fetch(f.server.url + '/api/v1/assistant/status');
     const row = ((await status.json()) as WorkspaceStatus).finished.rows.find(
@@ -1040,6 +1061,38 @@ it('compares with the prepared start tree and treats inconclusive baselines as a
   expect(f.replies).toHaveLength(1);
 }, 15000);
 
+it('never repairs a failure against a different baseline toolchain', async () => {
+  const f = await gitMeeting(null, true, ['broken']);
+  f.db.exec(`CREATE TRIGGER changed_toolchain AFTER UPDATE OF report_json ON verifications
+    WHEN json_extract(NEW.report_json,'$.owner.base')=1 AND json_extract(NEW.report_json,'$.state')='completed'
+    BEGIN
+      UPDATE verifications SET report_json=json_set(report_json,'$.comparisonFingerprint','${'f'.repeat(64)}') WHERE id=NEW.id;
+    END`);
+  const { handoff } = await f.handoffs.send(f.id, f.request);
+  f.target(handoff.targetSessionId);
+  const started = await f.waitFor('started');
+  const work = await vi.waitFor(() => {
+    const work = f.server.coordinator.getWorkRequest(started.requestId!);
+    expect(work?.phase).toMatch(/^(completed|needs_revision)$/);
+    return work;
+  }, WAIT);
+  expect(work).toMatchObject({
+    phase: 'completed',
+    round: 1,
+    checks: [{ commandId: 'broken', verdict: 'fail', advisory: 'baseline_unavailable' }],
+  });
+  expect(f.replies).toHaveLength(1);
+  expect((await f.workspaces.proofBrief(handoff.targetSessionId)).checksCompare.rows).toMatchObject(
+    [
+      {
+        commandId: 'broken',
+        change: 'comparison_unavailable',
+        comparisonReason: 'configuration_changed',
+      },
+    ],
+  );
+}, 15000);
+
 it('still gates an unfixed regression after the repair round', async () => {
   const f = await gitMeeting(null, true, ['broken']);
   const { handoff } = await f.handoffs.send(f.id, f.request);
@@ -1069,7 +1122,14 @@ it('keeps a timed-out automatic check advisory without a second execution in the
       expect(f.server.coordinator.getWorkRequest(started.requestId!)).toMatchObject({
         phase: 'completed',
         round: 1,
-        checks: [{ commandId: 'timeout', verdict: 'unverified', advisory: 'unavailable' }],
+        checks: [
+          {
+            commandId: 'timeout',
+            verdict: 'unverified',
+            advisory: 'unavailable',
+            reason: 'timed_out',
+          },
+        ],
       }),
     WAIT,
   );
@@ -1078,6 +1138,24 @@ it('keeps a timed-out automatic check advisory without a second execution in the
     expect(result.checkQueue).toEqual([]);
     expect(result.checks).toHaveLength(1);
   }, WAIT);
+  const work = f.server.coordinator.getWorkRequest(started.requestId!)!;
+  const report = { verificationId: work.checks![0]!.verificationId, reason: 'timed_out' };
+  const result = await f.workspaces.runResultBundle!(handoff.targetSessionId, started.runId!);
+  expect(result.checks).toMatchObject([
+    { ...report, verdict: 'inconclusive', qualifiesForRunEnd: false },
+  ]);
+  expect((await f.workspaces.proofBrief(handoff.targetSessionId)).checksCompare.rows).toMatchObject(
+    [
+      {
+        change: 'comparison_unavailable',
+        head: {
+          verdict: 'inconclusive',
+          reason: report.reason,
+          provenance: { sourceId: report.verificationId },
+        },
+      },
+    ],
+  );
 }, 15000);
 
 it('stops before a repair even when a passing baseline arrives after cancellation', async () => {

@@ -65,13 +65,24 @@ export const UpdateExternalAgent = z
       .refine(uniqueNames)
       .optional(),
     customModels: customModels.optional(),
+    modelAvailability: z.strictObject({ modelId: acpText, enabled: z.boolean() }).optional(),
     protocolPreference: AcpProtocolPreference.optional(),
   })
   .refine(
-    ({ command, environment, customModels, protocolPreference }) =>
-      !!(command || environment || customModels || protocolPreference),
+    ({ command, environment, customModels, modelAvailability, protocolPreference }) =>
+      !!(command || environment || customModels || modelAvailability || protocolPreference),
   );
 export type UpdateExternalAgent = z.infer<typeof UpdateExternalAgent>;
+export function updatedAgentAvailability(
+  previous: string[] | undefined,
+  change: UpdateExternalAgent['modelAvailability'],
+) {
+  if (!change) return {};
+  const disabled = new Set(previous);
+  if (change.enabled) disabled.delete(change.modelId);
+  else disabled.add(change.modelId);
+  return { disabledModels: [...disabled] };
+}
 export const ExternalAgent = z.strictObject({
   agentId: Identifier,
   name,
@@ -79,6 +90,7 @@ export const ExternalAgent = z.strictObject({
   command: AgentCommand,
   environment: ExternalAgentEnvironment.optional(),
   customModels: customModels.optional(),
+  disabledModels: z.array(acpText).optional(),
   installation: AcpRegistryInstallation.optional(),
   protocol: z.literal('acp-v1'),
   protocolPreference: AcpProtocolPreference.optional(),

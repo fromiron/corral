@@ -12,7 +12,16 @@ const fixture = vi.hoisted(() => ({ services: {} as any }));
 vi.mock('../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('use-intl', async (original) => ({
   ...(await original<typeof import('use-intl')>()),
-  useTranslations: () => Object.assign((key: string) => key, { has: () => true }),
+  useTranslations: () =>
+    Object.assign(
+      (key: string, values?: { detail?: string; command?: string }) =>
+        key === 'checksUnconfirmed'
+          ? values?.detail
+          : key === 'commandMissing'
+            ? values?.command
+            : key,
+      { has: () => true },
+    ),
   useFormatter: () => ({ dateTime: () => 'time' }),
 }));
 vi.mock('./useSessionAge.ts', () => ({ useSessionAge: () => (iso: string) => iso }));
@@ -515,6 +524,29 @@ describe('what became of a handoff', () => {
     expect((await show([ended()], evidence({ checks: [] }))).said[0]).toContain('checksNone');
   });
 
+  it('shows a queue-only start failure alongside a pass and an existing failure without treating it as a failed check', async () => {
+    const checks = [
+      check(),
+      check({ commandId: 'lint', name: 'Lint', verdict: 'fail', advisory: 'already_failing' }),
+    ];
+    const checkQueue = [
+      { commandId: 'smoke', name: 'Smoke', state: 'skipped', reason: 'start_failed' },
+    ];
+    const f = await show([ended()], evidence({ checks, checkQueue }));
+    expect(f.said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'checksAlreadyFailing: Lint',
+      'Smoke: reason.start_failed',
+    ]);
+    await act(async () => f.named('details').click());
+    expect([...f.container.querySelectorAll('li li')].map((row) => row.textContent)).toEqual([
+      'unitpass',
+      'LintchecksAlreadyFailing',
+      'Smokereason.start_failed',
+    ]);
+  });
+
   it('names the command that a check could not find, instead of saying nothing was checked', async () => {
     const checkQueue = [
       {
@@ -527,13 +559,13 @@ describe('what became of a handoff', () => {
     ];
     expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
       'completed',
-      'checksMissing',
+      'Unit: pnpm',
     ]);
     const other = check({ commandId: 'lint', name: 'lint' });
     expect((await show([ended()], evidence({ checks: [other], checkQueue }))).said[0]).toEqual([
       'completed',
       'checksPassed',
-      'checksMissing',
+      'Unit: pnpm',
     ]);
   });
 
@@ -569,20 +601,26 @@ describe('what became of a handoff', () => {
       { ...skipped, commandId: 'other', name: 'Not selected' },
     ];
     const f = await show([ended()], evidence({ checkQueue }));
-    expect(f.said[0]).toEqual(['completed', 'checksPassed', 'checksUnjudged: Lint scripts']);
+    expect(f.said[0]).toEqual([
+      'completed',
+      'checksPassed',
+      'Lint scripts: reason.untrusted_content +1',
+    ]);
     await act(async () => f.named('details').click());
     expect([...f.container.querySelectorAll('li li')].map((row) => row.textContent)).toEqual([
       'unitpass',
-      'Lint scriptsunverified',
+      'Lint scriptsreason.untrusted_content',
+      'Not selectedreason.untrusted_content',
     ]);
     expect((await show([ended()], evidence({ checks: [], checkQueue }))).said[0]).toEqual([
       'completed',
-      'checksUnjudged: Lint scripts',
+      'Lint scripts: reason.untrusted_content +1',
     ]);
     const lint = check({ name: 'Lint scripts', commandId: 'lint' });
     expect((await show([ended()], evidence({ checks: [lint], checkQueue }))).said[0]).toEqual([
       'completed',
       'checksPassed',
+      'Not selected: reason.untrusted_content',
     ]);
   });
 
@@ -605,7 +643,7 @@ describe('what became of a handoff', () => {
     expect(await words()).toEqual([
       'completed',
       'checksNoBaseline: types',
-      'checksUnjudged: smoke',
+      'smoke: reason.unavailable',
     ]);
     const missing = {
       commandId: 'smoke',
@@ -614,11 +652,7 @@ describe('what became of a handoff', () => {
       reason: 'command_not_found',
       missingCommand: 'pnpm',
     };
-    expect(await words([missing])).toEqual([
-      'completed',
-      'checksNoBaseline: types',
-      'checksMissing',
-    ]);
+    expect(await words([missing])).toEqual(['completed', 'checksNoBaseline: types', 'smoke: pnpm']);
   });
 
   it('says that the work was fixed again on its own, only when it was', async () => {

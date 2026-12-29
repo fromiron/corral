@@ -4,17 +4,20 @@ import {
   Button,
   Collapse,
   DisclosureChevron,
-  focusRing,
+  focusRingOutside,
   SafeMarkdown,
   Tooltip,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
+  type CheckRow,
   CheckRows,
   OutcomeWords,
   phaseIcon,
+  unambiguousCheckReason,
   useWorkWords,
 } from '../../workbench/handoffOutcome.tsx';
 import { MeetingDiagnostics } from '../../workbench/MeetingDiagnostics.tsx';
@@ -36,6 +39,7 @@ export function WorkResultCard({
 }) {
   const t = useTranslations('MeetingsHandoff');
   const phases = useTranslations('WorkResult');
+  const unconfirmedChecks = useUnconfirmedChecks();
   const say = useWorkWords();
   const details = useId();
   const [open, setOpen] = useState(false);
@@ -55,19 +59,29 @@ export function WorkResultCard({
   );
   const failed = judged.filter(({ verdict }) => verdict === 'fail');
   const unjudged = checks.filter((check) => !judged.includes(check) && !advisoryOf(check));
+  const additional = result.additionalChecks ?? [];
   const why = `reasons.${reason}`;
+  const listed = unambiguousCheckReason(reason);
+  const reasonListed = !!listed && checks.some((check) => check.name && check.reason === reason);
+  const whyText =
+    !reason || reasonListed
+      ? null
+      : phases.has(why)
+        ? phases(why)
+        : listed && unconfirmedChecks.reason({ name: '', reason: listed });
   const words = [
     { key: 'state', text: say.result(result) },
-    ...say.checks(judged.length, failed.length, namesOf(failed)),
+    ...say.checks(judged.length, failed.length, namesOf(failed), additional.length > 0),
     ...say.advised(advised),
-    ...say.unjudged(unjudged.length, namesOf(unjudged)),
+    ...say.unjudged(unjudged.length, namesOf(unjudged), additional.length > 0),
+    ...say.unconfirmed(additional, true),
     ...say.fixes(result.round - 1),
   ];
   return (
     <section
       aria-label={t('workResult')}
       data-meeting-work-result
-      className="mb-1 w-full max-w-md rounded-xl border border-border/60 bg-card text-body"
+      className="mb-1 w-full max-w-md rounded-xl border border-border-subtle bg-card text-body"
     >
       <div className="flex items-start gap-2.5 py-2 ps-3 pe-1.5">
         <span className="grid h-5 shrink-0 place-items-center">
@@ -78,7 +92,7 @@ export function WorkResultCard({
             <Link
               to="/sessions/$sessionId"
               params={{ sessionId: targetSessionId }}
-              className={`truncate rounded-sm hover:underline ${focusRing}`}
+              className={`truncate rounded-sm hover:underline ${focusRingOutside}`}
               style={semibold}
             >
               {title}
@@ -112,19 +126,37 @@ export function WorkResultCard({
       </div>
       <Collapse open={open} id={details}>
         <div className="grid gap-3 ps-9 pe-3 pb-3 wrap-anywhere">
-          {reason && phases.has(why) ? <p>{phases(why)}</p> : null}
+          {whyText ? <p>{whyText}</p> : null}
           {text ? <SafeMarkdown text={text} /> : null}
           {result.shortened ? (
             <p className="text-caption text-muted-foreground">{t('resultShortened')}</p>
           ) : null}
           <CheckRows
-            rows={checks.flatMap((check) => {
-              const { name, verdict } = check;
-              if (!name) return [];
-              const judgement =
-                verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
-              return [{ key: name, name, verdict: advisoryOf(check) ?? judgement }];
-            })}
+            rows={[
+              ...checks.flatMap<CheckRow>((check) => {
+                const { name, verdict } = check;
+                if (!name) return [];
+                const judgement =
+                  verdict === 'pass' ? verdict : verdict === 'fail' ? verdict : 'unavailable';
+                const unjudged =
+                  judgement === 'unavailable' ? unambiguousCheckReason(check.reason) : undefined;
+                return [
+                  {
+                    key: name,
+                    name,
+                    verdict: advisoryOf(check) ?? judgement,
+                    ...(unjudged ? { unconfirmed: { name, reason: unjudged } } : {}),
+                  },
+                ];
+              }),
+              ...additional.map((entry, index) => ({
+                key: 'extra-' + index,
+                name: entry.name,
+                verdict: 'unavailable' as const,
+                unconfirmed: entry,
+                additional: true,
+              })),
+            ]}
           />
           <MeetingDiagnostics
             text={Object.entries({ ...diagnostics, ...(reason ? { reason } : {}) })

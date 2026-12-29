@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
-  EmptyState,
+  EmptyView,
   fontWeights,
   InputField,
   InputGroup,
@@ -30,6 +30,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   Page,
+  rowClass,
   SectionLabel,
   TabItem,
   Table,
@@ -74,8 +75,10 @@ import { latestEmptySession } from '../../workbench/emptySession.ts';
 import { FirstRequest } from '../../workbench/FirstRequestCard.tsx';
 import {
   firstCreation,
+  forgetFirstChoice,
   forgetFirstCreation,
   pendingFirstCreation,
+  readFirstChoice,
   readFirstDraft,
   transferFirstDraft,
 } from '../../workbench/firstRequest.ts';
@@ -83,8 +86,10 @@ import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
 import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
+import { usePreferences } from '../../workbench/preferences.ts';
 import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
+import { rowFocus } from '../../workbench/rowFocus.ts';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
@@ -151,11 +156,7 @@ export function WorkspacePage() {
   return (
     <WorkbenchLayout
       main={
-        <main
-          id="studio-main"
-          tabIndex={-1}
-          className="flex min-h-0 flex-1 flex-col focus-visible:-outline-offset-2"
-        >
+        <main id="studio-main" tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
           <Page
             title={shown}
             toolbar={
@@ -200,12 +201,15 @@ export function WorkspacePage() {
                         </Button>
                       </>
                     )}
-                    <ProjectMenu
-                      key={projectId}
-                      project={project}
-                      linked={folder.state === 'ready' && !folder.binding.missing}
-                      onError={(message) => setErrors([message])}
-                    />
+                    {/* One box: an open menu adds focus guards, and the order above counts children. */}
+                    <div className="flex">
+                      <ProjectMenu
+                        key={projectId}
+                        project={project}
+                        linked={folder.state === 'ready' && !folder.binding.missing}
+                        onError={(message) => setErrors([message])}
+                      />
+                    </div>
                   </div>
                 </div>
                 {project.archivedAt ? (
@@ -588,6 +592,7 @@ function NewConversation({
   const tw = useTranslations('Workspace');
   const services = useServices();
   const { repository } = services;
+  const { newAdvisor } = usePreferences();
   const first = useTranslations('FirstRequest');
   const navigate = useNavigate();
   const router = useRouter();
@@ -611,7 +616,13 @@ function NewConversation({
     try {
       if (!active.current) return;
       const quick = readFirstDraft(services, projectId);
-      const reused = quick ? null : latestEmptySession(await repository.listSessions(projectId));
+      const choice = readFirstChoice(services, projectId);
+      const advisor = services.live ? newAdvisor : null;
+      const pending = pendingFirstCreation(services, projectId);
+      const reused =
+        quick || choice || pending
+          ? null
+          : latestEmptySession(await repository.listSessions(projectId));
       if (reused) {
         if (!active.current || router.state.location.search.settings) return;
         await navigate({
@@ -621,7 +632,8 @@ function NewConversation({
         });
         return;
       }
-      const firstInput = quick ? firstCreation(services, projectId, t('new')) : null;
+      const firstInput =
+        quick || choice || advisor || pending ? firstCreation(services, projectId, t('new')) : null;
       const result = await repository.createSession(
         firstInput ?? {
           projectId,
@@ -630,24 +642,32 @@ function NewConversation({
         },
       );
       if (!result.ok) return setError(result.message);
-      if (quick && firstInput) {
-        if (
-          result.session.revision !== 1 ||
-          result.session.entries.length ||
-          result.session.projectId !== projectId
-        ) {
+      let session = result.session;
+      if (firstInput) {
+        if (session.revision !== 1 || session.entries.length || session.projectId !== projectId) {
           forgetFirstCreation(services, projectId, firstInput.operationId);
           return setError(first('hold'));
         }
-        if (!transferFirstDraft(services, result.session, quick)) return setError(first('storage'));
+        if (choice || advisor) {
+          const saved = await repository.updateSession(session.sessionId, {
+            ...(choice ? { choice } : {}),
+            ...(advisor ? { advisor } : {}),
+            expectedRevision: session.revision,
+          });
+          if (!saved.ok) return setError(first('failed'));
+          session = saved.session;
+        }
+        if (quick && !transferFirstDraft(services, session, quick))
+          return setError(first('storage'));
         forgetFirstCreation(services, projectId, firstInput.operationId);
+        if (choice) forgetFirstChoice(services, projectId, choice);
       }
       projectsChanged();
       // A completed background creation must not dismiss the person's settings or retarget work.
       if (!active.current || router.state.location.search.settings) return;
       await navigate({
         to: '/sessions/$sessionId',
-        params: { sessionId: result.session.sessionId },
+        params: { sessionId: session.sessionId },
         replace: focus,
       });
     } catch (failure) {
@@ -828,7 +848,7 @@ function EnvironmentPanel({
             {t('loading')}
           </p>
         ) : rows.length === 0 ? (
-          <EmptyState title={t('noCopies')} />
+          <EmptyView title={t('noCopies')} />
         ) : (
           <Table aria-label={t('copies')}>
             <TableHeader>
@@ -1019,7 +1039,6 @@ function SessionList({
       <FirstRequest
         key={projectId}
         projectId={projectId}
-        profiles={profiles}
         focus={none && !navigation.overlay}
         binding={
           folder.state === 'ready' ? folder.binding : folder.state === 'none' ? null : undefined
@@ -1093,27 +1112,19 @@ function SessionList({
         </p>
       ) : null}
       {!none ? starter : null}
-      {none ? (
-        <EmptyState
-          className={
-            canStart
-              ? 'min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center gap-4 border-0 px-0 py-6'
-              : undefined
-          }
-          title={canStart ? <span className="sr-only">{t('emptyTitle')}</span> : t('emptyTitle')}
-          action={
-            canStart ? (
-              <>
-                {starter}
-                <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
-                  {entryActions}
-                </div>
-              </>
-            ) : (
-              entryActions
-            )
-          }
-        />
+      {none && canStart ? (
+        <div
+          data-slot="empty-state"
+          className="grid min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center justify-items-center gap-4 py-6 text-center"
+        >
+          <b className="sr-only">{t('emptyTitle')}</b>
+          {starter}
+          <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
+            {entryActions}
+          </div>
+        </div>
+      ) : none ? (
+        <EmptyView title={t('emptyTitle')} />
       ) : groups.length === 0 ? (
         <p className="px-2 py-2 text-body text-muted-foreground">{t('noMatches')}</p>
       ) : (
@@ -1152,8 +1163,10 @@ function SessionList({
                     pinSlot={pinSlot}
                     archivable={Boolean(row.session.archivedAt) || row.empty}
                     archiving={archiving !== null}
-                    onArchive={(session) =>
-                      void setArchived(session.sessionId, !session.archivedAt)
+                    onArchive={(session, pressed) =>
+                      void setArchived(session.sessionId, !session.archivedAt).then(
+                        rowFocus(pressed, 'data-session-row'),
+                      )
                     }
                     onDelete={
                       sessionDeletion
@@ -1267,7 +1280,7 @@ function SessionRow({
   pinSlot: boolean;
   archivable: boolean;
   archiving: boolean;
-  onArchive: (session: WorkSession) => void;
+  onArchive: (session: WorkSession, pressed: HTMLElement) => void;
   onDelete?: (session: WorkSession) => void;
 }) {
   const { session: x, attention: reasons } = row;
@@ -1318,7 +1331,8 @@ function SessionRow({
           {...(terminal ? { search: { panel: 'terminal' as const, terminal } } : {})}
           data-session-kind={x.meeting ? 'meeting' : 'session'}
           className={cn(
-            'flex min-w-0 flex-1 items-center rounded-lg transition-colors hover:bg-hover',
+            rowClass,
+            'flex min-w-0 flex-1 items-center rounded-lg',
             // The row takes the density's control height, as sidebar and table rows do.
             size.variant === 'compact'
               ? 'min-h-7 gap-2 px-1.5 py-1'
@@ -1421,7 +1435,7 @@ function SessionRow({
             size="compact"
             disabled={archiving}
             aria-label={t(x.archivedAt ? 'restoreNamed' : 'archiveEmpty', { title: x.title })}
-            onClick={() => onArchive(x)}
+            onClick={(event) => onArchive(x, event.currentTarget)}
           >
             {t(x.archivedAt ? 'restoreSession' : 'archive')}
           </Button>

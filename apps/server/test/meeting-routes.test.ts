@@ -88,7 +88,10 @@ it('uses the shared local selector through HTTP and preserves its choice on repl
       headers,
       body: JSON.stringify({ ...request, commandId: 'no_recipients', recipients: 'none' }),
     });
-    expect(refused.ok).toBe(false);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: { code: 'SCHEMA_INVALID', message: 'request does not match the schema' },
+    });
     const after = await fetch(`${server.url}/api/v1/sessions/${session.sessionId}/meeting`, {
       headers,
     });
@@ -261,6 +264,36 @@ it('a meeting is created, answers a round over HTTP, and its state only changes 
         })
       ).status,
     ).toBe(400);
+    const missing = await call('POST', `${path}/rounds/missing/stop`, {});
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({
+      error: { code: 'TARGET_NOT_FOUND', message: 'The round does not exist.' },
+    });
+    const stale = await call('PATCH', `${path}/queued`, {
+      commandId: 'already_sent',
+      mode: 'mock',
+      text: 'Changed after sending.',
+      mentions: [],
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({
+      error: {
+        code: 'IDEMPOTENCY_CONFLICT',
+        message: 'The waiting message has already changed or started.',
+      },
+    });
+    for (const [method, suffix] of [
+      ['POST', 'queued/send'],
+      ['DELETE', 'queued'],
+    ] as const) {
+      const unchanged = await call(method, `${path}/${suffix}`, {});
+      expect(unchanged.status).toBe(200);
+      expect(await unchanged.json()).toMatchObject({
+        ok: true,
+        outcome: 'updated',
+        view: { sessionId: session.sessionId, queued: null },
+      });
+    }
     expect((await call('GET', '/api/v1/sessions/session_missing/meeting')).status).toBe(404);
   } finally {
     await server.close();
@@ -390,6 +423,34 @@ it('the simulated secretary keeps the whiteboard after a round, and the person r
     const paused = await read();
     expect(paused.liveNotes).toMatchObject({ paused: true, readings: [{ roundId }] });
     expect(paused.board!.cards).toHaveLength(noted.board!.cards.length);
+
+    const adopted = await call('POST', `${path}/decisions`, {
+      commandId: 'adopt',
+      content: {
+        goal: 'Ship the proposed change.',
+        scope: [],
+        excludedScope: [],
+        acceptanceCriteria: ['Keep the existing API.'],
+        remainingDissent: [],
+        evidence: [],
+        risks: [],
+        actions: [],
+        rejectedAlternatives: [],
+      },
+    });
+    expect(adopted.status).toBe(200);
+    const { decision, view } = await adopted.json();
+    expect(view.decisions).toEqual([decision]);
+    const withdrawn = await call('POST', `${path}/decisions/withdraw`, {
+      commandId: 'withdraw',
+      versionId: decision.versionId,
+      reason: 'Revisit the timing.',
+    });
+    expect(withdrawn.status).toBe(200);
+    const { withdrawal, view: current } = await withdrawn.json();
+    expect(withdrawal.versionId).toBe(decision.versionId);
+    expect(current.decisionWithdrawals).toEqual([withdrawal]);
+    expect((await read()).decisionWithdrawals).toEqual([withdrawal]);
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

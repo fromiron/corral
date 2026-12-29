@@ -11,6 +11,7 @@ import type { Db } from '@corral/storage-sqlite';
 
 export type PrCommandResult<T> =
   { ok: true; value: T } | { ok: false; code: ErrorCode; reason: string; message: string };
+type Recovery = { kind: 'pr.open' } | { kind: 'pr.refresh'; blockDigest: string };
 export const prFailure = (
   code: ErrorCode,
   reason: string,
@@ -48,7 +49,7 @@ export class PullRequestOperations {
     sessionId: string,
     kind: string,
     request: { operationId: string },
-    send: (recoverDigest?: string) => Promise<PrCommandResult<T>>,
+    send: (recovery?: Recovery) => Promise<PrCommandResult<T>>,
   ): Promise<PrCommandResult<T>> {
     const id = request.operationId;
     const hash = createHash('sha256')
@@ -62,25 +63,26 @@ export class PullRequestOperations {
         'SELECT request_hash,result_json,state,target_json FROM workbench_operations WHERE operation_id=?',
       )
       .get(id);
-    let recoverDigest: string | undefined;
+    let recovery: Recovery | undefined;
     if (old) {
       if (old.request_hash !== hash) return prFailure('REVISION_CONFLICT', 'operation_changed');
-      if (kind === 'pr.refresh' && (old.state === 'running' || old.state === 'uncertain')) {
-        const running = this.live.get(id);
-        if (running) return running as Promise<PrCommandResult<T>>;
+      const running = this.live.get(id);
+      if (running) return running as Promise<PrCommandResult<T>>;
+      const interrupted = old.state === 'running' || old.state === 'uncertain';
+      if (kind === 'pr.open' && interrupted) {
+        recovery = { kind };
+      } else if (kind === 'pr.refresh' && interrupted) {
         const digest = JSON.parse(old.target_json).blockDigest;
         if (typeof digest !== 'string')
           return prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
-        recoverDigest = digest;
+        recovery = { kind, blockDigest: digest };
       } else if (kind !== 'pr.open' || old.state !== 'failed') {
-        if (old.result_json) return JSON.parse(old.result_json) as PrCommandResult<T>;
-        return (
-          (this.live.get(id) as Promise<PrCommandResult<T>> | undefined) ??
-          prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown')
-        );
+        return old.result_json
+          ? (JSON.parse(old.result_json) as PrCommandResult<T>)
+          : prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
       }
       if (
-        !recoverDigest &&
+        recovery?.kind !== 'pr.refresh' &&
         canonicalJson(JSON.parse(old.target_json)) !== canonicalJson(this.target(sessionId))
       )
         return prFailure('REVISION_CONFLICT', 'branch_moved');
@@ -97,9 +99,11 @@ export class PullRequestOperations {
         )
         .run(id, hash, JSON.stringify(this.target(sessionId)), kind, at, at);
     }
-    const task = send(recoverDigest)
+    const task = send(recovery)
       .catch(() => prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown'))
       .then((result) => {
+        if (recovery?.kind === 'pr.open' && !result.ok && old?.result_json)
+          return JSON.parse(old.result_json) as PrCommandResult<T>;
         const state = result.ok
           ? 'succeeded'
           : result.code === 'REQUEST_OUTCOME_UNKNOWN'

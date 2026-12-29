@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
 import type { ProjectSummary } from '@corral/core';
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, useReducer } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -23,12 +23,19 @@ const project = (projectId: string, name: string, change: Partial<ProjectSummary
 const fixture = vi.hoisted(() => ({
   hash: '',
   data: { projects: [] as ProjectSummary[], runs: [] as { projectId: string }[] },
+  redraw: () => {},
   navigate: vi.fn(),
   invalidate: vi.fn(async () => {}),
   services: {} as Record<string, unknown>,
 }));
 vi.mock('../../router.tsx', () => ({
-  projectsRoute: { useLoaderData: () => fixture.data },
+  projectsRoute: {
+    useLoaderData: () => {
+      const [, redraw] = useReducer((count: number) => count + 1, 0);
+      fixture.redraw = redraw;
+      return fixture.data;
+    },
+  },
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="#project">{children}</a>,
@@ -400,4 +407,22 @@ it('says when each project was saved in the studio relative time, "Just now" und
   );
   // One wording for "just saved" across the studio, never "3 seconds ago" beside "now".
   expect(saved).toEqual([messages.Sessions.justNow, messages.Sessions.justNow, '2 hours ago']);
+});
+
+it('hands the focus to the project beside it when the archived row leaves the list', async () => {
+  const container = await show();
+  fixture.invalidate.mockImplementationOnce(async () => {
+    fixture.data = {
+      ...fixture.data,
+      projects: fixture.data.projects.map((item) =>
+        item.projectId === 'project_b' ? { ...item, archivedAt: '2026-11-11T00:00:00.000Z' } : item,
+      ),
+    };
+    fixture.redraw();
+  });
+  const archive = button(container, `${messages.Projects.archive}: Billing service`);
+  archive.focus();
+  await act(async () => archive.click());
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(document.activeElement?.closest('tr')?.textContent).toContain('My project');
 });

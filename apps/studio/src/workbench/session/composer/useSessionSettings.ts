@@ -1,11 +1,11 @@
-import type { ModelChoice } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID, type ModelChoice } from '@corral/contracts';
 import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useRouter } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
+import { useImplicitChoice } from '../../implicitChoice.ts';
 import { modelChoiceFor } from '../../modelChoice.ts';
-import { useNewConversationDefault } from '../../newConversationDefault.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 import type { Ref } from './send.ts';
 
@@ -32,8 +32,8 @@ export function useSessionSettings({
   const router = useRouter();
   const [confirmed, setConfirmed] = useState<WorkSession | null>(null);
   const saved = confirmed && confirmed.revision > session.revision ? confirmed : session;
-  const standing = useNewConversationDefault();
-  const choice = modelChoiceFor(saved.choice ?? standing.choice, profiles);
+  const implicit = useImplicitChoice(session.projectId === ASSISTANT_PROJECT_ID);
+  const choice = modelChoiceFor(saved.choice ?? implicit.choice, profiles);
   const autoStart = saved.autoStart;
 
   const save = async (patch: Partial<Pick<WorkSession, 'choice' | 'autoStart'>>) => {
@@ -160,6 +160,8 @@ export function useSessionSettings({
 
   return {
     choice,
+    explicitChoice: saved.choice,
+    implicitChoice: implicit,
     updateChoice: (choice: ModelChoice) => save({ choice }),
     autoStart,
     updateAutoStart: (autoStart: boolean) => save({ autoStart }),

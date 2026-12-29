@@ -5,8 +5,18 @@ import { ContentHash } from './harness.ts';
 import { Identifier } from './ids.ts';
 import { LspQuery } from './lsp.ts';
 
+const DirectSnapshotOwner = z.strictObject({
+  kind: z.literal('direct_snapshot'),
+  sessionId: Identifier,
+  operationId: Identifier,
+  bindingId: Identifier,
+  identity: ContentHash,
+  capturedAt: z.iso.datetime(),
+});
+
 export const VerificationOwner = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual'), sessionId: Identifier }),
+  DirectSnapshotOwner,
   z.strictObject({
     kind: z.literal('execution'),
     runId: Identifier,
@@ -21,8 +31,44 @@ export const VerificationOwner = z.discriminatedUnion('kind', [
   }),
 ]);
 export type VerificationOwner = z.infer<typeof VerificationOwner>;
+export const CheckPreparationRefusalReason = z.enum([
+  'runtime_unavailable',
+  'preparation_inputs_unsupported',
+  'preparation_isolation_unsupported',
+]);
+export type CheckPreparationRefusalReason = z.infer<typeof CheckPreparationRefusalReason>;
+
+export const VerificationReason = z.enum([
+  'runtime_unavailable',
+  'setup_failed',
+  'setup_changed_tree',
+  'start_failed',
+  'timed_out',
+  'signal',
+  'target_changed',
+  'target_unconfirmed',
+  'isolation_unconfirmed',
+  'cleanup_unconfirmed',
+]);
+export type VerificationReason = z.infer<typeof VerificationReason>;
+export const CheckComparisonChange = z.enum([
+  'newly_failing',
+  'fixed',
+  'unchanged',
+  'only_on_head',
+  'not_run',
+  'comparison_unavailable',
+]);
+export const CheckComparisonReason = z.literal('configuration_changed');
 export const CheckPlan = z
   .strictObject({
+    preparation: z
+      .strictObject({
+        method: z.literal('pnpm_frozen'),
+        inputDigest: ContentHash,
+        timeoutMs: z.literal(300000),
+      })
+      .optional(),
     purpose: z.literal('lsp').optional(),
     query: LspQuery.optional(),
     commandId: Identifier,
@@ -39,7 +85,9 @@ export const CheckPlan = z
   })
   .refine(
     (plan) =>
-      plan.purpose === 'lsp' ? plan.query?.serverId === plan.commandId : plan.query === undefined,
+      plan.purpose === 'lsp'
+        ? !plan.preparation && plan.query?.serverId === plan.commandId
+        : plan.query === undefined,
     'invalid launch purpose',
   );
 export type CheckPlan = z.infer<typeof CheckPlan>;
@@ -57,6 +105,16 @@ export interface CheckExecution {
 }
 export const VerificationReport = z.strictObject({
   isolation: z.literal('linux-bwrap').optional(),
+  reason: VerificationReason.optional(),
+  preparation: z
+    .strictObject({
+      method: Identifier,
+      state: z.enum(['running', 'succeeded', 'failed', 'cancelled']).optional(),
+      durationMs: z.int().nonnegative().optional(),
+      inputDigest: ContentHash,
+    })
+    .optional(),
+  comparisonFingerprint: ContentHash.optional(),
   verificationId: Identifier,
   owner: VerificationOwner,
   sessionId: Identifier,
@@ -85,4 +143,40 @@ export const VerificationReport = z.strictObject({
     truncated: z.boolean(),
   }),
 });
+export type PreparationOutput =
+  { available: true; text: string; truncated: boolean } | { available: false };
 export type VerificationReport = z.infer<typeof VerificationReport>;
+
+export const StartSnapshotVerification = z.strictObject({
+  operationId: Identifier,
+  commandId: Identifier,
+  expectedBindingId: Identifier,
+  expectedIdentity: ContentHash,
+  expectedChecksRevision: z.int().nonnegative(),
+});
+export type StartSnapshotVerification = z.infer<typeof StartSnapshotVerification>;
+
+export const SnapshotVerificationView = z.strictObject({
+  verificationId: Identifier,
+  commandId: Identifier,
+  name: CheckPlan.shape.name,
+  argv: CheckPlan.shape.argv,
+  tree: VerificationReport.shape.tree,
+  capturedAt: DirectSnapshotOwner.shape.capturedAt,
+  report: VerificationReport.extend({ owner: DirectSnapshotOwner }),
+  output: VerificationReport.shape.output.shape.text,
+  configChanged: z.boolean(),
+});
+export type SnapshotVerificationView = z.infer<typeof SnapshotVerificationView>;
+
+export const SnapshotVerifications = z.strictObject({
+  target: z
+    .strictObject({
+      bindingId: Identifier,
+      identity: ContentHash,
+      checksRevision: z.int().nonnegative(),
+    })
+    .nullable(),
+  records: z.array(SnapshotVerificationView),
+});
+export type SnapshotVerifications = z.infer<typeof SnapshotVerifications>;

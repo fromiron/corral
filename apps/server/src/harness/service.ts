@@ -286,14 +286,24 @@ export class HarnessService {
 
   packages() {
     const profiles = this.store.referencedProfiles();
-    return this.store.listResources().map((resource) => ({
+    return this.store.listResources().map((resource) => this.packageView(resource, profiles));
+  }
+
+  private packageView(resource: HarnessResourceView, profiles = this.store.referencedProfiles()) {
+    let manifest = null;
+    try {
+      manifest = inspectPackageManifest(this.directory(resource.hash), resource.packagePath);
+    } catch {
+      // An unreadable installed manifest exposes no contributions but remains removable.
+    }
+    return {
       resource,
-      manifest: inspectPackageManifest(this.directory(resource.hash), resource.packagePath),
+      manifest,
       ...this.store.packageManagement(resource.hash),
       profiles: profiles
         .filter((profile) => profile.resources.some((ref) => ref.resourceHash === resource.hash))
         .map(({ profileId, revision, name }) => ({ profileId, revision, name })),
-    }));
+    };
   }
 
   async reviewPackage(kind: 'local' | 'package', source: string, previousHash?: string) {
@@ -339,17 +349,20 @@ export class HarnessService {
     const result = this.store.receipt(operationId, { hash, expectedRevision, status }, () => {
       if (status === 'enabled') this.verify(hash);
       this.store.managePackage(hash, expectedRevision, status);
-      const result = this.packages().find((entry) => entry.resource.hash === hash);
-      if (!result) throw new Error('resource not installed');
-      return result;
+      const resource = this.store.getResource(hash);
+      if (!resource) throw new Error('resource not installed');
+      return this.packageView(resource);
     });
     if (status !== 'enabled') await this.mcp?.cancelPackageProbe(hash);
     return result;
   }
 
-  readEntry(raw: HarnessEntryKey): { content: string; hook: ManagedHook | null } {
+  readEntry(
+    raw: HarnessEntryKey,
+    requireUnchanged = false,
+  ): { content: string; hook: ManagedHook | null } {
     const key = HarnessEntryKey.parse(raw);
-    const resource = this.verify(key.resourceHash);
+    const resource = this.verify(key.resourceHash, requireUnchanged);
     if (
       key.kind === 'skill'
         ? !resource.skills.some((skill) => skill.entry === key.entry)
@@ -375,7 +388,7 @@ export class HarnessService {
 
   reviewFile(resourceHash: string, rawPath: string) {
     const path = ResourcePath.parse(rawPath);
-    const resource = this.verify(resourceHash);
+    const resource = this.verify(resourceHash, true);
     const file = resource.files.find((item) => item.path === path);
     if (!file) return null;
     let text: string | null = null;
@@ -383,6 +396,8 @@ export class HarnessService {
       const source = join(this.directory(resourceHash), path);
       if (realpathSync(source) !== resolve(source)) throw new Error('resource file became a link');
       const bytes = readFileSync(source);
+      if (hash(bytes) !== file.hash || bytes.length !== file.bytes)
+        throw new Error('reviewed resource changed');
       try {
         const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         if (!decoded.includes('\0')) text = decoded;
@@ -1134,6 +1149,25 @@ export class HarnessService {
     };
   }
 
+  private linkSuccessor(previous: HarnessEntryKey, saved: HarnessEntryKey) {
+    // A restored revision becomes the head, even if it previously pointed to its replacement.
+    const restored = this.store.entryManagement(saved);
+    if (restored.successor)
+      this.store.manageEntry(
+        saved,
+        restored.managementRevision,
+        restored.archivedAt !== null,
+        null,
+      );
+    const current = this.store.entryManagement(previous);
+    this.store.manageEntry(
+      previous,
+      current.managementRevision,
+      current.archivedAt !== null,
+      saved,
+    );
+  }
+
   install(reviewId: string): HarnessResourceView {
     return this.store.receipt(`install_${reviewId}`, { reviewId }, () => {
       this.expireReviews();
@@ -1173,23 +1207,7 @@ export class HarnessService {
       }
       if (review.previous && review.previous.resourceHash !== installed.hash) {
         const saved = { ...review.previous, resourceHash: installed.hash };
-        // Saving back to text saved before makes that entry the latest again
-        // (skill-library.md item 7): it leaves the chain it pointed into.
-        const restored = this.store.entryManagement(saved);
-        if (restored.successor)
-          this.store.manageEntry(
-            saved,
-            restored.managementRevision,
-            restored.archivedAt !== null,
-            null,
-          );
-        const current = this.store.entryManagement(review.previous);
-        this.store.manageEntry(
-          review.previous,
-          current.managementRevision,
-          current.archivedAt !== null,
-          saved,
-        );
+        this.linkSuccessor(review.previous, saved);
       }
       if (review.previousPackageHash && review.previousPackageHash !== installed.hash) {
         const previous = this.store.getResource(review.previousPackageHash);
@@ -1210,8 +1228,7 @@ export class HarnessService {
             entry: link.entry,
             kind: link.kind,
           };
-          const current = this.store.entryManagement(key);
-          this.store.manageEntry(key, current.managementRevision, current.archivedAt !== null, {
+          this.linkSuccessor(key, {
             resourceHash: installed.hash,
             entry: link.next,
             kind: link.kind,
@@ -2038,11 +2055,12 @@ export class HarnessService {
     return new Set(resource.skills.map((s) => s.entry));
   }
 
-  private verify(resourceHash: string): HarnessResourceView {
+  private verify(resourceHash: string, requireUnchanged = false): HarnessResourceView {
     const resource = this.store.getResource(resourceHash);
     if (!resource) throw new ResourceVerificationError('missing', 'resource not installed');
+    let files: HarnessResource['files'];
     try {
-      const files = scan(this.directory(resourceHash));
+      files = scan(this.directory(resourceHash));
       const manifest = inspectPackageManifest(this.directory(resourceHash), resource.packagePath);
       this.checkEntries(
         { ...resource, files },
@@ -2051,6 +2069,8 @@ export class HarnessService {
     } catch {
       throw new ResourceVerificationError('missing', 'resource entries are missing');
     }
+    if (requireUnchanged && treeHash(files) !== resourceHash)
+      throw new Error('reviewed resource changed');
     return resource;
   }
 

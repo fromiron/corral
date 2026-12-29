@@ -343,7 +343,8 @@ it('an unfinished turn says its state once in the head and its cause at the end 
   expect(end?.textContent).not.toContain('writer failed');
   expect(end?.textContent).toContain(messages.Failure.provider.RATE_LIMIT);
   expect(end?.textContent).toContain(messages.Failure.recovery.RATE_LIMIT);
-  expect(end?.querySelector('button')?.textContent).toBe('Retry request');
+  const actions = [...(end?.querySelectorAll('button') ?? [])].filter((b) => !b.closest('details'));
+  expect(actions.map((button) => button.textContent)).toEqual(['Retry request']);
   expect(end?.textContent).not.toContain(messages.Run.reasonPrefix);
   expect(f.container.querySelector('[data-testid="run-made-results"]')).toBeNull();
 });
@@ -975,6 +976,60 @@ it('keeps a response cut by an interrupt in its place through the next reply and
   expect(part(f.container, 'body')?.contains(block as Node)).toBe(true);
 });
 
+it('keeps the answer before a claim report while the last call returns only whitespace', async () => {
+  const first = running();
+  const f = await show(first);
+  const reply = { text: 'The answer body', next: 1, broken: false, completed: true };
+  await act(async () =>
+    fixture.store?.setState({
+      artifactTexts: {},
+      loadArtifact: () => new Promise<void>(() => {}),
+      streams: { claim: reply },
+    }),
+  );
+  const words = () => f.container.querySelector('[data-reply-body] p');
+  const original = words();
+  expect(original?.textContent).toBe(reply.text);
+  for (const completed of [false, true]) {
+    await act(async () =>
+      fixture.store?.setState({
+        streams: { claim: reply, last: { text: '  \n', next: 1, broken: false, completed } },
+      }),
+    );
+    expect(words()).toBe(original);
+  }
+  await f.set(answered(first));
+  expect(words()).toBe(original);
+  await act(async () => fixture.store?.setState({ artifactTexts: { answer: reply.text } }));
+  expect(f.container.querySelector('[data-testid="chat-result"]')?.textContent).toContain(
+    reply.text,
+  );
+});
+
+it('a late read of a previous call cannot displace the reply being finalized', async () => {
+  const first = running();
+  const modelCallIds = ['previous', 'final'];
+  first.executions.lead = execution('lead', { modelCallIds });
+  for (const id of modelCallIds) {
+    first.modelCalls[id] = {
+      modelCallId: id,
+      executionId: 'lead',
+      finished: true,
+      responseRef: `response_${id}`,
+    } as RunProjection['modelCalls'][string];
+  }
+  const f = await show(first);
+  const final = { text: 'The answer body', next: 1, broken: false, completed: true };
+  await act(async () => fixture.store?.setState({ streams: { final } }));
+  expect(replyBody(f.container)).toEqual([{ run: RUN, call: 'final', text: final.text }]);
+  await act(async () =>
+    fixture.store?.setState({
+      streams: { final, previous: { ...final, next: 0, text: 'Gathering more data.' } },
+    }),
+  );
+  expect(replyBody(f.container)).toEqual([{ run: RUN, call: 'final', text: final.text }]);
+});
+
 // A finishing run's reply can leave the store before its answer is read (its response body
 // follows the answer's, and the answer arrives with the turn's record): the words stay in their
 // place until the answer takes it, with no wait drawn in between.
@@ -1389,7 +1444,7 @@ it('a watching advisor has no role row in the run row', async () => {
 });
 
 it.each([
-  ['failed', (p: RunProjection) => failed(p), 'text-danger'],
+  ['failed', (p: RunProjection) => failed(p), 'text-destructive'],
   ['paused', (p: RunProjection) => ({ ...p, status: 'paused' as const }), 'text-warning'],
   ['succeeded', (p: RunProjection) => answered(p), null],
 ] as const)('a %s head state takes its tone’s colour', async (_name, as, colour) => {

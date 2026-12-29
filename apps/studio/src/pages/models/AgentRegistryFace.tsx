@@ -76,7 +76,7 @@ export function AgentRegistryFace({
           {t('hostPolicy')} {t('scope')}
         </p>
         {error ? (
-          <p className="m-0 break-words text-caption text-danger" role="alert">
+          <p className="m-0 break-words text-caption text-destructive" role="alert">
             {error}
           </p>
         ) : null}
@@ -101,7 +101,7 @@ export function AgentRegistryFace({
             {t('registryLoading')}
           </p>
         ) : (
-          <p role="alert" className="m-0 break-words text-caption text-danger">
+          <p role="alert" className="m-0 break-words text-caption text-destructive">
             {t('registryFailed', { reason: read.message })}
           </p>
         )}

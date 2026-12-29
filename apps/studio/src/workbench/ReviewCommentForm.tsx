@@ -38,7 +38,7 @@ export function ReviewCommentForm({
   keepAs,
   onRange,
   onSubmit,
-  onCancel,
+  onClose,
 }: {
   anchor: Anchor | null;
   /**
@@ -51,7 +51,7 @@ export function ReviewCommentForm({
   range?: CommentRange;
   onRange?(range: CommentRange): void;
   onSubmit(comment: Anchor & { body: string }): Promise<void>;
-  onCancel(): void;
+  onClose(): void;
 }) {
   const t = useTranslations('Review');
   const tf = useTranslations('Files');
@@ -59,33 +59,37 @@ export function ReviewCommentForm({
   const id = useId();
   const keepKey =
     keepAs && range ? `review-comment:${keepAs}:${range.side}:${range.start}-${range.end}` : null;
-  const [kept] = useState(() => (keepKey ? keptInput<KeptComment>(keepKey) : undefined));
-  const [kind, setKind] = useState<CommentKind>(kept?.kind ?? 'comment');
-  const [note, setNote] = useState(kept?.note ?? '');
-  const [replacement, setReplacement] = useState<string | null>(kept?.replacement ?? null);
+  const [draft, setDraft] = useState<KeptComment>(
+    () =>
+      (keepKey ? keptInput<KeptComment>(keepKey) : undefined) ?? {
+        kind: 'comment',
+        note: '',
+        replacement: null,
+      },
+  );
+  const { kind, note, replacement } = draft;
+  const edit = (change: Partial<KeptComment>) => setDraft((value) => ({ ...value, ...change }));
   // What is being written is kept under the range it is about now. A range changed while the
   // form is open takes what is being written along, replacing what was kept there; with nothing
   // written, what was kept for the new range appears (features/session-panel.md 닫기와 패널 여닫기).
   const keptAt = useRef<string | null>(null);
-  const writing = useRef<KeptComment>({ kind, note, replacement });
-  writing.current = { kind, note, replacement };
+  const writing = useRef(draft);
+  writing.current = draft;
   useEffect(() => {
     const previous = keptAt.current;
     keptAt.current = keepKey;
-    const empty = kind === 'comment' && note === '' && replacement === null;
+    const empty = draft.kind === 'comment' && draft.note === '' && draft.replacement === null;
     if (previous !== null && previous !== keepKey) {
       keepInput(previous, null);
       const waiting = empty && keepKey ? keptInput<KeptComment>(keepKey) : undefined;
       if (waiting) {
-        setKind(waiting.kind);
-        setNote(waiting.note);
-        setReplacement(waiting.replacement);
+        setDraft(waiting);
         return;
       }
     }
     if (!keepKey) return;
-    keepInput(keepKey, empty ? null : { kind, note, replacement });
-  }, [keepKey, kind, note, replacement]);
+    keepInput(keepKey, empty ? null : draft);
+  }, [keepKey, draft]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const noteField = useRef<HTMLTextAreaElement>(null);
@@ -115,23 +119,17 @@ export function ReviewCommentForm({
         if (busy || !anchor || !ready || tooLong) return;
         setBusy(true);
         setError(null);
-        const sent = writing.current;
-        const same = (value: KeptComment | undefined) =>
-          value?.kind === sent.kind &&
-          value.note === sent.note &&
-          value.replacement === sent.replacement;
         void onSubmit({ ...anchor, body })
           .then(
             () => {
               // Added: nothing is kept for it (the form may be gone already), under the lines it
               // was added on, and under the lines picked since if they still hold what was added.
-              if (keepKey) keepInput(keepKey, null);
+              if (keepKey && keptInput(keepKey) === draft) keepInput(keepKey, null);
               const now = keptAt.current;
-              if (now && same(keptInput<KeptComment>(now))) keepInput(now, null);
-              if (!same(writing.current)) return;
-              setNote('');
-              setReplacement(null);
-              setKind('comment');
+              if (now && keptInput(now) === draft) keepInput(now, null);
+              if (writing.current !== draft || !noteField.current) return;
+              if (now === keepKey) onClose();
+              else setDraft({ kind: 'comment', note: '', replacement: null });
             },
             (failure: unknown) =>
               setError(failure instanceof Error ? failure.message : String(failure)),
@@ -160,7 +158,7 @@ export function ReviewCommentForm({
           label={t('kindLabel')}
           align="end"
           value={kind}
-          onValueChange={setKind}
+          onValueChange={(kind) => edit({ kind })}
           options={KINDS.map((option) => ({ value: option.kind, label: t(option.label) }))}
         />
       </div>
@@ -207,7 +205,7 @@ export function ReviewCommentForm({
           <Textarea
             aria-label={t('replaceWith')}
             value={replaced}
-            onChange={(event) => setReplacement(event.target.value)}
+            onChange={(event) => edit({ replacement: event.target.value })}
             rows={Math.min(8, Math.max(2, replaced.split('\n').length))}
             className="w-full font-mono"
           />
@@ -218,21 +216,26 @@ export function ReviewCommentForm({
         aria-label={t('commentLine', { line: firstLine })}
         placeholder={t(kind === 'comment' ? 'commentPlaceholder' : 'suggestionNote')}
         value={note}
-        onChange={(event) => setNote(event.target.value)}
+        onChange={(event) => edit({ note: event.target.value })}
         rows={2}
         className="w-full"
       />
       <div className="flex gap-2">
-        <Button type="submit" disabled={busy || !ready || tooLong}>
+        <Button
+          type="submit"
+          className="pointer-coarse:min-h-11"
+          disabled={busy || !ready || tooLong}
+        >
           {t('addComment')}
         </Button>
         <Button
           type="button"
           variant="ghost"
+          className="pointer-coarse:min-h-11"
           onClick={() => {
             // Cancelled: what was written is let go.
             if (keepKey) keepInput(keepKey, null);
-            onCancel();
+            onClose();
           }}
         >
           {t('cancel')}

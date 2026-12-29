@@ -31,11 +31,13 @@ function MeetingQuotes({
 export function MeetingMessage({
   sessionId,
   round,
+  alreadyShown = false,
   config,
   handoffs,
   queuedBehindTeam,
 }: {
   sessionId: string;
+  alreadyShown?: boolean;
   round: RoundView;
   config: MeetingConfig;
   handoffs: readonly MeetingHandoffReceipt[];
@@ -72,6 +74,7 @@ export function MeetingMessage({
       {round.workResult ? <WorkResultCard result={round.workResult} handoffs={handoffs} /> : null}
       <ChatMessage
         from="user"
+        {...(alreadyShown ? { initial: false } : {})}
         layout={false}
         metaProps={{ 'data-chat-part': 'meta', className: 'w-max max-w-[125%]' }}
         status={

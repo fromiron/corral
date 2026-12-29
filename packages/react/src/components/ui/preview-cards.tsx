@@ -15,9 +15,9 @@ import {
   useState,
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { spring } from '../../lib/springs.ts';
 import { useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
@@ -96,7 +96,6 @@ function PreviewCardGroup({
   const media = useFluidHover(ref);
   const [chosen, setChosen] = useState<number | null>(null);
   const reduce = useReducedMotion() ?? false;
-  const shape = useShape();
   const surface = useSurface();
   const known = useMemo(() => new Set(values), [values]);
   const noneChosen = typeof value === 'string' && !known.has(value);
@@ -199,7 +198,6 @@ function PreviewCardGrid({ className, children, ...props }: HTMLAttributes<HTMLD
   const ref = useRef<HTMLDivElement>(null);
   // Gaps stay inert: a press between cards (or on a heading nearby) chooses nothing.
   const hover = useFluidHover(ref, { axis: 'xy', gapClick: false });
-  const shape = useShape();
   return (
     <GridContext.Provider value={hover.registerItem}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: The pointer only moves the hover highlight; the cards inside are the controls. */}
@@ -234,7 +232,7 @@ function CardName({ children, chosen }: { children: string; chosen: boolean }) {
       </span>
       <span
         className={cn(
-          'col-start-1 row-start-1 line-clamp-2 break-words transition-[color,font-variation-settings] duration-80',
+          'col-start-1 row-start-1 line-clamp-2 break-words transition-[color,font-variation-settings] duration-(--duration-fast)',
           chosen
             ? 'text-foreground'
             : 'text-muted-foreground group-hover/preview:text-foreground group-data-[fluid-hover-active]/preview:text-foreground',
@@ -273,7 +271,6 @@ function PreviewCard({
   const registerHover = useContext(GridContext) ?? undefined;
   const card = useRef<HTMLDivElement>(null);
   const media = useRef<HTMLDivElement>(null);
-  const shape = useShape();
   const reduce = useReducedMotion() ?? false;
   const surface = useSurface();
   const chosen = group.isChosen(value);
@@ -315,7 +312,7 @@ function PreviewCard({
         className={cn(
           'flex min-w-0 cursor-pointer flex-col gap-1.5 p-1 aria-disabled:cursor-not-allowed',
           shape.container,
-          focusRing,
+          focusRingOutside,
         )}
       >
         <div className="relative">
@@ -357,7 +354,7 @@ function PreviewCard({
         </span>
       </div>
       {action ? (
-        <div className="absolute right-1 bottom-1 z-30 flex opacity-0 transition-opacity duration-80 group-focus-within/preview:opacity-100 group-hover/preview:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100">
+        <div className="absolute right-1 bottom-1 z-30 flex opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/preview:opacity-100 group-hover/preview:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100">
           {action}
         </div>
       ) : null}
@@ -378,7 +375,6 @@ interface PreviewCardButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 function PreviewCardButton({ index, label, icon, className, ...props }: PreviewCardButtonProps) {
   const registerHover = useContext(GridContext) ?? undefined;
   const ref = useRef<HTMLButtonElement>(null);
-  const shape = useShape();
   useRegisterFluidHoverItem(registerHover, index, ref);
   return (
     <button
@@ -391,20 +387,20 @@ function PreviewCardButton({ index, label, icon, className, ...props }: PreviewC
       className={cn(
         'group/preview relative z-10 flex min-w-0 cursor-pointer flex-col gap-1.5 p-1 text-left aria-disabled:cursor-not-allowed',
         shape.container,
-        focusRing,
+        focusRingOutside,
         className,
       )}
     >
       <span
         className={cn(
-          'flex aspect-[16/10] w-full items-center justify-center border border-dashed border-border text-muted-foreground transition-colors duration-80 group-hover/preview:text-foreground group-aria-disabled/preview:text-muted-foreground',
+          'flex aspect-[16/10] w-full items-center justify-center border border-dashed border-border text-muted-foreground transition-colors duration-(--duration-fast) group-hover/preview:text-foreground group-aria-disabled/preview:text-muted-foreground',
           shape.bg,
         )}
       >
         {icon}
       </span>
       <span className="flex min-h-7 items-center">
-        <span className="line-clamp-2 break-words text-body text-muted-foreground transition-colors duration-80 group-hover/preview:text-foreground group-aria-disabled/preview:text-muted-foreground group-aria-disabled/preview:opacity-50">
+        <span className="line-clamp-2 break-words text-body text-muted-foreground transition-colors duration-(--duration-fast) group-hover/preview:text-foreground group-aria-disabled/preview:text-muted-foreground group-aria-disabled/preview:opacity-50">
           {label}
         </span>
       </span>

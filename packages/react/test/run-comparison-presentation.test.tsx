@@ -4,6 +4,7 @@ import { expect, it } from 'vitest';
 import { RunComparison } from '../src/components/RunComparison.tsx';
 import messages from '../src/messages/en.json' with { type: 'json' };
 import koMessages from '../src/messages/ko.json' with { type: 'json' };
+import type { RunCheckLine } from '../src/run/compare.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
 it('keeps two same-model slots in selection order until the user names the slot to replace', () => {
@@ -181,4 +182,89 @@ it('links each run by name once, and offers its changes where its files are list
     screen.getAllByRole('link', { name: 'View changes' }).map((link) => link.getAttribute('href')),
   ).toEqual(['/changes/run_first']);
   expect(screen.getByText('No record')).toBeInTheDocument();
+});
+
+it('says why a check of one run has no verdict, and keeps its way to the checks', () => {
+  const line = (id: string, name: string, more: object) => ({ id, name, ...more }) as RunCheckLine;
+  const { container } = render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RunComparison
+        checkAs={(run, verdict, label) => (
+          <a href={`#${run.projection.runId}`} aria-label={label}>
+            {verdict}
+          </a>
+        )}
+        runs={[
+          {
+            projection: projectionWith({ runId: 'one', status: 'succeeded' }),
+            name: 'One',
+            output: 'one',
+            evidence: {
+              changes: [],
+              checks: [
+                line('unit', 'Unit', {
+                  verdict: 'inconclusive',
+                  unconfirmed: { commandId: 'unit', name: 'Unit', reason: 'timed_out' },
+                }),
+                line('lint', 'Lint', { verdict: 'fail', advisory: 'already_failing' }),
+              ],
+            },
+          },
+          {
+            projection: projectionWith({ runId: 'two', status: 'succeeded' }),
+            name: 'Two',
+            output: 'two',
+            evidence: {
+              changes: [],
+              checks: [
+                line('unit', 'Unit', { verdict: 'pass' }),
+                line('lint', 'Lint', { verdict: 'fail' }),
+              ],
+            },
+          },
+        ]}
+      />
+    </IntlProvider>,
+  );
+  const [unit, unitTwo, lint, lintTwo] = container.querySelectorAll('[data-part="check"]');
+  expect(unit).toHaveTextContent(/Not confirmed\s*time limit reached$/);
+  expect(unit?.querySelector('a')?.getAttribute('aria-label')).toBe(
+    'Unit: Not confirmed, open checks',
+  );
+  expect(unitTwo).toHaveTextContent(/Passed$/);
+  expect(lint).toHaveTextContent(/Already failing before the work$/);
+  expect(lintTwo).toHaveTextContent(/Failed$/);
+});
+
+it('separates checks with reused IDs and links each verdict to its own run', () => {
+  const { container } = render(
+    <IntlProvider locale="en" messages={messages} timeZone="UTC">
+      <RunComparison
+        checkAs={(run, verdict, label, id) => (
+          <a href={`#${run.projection.runId}/${id}`} aria-label={label}>
+            {verdict}
+          </a>
+        )}
+        runs={['Unit', 'Lint'].map((name) => ({
+          projection: projectionWith({ runId: name, status: 'succeeded' }),
+          name,
+          output: name,
+          evidence: {
+            changes: [],
+            checks: [{ id: 'check_1', name, verdict: name === 'Unit' ? 'fail' : 'pass' }],
+          },
+        }))}
+      />
+    </IntlProvider>,
+  );
+  const labels = container.querySelectorAll('[data-part="check-name"]');
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toHaveTextContent('Unit');
+  expect(labels[1]).toHaveTextContent('Lint');
+  const cells = container.querySelectorAll('[data-part="check"]');
+  expect(cells[0]?.querySelector('a')).toHaveAttribute('href', '#Unit/check_1');
+  expect(cells[1]).toHaveTextContent('Not checked');
+  expect(cells[1]?.querySelector('a')).toBeNull();
+  expect(cells[2]).toHaveTextContent('Not checked');
+  expect(cells[3]?.querySelector('a')).toHaveAttribute('href', '#Lint/check_1');
 });

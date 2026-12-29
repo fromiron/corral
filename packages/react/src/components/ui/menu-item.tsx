@@ -16,13 +16,12 @@ import {
 import { useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
-import { shapeMap } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { useSize } from '../../lib/size-context.tsx';
 import { tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 
 // Dropdown opts out of the global pill shape (see dropdown.tsx).
-const shape = shapeMap.rounded;
 
 // -----------------------------------------------------------------------------
 // Dropdown context — defined here so DropdownItem stays primitive-free;
@@ -182,7 +181,7 @@ const DropdownItem = forwardRef<HTMLDivElement, DropdownItemProps>(
         </span>
         <span
           className={cn(
-            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
+            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast) trim-label',
             isActive || checked ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{
@@ -205,7 +204,7 @@ const DropdownItem = forwardRef<HTMLDivElement, DropdownItemProps>(
               size={sizeClasses.icon}
               strokeWidth={isActive || checked ? 2 : 1.5}
               className={cn(
-                'col-start-1 row-start-1 transition-[color,stroke-width] duration-80',
+                'col-start-1 row-start-1 transition-[color,stroke-width] duration-(--duration-fast)',
                 isActive || checked ? 'text-foreground' : 'text-muted-foreground',
               )}
             />

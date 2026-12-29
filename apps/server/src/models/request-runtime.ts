@@ -103,7 +103,7 @@ export class ModelRequestRuntime {
   async classify(
     request: JudgeRequest,
     signal: AbortSignal,
-    subscription: boolean,
+    { subscription, connection }: { subscription: boolean; connection: string },
     send: typeof fetch,
     dispatch: (options: ClassifierOptions) => Promise<DecisionResult>,
   ): Promise<DecisionResult | null> {
@@ -120,14 +120,14 @@ export class ModelRequestRuntime {
       },
       subscription,
     );
-    if (this.retryAfterMs(judge.provider)) return null;
+    if (this.retryAfterMs(connection)) return null;
     const release = await this.options.acquire(cancellationFromSignal(signal));
     let finish: (() => void) | null | undefined;
     let response: { status: number; headers: Headers } | undefined;
     try {
       signal.throwIfAborted();
-      if (this.retryAfterMs(judge.provider)) return null;
-      const revision = this.options.quotaRevision?.(judge.provider);
+      if (this.retryAfterMs(connection)) return null;
+      const revision = this.options.quotaRevision?.(connection);
       finish = request.reserve?.();
       if (finish === null) return null;
       this.options.store.put(attempt);
@@ -139,7 +139,8 @@ export class ModelRequestRuntime {
             signal.throwIfAborted();
             const received = await send(input, init);
             response = { status: received.status, headers: received.headers };
-            this.options.onResponseHeaders?.(judge.provider, received.headers, now(), revision);
+            if (connection === judge.provider)
+              this.options.onResponseHeaders?.(connection, received.headers, now(), revision);
             return received;
           },
         });
@@ -169,9 +170,9 @@ export class ModelRequestRuntime {
           });
           if (attempt.failure.code === 'RATE_LIMIT' && attempt.failure.retryAfterMs)
             this.cooldowns.set(
-              judge.provider,
+              connection,
               Date.parse(now()) +
-                Math.max(this.retryAfterMs(judge.provider), attempt.failure.retryAfterMs),
+                Math.max(this.retryAfterMs(connection), attempt.failure.retryAfterMs),
             );
         }
         return attempt.status === 'completed' ? decision : null;
@@ -374,7 +375,11 @@ export class ModelRequestRuntime {
           maxOutputTokens: model.maxTokens,
           cacheRetention: options.cacheRetention ?? 'short',
           maxRetries:
-            intent.purpose === 'meeting_judge' || intent.purpose === 'meeting_notes_judge' ? 0 : 2,
+            (!admitted && options.maxRetries === 0) ||
+            intent.purpose === 'meeting_judge' ||
+            intent.purpose === 'meeting_notes_judge'
+              ? 0
+              : 2,
           providerRetries: 0,
           ...(snapshot
             ? {

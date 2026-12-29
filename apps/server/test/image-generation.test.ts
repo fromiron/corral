@@ -176,6 +176,41 @@ describe('configured image generation and immutable bytes', () => {
       db.close();
     }
   });
+  it('cancels a drawing waiting for credentials without recording a provider attempt', async () => {
+    const db = database(),
+      attempts = new SqliteModelAttemptStore(db);
+    const entered = new Gate();
+    const ready = new Gate();
+    const left = new AbortController();
+    const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+    const service = new ImageGenerationService(
+      db,
+      async () => ({
+        profile,
+        baseUrl: 'http://127.0.0.1/v1',
+        apiKey: async () => {
+          entered.open();
+          await ready.wait();
+          return 'fixture';
+        },
+      }),
+      now,
+      fetcher,
+      attempts,
+    );
+    try {
+      const drawing = service.draw('pet_cancel', args, [], left.signal);
+      await entered.wait();
+      left.abort();
+      ready.open();
+      await expect(drawing).rejects.toMatchObject({ outcome: 'not_started' });
+      expect(attempts.list()).toEqual([]);
+      expect(fetcher).not.toHaveBeenCalled();
+    } finally {
+      db.close();
+    }
+  });
+
   it('received image usage survives cancellation before artifact adoption', async () => {
     const db = database(),
       attempts = new SqliteModelAttemptStore(db);

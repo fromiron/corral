@@ -27,7 +27,7 @@ export function ConnectionIndicator({ state }: { state: ConnectionState }) {
   const word = (
     <span
       data-testid={actionable ? undefined : 'sidebar-connection'}
-      className="shrink-0 whitespace-nowrap text-ui text-muted-foreground"
+      className="shrink-0 whitespace-nowrap text-body text-muted-foreground"
       style={{ fontVariationSettings: fontWeights.normal }}
     >
       {shell(models ? 'stateNoModel' : state === 'simulated' ? 'stateSimulated' : 'stateDemo')}

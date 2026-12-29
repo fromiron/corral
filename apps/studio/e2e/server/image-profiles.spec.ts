@@ -27,7 +27,7 @@ test('saves an image profile, selects it for one request and removes it after a 
     await expect(status.filter({ hasText: 'Saving…' })).toHaveCount(0);
   };
   await section.getByRole('button', { name: 'Add image profile' }).click();
-  await section.getByRole('combobox', { name: 'Provider model profile', exact: true }).click();
+  await section.getByRole('combobox', { name: 'Model for API access', exact: true }).click();
   const options = page.getByRole('option');
   await expect(options).not.toHaveCount(0);
   const profile = (await options.first().textContent())?.trim();

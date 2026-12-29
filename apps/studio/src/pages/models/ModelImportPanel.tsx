@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { addModelFavorites } from '../../workbench/modelFavorites.ts';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 
@@ -179,6 +180,7 @@ export function ModelImportPanel({ onTyped }: { onTyped?: (typed: boolean) => vo
                       copyKey: Boolean(copyKeys[candidate.id]),
                     })),
                   });
+                  addModelFavorites(choices.map((item) => item.profileId));
                   reset();
                   setMessage(result.keyFailures.length ? t('keyFailure') : t('saved'));
                   await refresh();
@@ -196,7 +198,7 @@ export function ModelImportPanel({ onTyped }: { onTyped?: (typed: boolean) => vo
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}

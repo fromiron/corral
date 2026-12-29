@@ -19,10 +19,11 @@ import {
 } from '../../hooks/use-merge-split.tsx';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
-import { spring, tween } from '../../lib/springs.ts';
+import { tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 
 // -----------------------------------------------------------------------------
@@ -70,7 +71,6 @@ const CheckboxGroup = forwardRef<HTMLDivElement, CheckboxGroupProps>(
     const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
     const focusRect = focusedIndex !== null ? itemRects[focusedIndex] : null;
-    const shape = useShape();
 
     const blocks = useMergeSplitBlocks(checkedGroups, itemRects, shape.mergedRadius);
 
@@ -142,28 +142,7 @@ const CheckboxGroup = forwardRef<HTMLDivElement, CheckboxGroupProps>(
           <SelectionBackgrounds blocks={blocks} />
 
           <FluidHoverHighlight hover={hover} className={shape.bg} />
-
-          {/* Shared focus ring, 2px outside the row with radius + 2px so the
-              corners stay concentric. */}
-          <AnimatePresence>
-            {focusRect && (
-              <motion.div
-                className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
-                initial={false}
-                animate={{
-                  left: focusRect.left - 2,
-                  top: focusRect.top - 2,
-                  width: focusRect.width + 4,
-                  height: focusRect.height + 4,
-                }}
-                exit={{ opacity: 0, transition: spring.fast.exit }}
-                transition={{
-                  ...spring.fast,
-                  opacity: tween.fast,
-                }}
-              />
-            )}
-          </AnimatePresence>
+          <FluidFocusRing rect={focusRect} />
 
           {children}
         </div>
@@ -208,7 +187,6 @@ const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
     useRegisterFluidHoverItem(registerItem, index, internalRef);
 
     const isActive = !disabled && activeIndex === index;
-    const shape = useShape();
     const sizeClasses = useSize();
     const compact = sizeClasses.variant === 'compact';
 
@@ -278,15 +256,15 @@ const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
             aria-hidden
             className={cn(
               'relative shrink-0 appearance-none bg-transparent p-0 border-0 outline-none cursor-pointer',
-              compact ? 'w-[14px] h-[14px]' : 'w-[16px] h-[16px]',
+              compact ? 'w-3.5 h-3.5' : 'w-4 h-4',
             )}
             // The outer row owns toggle; this inert primitive supplies the indicator state.
           >
             {/* Border: transparent when checked, darker on hover/focus. */}
             <div
               className={cn(
-                'absolute inset-0 border-solid transition-all duration-80',
-                compact ? 'rounded-[4px]' : 'rounded-[5px]',
+                'absolute inset-0 border-solid transition-all duration-(--duration-fast)',
+                shape.chip,
                 checked
                   ? 'border-[1.5px] border-transparent'
                   : isActive
@@ -361,7 +339,7 @@ const CheckboxItem = forwardRef<HTMLDivElement, CheckboxItemProps>(
           {/* Weight marks checked state; color also lights on hover/focus. */}
           <span
             className={cn(
-              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
+              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast) trim-label',
               checked || isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
             style={{

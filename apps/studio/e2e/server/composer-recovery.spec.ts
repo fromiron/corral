@@ -1,7 +1,12 @@
 import type { WorkSession } from '@corral/core';
 import { defaultReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { newConversation, newConversationFromSidebar, requestBox } from '../workbench.ts';
+import {
+  lastRunSucceeded,
+  newConversation,
+  newConversationFromSidebar,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 let first: PromiseWithResolvers<void>;
@@ -101,6 +106,62 @@ test('a follow-up typed before the run list arrives stays bound when that run en
   expect(corral.errors).toEqual([]);
 });
 
+test('moving a queued request preserves both drafts and queue order until all the files fit', async ({
+  page,
+  corral,
+}) => {
+  const { input, entries } = await open(page, corral);
+  const attach = async (names: string[]) => {
+    await page.getByRole('button', { name: 'Add to request', exact: true }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: 'Attach files', exact: true }).click();
+    await (await chooser).setFiles(
+      names.map((name) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })),
+    );
+  };
+  const files = page.getByRole('list', { name: 'Attachments' }).getByRole('listitem');
+  const queued = ['one.txt', 'two.txt', 'three.txt'];
+  const draft = ['four.txt', 'five.txt', 'six.txt'];
+  await input.fill('Read these first');
+  await attach(queued);
+  await expect(files).toHaveText(queued);
+  await input.press('Alt+Enter');
+  await expect(input).toHaveValue('');
+  await input.fill('Read this later');
+  await input.press('Alt+Enter');
+  await expect(input).toHaveValue('');
+  const waiting = async () => (await entries()).filter((entry) => entry.state === 'queued');
+  const before = await waiting();
+  expect(before.map((entry) => entry.text)).toEqual(['Read these first', 'Read this later']);
+  expect(before[0]?.attachments?.map((file) => file.name)).toEqual(queued);
+  await input.fill('Keep my draft');
+  await attach(draft);
+  await expect(files).toHaveText(draft);
+  const toggle = page.getByRole('button', { name: '2 messages queued' });
+  const move = page.getByRole('button', { name: 'Move queued request to draft: Read these first' });
+  await toggle.click();
+  await move.click();
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Remove 1 from the draft' }),
+  ).toBeVisible();
+  await expect(move).toBeFocused();
+  await expect(move).toBeEnabled();
+  await page.reload();
+  await expect(input).toHaveValue('Keep my draft');
+  await expect(files).toHaveText(draft);
+  expect(await waiting()).toEqual(before);
+  await page.getByRole('button', { name: 'Remove six.txt' }).click();
+  await toggle.click();
+  await move.click();
+  const merged = [...draft.slice(0, 2), ...queued];
+  await expect(files).toHaveText(merged);
+  await page.reload();
+  await expect(input).toHaveValue('Keep my draft\n\nRead these first');
+  await expect(files).toHaveText(merged);
+  expect(await waiting()).toEqual([before[1]]);
+  expect(corral.errors).toEqual([]);
+});
+
 test('a delayed edit receipt restores one queued message to its own conversation after a round trip', async ({
   page,
   corral,
@@ -145,6 +206,62 @@ test('a delayed edit receipt restores one queued message to its own conversation
   expect(statuses()).toEqual(['running']);
   expect((await entries()).at(-1)?.dismissal).toMatchObject({ by: 'person', reason: 'edited' });
   expect(corral.errors).toEqual(['Failed to load resource: net::ERR_FAILED']);
+});
+
+test('a delayed queue move preserves the draft edited in another tab and restores once', async ({
+  page,
+  corral,
+}) => {
+  const { input, entries } = await open(page, corral);
+  await input.fill('Queued for review');
+  await input.press('Alt+Enter');
+  await expect(input).toHaveValue('');
+  await input.fill('Original draft');
+  const other = await page.context().newPage();
+  const dismissed = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  await page.route(`${saves}/*`, async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    dismissed.resolve();
+    await reply.promise;
+    await route.fulfill({ response });
+  });
+  try {
+    await other.goto(page.url());
+    const otherInput = requestBox(other);
+    await expect(otherInput).toHaveValue('Original draft');
+    await page
+      .getByRole('button', { name: 'Move queued request to draft: Queued for review' })
+      .click();
+    await dismissed.promise;
+    await otherInput.fill('Newer draft');
+    await expect(otherInput).toHaveValue('Newer draft');
+    reply.resolve();
+    const restore = page.getByRole('button', { name: 'Add to draft', exact: true });
+    await expect(restore).toBeVisible();
+    const notice = page.getByRole('alert').filter({ has: restore });
+    await expect(notice).toContainText('The draft changed in another window');
+    await expect(input).toHaveValue('Original draft');
+    await restore.click();
+    await expect(notice).toContainText(
+      'Both drafts and the request held in this tab are unchanged',
+    );
+    await expect(restore).toBeFocused();
+    await expect(input).toHaveValue('Original draft');
+    await expect(otherInput).toHaveValue('Newer draft');
+    await page.reload();
+    await expect(input).toHaveValue('Newer draft\n\nQueued for review');
+    await expect(restore).toHaveCount(0);
+    await page.reload();
+    await expect(input).toHaveValue('Newer draft\n\nQueued for review');
+    expect((await entries()).at(-1)?.dismissal).toMatchObject({ by: 'person', reason: 'edited' });
+    expect(corral.errors).toEqual([]);
+  } finally {
+    reply.resolve();
+    await other.close();
+  }
 });
 
 test('a queue change refused while away stays with its conversation', async ({ page, corral }) => {
@@ -708,6 +825,77 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   });
 }
 
+test.describe('references held for a new request', () => {
+  test.use({ investigations: true });
+
+  test('steering by Send and Enter keeps the chosen result and run across reloads', async ({
+    page,
+    corral,
+  }) => {
+    const { input, entries } = await open(page, corral, false);
+    first.resolve();
+    await input.fill('Collect two sources');
+    await input.press('Enter');
+    await expect(lastRunSucceeded(page)).toBeVisible();
+    await input.fill('Check the report');
+    await input.press('Enter');
+    await expect(input).toHaveAccessibleDescription('Message the agent working on this request');
+    const options = page.getByRole('listbox', { name: 'References' }).getByRole('option');
+    const chips = page.getByRole('list', { name: 'References' }).getByRole('button');
+    const readRefs = () =>
+      page.evaluate(() => {
+        const id = location.pathname.split('/').at(-1);
+        const draft = JSON.parse(localStorage.getItem(`corral:session-draft:${id}`) ?? '{}');
+        return draft.references.map((item: { reference: unknown }) => item.reference);
+      });
+    await input.fill('Check @findings');
+    await options
+      .filter({ hasText: /findings v1 · Run #1/ })
+      .first()
+      .click();
+    await expect(chips).toHaveCount(1);
+    const result = await readRefs();
+    expect(result).toMatchObject([
+      { kind: 'result', runId: firstRun, artifactVersionId: expect.any(String) },
+    ]);
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(input).toHaveValue('');
+    await expect(chips).toHaveCount(1);
+    await page.reload();
+    await expect(chips).toHaveCount(1);
+    expect(await readRefs()).toEqual(result);
+    await input.fill('Compare @Run');
+    await options.filter({ hasText: /^Run #1/ }).click();
+    await expect(chips).toHaveCount(2);
+    await input.press('Enter');
+    await expect(input).toHaveValue('');
+    await expect(chips).toHaveCount(2);
+    await page.reload();
+    await expect(chips).toHaveCount(2);
+    const expected = [...result, { kind: 'run', runId: firstRun }];
+    expect(await readRefs()).toEqual(expected);
+    const sent = (await entries()).filter((entry) => entry.intent === 'steer');
+    expect(sent).toHaveLength(2);
+    for (const entry of sent) expect(entry.references).toBeUndefined();
+    second.resolve();
+    await expect(lastRunSucceeded(page)).toBeVisible();
+    await input.fill('Use both sources');
+    const start = page.waitForRequest(
+      (request) => request.method() === 'POST' && request.url().endsWith('/api/v1/runs'),
+    );
+    await input.press('Enter');
+    expect((await start).postDataJSON().references).toEqual(expected);
+    await expect(input).toHaveValue('');
+    await expect(chips).toHaveCount(0);
+    expect((await entries()).at(-1)).toMatchObject({
+      intent: 'next',
+      state: 'started',
+      references: expected,
+    });
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 test('a slow steering receipt keeps Stop usable and the next draft editable', async ({
   page,
   corral,
@@ -760,6 +948,7 @@ test('only an undelivered message can start a new request and it waits for the c
   await input.fill('Recheck the entry');
   await input.press('Enter');
   await expect(input).toHaveValue('');
+  await expect(page.getByTestId(/^entry-/).filter({ hasText: 'Recheck the entry' })).toHaveCount(1);
   const message = (await entries()).at(-1);
   if (message?.intent !== 'steer') throw new Error('Missing instruction');
   const line = page.getByTestId(`entry-${message.entryId}`).getByTestId('entry-status');
@@ -814,6 +1003,9 @@ test.describe('a model request with no handoff report', () => {
     await input.fill('Check this message');
     await input.press('Enter');
     await expect(input).toHaveValue('');
+    await expect(page.getByTestId(/^entry-/).filter({ hasText: 'Check this message' })).toHaveCount(
+      1,
+    );
     const message = (await entries()).at(-1);
     if (!message?.runId || !message.executionId || message.intent !== 'steer')
       throw new Error('Missing instruction');

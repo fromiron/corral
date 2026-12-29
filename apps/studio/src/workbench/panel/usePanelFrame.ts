@@ -60,6 +60,7 @@ interface LocationState {
 
 export interface PanelFrameInput {
   origin?: { version: string; read: () => Promise<string | null> };
+  returnToChatAt?: string | undefined;
   sessionId: string;
   /** The session route's validated search. */
   search: SessionSearch;
@@ -108,6 +109,7 @@ export interface PanelFrameInput {
 export interface PanelFrame {
   state: PanelState;
   ctx: PanelContext;
+  returnedToChat: boolean;
   originFailed: boolean;
   retryOrigin(): void;
   /** The room is known and the conversation has been entered. */
@@ -152,7 +154,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   // The front inside 파일 and 변경: whatever the address last named while that tab was the
   // selected one, kept in one place (here) for this conversation only.
   const fronts = useRef<PanelFronts>({});
-  const [held, setHeld] = useState<{ sessionId: string; state: PanelState } | null>(null);
+  const [held, setHeld] = useState<{
+    sessionId: string;
+    state: PanelState;
+    returnedToChat: boolean;
+  } | null>(null);
   const [visit, setVisit] = useState<{ sessionId: string; seen: SeenMemory | null } | null>(null);
   const state = held?.sessionId === sessionId ? held.state : EMPTY_PANEL;
   const entered = held?.sessionId === sessionId;
@@ -263,7 +269,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         // Every event carries a fresh ID; the model uses it only if the event opens a new tab.
         newBrowserId: now.ctx.browser ? (now.input.browserId ?? newBrowserId)() : undefined,
       });
-      const next = { sessionId: now.sessionId, state: result.state };
+      const next = {
+        sessionId: now.sessionId,
+        state: result.state,
+        returnedToChat: event.type === 'history' && event.returnToChat === true,
+      };
       heldRef.current = next;
       setHeld(next);
       if (result.state !== before || event.type === 'enter')
@@ -359,7 +369,12 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       return;
     }
     // Back and Forward decide before any tag: a travelled entry may carry an old write's mark.
-    if (back) dispatch({ type: 'history', search });
+    if (back)
+      dispatch({
+        type: 'history',
+        search,
+        returnToChat: latest.current.input.returnToChatAt === locationKey,
+      });
     // An entry from outside is never the frame's own write, whatever mark it carries.
     else if (!outside && ownMark?.startsWith(`${nonce}:`)) return;
     // The address shown already (or a change only to what the frame does not read): no way
@@ -441,6 +456,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   return {
     state,
     ctx,
+    returnedToChat: entered && held.returnedToChat,
     entered,
     dispatch,
     writeTab,

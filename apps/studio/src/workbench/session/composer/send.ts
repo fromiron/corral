@@ -374,7 +374,7 @@ export interface SendDeps extends StartDeps, RecordDeps {
   invalidate: () => Promise<void>;
   onChange: () => void;
   /** Clears the sent draft; an intent that did not carry an item keeps it in the box. */
-  clearDraft: (revision: number, preserveAttachments: boolean, preserveImages: boolean) => void;
+  clearDraft: (revision: number, preserveAttachments: boolean, preserveForNext: boolean) => void;
 }
 
 export interface SendInput {
@@ -502,7 +502,7 @@ export async function sendRequest(deps: SendDeps, input: SendInput): Promise<Sen
   };
   const sent = async () => {
     clearPending(deps.commands);
-    // Text attachments ride every send; images a new or a next request (features/composer-flow.md).
+    // Images and references only accompany a new or queued request.
     deps.clearDraft(
       input.revision,
       false,

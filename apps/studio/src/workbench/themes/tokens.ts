@@ -92,8 +92,6 @@ export function paletteTokens(palette: Palette): Readonly<Record<string, string>
   const hover = Math.round((overlay.hover * active * 1000) / overlay.active) / 1000;
   Object.assign(tokens, {
     '--foreground': ui.foreground,
-    '--card-foreground': ui.foreground,
-    '--accent-foreground': ui.foreground,
     // Quiet fill: a little darker than the floor in both bases, so it shows on every step.
     '--muted': mix(ui.background, dark ? BLACK : ui.foreground, dark ? 0.22 : 0.045),
     '--muted-foreground': ui.muted,
@@ -105,8 +103,6 @@ export function paletteTokens(palette: Palette): Readonly<Record<string, string>
     '--selected': ui.selection,
     '--hover': `rgb(${overlay.rgb} / ${hover})`,
     '--active': `rgb(${overlay.rgb} / ${active})`,
-    '--ring': mix(ui.background, ui.foreground, dark ? 0.16 : 0.1),
-    '--input': mix(ui.background, ui.foreground, dark ? 0.16 : 0.1),
     '--destructive': ui.error,
     '--destructive-light': mix(dark ? ui.background : surface(3), ui.error, dark ? 0.16 : 0.07),
     '--destructive-contrast':
@@ -129,8 +125,6 @@ export function paletteTokens(palette: Palette): Readonly<Record<string, string>
 export const PALETTE_TOKENS: readonly string[] = [
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((step) => `--surface-${step}`),
   '--foreground',
-  '--card-foreground',
-  '--accent-foreground',
   '--muted',
   '--muted-foreground',
   '--accent',
@@ -139,8 +133,6 @@ export const PALETTE_TOKENS: readonly string[] = [
   '--selected',
   '--hover',
   '--active',
-  '--ring',
-  '--input',
   '--destructive',
   '--destructive-light',
   '--destructive-contrast',

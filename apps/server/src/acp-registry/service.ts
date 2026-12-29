@@ -22,6 +22,7 @@ import {
   InstallAcpRegistryAgent,
   RegisterExternalAgent,
   UpdateExternalAgent,
+  updatedAgentAvailability,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
@@ -36,14 +37,19 @@ type AgentOperation<T> = (
   environment?: RegistrationOptions,
   protocolPreference?: AcpProtocolPreference,
 ) => Promise<T>;
-export type AgentLogin = AgentOperation<AcpLogin>;
+export type AgentLogin = (
+  command: AgentCommand,
+  environment?: RegistrationOptions,
+  protocolPreference?: AcpProtocolPreference,
+  signal?: AbortSignal,
+) => Promise<AcpLogin>;
 export const agentLogin =
   (killGroup?: (child: ChildProcess) => void): AgentLogin =>
-  ([command, ...args], environment, protocolPreference) =>
+  ([command, ...args], environment, protocolPreference, signal) =>
     command
       ? loginAcpAgent(
           { id: 'login', command, args, protocolPreference },
-          { killGroup, environment },
+          { killGroup, environment, signal },
         )
       : Promise.resolve({ status: 'not_found' });
 export type CatalogDiscoverer = AgentOperation<CatalogDiscovery>;
@@ -139,7 +145,7 @@ export class AgentRegistry {
   private readonly binding: (command: readonly string[]) => string;
   private readonly discovering = new Map<string, Promise<CatalogDiscovery>>();
   private readonly startLogin: AgentLogin;
-  private readonly logins = new Map<string, Extract<AcpLogin, { status: 'started' }>>();
+  private readonly logins = new Map<string, { cancel(): Promise<void> }>();
   constructor(
     db: Db,
     id: () => string,
@@ -258,7 +264,15 @@ export class AgentRegistry {
         'CAPABILITY_DENIED',
         'ACP model and reasoning settings must name different options',
       );
-    return this.get(binding.externalAgentId);
+    const agent = this.get(binding.externalAgentId);
+    const selected = binding.externalAgentConfig?.model.value;
+    if (selected && agent.disabledModels?.includes(selected))
+      throw new FeatureError(
+        403,
+        'CAPABILITY_DENIED',
+        'This agent model is off. Enable it in Settings → Models → Connections or choose another model.',
+      );
+    return agent;
   }
   register(raw: unknown) {
     const input = RegisterExternalAgent.parse(raw),
@@ -296,12 +310,13 @@ export class AgentRegistry {
   }
   update(id: string, raw: unknown) {
     const old = this.read(id);
-    const { command, environment, customModels, protocolPreference } =
+    const { command, environment, customModels, modelAvailability, protocolPreference } =
       UpdateExternalAgent.parse(raw);
     if (command && (old.agent.preset !== 'custom' || old.agent.installation))
       throw conflict('Only custom agent commands can be edited');
     const updated: ExternalAgent = {
       ...old.agent,
+      ...updatedAgentAvailability(old.agent.disabledModels, modelAvailability),
       ...(command ? { command } : {}),
       ...(environment
         ? { environment: resolveEnvironment(environment, old.agent.environment) }
@@ -347,32 +362,67 @@ export class AgentRegistry {
   }
   async login(id: string): Promise<ExternalAgentLogin> {
     const agent = this.get(id);
-    await this.logins.get(id)?.cancel();
-    const login = await invokeAgent(this.startLogin, agent);
-    if (login.status !== 'started')
-      throw new FeatureError(
-        403,
-        'CAPABILITY_DENIED',
-        login.status === 'no_method'
-          ? 'External agent advertised no sign-in method'
-          : login.status === 'not_found'
-            ? 'External agent executable was not found'
-            : 'External agent did not answer as an ACP agent',
+    const previous = this.logins.get(id);
+    const controller = new AbortController();
+    const current = () => {
+      const stored = this.find(id);
+      return stored && invocationOf(stored.agent) === invocationOf(agent);
+    };
+    const started = (async () => {
+      await previous?.cancel();
+      if (controller.signal.aborted || !current())
+        throw conflict('External agent registration changed during sign-in');
+      return invokeAgent(
+        (command, environment, protocol) =>
+          this.startLogin(command, environment, protocol, controller.signal),
+        agent,
       );
-    this.logins.set(id, login);
-    void login.finished.then(() => {
-      if (this.logins.get(id) === login) this.logins.delete(id);
-    });
-    return { url: login.url };
+    })();
+    const attempt = {
+      cancel: async () => {
+        controller.abort();
+        const login = await started.catch(() => null);
+        if (login?.status === 'started') await login.cancel();
+      },
+    };
+    this.logins.set(id, attempt);
+    const clear = () => {
+      if (this.logins.get(id) === attempt) this.logins.delete(id);
+    };
+    try {
+      const login = await started;
+      if (controller.signal.aborted || !current()) {
+        if (!controller.signal.aborted) await attempt.cancel();
+        throw conflict('External agent registration changed during sign-in');
+      }
+      if (login.status !== 'started')
+        throw new FeatureError(
+          403,
+          'CAPABILITY_DENIED',
+          login.status === 'no_method'
+            ? 'External agent advertised no sign-in method'
+            : login.status === 'not_found'
+              ? 'External agent executable was not found'
+              : 'External agent did not answer as an ACP agent',
+        );
+      void login.finished.then(clear, clear);
+      return { url: login.url };
+    } catch (error) {
+      clear();
+      throw error;
+    }
   }
   async close() {
     const open = [...this.logins.values()];
     this.logins.clear();
     await Promise.all(open.map((login) => login.cancel()));
   }
-  remove(id: string) {
+  async remove(id: string) {
     this.get(id);
     this.db.prepare('DELETE FROM external_agents WHERE agent_id=?').run(id);
+    const login = this.logins.get(id);
+    this.logins.delete(id);
+    await login?.cancel();
     return { removed: true };
   }
   listRegistry() {

@@ -22,9 +22,27 @@ Pass `--workspace <dir>` to use a workspace other than the current directory. Ru
 - `corral run --text <brief> [--watch] [--demo]` starts its own server. With `--watch` in an interactive terminal, enter `approve <id>` or `reject <id>` for a pending approval.
 - `corral exec --text <brief> [--json] [--demo]` uses Studio in the selected workspace when available. Pass `--studio <bootstrap-link>` to specify that workspace’s loopback server.
 
-For `run` and `exec`, choose exactly one of `--text <brief>` and `--input <file>`. Start a request with `/plan` to ask for a plan. Use `--session <id>` to target a conversation, `--model-profile <id>` to override `model-a`, and `--effort <level>` for a fixed reasoning level.
+For a new request, pass either `--text <brief>` or `--input <file>`. Start a request with `/plan` to ask for a plan. Use `--session <id>` to target a conversation.
 
-Set a goal with `corral exec --text "/goal <criteria>"`. To read or clear it, use `corral exec --session <id> --text "/goal"` or replace `/goal` with `/goal clear`. Goal commands require inline text and return JSON. Setting a goal succeeds only if the goal is met and any required follow-up work completes.
+### Select a model
+
+For live requests, `run` and `exec` use the first applicable choice in this order.
+
+1. The named profile ID or connected model ID passed with `--model-profile <id>`.
+2. The choice saved in the conversation specified by `--session`.
+3. The workspace default for new conversations.
+4. The `model-a` profile, if configured.
+5. The only ready model.
+
+If several models are ready and no choice applies, the CLI lists the exact `--model-profile` options before starting work. If none are ready, [connect a provider](../../docs/guides/models.md) in **Settings → Models → Connections**.
+
+When the CLI uses a saved choice, it keeps the saved reasoning and external agent settings. Passing `--model-profile` selects a model independently of that choice.
+
+Use `--effort <level>` to override the reasoning level for one request. For a saved ACP model, the level must match a reasoning value the agent reported for that model. If the CLI cannot confirm support, it stops before starting a run. Neither flag changes your saved settings.
+
+### Conversation goals
+
+Set a goal with `corral exec --text "/goal <criteria>"`. This uses the same model selection rules and succeeds only if the goal is met and any required follow-up work completes. Read it with `corral exec --session <id> --goal` or `corral exec --session <id> --text "/goal"`. Clear it with `corral exec --session <id> --text "/goal clear"`. You can read or clear a goal without a model connection. Goal commands return JSON.
 
 ## Waiting for input
 
@@ -68,6 +86,6 @@ claude mcp add corral -- corral mcp --workspace /path/to/workspace
 
 Open Studio for the same workspace. Work uses the project’s model and permissions. A person handles questions and approvals in Studio.
 
-1. Call `start_work` once. It opens a conversation in a new Git worktree from the project’s last commit. It excludes uncommitted source changes and leaves its own changes uncommitted unless asked to commit. Pass `projectId` to override the project inferred from the server’s working directory, or `sessionId` to queue a follow-up.
+1. Call `start_work` once. It opens a conversation in a new Git worktree from the project’s last commit. It excludes uncommitted source changes and leaves its own changes uncommitted unless asked to commit. Pass `projectId` to choose a project or `sessionId` to queue a follow-up. Without either ID, the MCP server looks for a linked project folder containing its working directory after resolving symlinks. A folder on another Windows drive cannot match.
 2. Use the returned `workId` with `work_status` for the status, verdicts, branch and eventual answer, or `stop_work` to stop it. These tools only operate on work the agent started. `work_status` and `run_status` can wait up to 50 seconds per call.
 3. Use `run_checks` to run registered checks in a conversation’s working copy. If `done` is false, pass the returned `checkRunId` to keep waiting without launching the checks again.

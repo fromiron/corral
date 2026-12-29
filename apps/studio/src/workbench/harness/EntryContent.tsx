@@ -77,7 +77,7 @@ export function EntryContent({
           </Button>
         </div>
       ) : (
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-subtle p-4 font-mono text-caption">
+        <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-hover p-4 font-mono text-caption">
           {content ?? t('loadingContent')}
         </pre>
       )}

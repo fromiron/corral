@@ -51,7 +51,7 @@ export function HarnessDetails({
         {resource.skillName ? (
           <p className="text-caption text-muted-foreground">{resource.skillName}</p>
         ) : null}
-        <code className="break-all text-2xs">{resource.hash}</code>
+        <code className="break-all text-micro">{resource.hash}</code>
       </>
     );
     if (resource.kind !== 'skill') return <div key={key}>{evidence}</div>;
@@ -92,7 +92,7 @@ export function HarnessDetails({
         {uiHistory.length ? (
           <details>
             <summary className="cursor-pointer text-caption">{t('uiHistory')}</summary>
-            <ul className="text-2xs">
+            <ul className="text-micro">
               {uiHistory.map((event) => (
                 <li key={event.eventId}>
                   {event.executionId} ·{' '}
@@ -132,7 +132,7 @@ export function HarnessDetails({
             ) : null}
             {snapshot.resources.filter((resource) => !resource.library).map(resourceRow)}
             {library(snapshot.resources)}
-            <p className="break-all font-mono text-2xs text-muted-foreground">
+            <p className="break-all font-mono text-micro text-muted-foreground">
               {snapshot.snapshotHash}
             </p>
           </section>
@@ -163,7 +163,7 @@ export function HarnessDetails({
                 )}
               </ul>
             ) : (
-              <p className="text-caption text-danger">{event.payload.code}</p>
+              <p className="text-caption text-destructive">{event.payload.code}</p>
             )}
           </details>
         ))}

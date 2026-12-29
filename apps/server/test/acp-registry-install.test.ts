@@ -154,6 +154,36 @@ function registryFixture(distribution: unknown, payload?: Uint8Array<ArrayBuffer
 
 const sha256 = (body: Uint8Array) => createHash('sha256').update(body).digest('hex');
 
+test('installs the listed version despite an earlier broken release and rejects ambiguous duplicates', async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const release = (version: string, hash = sha256(bytes)) => ({
+    id,
+    version,
+    name,
+    description,
+    distribution: { binary: { [target]: { archive, cmd: './agent', sha256: hash } } },
+  });
+  const agents = [release('1.0.0', 'invalid'), release(version)];
+  const root = await mkdtemp(join(tmpdir(), 'acp-registry-install-'));
+  const installer = new AcpRegistryInstaller(root, {
+    fetch: async (url) =>
+      url === ACP_REGISTRY_URL ? Response.json({ agents }) : new Response(bytes),
+    targets: [target],
+    executable: async () => null,
+  });
+  try {
+    expect((await installer.list()).agents).toMatchObject([{ id, version }]);
+    expect((await installer.install({ id, version })).installation.version).toBe(version);
+    agents.push(release(version, 'a'.repeat(64)));
+    expect((await installer.list()).agents).toEqual([]);
+    await expect(installer.install({ id, version })).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('checks the requested release and archive before writing or registering launch data', async () => {
   const executable = new Uint8Array([1, 2, 3, 4]);
   const registry = registryFixture(

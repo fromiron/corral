@@ -401,7 +401,7 @@ function SequenceControls({
                 </p>
               ) : null}
               {error ? (
-                <p role="alert" className="text-body text-danger">
+                <p role="alert" className="text-body text-destructive">
                   {error}
                 </p>
               ) : null}

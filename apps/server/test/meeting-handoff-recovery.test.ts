@@ -1,6 +1,7 @@
 import type { MeetingHandoffRequest, Receipt } from '@corral/contracts';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { emptyProjection } from '@corral/core';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MeetingHandoffService, type MeetingHandoffStart } from '../src/meeting-handoffs.ts';
 
@@ -72,6 +73,12 @@ async function fixture() {
         relatedEventIds: [],
       },
     };
+    new SqliteRunStore(db).insertRun({
+      runId: result.runId,
+      sessionId: input.sessionId,
+      snapshot: runSnapshot(),
+      projection: { ...emptyProjection(result.runId), status: 'running' },
+    });
     starts.set(input.commandId, result);
     return result;
   });

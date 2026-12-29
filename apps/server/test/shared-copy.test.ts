@@ -16,6 +16,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
 import { WorkbenchOperations } from '../src/files/workbench-operations.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 // A local host shares the Paddock (workbench.md 공유 개발 모드): agent writing runs, tasks,
 // terminals, documents, Git work and checks run side by side, the compare-and-swap protections
@@ -71,6 +72,7 @@ async function setup(shares: boolean) {
   });
   await service.bind('default', original);
   await service.configure('default', {
+    ...checkVersion(await service.view('default')),
     verifyCommands: [
       {
         id: 'check',

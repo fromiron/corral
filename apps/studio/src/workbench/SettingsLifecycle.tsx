@@ -4,6 +4,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  linkClass,
 } from '@corral/react/components';
 import { Link, useBlocker, useRouterState } from '@tanstack/react-router';
 import {
@@ -219,7 +220,7 @@ export function UnsavedChangesDialog({
         <DialogTitle>{title}</DialogTitle>
         {description && <DialogDescription>{description}</DialogDescription>}
         {failed ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {t('saveFailed')}
           </p>
         ) : null}
@@ -259,7 +260,7 @@ function OperationStatus({ tasks }: { tasks: ReturnType<typeof createSettingsTas
       {operations.map((op) => (
         <div key={op.target} className="flex flex-wrap items-center gap-2">
           <span>{t(op.state)}</span>
-          <Link to={op.href} className="underline">
+          <Link to={op.href} className={linkClass}>
             {t('reviewTarget')}
           </Link>
           {op.state !== 'pending' ? (

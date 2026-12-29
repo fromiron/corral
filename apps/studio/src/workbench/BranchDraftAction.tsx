@@ -173,7 +173,7 @@ function AvailableBranchAction({
         </span>
       ) : null}
       {error ? (
-        <span role="alert" ref={refusal} tabIndex={-1} className="text-caption text-danger">
+        <span role="alert" ref={refusal} tabIndex={-1} className="text-caption text-destructive">
           {error}
         </span>
       ) : null}

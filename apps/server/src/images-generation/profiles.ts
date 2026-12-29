@@ -58,8 +58,9 @@ export class ImageProfileStore {
     if (!endpoint && model.snapshot.provider !== 'openai') return null;
     const baseUrl = endpoint?.baseUrl ?? 'https://api.openai.com/v1';
     if (endpoint?.keyless) return null;
+    const { provider, modelId, auth } = model.snapshot;
     const bindingHash = createHash('sha256')
-      .update(canonicalJson({ snapshot: model.snapshot, baseUrl }))
+      .update(canonicalJson({ provider, modelId: modelId ?? null, auth, baseUrl }))
       .digest('hex');
     return {
       profile: { ...profile, bindingHash },

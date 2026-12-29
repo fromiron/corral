@@ -18,32 +18,50 @@ import { Gauge } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { useTranslations } from 'use-intl';
-import { useStore } from 'zustand';
-import { createStore } from 'zustand/vanilla';
-import { remembered } from '../pages/Workbench.tsx';
 import {
   externalModelOptionId,
   useAgentReasoning,
   useExternalModelOptions,
 } from './externalModelOptions.ts';
 import { reasoningFrom, reasoningValue } from './modelChoice.ts';
+import { useModelFavorites } from './modelFavorites.ts';
 import { usageProviderItem, useSettingsNavigation } from './navigation.ts';
 import type { ProfileInfo } from './useModels.ts';
 
-const favoriteKey = 'corral:model-favorites:v1';
-const stored = remembered<unknown>(favoriteKey, []);
-const favorites = createStore<string[]>(() =>
-  Array.isArray(stored)
-    ? [...new Set(stored.filter((id): id is string => typeof id === 'string'))]
-    : [],
-);
-function toggleFavorite(id: string) {
-  const current = favorites.getState();
-  const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
-  favorites.setState(next, true);
-  try {
-    localStorage.setItem(favoriteKey, JSON.stringify(next));
-  } catch {}
+function labelSources(
+  models: ModelOption[],
+  profiles: ProfileInfo[],
+  labels: { apiKey: string; subscription: string },
+) {
+  const byId = new Map(profiles.map((profile) => [profile.profileId, profile]));
+  const groups = Map.groupBy(models, (model) => model.name.trim().toLowerCase());
+  for (const group of groups.values()) {
+    const subscriptions: ModelOption[] = [];
+    for (const model of group) {
+      const profile = byId.get(model.id);
+      if (profile?.credentialSource === 'codex-cli') model.sourceDetail = 'Codex CLI';
+      else if (profile?.provider === 'openai' || profile?.provider === 'openai-codex') {
+        if (profile.method === 'api_key') model.sourceDetail = labels.apiKey;
+        else if (
+          profile.method === 'oauth' &&
+          (profile.provider === 'openai' || profile.credentialSource === 'corral')
+        )
+          subscriptions.push(model);
+        else
+          model.sourceDetail =
+            profile.providerName ?? (group.length > 1 ? model.source?.label : undefined);
+      } else if (group.length > 1 && model.source?.label !== model.name)
+        model.sourceDetail = model.source?.label;
+    }
+    const multipleProviders = subscriptions.some(
+      (model) => model.source?.id !== subscriptions[0]?.source?.id,
+    );
+    for (const model of subscriptions)
+      model.sourceDetail =
+        multipleProviders && model.source
+          ? `${model.source.label} · ${labels.subscription}`
+          : labels.subscription;
+  }
 }
 
 export function AutoModelMenu({
@@ -86,15 +104,13 @@ export function AutoModelMenu({
   const usage = useTranslations('WorkspaceUsage');
   const saved = useRef(new Map<string, ModelChoice>());
   const catalog = {
-    favorites: useStore(favorites),
-    toggleFavorite,
+    ...useModelFavorites(),
     all: tc('modelPicker.all'),
     starred: tc('modelPicker.favorites'),
     noFavorites: tc('modelPicker.noFavorites'),
     noEligible: tc('modelPicker.noEligible'),
     warning: te('warning'),
     scope: te('executionScope'),
-    favorite: (name: string) => tc('modelPicker.favorite', { name }),
   };
   const chosen = value.externalAgent;
   const { options: externals, agentDetails } = useExternalModelOptions(
@@ -170,7 +186,6 @@ export function AutoModelMenu({
   ];
   const requested =
     !value.reasoning && inheritsDefault ? 'provider_default' : reasoningValue(value.reasoning);
-  // Named profiles first, then one group per connected provider (features/model-connections.md).
   const models: ModelOption[] = profileChoices(profiles, {
     profiles: tc('modelPicker.profiles'),
     unavailable: tc('modelPicker.unavailable'),
@@ -180,6 +195,10 @@ export function AutoModelMenu({
     for (const model of models)
       if (model.group) model.group = te('nativeGroup', { group: model.group });
   models.push(...externals.map((item) => item.option));
+  labelSources(models, profiles, {
+    apiKey: tc('modelPicker.openaiApiKey'),
+    subscription: tc('modelPicker.chatgptSubscription'),
+  });
   if (chosen && chosenId && !chosenOption)
     models.push({
       ...agentDetails(agent).tag,
@@ -237,7 +256,10 @@ export function AutoModelMenu({
       const prior = previous?.externalAgent?.config;
       const restore = config && prior?.reasoning && prior.model.configId === config.model.configId;
       onChange({
-        modelProfile: field?.kind === 'meeting' ? external.choice.agentId : value.modelProfile,
+        modelProfile:
+          field?.kind === 'meeting' || !value.modelProfile
+            ? external.choice.agentId
+            : value.modelProfile,
         externalAgent: restore
           ? { ...external.choice, config: { ...config, reasoning: prior.reasoning } }
           : external.choice,
@@ -273,7 +295,11 @@ export function AutoModelMenu({
       models={models}
       {...(placeholder
         ? { placeholder: name, footer: false }
-        : { catalog, footerText: tc('nextRequest') })}
+        : {
+            catalog,
+            footerText: tc('nextRequest'),
+            ...(missingName && !value.modelProfile ? { placeholder: missingName } : {}),
+          })}
       value={placeholder ? '' : (chosenId ?? value.modelProfile)}
       onValueChange={pick}
       open={open}

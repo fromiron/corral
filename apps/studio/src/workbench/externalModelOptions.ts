@@ -219,28 +219,30 @@ export function useExternalModelOptions(agents: readonly ExternalAgentView[], me
               choice: { agentId: agent.agentId },
             },
           ]),
-      ...externalCatalogModels(agent).map((model) => {
-        const mode = model.options?.find((o) => o.category === 'mode');
-        const noReadOnly =
-          meeting && !!mode && !mode.choices.some((choice) => isAcpReadOnlyMode(choice.value));
-        return {
-          option: {
-            ...tag,
-            ...mark,
-            disabled: agent.observed.binary === 'missing' || noReadOnly,
-            id: externalModelOptionId(agent.agentId, model.modelId),
-            name: model.name,
-            description: [agent.name, noReadOnly ? t('noReadOnly') : runnable].join(' · '),
-            ...(!noReadOnly ? { groupDetail: [agent.name, runnable].join(' · ') } : {}),
-            keywords: `${searchName} ${model.modelId}`,
-            group: model.userConfigured ? t('customModelGroup') : t('reportedGroup'),
-          },
-          choice: {
-            agentId: agent.agentId,
-            config: { model: { configId: modelConfigId ?? 'model', value: model.modelId } },
-          },
-        };
-      }),
+      ...externalCatalogModels(agent)
+        .filter((model) => !agent.disabledModels?.includes(model.modelId))
+        .map((model) => {
+          const mode = model.options?.find((o) => o.category === 'mode');
+          const noReadOnly =
+            meeting && !!mode && !mode.choices.some((choice) => isAcpReadOnlyMode(choice.value));
+          return {
+            option: {
+              ...tag,
+              ...mark,
+              disabled: agent.observed.binary === 'missing' || noReadOnly,
+              id: externalModelOptionId(agent.agentId, model.modelId),
+              name: model.name,
+              description: [agent.name, noReadOnly ? t('noReadOnly') : runnable].join(' · '),
+              ...(!noReadOnly ? { groupDetail: [agent.name, runnable].join(' · ') } : {}),
+              keywords: `${searchName} ${model.modelId}`,
+              group: model.userConfigured ? t('customModelGroup') : t('reportedGroup'),
+            },
+            choice: {
+              agentId: agent.agentId,
+              config: { model: { configId: modelConfigId ?? 'model', value: model.modelId } },
+            },
+          };
+        }),
     ];
   });
   return { options, agentDetails };

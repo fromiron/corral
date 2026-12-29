@@ -3,6 +3,7 @@ import {
   Button,
   cn,
   FileChangeRow,
+  focusRing,
   fontWeights,
   Input,
   Menu,
@@ -60,6 +61,7 @@ export function FileList({
   finding,
   search,
   detail,
+  above,
 }: {
   changes: ChangeSetView | null;
   groups: ChangeGroup[] | null;
@@ -73,6 +75,7 @@ export function FileList({
   finding: boolean;
   search?: ReactNode;
   detail?: FileDetail | undefined;
+  above?: { path: string; node: ReactNode } | undefined;
 }) {
   const t = useTranslations('Files');
   const tl = useTranslations('ReviewFiles');
@@ -108,18 +111,17 @@ export function FileList({
   const listed = sections ? sections.flatMap(({ rows }) => rows) : flat;
   const every = [...listed, ...pulledIn, ...generated];
 
-  const wanted = selected === null ? null : `${selected}\n${revealed ?? ''}`;
+  const selectedRow = detail && every.find(({ file }) => file.path === selected);
+  const wanted = selectedRow ? `${selectedRow.key}\n${revealed ?? ''}` : null;
   const [held, setHeld] = useState<{ wanted: string | null; open: ReadonlySet<string> }>({
     wanted: null,
     open: new Set(),
   });
   let open = held.open;
-  if (detail && wanted !== held.wanted) {
-    const own = every.filter(({ file }) => file.path === selected);
-    if (own[0]) {
-      if (!own.some(({ key }) => open.has(key))) open = new Set([...open, own[0].key]);
-      setHeld({ wanted, open });
-    }
+  if (selectedRow && wanted !== held.wanted) {
+    if (!every.some(({ key, file }) => file.path === selected && open.has(key)))
+      open = new Set([...open, selectedRow.key]);
+    setHeld({ wanted, open });
   }
   const setOpen = (next: Iterable<string>) => setHeld({ ...held, open: new Set(next) });
   const toggle = (row: Row) => {
@@ -165,6 +167,7 @@ export function FileList({
         read={!isReviewed && reviewed.contentRead(file)}
         onRow={onRow}
         detail={open.has(row.key) ? detail : undefined}
+        above={open.has(row.key) && above?.path === file.path ? above.node : undefined}
       />
     ) : (
       <li key={row.key}>
@@ -350,6 +353,7 @@ const FoldingFile = memo(function FoldingFile({
   read,
   onRow,
   detail,
+  above,
 }: {
   file: FileChangeView;
   whole: boolean;
@@ -359,6 +363,7 @@ const FoldingFile = memo(function FoldingFile({
   read: boolean;
   onRow(key: string, action: 'toggle' | 'mark'): void;
   detail: FileDetail | undefined;
+  above: ReactNode;
 }) {
   const open = detail !== undefined;
   const t = useTranslations('Files');
@@ -367,43 +372,43 @@ const FoldingFile = memo(function FoldingFile({
   return (
     <li className="min-w-0">
       <div
-        className={cn(
-          'flex min-w-0 items-center border-b border-border bg-background pr-1.5',
-          open && 'sticky top-0 z-[5]',
-        )}
+        className={cn('min-w-0 border-b border-border bg-background', open && 'sticky top-0 z-5')}
       >
-        <FileChangeRow
-          file={file}
-          whole={whole}
-          disclosed={open}
-          reviewed={reviewed}
-          read={read}
-          unmarked={unmarked}
-          onChoose={() => onRow(rowKey, 'toggle')}
-          data-review-file={file.path}
-          className="min-w-0 flex-1 rounded-none pl-1"
-        />
-        {open ? <div ref={setTools} className="flex shrink-0 items-center empty:hidden" /> : null}
-        <Tooltip content={t('changeReviewNote')}>
-          <Button
-            variant="ghost"
-            size="compact"
-            aria-pressed={reviewed}
-            aria-label={`${t('reviewedFile')} · ${file.path}`}
-            onClick={() => onRow(rowKey, 'mark')}
-            className={cn('shrink-0 px-2', reviewed ? 'text-success' : 'text-muted-foreground')}
-          >
-            <Mark aria-hidden />
-            <span
-              aria-hidden
-              className={
-                open ? 'hidden @min-[34rem]/review:inline' : 'hidden @min-[22rem]/review:inline'
-              }
+        {above}
+        <div className="flex min-w-0 items-center pr-1.5 pointer-coarse:min-h-13">
+          <FileChangeRow
+            file={file}
+            whole={whole}
+            disclosed={open}
+            reviewed={reviewed}
+            read={read}
+            unmarked={unmarked}
+            onChoose={() => onRow(rowKey, 'toggle')}
+            data-review-file={file.path}
+            className={cn('min-w-0 flex-1 rounded-none pl-1', focusRing)}
+          />
+          {open ? <div ref={setTools} className="flex shrink-0 items-center empty:hidden" /> : null}
+          <Tooltip content={t('changeReviewNote')}>
+            <Button
+              variant="ghost"
+              size="compact"
+              aria-pressed={reviewed}
+              aria-label={`${t('reviewedFile')} · ${file.path}`}
+              onClick={() => onRow(rowKey, 'mark')}
+              className={cn('shrink-0 px-2', reviewed ? 'text-success' : 'text-muted-foreground')}
             >
-              {t('reviewedFile')}
-            </span>
-          </Button>
-        </Tooltip>
+              <Mark aria-hidden />
+              <span
+                aria-hidden
+                className={
+                  open ? 'hidden @min-[34rem]/review:inline' : 'hidden @min-[22rem]/review:inline'
+                }
+              >
+                {t('reviewedFile')}
+              </span>
+            </Button>
+          </Tooltip>
+        </div>
       </div>
       {open ? (
         <div className="min-w-0 border-b border-border">{detail(file.path, tools)}</div>

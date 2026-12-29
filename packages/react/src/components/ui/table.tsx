@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
@@ -44,7 +44,6 @@ const Table = forwardRef<HTMLTableElement, TableProps>(
   ({ children, size, className, ...props }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const sizeClasses = useSize(size);
-    const shape = useShape();
 
     const hover = useFluidHover(containerRef);
     const { activeIndex, handlers, registerItem } = hover;
@@ -135,7 +134,7 @@ const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(
         data-fluid-hover-index={index}
         // `is-active` lets every cell read the lit state through the row.
         className={cn(
-          'group/row relative z-10 transition-[border-color] duration-80 *:border-b *:border-inherit',
+          'group/row relative z-10 transition-[border-color] duration-(--duration-fast) *:border-b *:border-inherit',
           hideBorder ? 'border-transparent' : 'border-accent/40',
           isBodyRow && activeIdx === index && 'is-active',
           className,
@@ -184,7 +183,7 @@ const TableCell = forwardRef<HTMLTableCellElement, TdHTMLAttributes<HTMLTableCel
         ref={ref}
         // Same padding as TableHead so every row shares a height.
         className={cn(
-          'text-muted-foreground transition-colors duration-80 group-[.is-active]/row:text-foreground',
+          'text-muted-foreground transition-colors duration-(--duration-fast) group-[.is-active]/row:text-foreground',
           sizeClasses.variant === 'compact' ? 'px-2.5 py-[5px]' : 'px-3 py-2',
           className,
         )}

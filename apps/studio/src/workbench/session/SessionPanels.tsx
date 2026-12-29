@@ -287,7 +287,7 @@ export function ArtifactsPanel({
     );
   if (failed)
     return (
-      <div role="alert" className="space-y-2 text-caption text-danger">
+      <div role="alert" className="space-y-2 text-caption text-destructive">
         <p>{td('resultUnavailable')}</p>
         <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
           {td('retryResult')}

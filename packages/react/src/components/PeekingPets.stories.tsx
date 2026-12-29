@@ -37,7 +37,7 @@ function Row({ people = pets }: { people?: PeekingPet[] }) {
         }
         className="px-4"
       />
-      <Elevated offset={2} className="relative z-10 h-24 rounded-[var(--shape-panel-radius)]">
+      <Elevated offset={2} className="relative z-10 h-24 rounded-xl">
         {null}
       </Elevated>
     </div>

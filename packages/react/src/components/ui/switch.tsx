@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { usePositionTransition } from '../../hooks/use-position-transition.ts';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRingOutside } from '../../lib/focus.ts';
 import { omit } from '../../lib/omit.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
@@ -23,6 +23,7 @@ import { cn } from '../../lib/utils.ts';
 
 interface SwitchProps extends HTMLAttributes<HTMLDivElement> {
   label: string;
+  labelHidden?: boolean;
   checked: boolean;
   /** Called by a click, the keyboard, or a drag released past the
    *  midpoint. Update `checked` here. */
@@ -68,11 +69,13 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
   (
     {
       label,
+      labelHidden = false,
       checked,
       onToggle,
       disabled = false,
       thumbTransition,
       size,
+      tabIndex = 0,
       className,
       'aria-describedby': describedBy,
       ...props
@@ -258,12 +261,12 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             onToggle();
           }}
           disabled={disabled}
-          tabIndex={0}
+          tabIndex={tabIndex}
           className={cn(
             'relative shrink-0 rounded-full cursor-pointer',
             'forced-colors:before:absolute forced-colors:before:inset-0 forced-colors:before:rounded-full forced-colors:before:border forced-colors:before:border-[ButtonText]',
-            'transition-colors duration-80',
-            focusRing,
+            'transition-colors duration-(--duration-fast)',
+            focusRingOutside,
           )}
           style={{
             width: m.trackWidth,
@@ -300,7 +303,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                 <motion.span
                   {...rest}
                   // Placed only by the x/y transforms.
-                  className="absolute top-0 left-0 block rounded-full bg-white shadow-sm forced-colors:bg-[ButtonText]"
+                  className="absolute top-0 left-0 block rounded-full bg-white shadow-surface-2 forced-colors:bg-[ButtonText]"
                   initial={false}
                   style={{
                     ...(baseStyle as React.CSSProperties | undefined),
@@ -324,9 +327,10 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           id={labelId}
           className={cn(
             // text-box trim recenters the letterforms against the track.
-            'trim-label transition-[color] duration-80',
+            'trim-label transition-[color] duration-(--duration-fast)',
             sizeClasses.text,
             checked ? 'text-foreground' : 'text-muted-foreground',
+            labelHidden && 'sr-only',
           )}
         >
           {label}

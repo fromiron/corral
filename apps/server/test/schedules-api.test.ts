@@ -140,6 +140,44 @@ async function setup(question = false) {
   };
 }
 
+it('reconciles a lost create receipt across restart, edits and removal without recreating', async () => {
+  const s = await setup();
+  const command = { ...base, commandId: 'create_once' };
+  const first = await s.ok('/schedules', 'POST', command);
+  expect(first).not.toHaveProperty('commandId');
+  await s.reopen();
+  expect(await s.ok('/schedules', 'POST', { ...command, title: ' Review ' })).toEqual(first);
+  const path = '/schedules/' + first.id;
+  const edited = await s.ok(path, 'PUT', { expectedRevision: 1, draft: { ...base, title: 'New' } });
+  expect(await s.ok('/schedules', 'POST', command)).toEqual(edited);
+  expect(await s.call('/schedules', 'POST', { ...command, title: 'Other' })).toMatchObject({
+    status: 409,
+    body: { error: { code: 'IDEMPOTENCY_CONFLICT' } },
+  });
+  expect((await s.ok('/schedules')).schedules).toEqual([edited]);
+  await s.ok(path, 'DELETE', { expectedRevision: 2 });
+  expect(await s.ok('/schedules', 'POST', command)).toMatchObject({
+    id: first.id,
+    enabled: false,
+    deletedAt: expect.any(String),
+  });
+  expect((await s.ok('/schedules')).schedules).toEqual([]);
+  expect((await s.ok('/schedules', 'POST', { ...command, commandId: 'create_again' })).id).not.toBe(
+    first.id,
+  );
+});
+
+it('rejects numeric offsets on wall-clock creation and editing', async () => {
+  const s = await setup();
+  const draft = { ...base, timezone: '+09:00', rule: { kind: 'daily', time: '09:00' } };
+  expect((await s.call('/schedules', 'POST', draft)).status).toBe(400);
+  const sc = await s.ok('/schedules', 'POST', { ...draft, timezone: 'Asia/Tokyo' });
+  expect((await s.call('/schedules/' + sc.id, 'PUT', { expectedRevision: 1, draft })).status).toBe(
+    400,
+  );
+  expect((await s.ok('/schedules')).schedules).toEqual([sc]);
+});
+
 it('publishes fresh worktrees only for accepted runs and records the current policy, original request and history across reopen', async () => {
   const s = await setup();
   const sc = await s.ok('/schedules', 'POST', base);

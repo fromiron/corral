@@ -1,14 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Credential, CredentialInfo, CredentialStore } from '@earendil-works/pi-ai';
+import type {
+  AuthOperationOptions,
+  Credential,
+  CredentialInfo,
+  CredentialStore,
+} from '@earendil-works/pi-ai';
 import { z } from 'zod';
 import { ensurePrivateDirectory, protectPrivatePaths } from '../private-files.ts';
 import { credentialsDamaged } from '../startup-errors.ts';
 
-// pi-ai's CredentialStore on one file (0600, in a 0700 directory). Writes go through
-// `modify`, one provider at a time, and replace the file atomically. Nothing here logs or
-// returns a token except to pi-ai, which resolves request auth from it.
+// Pi's CredentialStore and Decisions keys share a 0600 file in a 0700 directory.
+// Serialize changes per provider and replace the file atomically.
 
 const credentialMap = z.record(
   z.string(),
@@ -32,6 +36,13 @@ interface FileShape {
   credentials: Record<string, Credential>;
 }
 
+// A slash cannot occur in a provider or endpoint ID.
+export const decisionKeyId = (provider: string) => `decisions/${provider}`;
+
+export interface ModelCredentialStore extends CredentialStore {
+  moveToDecisions?(provider: string): Promise<boolean>;
+}
+
 export class FileCredentialStore implements CredentialStore {
   private readonly dir: string;
   private readonly file: string;
@@ -44,11 +55,13 @@ export class FileCredentialStore implements CredentialStore {
     if (existsSync(this.file)) protectPrivatePaths([this.dir, this.file]);
   }
 
-  async read(providerId: string): Promise<Credential | undefined> {
+  async read(providerId: string, options?: AuthOperationOptions): Promise<Credential | undefined> {
+    options?.signal?.throwIfAborted();
     return this.load().credentials[providerId];
   }
 
-  async list(): Promise<readonly CredentialInfo[]> {
+  async list(options?: AuthOperationOptions): Promise<readonly CredentialInfo[]> {
+    options?.signal?.throwIfAborted();
     return Object.entries(this.load().credentials).map(([providerId, c]) => ({
       providerId,
       type: c.type,
@@ -58,10 +71,13 @@ export class FileCredentialStore implements CredentialStore {
   modify(
     providerId: string,
     fn: (current: Credential | undefined) => Promise<Credential | undefined>,
+    options?: AuthOperationOptions,
   ): Promise<Credential | undefined> {
     return this.serialize(providerId, async () => {
+      options?.signal?.throwIfAborted();
       const data = this.load();
       const next = await fn(data.credentials[providerId]);
+      options?.signal?.throwIfAborted();
       if (next === undefined) return data.credentials[providerId];
       // Re-read: another provider may have been written while `fn` ran.
       const latest = this.load();
@@ -71,11 +87,25 @@ export class FileCredentialStore implements CredentialStore {
     });
   }
 
-  delete(providerId: string): Promise<void> {
+  delete(providerId: string, options?: AuthOperationOptions): Promise<void> {
     return this.serialize(providerId, async () => {
+      options?.signal?.throwIfAborted();
       const data = this.load();
       delete data.credentials[providerId];
       this.save(data);
+    });
+  }
+
+  moveToDecisions(provider: string): Promise<boolean> {
+    return this.serialize(provider, async () => {
+      const data = this.load();
+      const current = data.credentials[provider];
+      const target = decisionKeyId(provider);
+      if (current?.type !== 'api_key' || !current.key || data.credentials[target]) return false;
+      data.credentials[target] = current;
+      delete data.credentials[provider];
+      this.save(data);
+      return true;
     });
   }
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProofBriefView, VerificationReport } from '@corral/contracts';
 import { emptyProjection } from '@corral/core';
-import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
 import { FakeClock, runSnapshot } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
@@ -27,9 +27,11 @@ let root: string;
 let base: string;
 let head: string;
 let service: ProofBriefService;
+let visualScenarios: { scenarioId: string; revision: number }[];
 const view = () => service.view('session', 'project');
 
 beforeEach(async () => {
+  visualScenarios = [];
   root = await mkdtemp(join(tmpdir(), 'corral-extra-'));
   await gitText(root, ['init', '-q']);
   base = await gitText(root, ['write-tree']);
@@ -49,7 +51,7 @@ beforeEach(async () => {
     treeAsItStands: async () => head,
     worktreeView: () => null,
     copyOf: () => ({ baseTree: base, worktree: root }),
-    projectTools: { latest: () => ({ checks: [{ id: 'check', name: 'Build' }] }) },
+    projectTools: { latest: () => ({ visualScenarios, checks: [{ id: 'check', name: 'Build' }] }) },
   } as unknown as WorkspaceService;
   service = new ProofBriefService({ db, files, store, clock, timers: clock, directory: root });
 });
@@ -118,6 +120,56 @@ function check(
     JSON.stringify(report),
   );
 }
+it('reports stale captures ahead of unavailable scenarios in either order', async () => {
+  const saved = await new SqliteCorralRepository(db, { clock }).createSession({
+    projectId: 'default',
+    title: 'Scenarios',
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const { sessionId } = saved.session;
+  visualScenarios = ['missing', 'changed'].map((scenarioId) => ({ scenarioId, revision: 1 }));
+  const observed = (tree: string) => ({
+    kind: 'observed',
+    tree,
+    sourceKind: 'capture',
+    sourceId: 'capture',
+    recordedAt: clock.nowIso(),
+  });
+  const image = (captureId: string) => ({
+    captureId,
+    width: 64,
+    height: 64,
+    provenance: observed(base),
+  });
+  const pair = {
+    scenarioId: 'changed',
+    scenarioRevision: 1,
+    theme: 'light',
+    viewport: { label: 'test', width: 64, height: 64 },
+    baseTree: base,
+    headTree: base,
+    base: image('before'),
+    head: image('after'),
+    provenance: observed(base),
+  };
+  db.prepare(
+    "INSERT INTO proof_captures(session_id, scenario_id, scenario_revision, block_json) VALUES (?,'changed',1,?)",
+  ).run(
+    sessionId,
+    JSON.stringify({ kind: 'visual_compare', pairs: [pair], provenance: observed(base) }),
+  );
+  for (const order of [
+    ['unavailable', 'stale'],
+    ['stale', 'unavailable'],
+  ]) {
+    const brief = await service.view(sessionId, 'default');
+    expect(brief.visualCompare.scenarioStatuses?.map((s) => s.provenance.kind)).toEqual(order);
+    expect(brief.visualCompare.provenance.kind).toBe('stale');
+    expect(brief.overallProvenance.kind).toBe('stale');
+    visualScenarios.reverse();
+  }
+});
+
 it('downgrades a model metric claiming a fake observed source', async () => {
   artifact(
     'fake',
@@ -248,11 +300,15 @@ it('authenticates the contents of a model claim against the host report', async 
     fence('corral-visual', [
       { ...record, provenance: { ...record.provenance, tree: base } },
       { ...record, metrics: [{ name: 'Count', base: null, head: 400, unit: '' }] },
+      { ...record, metrics: [{ name: 'Count', base: null, head: 4, unit: '%' }] },
+      { ...record, provenance: { ...record.provenance, sourceId: 'missing-report' } },
     ]),
   );
   const blocks = (await view()).extraBlocks;
   expect(blocks[1]).toEqual(record);
   expect(blocks[2]?.provenance).toEqual(summary);
+  expect(blocks[3]?.provenance).toEqual(summary);
+  expect(blocks[4]?.provenance).toEqual(summary);
 });
 
 it('excludes changed targets, incomplete output, ambiguous values and private metric labels', async () => {
@@ -311,4 +367,40 @@ it('keeps non-metric verification logs out of the reports parsed by the brief', 
   } finally {
     parse.mockRestore();
   }
+});
+
+it('keeps a newer error over a superseded Head failure and its measurements', async () => {
+  check('baseline', base, '');
+  check('earlier', head, JSON.stringify({ corralMetrics: [{ label: 'latency', value: 10 }] }), {
+    verdict: 'fail',
+    exitCode: 1,
+  });
+  check('retry', head, '', {
+    state: 'error',
+    verdict: 'inconclusive',
+    timedOut: true,
+    exitCode: null,
+  });
+  const brief = await view();
+  expect(brief.checksCompare.rows).toMatchObject([
+    {
+      head: { verdict: 'inconclusive', reason: 'timed_out', provenance: { sourceId: 'retry' } },
+      change: 'comparison_unavailable',
+    },
+  ]);
+  expect(brief.extraBlocks).toEqual([]);
+});
+
+it('reads the effective argv before comparing legacy reports with the same command ID', async () => {
+  check('before', base, '');
+  check('after', head, '', { verdict: 'fail', exitCode: 1 });
+  db.prepare(
+    "UPDATE verifications SET command_json=json_set(command_json,'$.argv',json_array('test',id))",
+  ).run();
+  expect((await view()).checksCompare.rows).toMatchObject([
+    {
+      change: 'comparison_unavailable',
+      comparisonReason: 'configuration_changed',
+    },
+  ]);
 });

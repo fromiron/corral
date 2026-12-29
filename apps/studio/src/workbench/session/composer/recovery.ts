@@ -6,7 +6,7 @@ import {
   ModelChoice,
   SteerCommand,
 } from '@corral/contracts';
-import type { SessionLocation } from '@corral/core';
+import type { SessionEntry, SessionLocation } from '@corral/core';
 import { z } from 'zod';
 import type { StudioServices } from '../../../services.tsx';
 import { sessionRunMode } from '../../modelChoice.ts';
@@ -135,6 +135,8 @@ export function submissionRecovery(
   const mode = sessionRunMode(services.mode, services.live);
   const scope = JSON.stringify([services.mode, services.workspaceId, projectId, sessionId, mode]);
   const key = `corral:submission:v1:${scope}`;
+  const editKey = `corral:queue-edit:v1:${scope}`;
+  const editId = (entry: SessionEntry) => JSON.stringify([entry.entryId, entry.commandId]);
   const clear = () => {
     if (services.mode !== 'server') return;
     try {
@@ -143,6 +145,34 @@ export function submissionRecovery(
   };
   return {
     scope,
+    rememberEdit(entry: SessionEntry | null) {
+      if (services.mode !== 'server') return true;
+      try {
+        if (entry) window.sessionStorage.setItem(editKey, editId(entry));
+        else window.sessionStorage.removeItem(editKey);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    readEdit(entries: SessionEntry[]) {
+      if (services.mode !== 'server') return null;
+      try {
+        const id = window.sessionStorage.getItem(editKey);
+        if (!id) return null;
+        return (
+          entries.find(
+            (entry) =>
+              entry.state === 'dismissed' &&
+              entry.dismissal?.by === 'person' &&
+              entry.dismissal.reason === 'edited' &&
+              editId(entry) === id,
+          ) ?? null
+        );
+      } catch {
+        return null;
+      }
+    },
     read(): PendingCommand | null {
       if (services.mode !== 'server') return null;
       try {

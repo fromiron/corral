@@ -6,8 +6,15 @@ import {
   textAttachmentKey,
 } from '@corral/contracts';
 import { BROWSER_IMAGE_TYPES } from '@corral/react';
-import { Button, Dialog, DialogContent, DialogTitle, focusRing } from '@corral/react/components';
-import { FileText, ImageIcon, LoaderCircle, Paperclip, X } from '@corral/react/icons';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  focusRing,
+  Spinner,
+} from '@corral/react/components';
+import { FileText, ImageIcon, Paperclip, X } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
@@ -24,7 +31,7 @@ import { useTextReads } from '../../TextAttachments.tsx';
 const ACCEPTED_FILES =
   'text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log,.toml,.sql,.go,.rs,.java,.c,.cpp,.h,.sh,.pdf,application/pdf';
 const CHIP =
-  'flex h-8 max-w-full items-center gap-1 rounded-lg bg-subtle pr-0.5 pl-1.5 text-caption';
+  'flex h-8 max-w-full items-center gap-1 rounded-lg bg-hover pr-0.5 pl-1.5 text-caption';
 const OPENER = `flex h-6 min-w-0 items-center gap-1.5 rounded-sm pr-1 ${focusRing}`;
 const ARRIVED_BUSY: ReadonlySet<AttachRefusal> = new Set(['attachBusy', 'sendBusy']);
 
@@ -223,10 +230,7 @@ export function ComposerAttachments({
           )}
           {pending.map(({ id, file }) => (
             <li key={id} aria-busy="true" className={`${CHIP} pr-2 text-muted-foreground`}>
-              <LoaderCircle
-                aria-hidden
-                className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none"
-              />
+              <Spinner />
               <span className="truncate">{file.name}</span>
               <span className="sr-only">{t('attaching')}</span>
             </li>
@@ -247,7 +251,7 @@ export function ComposerAttachments({
           role="alert"
           data-attachments-refused=""
           title={refusedText}
-          className="line-clamp-2 px-2 text-caption break-words text-danger"
+          className="line-clamp-2 px-2 text-caption break-words text-destructive"
         >
           {refusedText}
         </p>

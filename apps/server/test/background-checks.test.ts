@@ -2,15 +2,19 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readCheckQueue } from '../src/background-checks/queue-read.ts';
 import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
+import { readWorkspaceStatus } from '../src/workspace-status.ts';
+import { packageManager, workspaceFiles, writeWorkspace } from './fixtures/frozen-workspace.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 vi.setConfig({ testTimeout: 300_000, hookTimeout: 120_000 });
 
@@ -47,8 +51,10 @@ function repository(directory: string, files: Record<string, string>) {
   mkdirSync(directory);
   git('init', '-q', '-b', 'main');
   writeFileSync(join(directory, 'base.txt'), 'initial\n');
-  for (const [path, contents] of Object.entries(files))
+  for (const [path, contents] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true });
     writeFileSync(join(directory, path), contents);
+  }
   git('add', '.');
   git('commit', '-qm', 'base');
 }
@@ -222,6 +228,7 @@ async function setup(
       return server;
     },
     files: files_,
+    read: (url: string) => call(url),
     ...first,
     session,
     start,
@@ -230,8 +237,11 @@ async function setup(
     bundle,
     queue,
     reports,
-    register: (checks: RegisteredCheck[], projectId = 'default') =>
-      ws.configure(projectId, { verifyCommands: checks }),
+    register: async (checks: RegisteredCheck[], projectId = 'default') =>
+      ws.configure(projectId, {
+        ...checkVersion(await ws.binding(projectId)),
+        verifyCommands: checks,
+      }),
     async reopen(between: () => void = () => {}) {
       await server.close();
       between();
@@ -319,6 +329,202 @@ it('records a missing command separately from an unreadable fingerprint without 
   expect(result.verdict).toMatchObject({ runStatus: 'succeeded', checks: { kind: 'not_run' } });
   expect(result.checks).toEqual([]);
   expect(s.reports()).toEqual([]);
+});
+
+it('keeps a reused skip tied to its revision after another run checks the same tree', async () => {
+  const s = await setup({ 'lint.cjs': 'process.exit(0)' });
+  const before = await s.finishRun();
+  await s.bundle(before);
+  await s.register([{ ...check('unit', ''), argv: ['corral-missing-unit'] }]);
+  const first = await s.finishRun();
+  await vi.waitFor(() => expect(s.queue()).toMatchObject([{ state: 'skipped' }]), WAIT);
+  const reused = await s.finishRun();
+  expect.soft((await s.bundle(before)).checkQueue).toEqual([]);
+  const skipped = {
+    checkQueue: [
+      { name: 'Unit', reason: 'command_not_found', missingCommand: 'corral-missing-unit' },
+    ],
+    verdict: { checks: { kind: 'not_run', unconfirmed: 1 } },
+  };
+  expect(await s.bundle(reused)).toMatchObject(skipped);
+  await s.register([{ ...check('unit', 'lint.cjs'), name: 'Lint' }]);
+  const later = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(later)).verdict?.checks).toMatchObject({ kind: 'evaluated', passed: 1 });
+  }, LOW_PRIORITY);
+  await s.reopen();
+  for (const runId of [first, reused]) {
+    expect(await s.bundle(runId)).toMatchObject({
+      ...skipped,
+      checks: [{ name: 'Lint', matchesQueue: false }],
+    });
+  }
+});
+
+it('keeps the report when the runtime disappears between planning and launch', async () => {
+  const s = await setup();
+  const runtime = join(s.root, 'fixture-node');
+  symlinkSync(process.execPath, runtime);
+  await s.register([{ ...check('unit', ''), argv: [runtime, '--version'] }]);
+  const plan = WorkspaceService.prototype.planBackgroundCheck;
+  const planned = vi
+    .spyOn(WorkspaceService.prototype, 'planBackgroundCheck')
+    .mockImplementationOnce(async function (this: WorkspaceService, entry) {
+      const result = await plan.call(this, entry);
+      rmSync(runtime);
+      return result;
+    });
+  cleanups.push(() => {
+    planned.mockRestore();
+  });
+  const run = await s.finishRun();
+  await vi.waitFor(() => expect(s.queue()[0]?.state).toBe('skipped'), WAIT);
+  const verificationId = s.reports()[0]!.id;
+  const result = await s.bundle(run);
+  expect(result.checkQueue).toMatchObject([{ verificationId, reason: 'command_not_found' }]);
+  expect(result.checks).toMatchObject([
+    { verificationId, verdict: 'inconclusive', reason: 'runtime_unavailable' },
+  ]);
+  expect(result.verdict?.checks).toEqual({ kind: 'not_run', unconfirmed: 1 });
+  expect(await s.ws.verifications(s.sessionId)).toMatchObject([{ verificationId, state: 'error' }]);
+});
+
+it.skipIf(process.platform === 'win32')(
+  'never reuses a pass hidden by a newer errored attempt',
+  async () => {
+    const s = await setup((root) => ({
+      'check.cjs': `if (require('node:fs').existsSync(${JSON.stringify(join(root, 'signal'))})) process.kill(process.pid, 'SIGTERM')`,
+    }));
+    await s.register([check('unit', 'check.cjs')]);
+    const verify = async () =>
+      s.files.waitVerification((await s.ws.verify(s.sessionId, 'unit')).verificationId);
+    const first = await verify();
+    expect(first.verdict).toBe('pass');
+    writeFileSync(join(s.root, 'signal'), '');
+    expect((await verify()).state).toBe('error');
+    rmSync(join(s.root, 'signal'));
+    await s.finishRun();
+    await vi.waitFor(() => expect(s.queue()[0]?.state).toBe('done'), WAIT);
+    expect(s.queue()[0]?.verification_id).not.toBe(first.verificationId);
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'pins each run to the executable fingerprint even when the path and end tree are unchanged',
+  async () => {
+    const s = await setup();
+    const binary = join(s.root, 'check');
+    const replace = (code: number) =>
+      writeFileSync(binary, `#!/bin/sh\nexit ${code}\n`, { mode: 0o700 });
+    replace(0);
+    await s.register([{ ...check('unit', ''), argv: [binary] }]);
+    const run = async () => {
+      const id = await s.finishRun();
+      await vi.waitFor(async () => expect((await s.bundle(id)).checkQueue).toEqual([]), WAIT);
+      return id;
+    };
+    const first = await run();
+    const pass = (await s.bundle(first)).checks[0]!;
+    expect(pass.verdict).toBe('pass');
+    const reused = await run();
+    expect(s.reports()).toHaveLength(1);
+    replace(1);
+    const changed = await run();
+    expect((await s.bundle(changed)).verdict?.checks).toMatchObject({
+      kind: 'evaluated',
+      passed: 0,
+    });
+    const fail = (await s.bundle(changed)).checks.find((c) => c.verdict === 'fail')!;
+    expect(fail.tree).toBe(pass.tree);
+    expect(fail.fingerprint).not.toBe(pass.fingerprint);
+    await s.reopen();
+    for (const id of [first, reused, changed]) {
+      const current = (await s.bundle(id)).checks.filter((c) => c.matchesQueue !== false);
+      expect(current.map((c) => c.verificationId)).toEqual([
+        id === changed ? fail.verificationId : pass.verificationId,
+      ]);
+    }
+    expect(await s.ws.verifications(s.sessionId)).toHaveLength(2);
+  },
+);
+
+it('uses distinct launch fingerprints but the same comparison across lockfile edits', async () => {
+  const s = await setup({
+    'check.cjs': "process.exit(require('node:fs').existsSync('bad') ? 1 : 0)",
+    'pnpm-lock.yaml': 'old',
+  });
+  await s.register([check('unit', 'check.cjs')]);
+  await s.finishRun({ bad: 'yes', 'pnpm-lock.yaml': 'new' });
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'done' }, { state: 'done' }]),
+    WAIT,
+  );
+  const [head, base] = await Promise.all(
+    s.queue().map((row) => s.files.waitVerification(row.verification_id!)),
+  );
+  expect(head!.fingerprint).not.toBe(base!.fingerprint);
+  expect(head!.comparisonFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(head!.comparisonFingerprint).toBe(base!.comparisonFingerprint);
+  expect((await s.ws.proofBrief(s.sessionId)).checksCompare.rows[0]?.change).toBe('newly_failing');
+});
+
+it('keeps older workspace queues on one known revision without borrowing later checks', async () => {
+  const s = await setup();
+  const missing = (id: string) => ({ ...check(id, ''), argv: [`corral-missing-${id}`] });
+  await s.register([missing('unit'), missing('lint')]);
+  const first = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'skipped' }, { state: 'skipped' }]),
+    WAIT,
+  );
+  const reused = await s.finishRun();
+  await s.bundle(reused);
+  await s.register([missing('unit')]);
+  const later = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue().at(-1)).toMatchObject({ run_id: later, state: 'skipped' }),
+    WAIT,
+  );
+  const tree = s.queue()[0]?.tree;
+  assert(tree);
+  s.db.exec(
+    'CREATE TEMP VIEW run_check_revisions AS SELECT * FROM main.run_check_revisions WHERE 0',
+  );
+  const commands = (runId: string) =>
+    readCheckQueue(s.db, s.sessionId, runId, tree).map((item) => item.commandId);
+  expect(commands(first)).toEqual(['unit', 'lint']);
+  expect(commands(reused)).toEqual(['unit', 'lint']);
+  expect(commands(later)).toEqual(['unit']);
+});
+
+it('does not inherit a skipped check after the list is cleared on the same tree', async () => {
+  const s = await setup({ 'manual.cjs': 'process.exit(0)' }, true, {
+    available: false,
+    close: async () => {},
+    query: async () => {
+      throw new Error('structural scans unavailable');
+    },
+  });
+  await s.register([
+    { ...check('unit', ''), argv: ['corral-missing-unit'] },
+    check('manual', 'manual.cjs'),
+  ]);
+  const { verificationId } = await s.ws.verify(s.sessionId, 'manual');
+  await s.files.waitVerification(verificationId);
+  const first = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(first)).checkQueue).toMatchObject([
+      { state: 'skipped', commandId: 'unit' },
+    ]);
+  }, LOW_PRIORITY);
+  await s.register([]);
+  const later = await s.finishRun();
+  const result = await s.bundle(later);
+  expect(result.changes).toMatchObject({ kind: 'snapshot', to: s.queue()[0]?.tree });
+  expect(result.checks).toContainEqual(
+    expect.objectContaining({ verificationId, matchesFinalTree: true }),
+  );
+  expect(result.checkQueue).toEqual([]);
 });
 
 it('pairs fixed structural checks without a registered command, survives reopen and never reuses the wrong head', async () => {
@@ -525,6 +731,28 @@ const heldCheck = (root: string) =>
       ')) process.exit(0); }, 25);',
   ].join('\n');
 
+it('shows a pending replacement instead of a previous failure in assistant status', async () => {
+  const s = await setup((root) => ({ 'fail.cjs': 'process.exit(1)', 'hold.cjs': heldCheck(root) }));
+  await s.register([check('unit', 'fail.cjs')]);
+  const first = await s.finishRun();
+  await vi.waitFor(async () => {
+    expect((await s.bundle(first)).verdict?.checks).toMatchObject({ kind: 'evaluated', passed: 0 });
+  }, LOW_PRIORITY);
+  await s.register([check('unit', 'hold.cjs')]);
+  const later = await s.finishRun();
+  try {
+    await vi.waitFor(() => expect(existsSync(join(s.root, 'held'))).toBe(true), LOW_PRIORITY);
+    expect((await s.bundle(later)).verdict?.checks).toMatchObject({
+      kind: 'running',
+      completed: 0,
+    });
+    const row = readWorkspaceStatus(s.db, stamp).finished.rows.find((item) => item.runId === later);
+    expect(row?.result?.checks).toBe('waiting');
+  } finally {
+    writeFileSync(join(s.root, 'release'), '');
+  }
+});
+
 it('keeps a running check alive when another project starts a Run with its own command and check', async () => {
   const s = await setup((root) => ({
     'fast.cjs': "console.log('fast')\n",
@@ -538,6 +766,7 @@ it('keeps a running check alive when another project starts a Run with its own c
   repository(second, {});
   await s.ws.bind(other.project.projectId, second);
   await s.ws.configure(other.project.projectId, {
+    ...checkVersion(await s.ws.binding(other.project.projectId)),
     verifyCommands: [
       { id: 'quick', name: 'Quick', argv: [process.execPath, '--version'], timeoutMs: 30_000 },
     ],
@@ -773,6 +1002,209 @@ it('ends a run with the status, end time and events of a run that has no automat
   expect(checked).toEqual(await facts(false));
 });
 
+it('admits one direct snapshot per operation, reconciles retries after restart and never captures on GET', async () => {
+  const s = await setup({}, false);
+  const checkDef = check('unit', '--version');
+  const binding = await s.register([checkDef]);
+  const url = s.server.url + '/api/v1/sessions/' + s.sessionId + '/snapshot-verifications';
+  expect((await fetch(url)).status).toBe(401);
+  const response = await s.read(url);
+  expect(response.status).toBe(200);
+  const { target, records } = await response.json();
+  expect(records).toEqual([]);
+  expect(target).toEqual({
+    bindingId: binding.bindingId,
+    checksRevision: binding.checksRevision,
+    identity: s.files.grantTargetIdentity(s.sessionId),
+  });
+  const intent = {
+    operationId: 'once',
+    commandId: 'unit',
+    ...checkVersion(target),
+    expectedIdentity: target.identity,
+  };
+  const submit = (change = {}) =>
+    s.ws.startSnapshotVerification(s.sessionId, { ...intent, ...change });
+  const [first, retry] = await Promise.all([submit(), submit()]);
+  expect(retry).toEqual(first);
+  const report = await s.files.waitVerification(first.verificationId);
+  expect(report).toMatchObject({
+    verdict: 'pass',
+    owner: { kind: 'direct_snapshot', operationId: 'once' },
+  });
+  expect(s.reports()).toHaveLength(1);
+  expect(s.queue()).toEqual([]);
+  expect(s.db.prepare('SELECT * FROM result_check_targets').all()).toEqual([]);
+  expect(s.db.prepare('SELECT * FROM registered_launch_records').all()).toEqual([]);
+  await s.register([{ ...checkDef, name: 'Renamed' }]);
+  await s.reopen();
+  expect(await submit()).toEqual(first);
+  for (const change of [
+    { commandId: 'other' },
+    { expectedChecksRevision: 0 },
+    { expectedBindingId: 'changed' },
+    { expectedIdentity: '0'.repeat(64) },
+  ])
+    await expect(submit(change)).rejects.toMatchObject({
+      status: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+    });
+  await expect(submit({ operationId: 'new' })).rejects.toMatchObject({
+    status: 409,
+    code: 'REVISION_CONFLICT',
+  });
+  const listing = await s.ws.snapshotVerifications(s.sessionId);
+  expect(listing.records).toMatchObject([
+    {
+      ...first,
+      commandId: 'unit',
+      name: 'Unit',
+      tree: report.tree,
+      report,
+      output: report.output.text,
+      configChanged: true,
+    },
+  ]);
+  expect(listing.records[0]).not.toHaveProperty('stale');
+  expect(s.reports()).toHaveLength(1);
+});
+
+it('cancels a direct snapshot only from its owning session and recovers interrupted records without relaunch', async () => {
+  const s = await setup({ 'unit.cjs': 'setInterval(()=>{},1000)' }, false);
+  const other = await s.session('default');
+  const binding = await s.register([check('unit', 'unit.cjs')]);
+  const intent = {
+    operationId: 'first',
+    commandId: 'unit',
+    ...checkVersion(binding),
+    expectedIdentity: s.files.grantTargetIdentity(s.sessionId)!,
+  };
+  const start = () => s.ws.startSnapshotVerification(s.sessionId, intent);
+  await expect(start()).rejects.toMatchObject({ status: 403, code: 'REPOSITORY_TRUST_REQUIRED' });
+  const scope = await s.files.reviewTarget(s.sessionId);
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const { verificationId } = await start();
+  await vi.waitFor(
+    async () =>
+      expect((await s.ws.snapshotVerifications(s.sessionId)).records[0]?.report.state).toBe(
+        'running',
+      ),
+    WAIT,
+  );
+  expect((await s.ws.snapshotVerifications(other.sessionId)).records).toEqual([]);
+  await expect(s.ws.cancelVerification(other.sessionId, verificationId)).rejects.toMatchObject({
+    status: 404,
+  });
+  await s.ws.cancelVerification(s.sessionId, verificationId);
+  expect(await s.files.waitVerification(verificationId)).toMatchObject({
+    state: 'cancelled',
+    verdict: 'not_evaluated',
+    cleanupConfirmed: true,
+  });
+  await s.reopen(() => {
+    s.db
+      .prepare(
+        `UPDATE verifications SET state='running',ended_at=NULL,report_json=json_set(report_json,'$.state','running','$.endedAt',NULL) WHERE id=?`,
+      )
+      .run(verificationId);
+    s.db
+      .prepare(
+        "INSERT INTO workspace_access VALUES ('user','@snapshot/interrupted',?,?,1,1,'active',NULL)",
+      )
+      .run(s.sessionId, s.original);
+  });
+  expect(await start()).toEqual({ verificationId });
+  expect((await s.ws.snapshotVerifications(s.sessionId)).records).toMatchObject([
+    {
+      report: {
+        state: 'error',
+        verdict: 'inconclusive',
+        cleanupConfirmed: false,
+        reason: 'cleanup_unconfirmed',
+      },
+    },
+  ]);
+  expect(
+    s.db.prepare("SELECT 1 FROM workspace_access WHERE owner_id='@snapshot/interrupted'").get(),
+  ).toBeUndefined();
+  expect(await s.ws.verifications(s.sessionId)).toEqual([]);
+});
+
+it('uses the approved direct snapshot for frozen installation and rejects revoked approval after preparation', async () => {
+  const s = await setup(
+    { ...workspaceFiles, 'unit.cjs': "console.log(require('fixture-local'))" },
+    false,
+  );
+  const binding = await s.register([{ ...check('unit', 'unit.cjs'), preparation: 'pnpm_frozen' }]);
+  const scope = await s.files.reviewTarget(s.sessionId);
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const start = (operationId: string) =>
+    s.ws.startSnapshotVerification(s.sessionId, {
+      operationId,
+      commandId: 'unit',
+      ...checkVersion(binding),
+      expectedIdentity: s.files.grantTargetIdentity(s.sessionId)!,
+    });
+  const first = await start('first');
+  expect(await s.files.waitVerification(first.verificationId)).toMatchObject({
+    verdict: 'pass',
+    preparation: { state: 'succeeded' },
+    output: { text: 'loaded\n' },
+    cleanupConfirmed: true,
+  });
+  expect(existsSync(join(s.original, 'node_modules'))).toBe(false);
+  const second = await start('second');
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await s.ws.snapshotVerifications(s.sessionId)).records[0]?.report.preparation?.state,
+      ).toBe('running'),
+    { timeout: 10000, interval: 10 },
+  );
+  s.files.sharedConfig.revoke('default');
+  expect(await s.files.waitVerification(second.verificationId)).toMatchObject({
+    state: 'error',
+    verdict: 'inconclusive',
+    cleanupConfirmed: true,
+    output: { text: '' },
+  });
+});
+
+it('never reuses a direct snapshot before ranking worktree checks of the same tree and fingerprint', async () => {
+  const s = await setup();
+  await s.register([check('unit', '--version')]);
+  const { verificationId } = await s.ws.verify(s.sessionId, 'unit');
+  const manual = await s.files.waitVerification(verificationId);
+  expect(manual.verdict).toBe('pass');
+  s.db
+    .prepare(
+      `UPDATE verifications SET report_json=json_set(report_json,'$.owner',json(?)) WHERE id=?`,
+    )
+    .run(
+      JSON.stringify({
+        kind: 'direct_snapshot',
+        sessionId: s.sessionId,
+        operationId: 'once',
+        bindingId: 'binding',
+        identity: 'a'.repeat(64),
+        capturedAt: stamp,
+      }),
+      verificationId,
+    );
+  const run = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue()).toMatchObject([{ state: 'done', tree: manual.tree }]),
+    LOW_PRIORITY,
+  );
+  const actual = s.queue()[0]!.verification_id!;
+  expect(actual).not.toBe(verificationId);
+  expect(await s.files.waitVerification(actual)).toMatchObject({
+    fingerprint: manual.fingerprint,
+    owner: { kind: 'background', runId: run },
+  });
+  expect((await s.bundle(run)).checks.map((c) => c.verificationId)).toEqual([actual]);
+});
+
 it('records a run in the linked folder as skipped for direct mode and starts no process', async () => {
   const s = await setup({ 'check.cjs': "console.log('checked')\n" }, false);
   await s.register([check('unit', 'check.cjs')]);
@@ -784,6 +1216,8 @@ it('records a run in the linked folder as skipped for direct mode and starts no 
       ]),
     WAIT,
   );
+  const item = readWorkspaceStatus(s.db, stamp).finished.rows.find((row) => row.runId === run);
+  expect(item?.result?.checks).toBe('partial');
   expect(s.reports()).toEqual([]);
 });
 
@@ -880,3 +1314,169 @@ it('preempts a structural scan for a foreground run and discards its late reply'
   expect((await s.ws.proofBrief(s.sessionId)).checksCompare.structural?.head.verdict).toBe('pass');
   expect(calls).toBe(3);
 }, 30000);
+
+it('refuses a missing installer before a manual dispatch and reconciles a successful retry once', async () => {
+  const s = await setup(workspaceFiles);
+  const prepared = { ...check('unit', '--version'), preparation: 'pnpm_frozen' as const };
+  await s.register([prepared]);
+  for (const file of ['package.json', 'pnpm-lock.yaml'] as const)
+    writeFileSync(
+      join(s.copy!, file),
+      workspaceFiles[file].replaceAll(packageManager.slice('pnpm@'.length), '12.9999.9999'),
+    );
+  await expect(s.ws.verify(s.sessionId, 'unit', 'request')).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+    reason: 'runtime_unavailable',
+  });
+  expect(s.reports()).toEqual([]);
+  writeWorkspace(s.copy!);
+  const first = await s.ws.verify(s.sessionId, 'unit', 'request');
+  expect(await s.ws.verify(s.sessionId, 'unit', 'request')).toEqual(first);
+  const report = await s.files.waitVerification(first.verificationId);
+  expect(report).toMatchObject({ verdict: 'pass', preparation: { state: 'succeeded' } });
+  expect(s.reports()).toHaveLength(1);
+  await expect(s.ws.preparationOutput(s.sessionId, 'missing')).rejects.toMatchObject({
+    status: 404,
+  });
+});
+
+it('keeps frozen setup failures as reports and private output only for the owning session until restart', async () => {
+  const s = await setup();
+  const prepared = { ...check('unit', 'test.cjs'), preparation: 'pnpm_frozen' as const };
+  const plain = { ...check('version', '--version') };
+  for (const path of [s.original, s.copy!]) {
+    writeWorkspace(path);
+    writeFileSync(join(path, 'test.cjs'), "console.log('must not run')");
+    writeFileSync(
+      join(path, 'pnpm-lock.yaml'),
+      workspaceFiles['pnpm-lock.yaml'].replace('workspace:*', 'workspace:^'),
+    );
+    execFileSync('git', ['add', '.'], { cwd: path });
+  }
+  await s.register([plain, prepared]);
+  const saved = await s.register([prepared, plain]);
+  expect(saved.verifyCommands).toEqual([prepared, plain]);
+  const run = await s.finishRun();
+  await vi.waitFor(
+    () => expect(s.queue().filter((row) => row.state === 'done')).toHaveLength(2),
+    LOW_PRIORITY,
+  );
+  const id = s.queue().find((row) => row.command_id === 'unit')!.verification_id!;
+  const report = await s.files.waitVerification(id);
+  expect(report).toMatchObject({
+    state: 'error',
+    reason: 'setup_failed',
+    preparation: { state: 'failed' },
+    output: { bytes: 0, text: '' },
+  });
+  const path = (session: string) =>
+    s.server.url + '/api/v1/sessions/' + session + '/verifications/' + id + '/preparation-output';
+  expect((await fetch(path(s.sessionId))).status).toBe(401);
+  const response = await s.read(path(s.sessionId));
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  const diagnostics = await s.ws.preparationOutput(s.sessionId, id);
+  expect(diagnostics).toMatchObject({
+    available: true,
+    text: expect.stringContaining('ERR_PNPM'),
+    truncated: false,
+  });
+  expect((await s.read(path((await s.session('default')).sessionId))).status).toBe(404);
+  expect(
+    await s.ws.preparationOutput(
+      s.sessionId,
+      s.queue().find((row) => row.command_id === 'version')!.verification_id!,
+    ),
+  ).toEqual({ available: false });
+  const stored = s.db
+    .prepare('SELECT output_tail,report_json FROM verifications WHERE id=?')
+    .get(id);
+  expect(
+    JSON.stringify([stored, await s.bundle(run), await s.ws.verifications(s.sessionId)]),
+  ).not.toMatch(/ERR_PNPM|must not run/);
+  await s.reopen(() => {
+    s.db
+      .prepare(
+        "UPDATE verifications SET state='running',ended_at=NULL,report_json=json_set(report_json,'$.state','running','$.preparation.state','running') WHERE id=?",
+      )
+      .run(id);
+  });
+  expect(await s.ws.preparationOutput(s.sessionId, id)).toEqual({ available: false });
+  expect(
+    (await s.ws.verifications(s.sessionId)).find((v) => v.verificationId === id)?.report,
+  ).toMatchObject({ state: 'error', preparation: { state: 'failed' }, cleanupConfirmed: false });
+});
+
+it('checks pinned dependencies after the session moves and cannot borrow Head review for a distinct Base', async () => {
+  const s = await setup({
+    ...workspaceFiles,
+    'check.cjs': "process.exit(require('fixture-local')==='loaded'?0:1)",
+  });
+  const runId = await s.finishRun();
+  const base = await s.files.currentTree(s.sessionId);
+  assert(base);
+  await s.register([{ ...check('unit', 'check.cjs'), preparation: 'pnpm_frozen' }]);
+  const revision = s.files.projectTools.latest('default')!.revision;
+  const version = workspaceFiles['pnpm-lock.yaml'] + '# head\n';
+  for (const root of [s.original, s.copy!]) writeFileSync(join(root, 'pnpm-lock.yaml'), version);
+  const tree = await s.files.currentTree(s.sessionId);
+  assert(tree);
+  const scope = s.files.sharedConfig.projectScope('default')!;
+  s.files.sharedConfig.trustScope(scope, s.files.sharedConfig.view(scope).diskHash!);
+  const entry = {
+    runId,
+    id: 'planned',
+    attempt: 0,
+    sessionId: s.sessionId,
+    tree,
+    commandId: 'unit',
+    baseFor: null,
+    revision,
+  };
+  writeFileSync(join(s.copy!, 'pnpm-lock.yaml'), 'invalid live input');
+  const plan = await s.files.planBackgroundCheck(entry);
+  expect(plan).toHaveProperty('start');
+  assert('start' in plan);
+  const head = plan.start();
+  const complete = await head.completion;
+  expect(complete).toMatchObject({
+    skip: null,
+    report: { tree, verdict: 'pass', preparation: { state: 'succeeded' } },
+  });
+  const baseline = { ...entry, id: 'baseline', baseFor: head.id, tree: base };
+  expect(await s.files.planBackgroundCheck(baseline)).toEqual({ skip: 'untrusted_content' });
+  writeFileSync(join(s.copy!, 'pnpm-lock.yaml'), version);
+  const review = await s.files.sessionReview(s.sessionId);
+  expect(review.entries!['check-base:unit']?.digest).not.toBe(
+    review.entries!['check:unit']?.digest,
+  );
+  await s.files.sessionReview(s.sessionId, { expectedHash: review.diskHash! });
+  const approved = await s.files.planBackgroundCheck({ ...baseline, attempt: 1 });
+  assert('start' in approved);
+  const compared = await approved.start().completion;
+  expect(compared).toMatchObject({
+    skip: null,
+    report: {
+      tree: base,
+      verdict: 'pass',
+      preparation: { state: 'succeeded' },
+      comparisonFingerprint: complete.report!.comparisonFingerprint,
+    },
+  });
+  expect(compared.report?.preparation?.inputDigest).not.toBe(
+    complete.report?.preparation?.inputDigest,
+  );
+  expect(compared.report?.fingerprint).not.toBe(complete.report?.fingerprint);
+  expect(await s.files.planBackgroundCheck({ ...entry, attempt: 1 })).toMatchObject({
+    reuse: head.id,
+  });
+});
+
+it('reports a structured preparation refusal before dispatch on unsupported frozen inputs', async () => {
+  const s = await setup({ 'package.json': '{"packageManager":"npm@11.0.0"}' });
+  await s.register([{ ...check('unit', '--version'), preparation: 'pnpm_frozen' }]);
+  await expect(s.ws.verify(s.sessionId, 'unit', 'request')).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+    reason: 'preparation_inputs_unsupported',
+  });
+  expect(s.reports()).toEqual([]);
+});

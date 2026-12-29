@@ -165,6 +165,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
       protect();
       await onStage({
         kind: 'stage',
+        workingHashes: [fresh.currentHash],
         target: state.target,
         expect: { head: state.head, indexHash: state.indexHash },
         paths: [path],
@@ -248,7 +249,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {error}
             </p>
           ) : null}

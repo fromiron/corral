@@ -10,6 +10,8 @@ import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  type ButtonHTMLAttributes,
+  type FocusEvent,
   forwardRef,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -27,16 +29,17 @@ import { Elevated } from '../../lib/elevated.tsx';
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import { Button } from '../ui/button.tsx';
+import { Kbd } from '../ui/kbd.tsx';
 import { RadioGroup, RadioItem } from '../ui/radio-group.tsx';
 import { Switch } from '../ui/switch.tsx';
 import { TabItem, Tabs, TabsList } from '../ui/tabs.tsx';
 import { Tooltip } from '../ui/tooltip.tsx';
-import { type AgentMark, Keycap, resolveMark, SizeScope } from './agent-primitives.tsx';
+import { type AgentMark, resolveMark, SizeScope } from './agent-primitives.tsx';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -70,6 +73,7 @@ export interface ModelOption {
   /** Confirmed to take images: the row shows the image mark, named by `labels.image`. */
   imageInput?: boolean;
   source?: { id: string; label: string };
+  sourceDetail?: string;
   groupDetail?: string;
   triggerTag?: string;
   notice?: string;
@@ -113,7 +117,7 @@ const defaultLabels: ModelPickerLabels = {
   model: 'Model',
   settings: 'Model settings',
   trigger: (name) => `Model: ${name}`,
-  empty: 'No model profiles',
+  empty: 'No models',
   image: 'Image input',
 };
 
@@ -161,7 +165,7 @@ export interface ModelPickerProps extends Omit<HTMLAttributes<HTMLDivElement>, '
     noEligible: string;
     warning: string;
     scope: string;
-    favorite: (name: string) => string;
+    favorite: (name: string, starred: boolean) => string;
   };
   reasoning?: ModelPickerReasoning | null;
   /** Actual host context in the source footer instead of model metrics. */
@@ -206,7 +210,6 @@ const EFFORTS: { value: ModelEffort; label: string }[] = [
 
 function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
   const icons = useIcons();
-  const shape = useShape();
   const Mark = model.auto
     ? (resolveMark(model.mark) ?? icons['sliders-horizontal'])
     : resolveMark(model.mark);
@@ -217,6 +220,7 @@ function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
         'grid shrink-0 place-items-center overflow-hidden border border-border bg-background text-foreground',
         shape.chip,
         small ? 'size-[1.125rem]' : 'size-5',
+        small && model.sourceDetail && 'max-sm:hidden',
       )}
       style={{ fontVariationSettings: fontWeights.semibold }}
     >
@@ -252,9 +256,14 @@ const FALLBACK_VIEWPORT = 320;
 /** Rows drawn beyond the visible part, in pixels, so a fast scroll never shows a gap. */
 const OVERSCAN = 240;
 
+function nameWithSource(model: ModelOption) {
+  return model.sourceDetail ? `${model.name} · ${model.sourceDetail}` : model.name;
+}
+
 function matches(model: ModelOption, query: string) {
   if (!query) return true;
-  const text = `${model.name} ${model.keywords ?? ''} ${model.group ?? ''}`.toLowerCase();
+  const text =
+    `${nameWithSource(model)} ${model.keywords ?? ''} ${model.group ?? ''}`.toLowerCase();
   return query
     .split(/\s+/)
     .filter(Boolean)
@@ -313,7 +322,7 @@ function HintMeter({ value, lit, column }: { value: number; lit: boolean; column
             // biome-ignore lint/suspicious/noArrayIndexKey: The five meter segments are fixed, never reordered.
             key={s}
             className={cn(
-              'relative overflow-hidden rounded-[1px]',
+              'relative overflow-hidden rounded-xs',
               on ? 'bg-muted-foreground' : 'bg-active',
             )}
           >
@@ -334,8 +343,8 @@ function HintMeter({ value, lit, column }: { value: number; lit: boolean; column
 }
 
 function optionLabel(m: ModelOption) {
-  if (m.auto) return [m.name, m.description, 'Varies'].filter(Boolean).join(', ');
-  return `${m.name}, ${m.description}. Speed ${m.speed ?? 0}, quality ${m.quality ?? 0}, cost ${m.cost ?? 0} of 5`;
+  if (m.auto) return [nameWithSource(m), m.description, 'Varies'].filter(Boolean).join(', ');
+  return `${nameWithSource(m)}, ${m.description}. Speed ${m.speed ?? 0}, quality ${m.quality ?? 0}, cost ${m.cost ?? 0} of 5`;
 }
 
 function footerParts(m: ModelOption): { caption: ReactNode; spoken: string } {
@@ -447,16 +456,44 @@ function ScopeNotice({
   );
 }
 
+export function ModelFavoriteButton({
+  label,
+  starred,
+  ...props
+}: {
+  label: string;
+  starred: boolean;
+} & Pick<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  'disabled' | 'onClick' | 'onFocus' | 'tabIndex'
+>) {
+  const Star = useIcons().star;
+  return (
+    <Tooltip content={label}>
+      <Button
+        {...props}
+        type="button"
+        size="icon-compact"
+        variant="ghost"
+        data-model-favorite=""
+        className={cn('shrink-0', starred ? 'text-warning' : 'text-muted-foreground')}
+        aria-label={label}
+        aria-pressed={starred}
+      >
+        <Star aria-hidden className={cn('size-3.5', starred && 'fill-current')} />
+      </Button>
+    </Tooltip>
+  );
+}
+
 function ReasoningPanel({
   reasoning,
   disabled,
   name,
-  favorite,
 }: {
   reasoning: ModelPickerReasoning;
   disabled: boolean;
   name: string | undefined;
-  favorite: ReactNode;
 }) {
   const size = useSize();
   const selectedIndex = reasoning.options.findIndex((item) => item.value === reasoning.value);
@@ -472,7 +509,7 @@ function ReasoningPanel({
     <div className="flex min-h-24 min-w-0 flex-col border-t border-border sm:w-[36%] sm:border-t-0 sm:border-l">
       <div
         className={cn(
-          'flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3',
+          'flex min-h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3',
           size.type.caption,
         )}
       >
@@ -482,7 +519,6 @@ function ReasoningPanel({
         <span className="ml-auto truncate text-muted-foreground" title={name}>
           {name}
         </span>
-        {favorite}
       </div>
       <div
         data-reasoning-list=""
@@ -559,7 +595,6 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     ref,
   ) => {
     const id = useId();
-    const shape = useShape();
     const size = useSize();
     const icons = useIcons();
     const Check = icons.check;
@@ -594,7 +629,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const selectedIndex = models.findIndex((m) => m.id === selected);
     // The active row is kept by its model's id, so a list read again keeps it on that model.
     const [activeId, setActiveId] = useState<string | null>(selected || null);
-    const active = activeId === null ? -1 : models.findIndex((m) => m.id === activeId);
+    const activeIndex = activeId === null ? -1 : models.findIndex((m) => m.id === activeId);
     const setActive = (index: number) => setActiveId(models[index]?.id ?? null);
     const [pointing, setPointing] = useState(false);
     const [keyboard, setKeyboard] = useState(false);
@@ -603,7 +638,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const searching = Boolean(search) && models.length > 0;
     const [query, setQuery] = useState('');
     const q = query.trim().toLowerCase();
-    const [filter, setFilter] = useState('all');
+    const [filter, setFilter] = useState<string | null>(null);
     const { sources, favorites, indicesFor } = useMemo(() => {
       const sources = new Map<string, ModelOption>();
       const byId = new Map<string, number>();
@@ -620,7 +655,16 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             );
       return { sources, favorites, indicesFor };
     }, [models, catalog?.favorites]);
-    const scope = filter === 'favorites' || sources.has(filter) ? filter : 'all';
+    const initialScope =
+      !models[selectedIndex]?.disabled && favorites.some((i) => !models[i]?.disabled)
+        ? 'favorites'
+        : 'all';
+    const scope =
+      filter === null
+        ? initialScope
+        : filter === 'favorites' || sources.has(filter)
+          ? filter
+          : 'all';
     const rows = useMemo(
       () => listRows(models, q, indicesFor(scope)),
       [models, q, scope, indicesFor],
@@ -633,6 +677,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       });
       return map;
     }, [rows]);
+    const firstEnabled = rows.find((row) => row.kind === 'option' && !models[row.index]?.disabled);
+    const active =
+      scope === 'favorites' && !rowOf.has(activeIndex) && firstEnabled?.kind === 'option'
+        ? firstEnabled.index
+        : activeIndex;
     const [textScale, setTextScale] = useState(1);
     const rowHeights = ROW_HEIGHTS[size.variant];
     const { tops, heights, total } = useMemo(() => {
@@ -670,10 +719,20 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const notice = subject?.notice;
     const preview = pointing && !current?.notice && notice;
     const pinned = Boolean(notice && !preview);
-    // A form field says what to choose while it is empty; the chip only when there is nothing.
-    const triggerName =
-      current?.name ??
-      (selected || (triggerKind === 'field' || models.length === 0 ? placeholder : '') || '');
+    const triggerName = current ? nameWithSource(current) : selected || placeholder || '';
+    const modelName = (model: ModelOption, wrap = false) => (
+      <>
+        <span className={wrap ? undefined : 'truncate'}>{model.name}</span>
+        {model.sourceDetail && (
+          <>
+            {' '}
+            <span className={cn(!wrap && 'truncate', 'text-muted-foreground', size.type.caption)}>
+              · {model.sourceDetail}
+            </span>
+          </>
+        )}
+      </>
+    );
     const thinkingShown = reasoning === undefined && thinking;
     const optionId = (index: number) => `${id}-opt-${index}`;
     // A field shows the model's description beside its name, so the trigger's name says it too.
@@ -720,7 +779,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     const recenter = useRef(false);
     useLayoutEffect(() => {
       if (!open) {
-        setFilter('all');
+        setFilter(null);
         return;
       }
       setActiveId(selected || null);
@@ -833,6 +892,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
 
     // The drawn rows, each run of one group inside its own named group.
     const drawn: ReactNode[] = [];
+    const stars: ReactNode[] = [];
+    const browse = catalog && searching;
+    const favoriteTabStop =
+      activeDrawn && !models[active]?.disabled
+        ? active
+        : firstEnabled?.kind === 'option'
+          ? firstEnabled.index
+          : -1;
     let run: { label: string; key: string; rows: ReactNode[] } | null = null;
     const flush = () => {
       if (!run) return;
@@ -878,6 +945,37 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
       const i = row.index;
       const isSel = i === selectedIndex;
       const isActive = i === active;
+      const slot = favorites.indexOf(i);
+      const starred = slot >= 0;
+      const shortcut = starred && slot < 9 ? slot + 1 : null;
+      const point = () => {
+        if (!disabled && !m.disabled && (!pointing || active !== i)) {
+          setPointing(true);
+          setActive(i);
+        }
+      };
+      if (catalog && browse && (!m.disabled || starred)) {
+        stars.push(
+          <div
+            key={row.key}
+            className="absolute right-1 z-20 flex items-center"
+            style={style}
+            onPointerMove={point}
+          >
+            <ModelFavoriteButton
+              label={catalog.favorite(nameWithSource(m), starred)}
+              starred={starred}
+              disabled={disabled}
+              tabIndex={i === favoriteTabStop ? 0 : -1}
+              onClick={() => {
+                setFilter(scope);
+                catalog.toggleFavorite(m.id);
+                if (scope === 'favorites') searchRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          </div>,
+        );
+      }
       const option = (
         <motion.div
           key={row.key}
@@ -885,29 +983,25 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           role="option"
           data-row-kind={kindOf(row)}
           aria-selected={isSel}
-          aria-keyshortcuts={
-            favorites.slice(0, 9).includes(i) ? `Control+${favorites.indexOf(i) + 1}` : undefined
-          }
+          aria-keyshortcuts={shortcut ? `Control+${shortcut}` : undefined}
           aria-description={m.notice}
           aria-setsize={optionCount}
           aria-posinset={row.position}
           aria-label={
             showHints
               ? optionLabel(m)
-              : [m.name, m.description, m.imageInput ? labels.image : ''].filter(Boolean).join(', ')
+              : [nameWithSource(m), m.description, m.imageInput ? labels.image : '']
+                  .filter(Boolean)
+                  .join(', ')
           }
           aria-disabled={disabled || m.disabled || undefined}
           data-active={isActive || undefined}
-          onPointerMove={() => {
-            if (!disabled && !m.disabled && (!pointing || active !== i)) {
-              setPointing(true);
-              setActive(i);
-            }
-          }}
+          onPointerMove={point}
           onClick={() => pick(i)}
           className={cn(
             'absolute inset-x-0 z-10 flex cursor-pointer items-center gap-2.5 px-2 py-1.5',
-            keyboard && isActive && 'ring-2 ring-inset ring-[color:var(--focus-ring)]',
+            browse && 'pr-10',
+            keyboard && isActive && 'focus-ring',
             shape.item,
             (disabled || m.disabled) && 'cursor-not-allowed opacity-50',
           )}
@@ -921,12 +1015,13 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           <Glyph model={m} />
           <span className="grid min-w-0 flex-1">
             <span
-              className={cn('flex items-center gap-1 text-foreground', size.type.body)}
+              className={cn('flex min-w-0 items-center gap-1 text-foreground', size.type.body)}
+              title={m.sourceDetail ? nameWithSource(m) : undefined}
               style={{
                 fontVariationSettings: isSel ? fontWeights.semibold : fontWeights.normal,
               }}
             >
-              <span className="truncate">{m.name}</span>
+              {modelName(m)}
               {isSel && <Check className="size-3.5 shrink-0" strokeWidth={2} aria-hidden />}
             </span>
             {m.description && !m.groupDetail ? (
@@ -938,14 +1033,11 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
               </>
             ) : null}
           </span>
-          {favorites.includes(i) &&
-            (favorites.indexOf(i) < 9 ? (
-              <span aria-hidden className={cn('shrink-0 text-muted-foreground', size.type.caption)}>
-                Ctrl+{favorites.indexOf(i) + 1}
-              </span>
-            ) : (
-              <Star className="size-3.5 fill-current" aria-hidden />
-            ))}
+          {shortcut && (
+            <span aria-hidden className="hidden shrink-0 text-muted-foreground sm:inline">
+              <Kbd>Ctrl+{shortcut}</Kbd>
+            </span>
+          )}
           {m.imageInput ? (
             <span
               data-mark="image"
@@ -992,25 +1084,22 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     flush();
 
     const field = triggerKind === 'field';
-    const browse = catalog && searching;
-    const favorite = catalog && current && !current.disabled && (
-      <Tooltip content={catalog.favorite(current.name)}>
-        <Button
-          type="button"
-          size="icon-compact"
-          variant="ghost"
-          aria-label={catalog.favorite(current.name)}
-          aria-pressed={favorites.includes(selectedIndex)}
-          disabled={disabled}
-          onClick={() => catalog.toggleFavorite(current.id)}
-        >
-          <Star
-            aria-hidden
-            className={cn('size-4', favorites.includes(selectedIndex) && 'fill-current')}
-          />
-        </Button>
-      </Tooltip>
-    );
+    const listbox = {
+      id: `${id}-list`,
+      role: 'listbox',
+      'aria-disabled': disabled || undefined,
+      ...(searching
+        ? { 'aria-label': labels.model }
+        : {
+            'aria-labelledby': `${id}-label`,
+            'aria-activedescendant': activeDrawn ? optionId(active) : undefined,
+            tabIndex: 0,
+            onKeyDown: onListKey,
+            onFocus: (event: FocusEvent<HTMLDivElement>) =>
+              setKeyboard(event.currentTarget.matches(':focus-visible')),
+            onBlur: () => setKeyboard(false),
+          }),
+    };
     const filterButton = (key: string, name: string, icon: ReactNode) => (
       <Tooltip key={key} content={name}>
         <Button
@@ -1063,14 +1152,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             className={cn(
               field
                 ? cn(
-                    'group flex w-full min-w-0 items-center border border-border bg-transparent text-left text-foreground transition-colors duration-80 hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                    'group flex w-full min-w-0 items-center border border-border bg-transparent text-left text-foreground transition-colors duration-(--duration-fast) hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
                     size.control,
                     size.px,
                     size.gap,
                     shape.input,
                   )
                 : cn(
-                    'inline-flex min-h-7 max-w-full items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-160 hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
+                    'inline-flex min-h-7 max-w-full pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-(--duration-moderate) hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
                     open && 'bg-hover text-foreground',
                     shape.button,
                   ),
@@ -1085,7 +1174,12 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             ) : (
               current && <Glyph model={current} small />
             )}
-            <span className={cn('relative inline-grid min-w-0', field && !fieldHint && 'flex-1')}>
+            <span
+              className={cn(
+                'relative inline-grid min-w-0',
+                field && (!fieldHint || effortName) && 'flex-1',
+              )}
+            >
               <AnimatePresence initial={false} mode="popLayout">
                 <motion.span
                   key={current?.id}
@@ -1093,17 +1187,33 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                   // A host that holds the chip to one line cuts the name; the whole name stays
                   // readable here, and the trigger's accessible name keeps it in full.
                   title={triggerName}
-                  className={field ? 'trim-truncate' : '[overflow-wrap:anywhere]'}
+                  className={
+                    field && current?.sourceDetail
+                      ? 'flex min-w-0 items-center gap-1'
+                      : field
+                        ? 'trim-truncate'
+                        : '[overflow-wrap:anywhere]'
+                  }
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0, transition: spring.fast.exit }}
                   transition={spring.fast}
                 >
-                  {triggerName}
+                  {current?.sourceDetail ? modelName(current, !field) : triggerName}
                 </motion.span>
               </AnimatePresence>
             </span>
-            {fieldHint ? (
+            {field && effortName ? (
+              <span
+                title={effortName}
+                className={cn(
+                  'max-w-[35%] shrink-0 truncate text-muted-foreground',
+                  size.type.caption,
+                )}
+              >
+                {effortName}
+              </span>
+            ) : fieldHint ? (
               <>
                 {' '}
                 <span
@@ -1251,7 +1361,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                         {searching && search ? (
                           <div
                             className={cn(
-                              'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
+                              'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border-subtle',
                               size.control,
                               size.gap,
                               size.variant === 'compact' ? 'px-2.5' : 'px-3',
@@ -1261,7 +1371,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                               size={size.icon}
                               strokeWidth={1.5}
                               aria-hidden
-                              className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
+                              className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-(--duration-fast) group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
                             />
                             <input
                               ref={searchRef}
@@ -1289,7 +1399,6 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                                 size.variant === 'compact' ? 'leading-5' : 'leading-6',
                               )}
                             />
-                            {!reasoning && favorite}
                           </div>
                         ) : (
                           <div
@@ -1313,26 +1422,9 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
 
                         <div
                           ref={attachList}
-                          id={`${id}-list`}
-                          role="listbox"
-                          tabIndex={searching ? -1 : 0}
-                          {...(searching
-                            ? { 'aria-label': labels.model }
-                            : {
-                                'aria-labelledby': `${id}-label`,
-                                'aria-activedescendant': activeDrawn ? optionId(active) : undefined,
-                              })}
-                          aria-disabled={disabled || undefined}
+                          {...(!browse && listbox)}
                           data-pointing={pointing || undefined}
-                          onKeyDown={searching ? undefined : onListKey}
                           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-                          onFocus={(event) => {
-                            if (!searching)
-                              setKeyboard(event.currentTarget.matches(':focus-visible'));
-                          }}
-                          onBlur={() => {
-                            if (!searching) setKeyboard(false);
-                          }}
                           onPointerLeave={() => {
                             setPointing(false);
                             if (!q && rowOf.has(selectedIndex)) setActive(selectedIndex);
@@ -1361,7 +1453,16 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                                 transition={spring.moderate}
                               />
                             )}
-                            {drawn}
+                            {browse ? (
+                              <>
+                                <div {...listbox} className="h-full">
+                                  {drawn}
+                                </div>
+                                {stars}
+                              </>
+                            ) : (
+                              drawn
+                            )}
                           </div>
                           {models.length === 0 && (
                             <p className={cn(size.type.caption, 'px-2 py-2 text-muted-foreground')}>
@@ -1447,7 +1548,6 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                           reasoning={reasoning}
                           disabled={disabled}
                           name={current?.name}
-                          favorite={favorite}
                         />
                       )}
                     </div>
@@ -1482,8 +1582,8 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                           </AnimatePresence>
                         </span>
                         <span className="flex shrink-0 items-center gap-1" aria-hidden>
-                          <Keycap>↑↓</Keycap>
-                          <Keycap>↵</Keycap>
+                          <Kbd look="cap">↑↓</Kbd>
+                          <Kbd look="cap">↵</Kbd>
                         </span>
                         <span className="sr-only" aria-live="polite">
                           {footerText ?? foot?.spoken}

@@ -182,7 +182,7 @@ export function RuntimeRecovery({
         </details>
       ) : null}
       {error ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       ) : null}

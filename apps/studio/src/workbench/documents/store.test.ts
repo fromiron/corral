@@ -237,7 +237,7 @@ it('late refresh keeps a newer edit and explicit conflict resolution preserves o
     dirty: true,
     conflict: { content: { text: 'external' } },
   });
-  expect(s.store.resolveConflict(key, 'ours')).toBe(true);
+  expect(await s.store.resolveConflict(key, 'ours')).toBe(true);
   expect(s.store.getState().documents[key]).toMatchObject({
     text: 'ours',
     baseText: 'external',
@@ -247,7 +247,52 @@ it('late refresh keeps a newer edit and explicit conflict resolution preserves o
   });
   s.setDisk(file('other generation', 2));
   await s.store.refresh(key);
-  expect(s.store.resolveConflict(key, 'ours')).toBe(false);
+  expect(await s.store.resolveConflict(key, 'ours')).toBe(false);
+  s.store.dispose();
+});
+
+it('clears an obsolete conflict when disk returns to the saved base, keeping edits saveable', async () => {
+  const s = setup();
+  const key = await s.store.open('session', 'example.txt');
+  modelOf(s.store, key).setValue('draft');
+  s.setDisk(file('external'));
+  await s.store.refresh(key);
+  s.setDisk(file());
+  await s.store.refresh(key);
+  expect(s.store.getState().documents[key]).toMatchObject({
+    text: 'draft',
+    dirty: true,
+    conflict: null,
+  });
+  expect(await s.store.save(key)).toBe(true);
+  s.store.dispose();
+});
+
+it('only discards the draft for the exact disk version reviewed by the user', async () => {
+  const s = setup();
+  const key = await s.store.open('session', 'example.txt');
+  const model = modelOf(s.store, key);
+  model.setValue('draft');
+  s.setDisk(file('external'));
+  await s.store.refresh(key);
+  s.setDisk(file('newer'));
+  expect(await s.store.resolveConflict(key, 'theirs')).toBe(false);
+  expect(s.store.getState().documents[key]).toMatchObject({
+    text: 'draft',
+    dirty: true,
+    conflict: { content: { text: 'newer' } },
+  });
+  const pending = s.store.resolveConflict(key, 'theirs');
+  model.setValue('newer draft');
+  expect(await pending).toBe(false);
+  expect(model.getValue()).toBe('newer draft');
+  expect(await s.store.resolveConflict(key, 'theirs')).toBe(true);
+  expect(model.getValue()).toBe('newer');
+  expect(s.store.getState().documents[key]).toMatchObject({
+    dirty: false,
+    conflict: null,
+    baseHash: hash('newer'),
+  });
   s.store.dispose();
 });
 
@@ -440,7 +485,7 @@ it('a missing receipt retries the same command despite a later disk conflict, wh
   expect(s.changeDocument.mock.calls[1]?.[1]).toEqual(command);
   expect(s.store.getState().documents[key]?.pendingSave).toBeNull();
 
-  s.store.resolveConflict(key, 'ours');
+  await s.store.resolveConflict(key, 'ours');
   s.changeDocument.mockImplementationOnce(async (_session, request) => ({
     ...saved(request),
     state: 'uncertain',

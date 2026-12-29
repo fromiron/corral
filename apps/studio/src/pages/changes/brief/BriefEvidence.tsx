@@ -19,7 +19,6 @@ import {
 } from '@corral/react/icons';
 import { lazy, type ReactNode, Suspense, useContext } from 'react';
 import { useTranslations } from 'use-intl';
-import { type BriefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
@@ -33,7 +32,7 @@ import {
   ReviewGuideSection,
   useGuideTranslations,
 } from './ReviewGuideSection.tsx';
-import type { ProofBriefReading } from './useProofBrief.tsx';
+import { type ProofBriefReading, useBriefSelection } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const AnswerBlocks = lazy(() =>
@@ -45,7 +44,7 @@ const missing = (
   reason: Extract<ProofProvenance, { kind: 'unavailable' }>['reason'],
 ) => provenance.kind === 'unavailable' && provenance.reason === reason;
 
-export const noCriteria = ({ criteriaMatrix }: ProofBriefView) =>
+export const noCriteria = ({ criteriaMatrix }: Pick<ProofBriefView, 'criteriaMatrix'>) =>
   !shownCriteria(criteriaMatrix.rows).length &&
   !criteriaMatrix.latestVerdict &&
   (criteriaMatrix.rows.length > 0 ||
@@ -54,7 +53,7 @@ const noVisual = ({ visualCompare }: ProofBriefView) =>
   !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
 
 export interface CheckStanding {
-  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'partial' | 'pass';
+  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'uncompared' | 'partial' | 'pass';
   names: string[];
   total?: number;
   before?: 'new' | 'old' | undefined;
@@ -78,7 +77,7 @@ export function checkStanding(brief: ProofBriefView): CheckStanding {
       names: failed,
       before: failing.some((row) => row.change === 'newly_failing')
         ? 'new'
-        : failing.every((row) => row.base.verdict === 'fail')
+        : failing.every((row) => row.change === 'unchanged')
           ? 'old'
           : undefined,
     };
@@ -88,6 +87,8 @@ export function checkStanding(brief: ProofBriefView): CheckStanding {
   const open = named('inconclusive');
   if (open.length) return { state: 'open', names: open };
   const passed = named('pass');
+  if (rows.some((row) => row.change === 'comparison_unavailable'))
+    return { state: 'uncompared', names: passed, total: heads.length };
   if (passed.length)
     return passed.length < heads.length
       ? { state: 'partial', names: passed, total: heads.length }
@@ -101,6 +102,7 @@ const CHECK_TONES: Record<CheckStanding['state'], EvidenceTone> = {
   fail: 'fail',
   added: 'warn',
   open: 'warn',
+  uncompared: 'warn',
   partial: 'warn',
   pass: 'pass',
 };
@@ -109,19 +111,24 @@ export function BriefEvidence({
   sessionId,
   reading,
   shown,
+  criteriaUnavailable,
+  guideInNavigation = false,
   onOpenChecks,
   children,
 }: {
   sessionId: string;
   reading: ProofBriefReading;
   shown: boolean;
+  criteriaUnavailable?: boolean | undefined;
+  guideInNavigation?: boolean;
   onOpenChecks?: (() => void) | undefined;
   children?: ReactNode;
 }) {
   const t = useTranslations('ReviewEvidence');
   const tf = useTranslations('Files');
-  const { read, again, brief } = reading;
-  const anchor = useBriefAnchor(sessionId);
+  const { read, again } = reading;
+  const selection = useBriefSelection(sessionId, reading.brief, shown && !!reading.current);
+  const { brief } = selection;
   const absent = read.state === 'failed' && read.error?.code === 'TARGET_NOT_FOUND' && !brief;
   return (
     <>
@@ -141,7 +148,8 @@ export function BriefEvidence({
         <BriefRows
           brief={brief}
           reading={reading}
-          anchor={shown && reading.current ? anchor : null}
+          selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
+          guideInNavigation={guideInNavigation}
           onOpenChecks={onOpenChecks}
         />
       ) : read.state === 'loading' ? (
@@ -151,6 +159,8 @@ export function BriefEvidence({
         >
           {t('reading')}
         </p>
+      ) : criteriaUnavailable ? (
+        <CriteriaUnavailable />
       ) : null}
       {children}
       {brief ? <AbsentEvidence brief={brief} setupAction={reading.setupAction} /> : null}
@@ -175,36 +185,114 @@ function AbsentEvidence({ brief, setupAction }: { brief: ProofBriefView; setupAc
   ) : null;
 }
 
-function BriefRows({
+export function CriteriaUnavailable({ current = false }: { current?: boolean }) {
+  const t = useTranslations('ReviewEvidence');
+  return (
+    <p
+      role="status"
+      data-evidence="criteria-unavailable"
+      className="m-0 px-3 py-1.5 text-caption text-warning"
+    >
+      {t(current ? 'criteriaUnavailable' : 'criteriaUnavailableEmpty')}
+    </p>
+  );
+}
+
+export function CriteriaEvidence({
   brief,
-  reading,
-  anchor,
-  onOpenChecks,
+  selection,
 }: {
-  brief: ProofBriefView;
-  reading: ProofBriefReading;
-  anchor: BriefAnchor | null;
-  onOpenChecks?: (() => void) | undefined;
+  brief: Pick<ProofBriefView, 'sessionId' | 'criteriaMatrix' | 'criteriaSource' | 'latestVerdict'>;
+  selection: Omit<ReturnType<typeof useBriefSelection>, 'brief'>;
 }) {
   const t = useTranslations('ReviewEvidence');
-  const tb = useTranslations('ProofBrief');
   const tc = useTranslations('Criteria');
   const tv = useTranslations('Artifact.verdict');
-  const verdict = useTranslations('RunVerdict');
-  const guideText = useGuideTranslations();
   const harnessShown = useHarnessActionsShown();
-  const { openFile } = useContext(AnswerHostContext);
-  const { loaded, guideActions, setupAction } = reading;
-  const workingHead = loaded?.workingHead;
-  const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
+  const { anchor, historical, opened, unavailable } = selection;
   const criteriaMatrix = {
     ...brief.criteriaMatrix,
     rows: shownCriteria(brief.criteriaMatrix.rows),
   };
 
+  const criteriaEmpty = noCriteria(brief);
+  const flagged = criteriaMatrix.rows.filter(
+    (row) => row.reviewFindings.length || row.counterFindings.length,
+  ).length;
+
+  return (
+    <>
+      {unavailable ? <CriteriaUnavailable current={criteriaMatrix.rows.length > 0} /> : null}
+      {criteriaEmpty ? null : (
+        <EvidenceRow
+          name="criteria"
+          icon={<ListChecks />}
+          title={historical ?? t('criteria')}
+          opened={opened}
+          tone={flagged ? 'warn' : 'quiet'}
+          result={
+            flagged
+              ? t('criteriaFlagged', { flagged, count: criteriaMatrix.rows.length })
+              : t('criteriaCount', { count: criteriaMatrix.rows.length })
+          }
+        >
+          <div className="flex min-w-0 flex-col gap-3">
+            <p data-testid="brief-verdict" className="m-0 text-caption">
+              {brief.latestVerdict
+                ? tc('last', { verdict: tv(brief.latestVerdict) })
+                : tc('notReviewed')}
+            </p>
+            <CriteriaMatrix
+              block={criteriaMatrix}
+              sessionId={brief.sessionId}
+              source={brief.criteriaSource}
+              criterionActions={
+                harnessShown && !historical
+                  ? (row: CriterionRow) => (
+                      <CriterionHarnessActions sessionId={brief.sessionId} row={row} />
+                    )
+                  : undefined
+              }
+              anchor={anchor}
+            />
+          </div>
+        </EvidenceRow>
+      )}
+    </>
+  );
+}
+
+function BriefRows({
+  brief,
+  reading,
+  selection,
+  guideInNavigation,
+  onOpenChecks,
+}: {
+  guideInNavigation: boolean;
+  brief: ProofBriefView;
+  reading: ProofBriefReading;
+  selection: ReturnType<typeof useBriefSelection>;
+  onOpenChecks?: (() => void) | undefined;
+}) {
+  const t = useTranslations('ReviewEvidence');
+  const { anchor } = selection;
+  const tb = useTranslations('ProofBrief');
+  const verdict = useTranslations('RunVerdict');
+  const guideText = useGuideTranslations();
+  const { openFile } = useContext(AnswerHostContext);
+  const { loaded, guideActions, setupAction } = reading;
+  const workingHead = loaded?.workingHead;
+  const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
   const standing = checkStanding(brief);
   const [name = ''] = standing.names;
   const count = standing.names.length;
+  const passedText = () =>
+    count < (standing.total ?? count)
+      ? t('checksPartial', { count, total: standing.total ?? count })
+      : count === 1
+        ? t('checkPassed', { name })
+        : t('checksPassed', { count });
   const checkResult =
     standing.state === 'none'
       ? t('checksNone')
@@ -221,17 +309,10 @@ function BriefRows({
             ? `${tb('checks.added')} ${count}`
             : standing.state === 'open'
               ? t('checksOpen', { count })
-              : standing.state === 'partial'
-                ? t('checksPartial', { count, total: standing.total ?? count })
-                : count === 1
-                  ? t('checkPassed', { name })
-                  : t('checksPassed', { count });
+              : standing.state === 'uncompared'
+                ? [count ? passedText() : null, tb('unavailable.title')].filter(Boolean).join(' · ')
+                : passedText();
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;
-
-  const criteriaEmpty = noCriteria(brief);
-  const flagged = criteriaMatrix.rows.filter(
-    (row) => row.reviewFindings.length || row.counterFindings.length,
-  ).length;
 
   const visualEmpty = noVisual(brief);
 
@@ -285,41 +366,7 @@ function BriefRows({
           ) : null}
         </div>
       </EvidenceRow>
-      {criteriaEmpty ? null : (
-        <EvidenceRow
-          name="criteria"
-          icon={<ListChecks />}
-          title={t('criteria')}
-          opened={anchor && 'criterion' in anchor ? anchor.at : undefined}
-          tone={flagged ? 'warn' : 'quiet'}
-          result={
-            flagged
-              ? t('criteriaFlagged', { flagged, count: criteriaMatrix.rows.length })
-              : t('criteriaCount', { count: criteriaMatrix.rows.length })
-          }
-        >
-          <div className="flex min-w-0 flex-col gap-3">
-            <p data-testid="brief-verdict" className="m-0 text-caption">
-              {brief.latestVerdict
-                ? tc('last', { verdict: tv(brief.latestVerdict) })
-                : tc('notReviewed')}
-            </p>
-            <CriteriaMatrix
-              block={criteriaMatrix}
-              sessionId={brief.sessionId}
-              source={brief.criteriaSource}
-              criterionActions={
-                harnessShown
-                  ? (row: CriterionRow) => (
-                      <CriterionHarnessActions sessionId={brief.sessionId} row={row} />
-                    )
-                  : undefined
-              }
-              anchor={anchor}
-            />
-          </div>
-        </EvidenceRow>
-      )}
+      <CriteriaEvidence brief={brief} selection={selection} />
       {visualEmpty ? null : (
         <EvidenceRow
           name="visual"
@@ -366,6 +413,7 @@ function BriefRows({
             key={brief.sessionId}
             brief={brief}
             actions={guideActions}
+            stopsElsewhere={guideInNavigation}
             focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
           />
         </EvidenceRow>

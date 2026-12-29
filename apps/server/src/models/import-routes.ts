@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { ModelProviderConfig } from '@corral/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { LiveModels } from '../app.ts';
-import { readWorkspaceConfig, type Workspace, writeModelConfig } from '../workspace.ts';
+import { readWorkspaceConfig, type Workspace, writeConfigFields } from '../workspace.ts';
 import type { ModelCatalogService } from './catalog-service.ts';
+import { connectionProfileId } from './connection-models.ts';
 import { endpointClashes, registerEndpoints } from './endpoints.ts';
 import {
   IMPORT_SOURCES,
@@ -36,10 +38,38 @@ const defaultPaths: Record<ImportSource, string[]> = {
   pi: ['.pi', 'agent', 'models.json'],
 };
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
-const profileId = (draft: ImportDraft) =>
-  `import-${digest(`${draft.provider}/${draft.model}/${draft.baseUrl ?? ''}`)}`;
 const providerId = (draft: ImportDraft) =>
   draft.baseUrl ? `import-${draft.provider}-${digest(draft.baseUrl)}` : draft.provider;
+const choiceId = (draft: ImportDraft, profiles: ReturnType<ModelRegistry['profileConfigs']>) => {
+  const provider = providerId(draft);
+  return (
+    profiles.find((item) => item.provider === provider && item.model === draft.model)?.id ??
+    connectionProfileId(provider, draft.model)
+  );
+};
+
+function importConflict(
+  draft: ImportDraft,
+  profiles: ReturnType<ModelRegistry['profileConfigs']>,
+  providers: readonly ModelProviderConfig[] = [],
+) {
+  const provider = providerId(draft);
+  if (
+    providers.some(
+      (item) =>
+        item.id === provider && (item.baseUrl !== draft.baseUrl || item.access !== 'api_key'),
+    )
+  )
+    return 'This connection has a different endpoint or authentication method.';
+  const id = choiceId(draft, profiles);
+  if (
+    profiles.some(
+      (item) => item.id === id && (item.provider !== provider || item.model !== draft.model),
+    )
+  )
+    return 'A named profile already uses this ID for a different model.';
+  return null;
+}
 
 export function registerModelImportRoutes(
   app: FastifyInstance,
@@ -112,20 +142,24 @@ export function registerModelImportRoutes(
     const snapshot = readWorkspaceConfig(workspace.root);
     const profiles = snapshot.config.modelProfiles ?? registry.profileConfigs();
     const candidates = drafts.map((draft, index) => {
-      const old = profiles.find((profile) => profile.id === profileId(draft));
+      const provider = providerId(draft);
+      const old = snapshot.config.modelProviders?.find(
+        (item) => item.id === provider && item.models.some((model) => model.id === draft.model),
+      );
       const known = registry
         .catalog()
         .find((provider) => provider.providerId === draft.provider)
         ?.models.some((model) => model.id === draft.model);
       const reason =
         draft.unsupported ??
+        importConflict(draft, profiles, snapshot.config.modelProviders) ??
         (!draft.baseUrl && !known
           ? 'Model is not available in the runtime provider catalog. Add a supported endpoint or choose an available model.'
           : null);
       return {
         id: String(index),
-        profileId: profileId(draft),
-        provider: providerId(draft),
+        profileId: choiceId(draft, profiles),
+        provider,
         model: draft.model,
         endpoint: draft.baseUrl ?? null,
         hasKey: Boolean(draft.secret),
@@ -135,10 +169,9 @@ export function registerModelImportRoutes(
         change: old ? 'replace' : 'add',
         previous: old
           ? {
-              provider: old.provider,
-              model: old.model,
-              endpoint:
-                snapshot.config.modelProviders?.find((p) => p.id === old.provider)?.baseUrl ?? null,
+              provider,
+              model: draft.model,
+              endpoint: old.baseUrl,
             }
           : null,
       };
@@ -193,15 +226,15 @@ export function registerModelImportRoutes(
     for (const selection of body.data.selected) {
       const draft = preview.drafts[Number(selection.id)];
       if (!draft) throw new Error('Validated import candidate is missing.');
-      const profile = { id: profileId(draft), provider: providerId(draft), model: draft.model };
-      const index = profiles.findIndex((item) => item.id === profile.id);
-      if (index < 0) profiles.push(profile);
-      else profiles[index] = { ...profiles[index], ...profile };
+      const conflict = importConflict(draft, profiles, providers);
+      if (conflict)
+        return reply.code(409).send({ error: { code: 'REVISION_CONFLICT', message: conflict } });
       if (draft.baseUrl) {
-        let provider = providers.find((item) => item.id === profile.provider);
+        const id = providerId(draft);
+        let provider = providers.find((item) => item.id === id);
         if (!provider) {
           provider = {
-            id: profile.provider,
+            id,
             name: draft.provider,
             baseUrl: draft.baseUrl,
             access: 'api_key',
@@ -214,9 +247,9 @@ export function registerModelImportRoutes(
           provider.models.push({ id: draft.model, reasoning: false, imageInput: false });
       }
     }
-    const written = writeModelConfig(
+    const written = writeConfigFields(
       workspace.root,
-      { modelProfiles: profiles, modelProviders: providers },
+      { modelProviders: providers },
       body.data.revision,
       (config) => {
         const endpoints = registry.endpointsFor(config.modelProviders);
@@ -251,20 +284,20 @@ export function registerModelImportRoutes(
       if (!selection.copyKey || !draft.secret) continue;
       // Recheck after async credential writes. Existing origin binding is maintained by registry.
       if (readWorkspaceConfig(workspace.root).revision !== written.revision) {
-        keyFailures.push(profileId(draft));
+        keyFailures.push(choiceId(draft, profiles));
         continue;
       }
       try {
-        await registry.setApiKey(providerId(draft), draft.secret);
+        await registry.setApiKey(providerId(draft), draft.secret, draft.baseUrl ?? null);
       } catch {
-        keyFailures.push(profileId(draft));
+        keyFailures.push(choiceId(draft, profiles));
       }
     }
     previews.delete(body.data.previewId);
     const readback = readWorkspaceConfig(workspace.root);
     return {
       revision: readback.revision,
-      modelProfiles: readback.config.modelProfiles ?? [],
+      modelProfiles: readback.config.modelProfiles ?? registry.profileConfigs(),
       modelProviders: readback.config.modelProviders ?? [],
       keyFailures,
     };

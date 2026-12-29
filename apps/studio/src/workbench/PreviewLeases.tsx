@@ -1,4 +1,4 @@
-import { Button, fontWeights } from '@corral/react/components';
+import { Button, fontWeights, linkClass } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -112,7 +112,7 @@ export function PreviewLeases({
                 )}
                 {runId ? (
                   <Link
-                    className="text-primary underline"
+                    className={linkClass}
                     to="/sessions/$sessionId"
                     params={{ sessionId }}
                     search={{ panel: 'run', run: runId, view: 'run' }}
@@ -146,7 +146,7 @@ export function PreviewLeases({
                     }
                   />
                   {!interactive && lease.kind === 'static' ? (
-                    <p className="text-2xs text-muted-foreground">{t('staticOnly')}</p>
+                    <p className="text-micro text-muted-foreground">{t('staticOnly')}</p>
                   ) : null}
                 </>
               ) : null}
@@ -155,7 +155,7 @@ export function PreviewLeases({
         })}
       </ul>
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : null}

@@ -13,12 +13,12 @@ import {
   fontWeights,
   SidebarProvider,
   type SidebarRailProps,
+  shape,
   type ToastMessage,
   ToastProvider,
   ToastViewport,
   Tooltip,
   TooltipProvider,
-  useShape,
 } from '@corral/react/components';
 import { PanelLeft, RefreshCw, Search } from '@corral/react/icons';
 import {
@@ -56,6 +56,7 @@ import {
   SettingsNavigationContext,
   type SettingsSection,
   sessionIdInPath,
+  settingsCandidateOf,
   settingsClosedState,
   settingsItemOf,
   settingsOpenState,
@@ -76,7 +77,12 @@ import {
   SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsScreen } from '../../workbench/SettingsScreen.tsx';
-import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
+import {
+  Sidebar,
+  SidebarDrawer,
+  setSidebarOpen,
+  useCorralSidebar,
+} from '../../workbench/Sidebar.tsx';
 import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
@@ -101,7 +107,6 @@ export function RootLayout() {
   );
 }
 
-const setSidebarOpen = (sidebarOpen: boolean) => changePreferences({ sidebarOpen });
 const setSidebarWidth = (width: string) =>
   changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
@@ -274,10 +279,12 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
           });
       },
       item: overlay ? settingsItemOf(location.state) : undefined,
+      candidate: overlay ? settingsCandidateOf(location.state) : undefined,
       link: (
         section: SettingsSection | LibraryView,
         targetProject = entryProjectId,
         item?: string,
+        candidate?: string,
       ) => {
         if (isLibraryView(section))
           return libraryLink(
@@ -307,6 +314,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
               owner: settingsOwner,
               oneShot: Boolean(location.search.newSession),
               item,
+              candidate,
             }),
         };
       },
@@ -351,7 +359,6 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
     else setSidebarOpen(!prefs.sidebarOpen);
   };
   const sidebarWidth = prefs.sidebarWidth ?? (sidebarLayout === 'compact' ? 220 : 256);
-  const shape = useShape();
   useRegisterCommands('sidebar', [
     {
       id: 'view:usage',
@@ -546,9 +553,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                     'app-main relative overflow-hidden bg-background',
                     'peer-data-[variant=inset]:m-2 peer-data-[variant=inset]:peer-data-[side=left]:ml-0',
                     'transition-[margin] duration-(--duration-fast)',
-                    shape.bgRadius >= 20
-                      ? 'peer-data-[variant=inset]:rounded-3xl'
-                      : 'peer-data-[variant=inset]:rounded-xl',
+                    'peer-data-[variant=inset]:rounded-xl',
                     'peer-data-[variant=inset]:bg-surface-2 peer-data-[variant=inset]:shadow-surface-2',
                   )}
                 >
@@ -563,6 +568,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                         size="icon-compact"
                         aria-label={tw('expandSidebar')}
                         className="app-sidebar-trigger"
+                        data-sidebar-show=""
                         onClick={toggleSidebar}
                       >
                         <PanelLeft />
@@ -716,7 +722,7 @@ export function SessionMissingView() {
       <h1 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('title')}
       </h1>
-      <p role="alert" className="text-body text-danger">
+      <p role="alert" className="text-body text-destructive">
         {t('sessionMissing')}
       </p>
       <ReopenWorkspaceButton />

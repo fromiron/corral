@@ -6,7 +6,7 @@ import {
   type WorkRequest,
   type WorkReview,
 } from '@corral/contracts';
-import type { RunSummary } from '@corral/core';
+import { type RunSummary, summarizeChecks } from '@corral/core';
 import { useAgentName } from '@corral/react';
 import {
   AgentCard,
@@ -16,20 +16,26 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  focusRing,
   fontWeights,
   nextResponseTarget,
   RequestCardHead,
   RunReason,
+  rowClass,
   Tooltip,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Pause, Play, Square } from '@corral/react/icons';
 import { createContext, type ReactNode, useContext, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { type OutcomeWord, useCheckVerdict, useWorkWords } from '../handoffOutcome.tsx';
+import {
+  type OutcomeWord,
+  unambiguousCheckReason,
+  useCheckVerdict,
+  useWorkWords,
+} from '../handoffOutcome.tsx';
 import { useReading } from '../reading.ts';
-import { missingCheckCommands } from '../runResult.ts';
+import { checksWaiting, latestChecks } from '../runResult.ts';
 
 export type ResultActions = {
   revise: (
@@ -245,14 +251,16 @@ export interface WorkOutcome {
   details: ReactNode;
 }
 
-function noteWith(aside: readonly OutcomeWord[], note: ReactNode) {
+type CheckWord = OutcomeWord & { failed?: boolean };
+
+function noteWith(aside: readonly CheckWord[], note: ReactNode) {
   if (!aside.length) return note;
   return (
     <>
       {note}
       {note ? ' · ' : null}
-      {aside.map(({ key, text, alarm }, index) => (
-        <span key={key} className={cn(alarm && 'text-warning')}>
+      {aside.map(({ key, text, alarm, failed }, index) => (
+        <span key={key} className={cn(alarm && 'text-warning', failed && 'text-destructive')}>
           {index ? ' · ' : null}
           {text}
         </span>
@@ -287,9 +295,11 @@ export function useWorkOutcome({
 }): WorkOutcome | null {
   const t = useTranslations('WorkResult');
   const counts = useTranslations('RunResult');
+  const status = useTranslations('RunVerdict');
   const said = useTranslations('ReviewEvidence');
   const say = useWorkWords();
   const word = useCheckVerdict();
+  const unconfirmedChecks = useUnconfirmedChecks();
   const label = useAgentName(null);
   const response = useContext(WorkResponseContext);
   const phase = run.work?.phase;
@@ -309,29 +319,112 @@ export function useWorkOutcome({
   const failedNames =
     failedChecks.length &&
     `${failedChecks.map((check) => check.name ?? check.commandId).join(', ')} ${t('verdict.fail')}`;
-  const missing = bundle ? missingCheckCommands(bundle) : [];
-  const unfound = missing.filter(({ id }) => latest.some((check) => check.commandId === id));
-  const aside = [
-    ...say.advised(
-      latest.flatMap(({ advisory, commandId, name = commandId }) =>
-        advisory && !unfound.some(({ id }) => id === commandId) ? [{ advisory, name }] : [],
+  const evidence =
+    bundle && checks.length ? summarizeChecks(bundle.checks, bundle.checkQueue) : null;
+  const aside: CheckWord[] = [];
+  if (evidence && bundle) {
+    const { pending, passed, failed, unconfirmed, advised } = evidence;
+    const completed = passed.length + failed.length;
+    if (pending.length)
+      aside.push({
+        key: 'pending',
+        text: status(checksWaiting(bundle) ? 'queued' : 'running', {
+          completed,
+          total: completed + pending.length,
+        }),
+      });
+    if (failed.length)
+      aside.push({
+        key: 'failed',
+        failed: true,
+        text:
+          failed.length === 1 && failed[0]?.name
+            ? said('checkFailed', { name: failed[0].name })
+            : counts('checks.fail', { count: failed.length }),
+      });
+    const notes = say.advised(advised);
+    aside.push(...say.unconfirmed(unconfirmed), ...notes.filter((item) => item.alarm));
+    if (passed.length)
+      aside.push({
+        key: 'passed',
+        text:
+          passed.length === 1 && passed[0]?.name
+            ? said('checkPassed', { name: passed[0].name })
+            : counts('checks.pass', { count: passed.length }),
+      });
+    aside.push(...notes.filter((item) => !item.alarm));
+  } else {
+    aside.push(
+      ...say.advised(
+        latest.flatMap(({ advisory, commandId, name = commandId }) =>
+          advisory ? [{ advisory, name }] : [],
+        ),
       ),
-    ),
-    ...say.missing([...new Set(unfound.map(({ command }) => command))]),
-  ];
+    );
+  }
+  const sameConditions = bundle
+    ? latestChecks(bundle.checks).filter(
+        (row) =>
+          row.matchesFinalTree &&
+          row.matchesQueue !== false &&
+          row.state === 'completed' &&
+          !evidence?.pending.includes(row.commandId) &&
+          latest.some(
+            (check) =>
+              check.commandId === row.commandId &&
+              check.verificationId === row.verificationId &&
+              check.verdict === row.verdict &&
+              check.advisory === row.advisory,
+          ),
+      )
+    : [];
   const own = latest.filter((check) => !check.advisory);
   const [only] = own;
   const passed =
-    phase === 'completed' && only && own.every((check) => check.verdict === 'pass')
+    !evidence && phase === 'completed' && only && own.every((check) => check.verdict === 'pass')
       ? own.length === 1
         ? said('checkPassed', { name: only.name ?? only.commandId })
         : counts('checks.pass', { count: own.length })
       : null;
+  function outcomeReason() {
+    if (!attention || !reason) return passed;
+    if (reason === 'checks_failed' && failedNames) {
+      if (!evidence) return failedNames;
+      if (
+        failedChecks.every((original) =>
+          evidence.failed.some(
+            (row) =>
+              row.commandId === original.commandId && row.name === (original.name ?? row.name),
+          ),
+        )
+      )
+        return null;
+    }
+    if (!evidence && reason === 'repeated_failure' && failedNames)
+      return `${failedNames} · ${t(`reasons.${reason}`)}`;
+    const unconfirmed = unambiguousCheckReason(reason);
+    if (
+      (unconfirmed || reason === 'target_changed') &&
+      evidence?.unconfirmed.some((check) => check.reason === reason)
+    )
+      return null;
+    if (unconfirmed && !t.has(`reasons.${reason}`)) {
+      const check = latest.find((item) => item.reason === reason);
+      return check
+        ? unconfirmedChecks.said({ name: check.name ?? check.commandId, reason: unconfirmed })
+        : unconfirmedChecks.reason({ name: '', reason: unconfirmed });
+    }
+    return t.has(`reasons.${reason}`) ? (
+      t(`reasons.${reason}`)
+    ) : (
+      <RunReason code={reason} nodeLabel={label} />
+    );
+  }
   const revisable = work && failure && onRevise;
   const paused = !!run.work?.paused;
   return {
     phase,
-    checkIds: checks.map((check) => check.commandId),
+    checkIds: sameConditions.map((check) => check.commandId),
     attention,
     icon: (
       <AgentStatusIcon
@@ -363,22 +456,7 @@ export function useWorkOutcome({
         )}
       </span>
     ),
-    note: noteWith(
-      aside,
-      attention && reason ? (
-        reason === 'checks_failed' && failedNames ? (
-          failedNames
-        ) : reason === 'repeated_failure' && failedNames ? (
-          `${failedNames} · ${t(`reasons.${reason}`)}`
-        ) : t.has(`reasons.${reason}`) ? (
-          t(`reasons.${reason}`)
-        ) : (
-          <RunReason code={reason} nodeLabel={label} />
-        )
-      ) : (
-        passed
-      ),
-    ),
+    note: noteWith(aside, outcomeReason()),
     actions: (
       <>
         {failed ? (
@@ -411,39 +489,54 @@ export function useWorkOutcome({
             aria-label={t('conditions')}
             className="-mx-1.5 my-0 flex min-w-0 list-none flex-col p-0"
           >
-            {checks.map((check) => (
-              <li
-                key={JSON.stringify([
-                  check.runId,
-                  check.commandId,
-                  check.verificationId ?? check.executionId,
-                ])}
-              >
-                <button
-                  type="button"
-                  className={outcomeRow}
-                  title={check.tree?.slice(0, 8)}
-                  onClick={() => onRun(check.runId)}
+            {checks.map((check) => {
+              const why =
+                unambiguousCheckReason(check.reason) ??
+                bundle?.checks.find(
+                  (row) =>
+                    row.verificationId === check.verificationId && row.reason === check.reason,
+                )?.reason;
+              return (
+                <li
+                  key={JSON.stringify([
+                    check.runId,
+                    check.commandId,
+                    check.verificationId ?? check.executionId,
+                  ])}
                 >
-                  <AgentStatusIcon
-                    status={
-                      check.advisory ? 'queued' : (VERDICT_STATUS[check.verdict] ?? 'waiting')
-                    }
-                  />
-                  <span className="min-w-0 text-foreground wrap-anywhere">
-                    {check.name ?? check.commandId}
-                  </span>
-                  <span className={check.advisory ? 'min-w-0' : 'shrink-0'}>
-                    {check.advisory ? word(check.advisory) : t(`verdict.${check.verdict}`)}
-                  </span>
-                  {several ? (
-                    <span className="ml-auto shrink-0">
-                      {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                  <button
+                    type="button"
+                    className={outcomeRow}
+                    title={check.tree?.slice(0, 8)}
+                    onClick={() => onRun(check.runId)}
+                  >
+                    <AgentStatusIcon
+                      status={
+                        check.advisory ? 'queued' : (VERDICT_STATUS[check.verdict] ?? 'waiting')
+                      }
+                    />
+                    <span className="min-w-0 text-foreground wrap-anywhere">
+                      {check.name ?? check.commandId}
                     </span>
-                  ) : null}
-                </button>
-              </li>
-            ))}
+                    <span className={check.advisory || why ? 'min-w-0 wrap-anywhere' : 'shrink-0'}>
+                      {why
+                        ? unconfirmedChecks.reason({
+                            name: check.name ?? check.commandId,
+                            reason: why,
+                          })
+                        : check.advisory
+                          ? word(check.advisory)
+                          : t(`verdict.${check.verdict}`)}
+                    </span>
+                    {several ? (
+                      <span className="ml-auto shrink-0">
+                        {t('roundOnly', { round: work.runIds.indexOf(check.runId) + 1 })}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
             {reviews.length ? (
               <ReviewRow work={work} reviews={reviews} opened={attention} onRun={onRun} />
             ) : null}
@@ -453,10 +546,7 @@ export function useWorkOutcome({
   };
 }
 
-const outcomeRow = cn(
-  'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-hover',
-  focusRing,
-);
+const outcomeRow = cn(rowClass, 'flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5');
 
 function ReviewRow({
   work,

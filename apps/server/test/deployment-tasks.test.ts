@@ -285,3 +285,30 @@ it('credential references stay redacted across chunks and multiline output', () 
   output.add('stdout', Buffer.from('line\nsecond-private-line\n'));
   expect(output.finish().text).not.toContain('private-line');
 });
+
+it('cancels a pending readback before it can start after lease release', async () => {
+  const s = setup();
+  writeFileSync(join(s.root, 'readback.cjs'), "require('fs').appendFileSync('count','readback')");
+  s.git('commit', '-qam', 'local readback');
+  const target = s.target,
+    operationId = 'cancel_readback';
+  const plan = await s.tasks.inspect('s1', { target, profileId: 'deploy' });
+  await s.tasks.start('s1', {
+    operationId,
+    target,
+    profileId: 'deploy',
+    fingerprint: plan.fingerprint,
+    allowDirty: false,
+  });
+  await vi.waitFor(() =>
+    expect(s.tasks.get('s1', operationId)).toMatchObject({
+      state: 'uncertain',
+      cleanupConfirmed: true,
+    }),
+  );
+  const pending = s.tasks.check('s1', operationId, { target });
+  expect((await s.tasks.stop('s1', operationId, { target })).state).toBe('cancelled');
+  await pending;
+  expect(readFileSync(join(s.root, 'count'), 'utf8')).toBe('x');
+  expect(s.tasks.get('s1', operationId).state).toBe('cancelled');
+});

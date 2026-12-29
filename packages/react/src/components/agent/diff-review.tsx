@@ -25,9 +25,9 @@ import {
 } from 'react';
 import { useControllable } from '../../hooks/use-controllable.ts';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { assignRef, cn } from '../../lib/utils.ts';
@@ -404,8 +404,8 @@ function FoldRow({ lines, cols, onOpen }: { lines: DiffLine[]; cols: string; onO
       onClick={onOpen}
       aria-label={labels.showUnchangedRange(lines.length, from, to)}
       className={cn(
-        'group/fold grid w-full items-center bg-muted py-1 text-left font-sans text-muted-foreground transition-colors duration-80 hover:text-foreground',
-        focusRingInset,
+        'group/fold grid w-full items-center bg-muted py-1 text-left font-sans text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground',
+        focusRing,
         size.type.caption,
       )}
       style={{ gridTemplateColumns: cols }}
@@ -413,7 +413,7 @@ function FoldRow({ lines, cols, onOpen }: { lines: DiffLine[]; cols: string; onO
       <span aria-hidden className="grid place-items-end">
         <Icon
           size={12}
-          className="stroke-[1.5] transition-[stroke-width] duration-80 group-hover/fold:stroke-2"
+          className="stroke-[1.5] transition-[stroke-width] duration-(--duration-fast) group-hover/fold:stroke-2"
         />
       </span>
       <span />
@@ -545,7 +545,6 @@ function FileRow({
   onOpen: () => void;
 }) {
   const size = useSize();
-  const shape = useShape();
   const icons = useIcons();
   const labels = useContext(DiffLabelsContext);
   const FileIcon = icons.file;
@@ -561,7 +560,7 @@ function FileRow({
         className={cn(
           'flex w-full min-w-0 items-center gap-2 px-2 py-1 text-left',
           shape.bg,
-          focusRingInset,
+          focusRing,
           size.type.caption,
         )}
       >
@@ -579,7 +578,6 @@ function FileRow({
 }
 
 function FileList({ files, onOpen }: { files: DiffFile[]; onOpen: (path: string) => void }) {
-  const shape = useShape();
   const labels = useContext(DiffLabelsContext);
   const ref = useRef<HTMLUListElement>(null);
   const hover = useFluidHover(ref);
@@ -637,7 +635,6 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
     ref,
   ) => {
     const size = useSize();
-    const shape = useShape();
     const icons = useIcons();
     const labels = useContext(DiffLabelsContext);
     const reduce = useReducedMotion() ?? false;
@@ -839,9 +836,9 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
             aria-describedby={`${uid}-toggle`}
             onClick={() => setExpanded(!expanded)}
             className={cn(
-              'absolute inset-0 transition-colors duration-80 hover:bg-hover',
+              'absolute inset-0 transition-colors duration-(--duration-fast) hover:bg-hover',
               shape.bg,
-              focusRingInset,
+              focusRing,
             )}
           />
         )}
@@ -921,7 +918,7 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
                       : Math.round(Math.max(0, Math.min(1, progress)) * 100)
                   }
                   className={cn(
-                    'w-24 shrink-0 *:transition-opacity *:duration-240',
+                    'w-24 shrink-0 *:transition-opacity *:duration-(--duration-slow)',
                     progress === undefined && '*:opacity-50',
                   )}
                 />
@@ -1053,7 +1050,7 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
                 aria-labelledby={files.length > 1 ? `${uid}-tab-${activeIndex}` : undefined}
                 aria-label={files.length > 1 ? undefined : active.path}
                 tabIndex={0}
-                className={focusRingInset}
+                className={focusRing}
               >
                 <FileCode
                   file={active}

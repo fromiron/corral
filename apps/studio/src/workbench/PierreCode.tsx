@@ -1,5 +1,5 @@
 import type { ReviewCommentView } from '@corral/client';
-import { cn, focusRingInset } from '@corral/react/components';
+import { cn, focusRing } from '@corral/react/components';
 import {
   type CodeViewItem,
   type FileDiffMetadata,
@@ -64,12 +64,34 @@ const surfaceCSS = `:host {
   --diffs-font-size: var(--fs-caption);
   --diffs-line-height: var(--lh-body);
 }`;
+const selectedLineCSS = `:host {
+  --diffs-bg-selection-override: color-mix(in lab, var(--diffs-bg) 45%, var(--diffs-modified-base));
+}
+[data-line][data-selected-line] span {
+  color: color-mix(
+    in lab,
+    light-dark(
+      var(--diffs-token-light, var(--diffs-light)),
+      var(--diffs-token-dark, var(--diffs-dark))
+    ) 50%,
+    var(--diffs-fg)
+  );
+}
+@media (forced-colors: active) {
+  [data-line][data-selected-line] { outline: 1px solid Highlight; outline-offset: -1px; }
+  [data-column-number][data-selected-line] {
+    forced-color-adjust: none;
+    background-color: Highlight;
+  }
+  [data-column-number][data-selected-line] [data-line-number-content] { color: HighlightText; }
+  [data-utility-button] { forced-color-adjust: auto; }
+}`;
 const codeOptions = {
   preferredHighlighter: 'shiki-js' as const,
   disableFileHeader: true,
   overflow: 'scroll' as const,
   // GitHub's diff gutter red/green fails 4.5:1; text color keeps every line number readable.
-  unsafeCSS: `${surfaceCSS}\n[data-line-number-content] { color: var(--diffs-fg); }`,
+  unsafeCSS: `${surfaceCSS}\n[data-line-number-content] { color: var(--diffs-fg); }\n${selectedLineCSS}`,
 };
 // The renderer hangs its line "+" past the number column into the code, over the line's first
 // character; it stays inside the gutter, over the hovered line's number.
@@ -82,6 +104,16 @@ const paletteDiffCSS = `:host {
 }`;
 
 const viewerClass = 'h-[min(65vh,600px)] min-h-48 overflow-auto rounded-lg fill-group';
+
+const keepTapFocus = (event: PointerEvent) => {
+  const [target] = event.composedPath();
+  if (
+    event.pointerType !== 'mouse' &&
+    target instanceof Element &&
+    target.closest('[data-column-number]')
+  )
+    event.preventDefault();
+};
 
 function useCodeViewport(label: string) {
   const ref = useRef<HTMLDivElement>(null);
@@ -171,7 +203,7 @@ export function SourceCode({
       <CodeView
         ref={revealRange ? reveal : null}
         containerRef={viewport}
-        className={cn(viewerClass, focusRingInset)}
+        className={cn(viewerClass, focusRing)}
         items={items}
         {...(revealRange ? { selectedLines: { id: path, range: revealRange } } : {})}
         options={{
@@ -193,9 +225,16 @@ export function SourceCode({
   );
 }
 
-/** Scrolls the shown diff to one of its changes. */
+/** Moves within the shown diff. */
 export interface DiffHandle {
   revealHunk(index: number): void;
+  focusGutterButton(on: GutterFocus): boolean;
+}
+
+export interface GutterFocus {
+  press(): void;
+  leave(): void;
+  pointer(): void;
 }
 
 /**
@@ -230,10 +269,10 @@ function DiffView({
   selection?: SelectedLineRange | null;
   onSelection?(range: SelectedLineRange): void;
   /** Absent where comments do not apply; lines are then not picked. */
-  onPick?(range: SelectedLineRange): void;
+  onPick?(range: SelectedLineRange, opener: 'gutter' | 'lines'): void;
   /** Filled with this diff's scroll moves while it is shown. */
   handle?: RefObject<DiffHandle | null> | undefined;
-  reveal?: { line: number; side: 'deletions' | 'additions'; at: number } | undefined;
+  reveal?: { range: SelectedLineRange; at: number; onShown: () => void } | undefined;
   /** The scroll box's size; the default suits a diff inside a longer page. */
   className?: string;
 }) {
@@ -254,23 +293,25 @@ function DiffView({
     expandBoth: td('expandBoth'),
   };
   const viewer = useRef<CodeViewHandle<ReviewCommentView, undefined>>(null);
-  const revealLine = reveal?.line;
-  const revealSide = reveal?.side;
+  const gutterPicked = useRef(false);
   const revealAt = reveal?.at;
+  const revealing = useRef(reveal);
+  revealing.current = reveal;
   const attach = useCallback(
     (view: CodeViewHandle<ReviewCommentView, undefined> | null) => {
       viewer.current = view;
-      if (view && revealLine !== undefined && revealAt !== undefined)
-        view.scrollTo({
-          type: 'line',
-          id: 'comparison',
-          lineNumber: revealLine,
-          side: revealSide ?? 'additions',
-          align: 'center',
-          behavior: 'instant',
-        });
+      const target = revealing.current;
+      if (!view || revealAt === undefined || !target) return;
+      view.scrollTo({
+        type: 'range',
+        id: 'comparison',
+        range: target.range,
+        align: 'center',
+        behavior: 'instant',
+      });
+      target.onShown();
     },
-    [revealLine, revealSide, revealAt],
+    [revealAt],
   );
   const annotations = useMemo(
     () =>
@@ -304,16 +345,43 @@ function DiffView({
           behavior: prefersReducedMotion() ? 'instant' : 'smooth',
         });
       },
+      focusGutterButton(on) {
+        const host = viewport.current?.querySelector<HTMLElement>('diffs-container');
+        const button = host?.shadowRoot?.querySelector<HTMLElement>('[data-utility-button]');
+        if (!host || !button) return false;
+        button.setAttribute('aria-label', t('addComment'));
+        button.focus();
+        if (host.shadowRoot?.activeElement !== button) return false;
+        const held = new AbortController();
+        const until = (then: () => void) => {
+          if (held.signal.aborted) return;
+          held.abort();
+          then();
+        };
+        const { signal } = held;
+        button.addEventListener('blur', () => until(on.leave), { signal });
+        host.addEventListener('pointermove', () => until(on.pointer), { signal });
+        button.addEventListener(
+          'keydown',
+          (event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            until(on.press);
+          },
+          { signal },
+        );
+        return true;
+      },
     }),
-    [diff],
+    [diff, t, viewport],
   );
   return (
     <CodeView
       ref={attach}
       containerRef={viewport}
       className={cn(
-        'min-h-24 overflow-auto',
-        focusRingInset,
+        'min-h-24 scroll-py-2 overflow-auto',
+        focusRing,
         className ?? 'max-h-[min(65vh,600px)] rounded-sm',
       )}
       items={items}
@@ -336,13 +404,18 @@ function DiffView({
         onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
           if (phase !== 'unmount' && labels.current)
             localizeDiffLabels(node.shadowRoot ?? node, labels.current);
+          node.onpointerdown = onPick ? keepTapFocus : null;
         },
         ...(onPick
           ? {
               onLineSelectionEnd: (range: SelectedLineRange | null) => {
-                if (range) onPick(range);
+                if (range && !gutterPicked.current) onPick(range, 'lines');
+                gutterPicked.current = false;
               },
-              onGutterUtilityClick: (range: SelectedLineRange) => onPick(range),
+              onGutterUtilityClick: (range: SelectedLineRange) => {
+                gutterPicked.current = true;
+                onPick(range, 'gutter');
+              },
             }
           : {}),
       }}
@@ -351,7 +424,7 @@ function DiffView({
         return (
           <p
             data-testid="inline-comment"
-            className="m-0 border-l-2 border-primary bg-card px-3 py-2 font-sans text-caption"
+            className="m-0 border-l-2 border-foreground bg-card px-3 py-2 font-sans text-caption"
           >
             <CommentBody body={metadata.body} />{' '}
             <span className="text-muted-foreground">· {t(`commentState.${metadata.state}`)}</span>

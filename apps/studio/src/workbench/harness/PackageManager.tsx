@@ -9,9 +9,10 @@ import {
   DialogHeader,
   DialogTitle,
   DisclosureChevron,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Input,
+  linkClass,
   ScrollArea,
   SectionLabel,
   Select,
@@ -230,13 +231,13 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
       {notice ? (
         <p role="status" className="text-body">
           {notice}{' '}
-          <Link {...navigation.link('mcp')} className="underline">
+          <Link {...navigation.link('mcp')} className={linkClass}>
             {t('mcpSettings')}
           </Link>
         </p>
       ) : null}
       {error && !adding ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -334,7 +335,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
               </ScrollArea>
               <div>
                 {error ? (
-                  <p role="alert" className="mt-4 text-body text-danger">
+                  <p role="alert" className="mt-4 text-body text-destructive">
                     {error}
                   </p>
                 ) : null}
@@ -444,7 +445,7 @@ function PackageRow({
           aria-labelledby={[name, version, untrusted ? trust : '', off ? status : '']
             .filter(Boolean)
             .join(' ')}
-          className={`absolute inset-0 cursor-pointer ${focusRingInset}`}
+          className={`absolute inset-0 cursor-pointer ${focusRing}`}
           onClick={() => setOpen(!open)}
         />
         <span className="pointer-events-none flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

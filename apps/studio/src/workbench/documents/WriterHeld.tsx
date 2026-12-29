@@ -118,7 +118,7 @@ export function WriterHeld({
       <BannerTitle>
         {released ? t('writerReleased') : holder ? t(`saveHeld.${holder}`) : t('writerHeld')}
       </BannerTitle>
-      {error ? <BannerDescription className="text-danger">{error}</BannerDescription> : null}
+      {error ? <BannerDescription className="text-destructive">{error}</BannerDescription> : null}
       <BannerActions>
         {released
           ? null

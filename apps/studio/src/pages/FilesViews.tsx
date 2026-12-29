@@ -1,4 +1,4 @@
-import type { VerifyCommand, WorkspaceBindingView, WorktreeView } from '@corral/client';
+import { ApiError, type WorkspaceBindingView, type WorktreeView } from '@corral/client';
 
 import {
   Button,
@@ -16,6 +16,7 @@ import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
+import { useCheckCandidates } from '../workbench/checkCandidates.ts';
 import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
@@ -34,35 +35,12 @@ import {
   readWorkspaceAgain,
   WORKSPACE_CHANGED,
 } from '../workbench/workspaceEvents.ts';
+import { ChecksEditor } from './ChecksEditor.tsx';
 
 // Work folders and working copies in Studio, on the local server or the demo's
 // in-memory example folder.
 
 export { WORKSPACE_CHANGED };
-
-/** "Name = command args" per line; quotes keep spaces inside one argument. */
-export function parseChecks(text: string): VerifyCommand[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .flatMap((line, index) => {
-      const at = line.indexOf('=');
-      if (at <= 0) return [];
-      const name = line.slice(0, at).trim();
-      const argv = [...line.slice(at + 1).matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(
-        (m) => m[1] ?? m[2] ?? m[3] ?? '',
-      );
-      return name && argv.length > 0
-        ? [{ id: `check_${index + 1}`, name: name.slice(0, 80), argv, timeoutMs: 10 * 60_000 }]
-        : [];
-    });
-}
-
-const formatChecks = (checks: VerifyCommand[]) =>
-  checks
-    .map((c) => `${c.name} = ${c.argv.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}`)
-    .join('\n');
 
 /**
  * The project's linked folder: undefined while it is read, null when there is none. An answer
@@ -111,7 +89,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   const { workspaces, mode } = useServices();
   const { binding, failed, reload } = useBinding(projectId);
   const [path, setPath] = useState(mode === 'browser' ? 'demo://example-repo' : '');
-  const [checks, setChecks] = useState<string | null>(null);
+  const [checks, setChecks] = useState<{ draft: string; binding: WorkspaceBindingView } | null>(
+    null,
+  );
+  const [conflicted, setConflicted] = useState(false);
+  const candidates = useCheckCandidates(projectId, binding);
   const [setup, setSetup] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -135,10 +117,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       </div>
     );
   if (binding === undefined) return null;
+  const explained = (failure: unknown) =>
+    t('failed', { message: failure instanceof Error ? failure.message : String(failure) });
   const act = async (
     work: () => Promise<unknown>,
-    explain = (failure: unknown) =>
-      t('failed', { message: failure instanceof Error ? failure.message : String(failure) }),
+    explain: (failure: unknown) => string | null | Promise<null> = explained,
   ) => {
     setPending(true);
     setError(null);
@@ -147,7 +130,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
       await reload();
       window.dispatchEvent(new Event(WORKSPACE_CHANGED));
     } catch (failure) {
-      setError(explain(failure));
+      setError(await explain(failure));
     } finally {
       setPending(false);
     }
@@ -225,7 +208,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               <div className="min-w-0 wrap-anywhere">
                 <h3 title={binding.path}>{binding.path}</h3>
                 {binding.missing ? (
-                  <p role="alert" className="text-danger">
+                  <p role="alert" className="text-destructive">
                     {t('folderMissing', { path: binding.path })}
                   </p>
                 ) : null}
@@ -249,39 +232,48 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               </Button>
             </div>
           </SettingsGroup>
-          <SettingsGroup
-            title={t('checksHeading')}
-            bare
-            aside={
-              <Button
-                variant="tertiary"
-                type="button"
-                disabled={checks === null}
-                onClick={() =>
-                  void act(async () => {
-                    await workspaces.configure(projectId, {
-                      verifyCommands: parseChecks(checks ?? ''),
-                    });
-                    readSharedConfigAgain();
-                    setChecks((current) => (current === checks ? null : current));
-                  })
-                }
-              >
-                {t('saveChecks')}
-              </Button>
+          <ChecksEditor
+            projectId={projectId}
+            bindingId={binding.bindingId}
+            candidates={candidates}
+            conflict={checks && conflicted ? binding.verifyCommands : null}
+            onKeep={() => {
+              setChecks((current) => current && { ...current, binding });
+              setConflicted(false);
+            }}
+            onDiscard={() => {
+              setChecks(null);
+              setConflicted(false);
+            }}
+            saved={(checks?.binding ?? binding).verifyCommands}
+            draft={checks?.draft ?? null}
+            pending={pending}
+            preparable={mode === 'server'}
+            onChange={(draft) =>
+              setChecks((current) => ({ draft, binding: current?.binding ?? binding }))
             }
-          >
-            <p className="text-caption text-muted-foreground">{t('checksHint')}</p>
-            <Textarea
-              rows={3}
-              value={checks ?? formatChecks(binding.verifyCommands)}
-              placeholder={t('checksPlaceholder')}
-              onChange={(e) => setChecks(e.target.value)}
-              spellCheck={false}
-              aria-label={t('checksHeading')}
-              className="font-mono"
-            />
-          </SettingsGroup>
+            onSave={(verifyCommands) =>
+              void act(
+                async () => {
+                  if (!checks) return;
+                  await workspaces.configure(projectId, {
+                    verifyCommands,
+                    expectedChecksRevision: checks.binding.checksRevision,
+                    expectedBindingId: checks.binding.bindingId,
+                  });
+                  readSharedConfigAgain();
+                  setChecks((current) => (current === checks ? null : current));
+                },
+                (failure) =>
+                  failure instanceof ApiError && failure.code === 'REVISION_CONFLICT'
+                    ? reload().then(() => {
+                        setConflicted(true);
+                        return null;
+                      })
+                    : explained(failure),
+              )
+            }
+          />
           {mode === 'server' ? (
             <SettingsGroup
               title={t('setupHeading')}
@@ -349,7 +341,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
         </>
       )}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -540,7 +532,7 @@ export function WorkingCopyPanel({
         <TermHint term="paddock" />
       </div>
       {worktree?.missing ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('copyMissing')}
         </p>
       ) : null}
@@ -569,7 +561,7 @@ export function WorkingCopyPanel({
         />
       </div>
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

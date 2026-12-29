@@ -321,7 +321,7 @@ export function MeetingActivity({
       className={cn(
         'min-w-0',
         docked
-          ? said && 'rounded-t-xl bg-subtle'
+          ? said && 'rounded-t-xl bg-hover'
           : 'flex flex-1 basis-0 justify-end [&_[data-activity-line]]:px-1',
       )}
       data-line={sealed ? 'blind' : (line?.kind ?? 'none')}

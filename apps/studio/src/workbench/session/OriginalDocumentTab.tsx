@@ -112,7 +112,7 @@ export function OriginalDocumentTab({
         </div>
       ) : null}
       {failed ? (
-        <p role="alert" className="px-3 py-2 text-caption text-danger">
+        <p role="alert" className="px-3 py-2 text-caption text-destructive">
           {failed}
         </p>
       ) : null}

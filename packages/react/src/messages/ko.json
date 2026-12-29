@@ -131,8 +131,8 @@
     "confirmDelete": "삭제 확인",
     "cancel": "취소",
     "id": "이미지 프로필 ID",
-    "providerProfile": "제공자 모델 프로필",
-    "selectProfile": "제공자 프로필 선택",
+    "providerProfile": "API 키를 사용할 모델",
+    "selectProfile": "연결한 모델 선택",
     "model": "이미지 모델 ID",
     "modelHint": "이미지 모델 목록이 없어, 이미지 API에 보낼 모델 이름을 직접 입력합니다.",
     "timeout": "제한 시간(초)",
@@ -141,8 +141,8 @@
     "duplicate": "이미 사용 중인 이미지 프로필 ID입니다. 기존 프로필을 수정하세요.",
     "save": "이미지 프로필 저장",
     "saving": "저장 중…",
-    "add": "프로필 추가",
-    "needsApiKey": "이 프로필은 구독 로그인을 씁니다. 이미지 생성에는 API 키가 필요합니다."
+    "add": "이미지 프로필 추가",
+    "needsApiKey": "이 모델은 구독 로그인을 사용합니다. 이미지 생성에는 API 키가 필요합니다."
   },
   "Studio": {
     "title": "Corral Studio",
@@ -670,13 +670,12 @@
     "showKey": "API 키 표시",
     "hideKey": "API 키 숨기기",
     "tryAgain": "다시 시도",
-    "profile": "프로필",
+    "profile": "모델",
     "model": "모델",
     "status": "상태",
     "ready": "준비됨",
     "parts": {
       "connections": "연결",
-      "profiles": "프로필",
       "images": "이미지",
       "meetingJudge": "회의 판정 모델",
       "localAi": "로컬 AI"
@@ -822,6 +821,9 @@
     "checkScope": "{execution} · 시도 {attempt} · 설정 r{revision} · 실행 해시 {fingerprint} · 파일 상태 {tree}",
     "checkIdentity": "검사 식별 정보와 지문",
     "checkOnce": "등록된 명령을 고정된 복사본에서 한 번 실행합니다.",
+    "checkPreparation": "먼저 의존성 설치 · 최대 {minutes, number}분",
+    "checkPreparationNote": "의존성 설치 시간은 검사 제한 시간에 포함되지 않습니다. 설치 스크립트는 실행하지 않으며 네트워크를 사용할 수 있습니다.",
+    "checkPreparationInputs": "설치 입력 해시 {digest}",
     "checkUnavailable": "검사 정보를 확인하지 못했습니다. 요청을 거절한 뒤 다시 시도하세요.",
     "checkLoading": "실행할 검사 명령을 불러오는 중…",
     "approveCheck": "이번 검사 한 번 실행",
@@ -969,7 +971,7 @@
     "fieldLabel": "설정",
     "field": {
       "prompt": "에이전트 지침",
-      "modelProfile": "모델 프로필",
+      "modelProfile": "모델",
       "criteria": "검토 기준(한 줄에 하나)",
       "maxSpawns": "하위 실행 단위 한도",
       "reasoning": "모델·추론"
@@ -996,7 +998,7 @@
     "loadingCriteria": "현재 기준을 불러오는 중…",
     "finished": "이 실행은 끝났습니다. 설정 변경 기록은 계속 볼 수 있습니다.",
     "snapshotsUnchanged": "이미 준비된 요청은 기록된 입력 스냅샷을 그대로 씁니다.",
-    "reasoningModel": "모델 프로필도 변경 (빈칸이면 유지)",
+    "reasoningModel": "모델도 변경 (빈칸이면 유지)",
     "purpose": "용도"
   },
   "Demo": {
@@ -1047,7 +1049,7 @@
     "relationsLegend": "관측된 관계",
     "empty": "아직 에이전트 활동이 없습니다",
     "models": "모델 {count}개",
-    "profiles": "모델 프로필 {count}개",
+    "profiles": "모델 {count}개",
     "unsettled": "최종 상태 미기록",
     "relationship": "{source} → {target}: {relations}",
     "relationCount": "{kind} {count}",
@@ -1390,6 +1392,8 @@
     "readFailed": "실행을 읽지 못했습니다.",
     "retry": "다시 시도",
     "released": "해제됨",
+    "reviewToApply": "반영 전 변경 검토",
+    "viewApplied": "반영 기록 보기",
     "viewChanges": "변경 보기",
     "split": "갈린 자리",
     "filesFromThen": "그때 파일로",
@@ -1430,6 +1434,7 @@
       "pass": "통과",
       "fail": "실패",
       "inconclusive": "판정 불가",
+      "unconfirmed": "미확인",
       "none": "검사 안 함"
     },
     "checkLink": "{check}: {verdict}, 검사 열기",
@@ -1790,6 +1795,16 @@
     "queueCancelled": "대기 요청을 취소했습니다. 초안은 그대로 남아 있습니다.",
     "queueAlreadyStarted": "이미 시작된 요청입니다. 아직 실행 중이면 입력창의 중지 버튼을 누르세요.",
     "queueChanged": "대기 요청이 변경됐습니다. 대화에서 처리 상태를 확인하세요.",
+    "queueEditStorage": "이 탭에 복구 정보를 저장하지 못했습니다. 요청은 대기열에 그대로 있습니다.",
+    "queueHeldTextLimit": "대기열에서 뺀 요청을 이 탭에 보관 중입니다. 텍스트 첨부는 {max, number}개까지입니다. 초안에서 {over, number}개를 뺀 뒤 다시 시도하세요.",
+    "queueHeldImageLimit": "대기열에서 뺀 요청을 이 탭에 보관 중입니다. 이미지는 {max, number}개까지입니다. 초안에서 {over, number}개를 뺀 뒤 다시 시도하세요.",
+    "queueHeldDraftChanged": "대기열에서 뺀 요청을 이 탭에 보관 중입니다. 다른 창에서 초안이 바뀌었습니다. 여기서 작성한 내용을 따로 복사한 뒤 이 탭을 새로고침하세요.",
+    "queueHeldDraftBlocked": "아직 초안에 넣지 않았습니다. 두 창의 초안과 이 탭에 보관한 요청은 그대로입니다. 여기서 작성한 내용을 복사한 뒤 이 탭을 새로고침하세요.",
+    "queueHeldStorage": "대기열에서 뺀 요청을 이 탭에 보관 중입니다. 초안을 저장하지 못했습니다. 브라우저 저장 공간을 확인한 뒤 다시 시도하세요.",
+    "queueRestoreToDraft": "초안에 넣기",
+    "queueDraftChanged": "옮기지 않았습니다. 다른 창에서 초안이 바뀌었습니다. 입력창은 그대로입니다.",
+    "queueTextLimit": "옮기지 않았습니다. 텍스트 첨부는 한 요청에 {max, number}개까지입니다. 초안에서 {over, number}개를 빼면 옮길 수 있습니다.",
+    "queueImageLimit": "옮기지 않았습니다. 이미지는 한 요청에 {max, number}개까지입니다. 초안에서 {over, number}개를 빼면 옮길 수 있습니다.",
     "queueChangeUnknown": "변경 여부를 확인하지 못했습니다. 다시 시도하기 전에 대기열을 확인하세요.",
     "modelNotReady": "{model}에 연결되지 않았습니다",
     "replyLabel": "어시스턴트 답변"
@@ -1802,9 +1817,27 @@
     "notGit": "Git 저장소가 아닙니다. 대화가 이 폴더를 읽고 명령을 실행합니다. 워크트리에는 Git이 필요합니다.",
     "gitStatus": "{branch} · {head} · 커밋하지 않은 변경 {changed, plural, other {#개}}",
     "checksHeading": "검사",
-    "checksHint": "셸 없이, 대화의 워크트리에서, 실행을 누를 때만 돕니다. 한 줄에 하나: 이름 = 명령과 인자.",
+    "checksHint": "검사 명령은 셸 없이 임시 사본에서 실행합니다. 워크트리에서는 직접 실행하거나 작업이 끝난 뒤 자동으로 실행할 수 있습니다. 원본 폴더에서는 현재 스냅숏을 직접 검사할 수 있습니다. 한 줄에 하나씩 이름 = 명령과 인자 형식으로 입력하세요.",
     "saveChecks": "검사 저장",
     "checksPlaceholder": "테스트 = npm t",
+    "checkErrors": {
+      "heading": "저장하지 않았습니다. {count, number}줄을 고치세요.",
+      "notSaved": "저장하지 않았습니다.",
+      "limit": "검사는 {max, number}개까지 저장할 수 있습니다. {over, number}개를 빼세요.",
+      "more": "고칠 줄이 {count, number}개 더 있습니다.",
+      "line": "{line}번째 줄: {reason}",
+      "reason": {
+        "format": "‘이름 = 명령’ 형식으로 쓰세요",
+        "name": "이름이 없습니다",
+        "nameLength": "이름은 {max}자까지입니다",
+        "command": "명령이 없습니다",
+        "quote": "따옴표가 닫히지 않았습니다",
+        "emptyArgument": "빈 인자는 쓸 수 없습니다",
+        "parts": "명령과 인자는 합쳐서 {max, number}개까지입니다",
+        "argumentLength": "명령이나 인자 하나는 {max, number}자까지입니다",
+        "nul": "쓸 수 없는 문자(NUL)가 있습니다"
+      }
+    },
     "setupHeading": "준비 명령",
     "setupCache": "패키지 캐시는 재사용하고 의존성은 각 워크트리에 설치합니다. 준비에 실패하면 잠금 파일과 캐시 권한을 확인하세요.",
     "addSetupCommand": "{command} 추가",
@@ -1884,7 +1917,6 @@
     },
     "checkMeta": "종료 코드 {code} · {ms} ms",
     "stale": "이전 버전 기준",
-    "timedOut": "시간 초과",
     "noChecks": "이 프로젝트에 등록한 검사가 없습니다",
     "chooseFile": "파일을 고르면 변경 내용이 보입니다",
     "operations": "파일 쓰기 기록",
@@ -1925,10 +1957,32 @@
     "retry": "다시 시도",
     "runChangedNothing": "이 실행은 파일을 바꾸지 않았습니다",
     "nothingChanged": "바뀐 파일이 없습니다",
-    "isolatedChecksNote": "검사는 시작 시점의 별도 복사본에서 실행합니다. Git 제외 대상인 의존성은 복사하지 않으므로, 필요하면 의존성을 준비하는 검사 스크립트를 등록하세요.",
+    "isolatedChecksNote": "검사는 임시 사본에서 실행합니다. 설치한 의존성처럼 Git이 무시하는 파일은 포함되지 않습니다. 프로젝트 설정에서 검사별로 의존성을 먼저 설치하도록 지정할 수 있습니다. Linux 격리 검사({isolation})에서는 이 옵션을 사용할 수 없습니다.",
     "cancelCheck": "검사 중지",
     "checkEvidence": "실행 근거",
     "checkFingerprint": "설정 r{revision} · 실행 해시 {hash} · 파일 상태 {tree}",
+    "preparation": {
+      "heading": "검사 전 의존성 설치",
+      "hint": "이 옵션을 켠 검사에 앞서 임시 사본에서 {command} 명령을 실행합니다. 패키지는 전용 저장소에 내려받습니다. 네트워크를 사용할 수 있어 Linux 격리 검사({isolation})와 함께 쓸 수 없습니다. 프로젝트에 지정된 정확한 {version} 버전이 설치돼 있어야 하며 Git이 {lockfile} 파일을 추적해야 합니다.",
+      "title": "검사 준비: {method}",
+      "state": {
+        "running": "진행 중",
+        "succeeded": "완료",
+        "failed": "실패",
+        "cancelled": "취소됨"
+      },
+      "seconds": "{seconds, number}초",
+      "output": "의존성 설치 출력",
+      "loading": "불러오는 중…",
+      "truncated": "출력 일부를 생략했습니다.",
+      "unavailable": "의존성 설치 출력을 더 이상 볼 수 없습니다. 서버는 최근 사용한 출력 64건만 보관하며 서버를 종료하면 모두 삭제합니다.",
+      "unread": "의존성 설치 출력을 읽지 못했습니다. {reason}",
+      "refused": {
+        "runtime_unavailable": "검사에 필요한 {version} 실행 파일을 확인하지 못했습니다. {manifest}의 packageManager에 지정된 버전과 일치하는지 확인하세요.",
+        "preparation_inputs_unsupported": "현재 프로젝트 설정으로는 의존성을 먼저 설치할 수 없습니다. {manifest}의 packageManager에 정확한 {version} 버전이 지정돼 있는지, Git이 {lockfile} 파일을 추적하는지 확인하세요. 워크스페이스와 패키지 관리자 설정도 확인하세요."
+      },
+      "isolated": "Linux 격리 검사에서는 의존성을 먼저 설치할 수 없습니다. 프로젝트 설정에서 이 검사의 의존성 설치를 끄세요."
+    },
     "checkCleanupUnknown": "프로세스 정리를 확인하지 못했습니다. 통과 근거로 사용할 수 없습니다.",
     "checkReportState": {
       "queued": "대기",
@@ -1996,7 +2050,33 @@
       "planned": "시작함",
       "failed": "실패"
     },
-    "folder": "폴더"
+    "folder": "폴더",
+    "suggestedChecks": "{manifest}에서 찾은 명령",
+    "addCheck": "{command} 추가",
+    "checkNotice": {
+      "duplicate": "이미 목록에 있는 명령입니다.",
+      "limit": "검사는 최대 {max}개까지 추가할 수 있습니다. 기존 검사를 하나 삭제한 뒤 다시 시도하세요.",
+      "invalid": "검사 등록 형식에 맞지 않아 명령을 추가하지 못했습니다."
+    },
+    "checkConflict": {
+      "heading": "검사를 저장하지 못했습니다. 편집하는 동안 등록된 검사나 연결된 폴더가 바뀌었습니다. 초안은 그대로 남아 있습니다.",
+      "current": "현재 프로젝트에 저장된 검사 목록입니다. 초안을 저장하면 이 목록을 덮어씁니다.",
+      "none": "현재 저장된 검사가 없습니다.",
+      "keep": "내 초안 유지",
+      "discard": "초안 버리고 저장된 검사 사용"
+    },
+    "snapshot": {
+      "run": "현재 스냅숏 검사",
+      "runNamed": "현재 스냅숏 검사: {name}",
+      "note": "현재 원본 폴더의 임시 사본을 검사합니다. 이 검사로 이전 실행의 결과를 검증할 수 없습니다. 임시 사본은 파일 접근을 격리하지 않습니다.",
+      "label": "스냅숏 {tree} · {time}",
+      "records": "스냅숏 검사 기록",
+      "unconfirmed": "검사 시작 여부를 확인하지 못했습니다. 이 화면에서 같은 검사 버튼을 다시 누르면 기존 요청을 확인합니다. 검사를 중복 실행하지 않습니다.",
+      "unread": "스냅숏 검사 기록을 새로 불러오지 못했습니다. 표시된 결과가 최신 상태가 아닐 수 있습니다.",
+      "unknown": "검사 방식을 불러오지 못했습니다. 다시 시도한 뒤 검사를 시작하세요.",
+      "busy": "다른 작업이 원본 폴더에 쓰고 있습니다. 작업이 끝난 뒤 다시 시도하세요.",
+      "limit": "스냅숏 한도를 초과했습니다. 파일은 최대 10,000개, 파일당 8 MiB, 전체 64 MiB까지 검사할 수 있습니다."
+    }
   },
   "Review": {
     "commentLine": "{line}번째 줄에 의견",
@@ -2042,6 +2122,13 @@
     },
     "revert": "되돌리기",
     "retrySend": "같은 요청 결과 확인",
+    "finishRecord": "기록 저장 재시도",
+    "recordUnfinished": "요청은 전달됐지만 기록을 저장하지 못했습니다. ‘기록 저장 재시도’를 눌러도 요청은 다시 전송되지 않습니다.",
+    "deleteFailed": "의견 초안을 삭제하지 못했습니다. 다시 시도하세요.",
+    "stateFailed": "의견 상태를 변경하지 못했습니다. 다시 시도하세요.",
+    "recordFull": "요청은 전달됐지만 대화 기록 한도에 도달해 저장하지 못했습니다. 요청을 다시 보내지 말고 새 대화에서 이어 가세요.",
+    "recordRefused": "요청은 전달됐지만 대화 기록을 저장하지 못했습니다. {message}",
+    "recordConflict": "같은 요청 ID로 다른 내용이 이미 기록돼 있습니다. 대화 기록을 확인하세요.",
     "sendUnconfirmed": "요청 또는 기록 결과를 확인하지 못했습니다. 새로 보내기 전에 같은 요청의 결과를 확인하세요.",
     "modelsUnavailable": "모델 연결 정보를 아직 확인하지 못했습니다. 보내기 전에 모델 설정을 확인하세요.",
     "tabReview": "검토",
@@ -2097,6 +2184,7 @@
     "ownerUnconfirmed": "쓰기 미확인",
     "checks": {
       "fail": "검사 {count, number}개 실패",
+      "unconfirmed": "검사 {count, number}개 미확인",
       "open": "검사 {count, number}개 판정 못 함",
       "running": "검사 중",
       "pass": "검사 {count, number}개 통과",
@@ -2158,6 +2246,7 @@
       "waiting": "대기"
     },
     "earlier": "끝나기 전 내용",
+    "earlierSettings": "이번 집계에서 제외",
     "required": "필수 지적 {count, number}개",
     "advisory": "참고 지적 {count, number}개",
     "before": "{name} 전",
@@ -2173,6 +2262,8 @@
     "wholeWorktree": "현재 워크트리 전체의 변경을 반영하는 계획입니다.",
     "nothing": "원본 폴더에 반영할 것이 없습니다.",
     "held": "실행이 끝난 뒤 반영할 수 있습니다.",
+    "planMismatch": "화면에 표시된 변경 내용과 반영 계획이 일치하지 않습니다. 반영 전에 다시 확인하세요.",
+    "latestChecks": "최신 검사",
     "planChanged": "그사이 바뀌어 계획을 다시 읽었습니다. 확인한 뒤 다시 반영하세요.",
     "planFailed": "반영 계획을 읽지 못했습니다.",
     "planGone": {
@@ -2230,7 +2321,8 @@
       "partial": "파일 {reverted, number}개를 되돌렸고 {kept, number}개는 그대로 두었습니다.",
       "failed": "반영을 되돌리지 못했습니다.",
       "uncertain": "파일 {count, number}개는 되돌렸는지 확인하지 못했습니다. 원본 폴더에서 확인하세요."
-    }
+    },
+    "setUpChecks": "검사 설정"
   },
   "Goal": {
     "name": "목표",
@@ -2435,6 +2527,8 @@
     "followUpJoin": "현재 작업에 추가",
     "followUpQueue": "다음 요청으로 대기",
     "followUpHint": "새로 쓰는 메시지부터 적용됩니다. 작성창에서 이번 메시지만 다르게 보낼 수 있습니다.",
+    "promptSuggestions": "AI 다음 문장 제안",
+    "promptSuggestionsHint": "답변이 끝나면 같은 모델에 다음 메시지 제안을 한 번 요청합니다. 회의에서는 화면에 표시된 마지막 답변의 모델을 사용합니다. 사용량이나 요금이 늘 수 있습니다.",
     "sendKey": "보내기 키",
     "sendEnter": "Enter",
     "sendModEnter": "Ctrl/⌘ + Enter",
@@ -2480,6 +2574,11 @@
     "notifyGroup": "알림"
   },
   "Composer": {
+    "prompts": {
+      "hint": "추천 문장입니다. {text} Tab이나 오른쪽 화살표로 입력하고 Esc로 닫을 수 있습니다.",
+      "insert": "추천 문장 넣기"
+    },
+    "sendingMessage": "보내는 중…",
     "branchInputsUnavailable": "일부 입력을 가져올 수 없습니다.",
     "joinTargetChecking": "작업이 진행 중인지 확인하고 있습니다…",
     "joinTargetChanged": "입력을 시작했을 때의 작업이 끝났습니다.",
@@ -2496,6 +2595,7 @@
       "unconfirmed": "저장을 확인하지 못했습니다.",
       "recheck": "다시 확인",
       "unconfirmedSend": "어드바이저가 켜져 있는지 확인하지 못해 보내지 않았습니다.",
+      "reasoningUnsupported": "어드바이저 모델이 선택한 추론 수준을 지원하지 않습니다.",
       "unavailable": "사용할 수 없는 모델",
       "onOnly": "켜짐"
     },
@@ -2506,13 +2606,16 @@
     },
     "modelPicker": {
       "all": "전체 모델",
+      "openaiApiKey": "OpenAI API 키",
+      "chatgptSubscription": "ChatGPT 구독",
       "favorites": "즐겨찾기",
-      "noFavorites": "모델을 고른 뒤 별을 누르세요.",
-      "favorite": "즐겨찾기 · {name}",
+      "noFavorites": "모델 이름 옆의 별표를 누르면 여기에 추가됩니다.",
+      "favorite": "{name} 즐겨찾기에 추가",
+      "unfavorite": "{name} 즐겨찾기에서 제거",
       "settings": "모델 설정",
       "unavailable": "연결 필요",
-      "missing": "찾을 수 없는 프로필",
-      "empty": "모델 프로필이 없습니다",
+      "missing": "사용할 수 없는 모델",
+      "empty": "모델이 없습니다",
       "reasoning": "추론",
       "effort": "노력 수준",
       "policyDefault": "기본",
@@ -2522,7 +2625,7 @@
       "simulationVariant": "시뮬레이션 {variant}",
       "search": "모델 찾기",
       "noMatch": "“{query}”와 맞는 모델이 없습니다.",
-      "profiles": "프로필",
+      "profiles": "모델",
       "noEligible": "즐겨찾기에 추가할 수 있는 모델이 없습니다."
     },
     "nextRequest": "다음 요청부터",
@@ -2578,6 +2681,8 @@
       "mockNote": "이 대화에서는 모의 모델을 사용합니다.",
       "settings": "모델 설정",
       "connect": "모델 연결",
+      "listFailed": "모델 목록을 불러오지 못했습니다.",
+      "defaultFailed": "기본 모델 설정을 불러오지 못했습니다.",
       "useSimulated": "시뮬레이션으로 보내기",
       "state": {
         "ready": "연결됨",
@@ -3759,7 +3864,7 @@
     "changes": "변경",
     "fixedRun": "이번 실행의 고정 시작·종료 상태",
     "changesSoFar": "이번 실행에서 현재까지 확인한 변경",
-    "linuxIsolationRequested": "모델 프로필이 리눅스 작업자 격리를 요청했습니다. 모델 네트워크는 호스트가 중개합니다. 시작되지 않았다면 실행 오류를 확인하세요. 호스트 도구에는 별도 권한이 적용됩니다.",
+    "linuxIsolationRequested": "모델 설정에 따라 리눅스 작업자 격리를 요청했습니다. 모델 네트워크는 호스트가 중개합니다. 시작되지 않았다면 실행 오류를 확인하세요. 호스트 도구에는 별도 권한이 적용됩니다.",
     "compactRequest": "다음 안전 경계에서 압축",
     "compactHint": "진행 중 도구와 질문이 끝난 뒤 대화를 압축하도록 요청합니다. 기존 작업과 권한은 유지합니다.",
     "compactUnavailable": "압축을 보내지 못했습니다.",
@@ -3947,7 +4052,7 @@
       "checkpoint_skipped": "작업이 진행 중이어서 다음 체크포인트를 저장하지 못했습니다.",
       "newer_instruction": "이후 지시가 이 체크포인트에 포함되지 않았습니다.",
       "newer_external_effect": "체크포인트 이후 외부 작업이 실행되었습니다.",
-      "model_changed": "모델 프로필 또는 엔드포인트가 변경되었습니다.",
+      "model_changed": "모델 또는 엔드포인트가 변경되었습니다.",
       "resources_changed": "고정된 하네스 리소스가 변경되었습니다.",
       "files_changed_or_uncertain": "파일이 변경되었거나 파일 작업 결과가 확정되지 않았습니다.",
       "checkpoint_corrupt": "체크포인트 무결성을 확인하지 못했습니다.",
@@ -4362,12 +4467,12 @@
     "defaultPath": "선택한 도구의 기본 설정 파일 사용",
     "preview": "설정 미리보기",
     "empty": "이 파일에서 모델 설정을 찾지 못했습니다.",
-    "add": "프로필 추가",
-    "replace": "가져온 프로필 교체",
+    "add": "즐겨찾기에 추가",
+    "replace": "기존 연결에서 즐겨찾기에 추가",
     "previous": "현재: {model} · {endpoint}",
     "copyKey": "저장된 API 키를 이 공급자·주소로 복사 (현재 키 교체)",
     "commit": "선택 항목 가져오기 ({count})",
-    "saved": "설정을 저장하고 다시 확인했습니다. 모델 선택에서 가져온 모델을 사용할 수 있습니다.",
+    "saved": "모델 설정을 저장하고 즐겨찾기에 추가했습니다. 공급자를 연결하면 해당 모델을 사용할 수 있습니다.",
     "keyFailure": "모델 설정은 저장했습니다. 일부 키는 저장하지 못했으니 공급자 항목에서 인증을 설정해 주세요.",
     "failed": "작업을 완료하지 못했습니다.",
     "metadataOnly": "가격·한도는 참고 정보입니다. 실제 모델과 추론 지원은 공급자 어댑터를 따릅니다. 가격은 토큰 100만 개당 USD입니다.",
@@ -5236,7 +5341,8 @@
     "current": "현재 기준",
     "output": "출력",
     "draftFix": "수정 요청 작성",
-    "openProjectTools": "프로젝트 설정 열기"
+    "openProjectTools": "프로젝트 설정 열기",
+    "reviewSuggested": "추천 검사 {count, number}개 검토"
   },
   "Materials": {
     "heading": "지침·메모리",
@@ -5402,7 +5508,14 @@
         "only_on_head": "Head에만",
         "not_run": "실행 안 됨"
       },
-      "output": "{name} 출력",
+      "conditions": {
+        "configuration_changed": "검사 조건 불일치"
+      },
+      "output": {
+        "base": "Base 출력",
+        "head": "Head 출력"
+      },
+      "outputUnread": "이 검사 기록의 출력을 불러올 수 없습니다.",
       "noOutput": "기록된 출력이 없습니다."
     },
     "visual": {
@@ -5736,6 +5849,9 @@
     "noDeployments": "등록된 배포 구성이 없습니다."
   },
   "Meetings": {
+    "gitHistory": "Git 이력과 변경 사항",
+    "gitUnlinked": "이 프로젝트에 연결된 원본 폴더가 없습니다.",
+    "gitNotRepository": "원본 폴더가 Git 저장소가 아닙니다.",
     "diagnostics": "진단 정보",
     "copyDiagnostics": "진단 정보 복사",
     "diagnosticsCopied": "복사됨",
@@ -5807,6 +5923,15 @@
     "openRun": "실행 보기",
     "stopRound": "응답 중지",
     "message": "회의 메시지",
+    "draftParticipantsChanged": "참가자가 바뀌어 받는 사람이나 응답 방식을 복원하지 못했습니다. 보내기 전에 확인하세요.",
+    "receiptChecking": "메시지 접수 확인 중…",
+    "receiptUnknown": "메시지가 접수됐는지 확인하지 못했습니다. 초안은 그대로 있습니다.",
+    "receiptMissing": "메시지가 접수되지 않았습니다. 초안은 그대로 있습니다.",
+    "receiptMissingEdited": "이전 메시지는 접수되지 않았습니다. 지금 초안은 새 메시지로 보냅니다.",
+    "receiptEdited": "이전 메시지가 접수됐는지 확인하지 못했습니다. 지금 초안은 새 메시지로 보냅니다.",
+    "receiptConfirmed": "메시지가 접수됐습니다.",
+    "checkReceipt": "접수 확인",
+    "sendAgain": "다시 보내기",
     "placeholder": "메시지를 입력하세요",
     "send": "보내기",
     "queued": "대기 중인 메시지",
@@ -5885,13 +6010,35 @@
       "price": "100만 토큰당 입력 ${input} · 출력 ${output}",
       "unknown": "단가 정보 없음",
       "noChat": "설정의 모델에서 채팅 모델을 연결하세요.",
-      "noClassifier": "판정 모델을 지원하는 연결이 없습니다. 설정의 모델에서 OpenAI 또는 Google API 키를 연결하세요.",
+      "keys": "판정 전용 API 키",
+      "keysHint": "여러 공급자를 연결하고 회의별로 판정 모델을 고를 수 있습니다. 판정 전용 키는 같은 공급자의 일반 연결보다 우선합니다. API 요금이 발생할 수 있습니다.",
+      "keyFor": "{name} 판정 키",
+      "dedicatedKey": "판정 전용",
+      "sharedKey": "일반 API 키 사용 중",
+      "addKey": "키 추가",
+      "moveKey": "판정 전용으로 이동",
+      "replaceKey": "키 교체",
+      "removeKey": "키 해제",
+      "moveHint": "저장된 {name} API 키를 판정 전용으로 옮기면 이 키로 채팅할 수 없습니다. 다른 로그인과 환경 변수 키는 유지됩니다.",
+      "removeSharedHint": "전용 키를 해제하면 회의 판정에 일반 {name} API 키를 사용하며 요금이 발생할 수 있습니다.",
+      "removeHint": "{name} 판정 전용 키를 해제하면 이 키를 쓰던 회의에서 로컬 규칙으로 판정할 수 있습니다.",
+      "saveKey": "키 저장",
+      "cancelKey": "취소",
+      "confirmMove": "이동 확인",
+      "confirmRemoval": "해제 확인",
+      "keyFailed": "키 변경을 확인하지 못했습니다. 연결 상태를 확인한 후 다시 시도하세요.",
+      "noClassifier": "연결된 판정 모델이 없습니다. 설정 → 모델 → 회의 판정 모델에서 판정 공급자를 추가하세요.",
       "loadFailed": "판정 모델 목록을 불러오지 못했습니다.",
       "missing": "{model} 모델을 사용할 수 없습니다. 다른 모델이나 로컬 방식을 고르세요.",
       "save": "회의 판정 방식 저장",
       "saveFailed": "저장하지 못했습니다. 현재 회의 설정을 확인한 뒤 다시 시도하세요.",
       "used": "{model} 모델이 판정했습니다.",
-      "fallback": "{model} 모델의 판정을 사용할 수 없어 이 기기에서 골랐습니다."
+      "fallback": "{model} 모델의 판정을 사용할 수 없어 이 기기에서 골랐습니다.",
+      "addProvider": "판정 공급자 추가",
+      "searchProviders": "공급자 또는 판정 모델 검색",
+      "providers": "판정 공급자",
+      "accountId": "Cloudflare 계정 ID",
+      "accountHint": "계정 ID는 32자리 16진수입니다. 서버에 CLOUDFLARE_ACCOUNT_ID를 설정했다면 비워 두세요."
     },
     "selection": {
       "open": "{label}: 받는 사람을 고른 방법",
@@ -6286,8 +6433,13 @@
     "checksRunning": "검사 중",
     "checksWaiting": "검사 대기 중",
     "checksNone": "검사 기록 없음",
-    "checksMissing": "{commands} 명령이 없어 검사하지 못함",
-    "checksUnjudged": "확인하지 못한 검사 {count, number}개",
+    "requiredChecksPassed": "필수 검사 {count, number}개 통과",
+    "requiredChecksFailed": "필수 검사 {count, number}개 중 {failed, number}개 실패",
+    "checksUnconfirmed": "검사 {count, number}개 미확인 — {detail}",
+    "additionalChecksUnconfirmed": "추가 검사 {count, number}개 미확인 — {detail}",
+    "checksUnjudged": "검사 {count, number}개 미확인",
+    "requiredChecksUnjudged": "필수 검사 {count, number}개 미확인",
+    "additionalCheck": "추가 검사 · {reason}",
     "checksAlreadyFailing": "작업 전부터 실패",
     "checksNoBaseline": "실패, 작업 전 결과는 확인하지 못함",
     "checksUnread": "검사 기록을 읽지 못함",
@@ -6621,8 +6773,25 @@
     "partialKind": "{count, plural, other {부분 결과}}",
     "investigationLimit": "한 요청에서 조사는 최대 {count}건까지 가능합니다.",
     "statReadFailed": "일부 요청의 사용량을 불러오지 못해 합계를 표시할 수 없습니다.",
-    "simulatedRequest": "모의 모델 요청 {no}",
-    "simulatedReply": "시뮬레이션 응답입니다. 실제 모델을 호출하지 않았습니다."
+    "simulatedRequest": "모의 모델 요청 {no}"
+  },
+  "SimulatedReply": {
+    "reply": "시뮬레이션 응답입니다. 실제 모델을 호출하지 않았습니다.",
+    "option": "시뮬레이션: {name}의 예시 응답을 따릅니다.",
+    "conclusion": "시뮬레이션: 실제 모델을 호출하지 않았습니다. 검증된 답이 아닙니다.",
+    "allClaims": "모든 주장",
+    "issue": "시뮬레이션: 제안을 검토하고 작업 대화로 넘깁니다.",
+    "noAgreement": "실제 모델을 호출하지 않았습니다. 이 예시 회의록은 합의를 뜻하지 않습니다.",
+    "goal": "시뮬레이션에서 회의 결정 넘겨보기",
+    "scope": "채택하기 전에 이 예시를 검토하고 고칩니다.",
+    "excludedScope": "실제 모델의 분석이나 구현",
+    "criterion": "직접 채택한 결정이 작업 대화에 전달됩니다.",
+    "risk": "이 고정 예시는 대화 내용을 평가하지 않습니다.",
+    "action": "넘긴 작업 대화에서 채택한 결정을 확인합니다.",
+    "pointTitle": "시뮬레이션: 따를 예시 응답을 고르세요.",
+    "pointTopic": "예시 응답",
+    "noModel": "실제 모델을 호출하지 않음",
+    "noteText": "시뮬레이션: 이 메모는 고정된 예시이며 대화 내용을 평가하지 않습니다."
   },
   "RunMonitor": {
     "waterfall": "전체 폭포",
@@ -6739,6 +6908,9 @@
     },
     "cancelled": "이 단계는 취소되었습니다.",
     "diagnostics": "진단 정보",
+    "copyDiagnostics": "진단 정보 복사",
+    "diagnosticsCopied": "복사됨",
+    "diagnosticsCopyFailed": "복사하지 못했습니다. 진단 내용을 선택해 복사하세요.",
     "recorded": "기록된 이유",
     "code": {
       "TARGET_NOT_FOUND": "요청한 파일·폴더 또는 대상을 찾을 수 없습니다.",
@@ -6862,12 +7034,19 @@
   "ModelSelect": {
     "search": "모델 찾기",
     "noMatch": "“{query}”와 맞는 모델이 없습니다.",
-    "profiles": "프로필",
+    "profiles": "모델",
     "unavailable": "연결 필요",
-    "missing": "찾을 수 없는 프로필",
+    "missing": "사용할 수 없는 모델",
     "empty": "모델이 없습니다"
   },
   "Connections": {
+    "useModel": "{model} 사용",
+    "enabledCount": "{total, number}개 중 {count, number}개 켜짐",
+    "enableAll": "모두 켜기",
+    "disableAll": "모두 끄기",
+    "enableMatches": "검색 결과 켜기",
+    "disableMatches": "검색 결과 끄기",
+    "switchFailed": "변경을 확인하지 못했습니다. 모델 설정을 확인한 후 다시 시도하세요.",
     "environmentCredential": "환경 변수 인증",
     "heading": "연결",
     "add": "공급자 추가",
@@ -6914,9 +7093,6 @@
     "noMatch": "“{query}”와 맞는 모델이 없습니다.",
     "modelList": "{name}의 모델",
     "piSubscriptionModels": "구독 모델 목록은 Corral에 포함된 Pi에서 가져옵니다. Corral을 업데이트하면 목록도 갱신됩니다.",
-    "makeProfile": "프로필 만들기",
-    "makeProfileFor": "{model}로 프로필 만들기",
-    "openProfile": "{profile} 프로필 열기",
     "context": "컨텍스트 창 {value, number}",
     "reasoning": "추론: {levels}",
     "reasoningOn": "추론",
@@ -6935,7 +7111,7 @@
     "remove": "제거",
     "removeNamed": "{name} 제거",
     "signInHere": "Corral에 직접 로그인",
-    "usedBy": "사용하는 프로필: {profiles}",
+    "usedBy": "저장된 모델에서 사용 중 · {profiles}",
     "announce": {
       "connected": "{name}을(를) 연결했습니다. {models}.",
       "needs": "{name}: {line}.",
@@ -6997,6 +7173,14 @@
     "addressField": "주소",
     "addressInvalid": "HTTPS 주소를 쓰세요. HTTP 주소는 이 컴퓨터(127.0.0.1)에서만 됩니다.",
     "access": "인증",
+    "keyScope": "API 키 용도",
+    "chatKey": "일반 연결",
+    "decisionKey": "판정 전용",
+    "chatKeyHint": "채팅 모델을 추가합니다. 판정 전용 키가 없으면 회의 판정에도 이 키를 사용할 수 있습니다.",
+    "replaceLoginHint": "채팅에 쓰는 기존 로그인을 이 키로 교체합니다. 로그인을 유지하려면 판정 전용을 선택하세요.",
+    "decisionHint": "회의 판정에만 이 키를 사용합니다. 채팅 모델과 로그인은 그대로 유지됩니다.",
+    "decisionSaved": "{name} API 키를 판정 전용으로 저장했습니다. 회의 판정 모델에서 사용할 모델을 선택하세요.",
+    "decisionFailed": "판정 키 저장을 확인하지 못했습니다. 회의 판정 모델에서 연결 상태를 확인하세요.",
     "accessKey": "API 키",
     "accessNone": "키 없음",
     "keepKey": "비워 두면 저장한 키를 그대로 씁니다",
@@ -7020,35 +7204,6 @@
     },
     "listFailed": "모델 목록을 읽지 못했습니다.",
     "listFailedBecause": "모델 목록을 읽지 못했습니다: {message}"
-  },
-  "ProfileEditor": {
-    "heading": "프로필",
-    "add": "프로필 추가",
-    "addModel": "새 프로필의 모델",
-    "empty": "프로필이 없습니다.",
-    "nameOf": "{n}번째 프로필의 이름",
-    "modelOf": "{profile}의 모델",
-    "advancedOf": "{profile}의 고급 설정",
-    "remove": "{profile} 제거",
-    "contextWindow": "컨텍스트 창",
-    "reserveTokens": "요약 여유",
-    "keepRecentTokens": "최근 기록",
-    "effective": "{value, number} · {source}",
-    "inherit": "기본값",
-    "isolation": "Linux 격리",
-    "isolationAbout": "Linux 격리 안내",
-    "isolationHint": "리눅스 격리는 모델 키와 네트워크를 호스트에 둡니다. 격리 도구 설치가 필요합니다. 파일 도구와 콘텐츠 전용 엄격 하네스를 지원하며 검사 명령·언어 서버·네이티브 확장·MCP는 지원하지 않습니다. 시작 실패 시 자동 우회 없이 실행을 중단합니다.",
-    "contextInvalid": "1부터 10,000,000까지의 정수",
-    "compactionInvalid": "0 이상의 정수",
-    "nameInvalid": "글자로 시작하고 글자·숫자·- _ . :만 쓰세요",
-    "nameTaken": "같은 이름의 프로필이 있습니다",
-    "notConnected": "연결 필요",
-    "save": "저장",
-    "cancel": "취소",
-    "unsaved": "{count, plural, other {저장하지 않은 변경 #개}}",
-    "refused": "저장하지 못했습니다: {message}",
-    "conflict": "다른 곳에서 프로필이 바뀌었습니다. 고친 내용은 그대로 있습니다.",
-    "reload": "최신 설정에서 다시 시작"
   },
   "Presence": {
     "state": {
@@ -7885,7 +8040,9 @@
     "agentDefault": "에이전트 기본값",
     "warning": "호스트 계정으로 워크트리 밖 파일에도 접근할 수 있습니다.",
     "executionScope": "실행 범위",
-    "toolPolicy": "Pi 하네스의 도구 제한은 적용되지 않습니다. Corral의 권한 정책은 에이전트가 보내는 요청 중 지원하는 유형에만 적용됩니다."
+    "toolPolicy": "Pi 하네스의 도구 제한은 적용되지 않습니다. Corral의 권한 정책은 에이전트가 보내는 요청 중 지원하는 유형에만 적용됩니다.",
+    "save": "저장",
+    "cancel": "취소"
   },
   "SessionTriage": {
     "settle": "정리",
@@ -8237,6 +8394,9 @@
     "skipped": "검사 안 함 · {reason}",
     "passed": "통과 {passed, number}/{total, number}",
     "failed": "실패 {count, number}",
+    "unconfirmed": "미확인 {count, number}",
+    "attemptsUnconfirmed": "시도 {count, number}개에 미확인 검사 있음",
+    "commandMissing": "{command} 명령 없음",
     "reason": {
       "run_live": "다른 자동 검사가 끝나기를 기다림",
       "slots_held": "검사 자리가 비기를 기다림",
@@ -8245,7 +8405,34 @@
       "fingerprint_unavailable": "검사 환경을 읽지 못함",
       "direct_mode": "원본 폴더에서 일함",
       "copy_unavailable": "검사할 사본을 만들지 못함",
-      "start_failed": "시작하지 못함"
+      "start_failed": "시작하지 못함",
+      "cancelled": "취소됨",
+      "error": "검사 중 오류",
+      "inconclusive": "판정 불가",
+      "not_evaluated": "판정 없음",
+      "unavailable": "결과를 확인하지 못함",
+      "runtime_unavailable": "필요한 도구 버전이 없음",
+      "setup_failed": "의존성 설치 실패",
+      "setup_changed_tree": "의존성 설치 중 임시 사본의 파일이 바뀜",
+      "timed_out": "제한 시간 초과",
+      "signal": "시그널로 검사 중단",
+      "target_changed": "검사 중 임시 사본의 파일이 바뀜",
+      "checked_earlier_tree": "이전 버전을 검사함",
+      "target_unconfirmed": "파일 상태를 확인하지 못함",
+      "isolation_unconfirmed": "격리 상태를 확인하지 못함",
+      "cleanup_unconfirmed": "검사 프로세스 종료 또는 임시 파일 정리를 확인하지 못함"
+    },
+    "next": {
+      "runtime_unavailable": "프로젝트에 지정된 도구 버전과 설치 상태를 확인한 뒤 다시 검사하세요.",
+      "setup_failed": "의존성 설치 출력에서 오류를 확인한 뒤 다시 검사하세요.",
+      "setup_changed_tree": "의존성 설치 중 임시 사본의 파일이 바뀌었습니다. 설치 설정을 확인한 뒤 다시 검사하세요.",
+      "start_failed": "프로젝트 설정에서 명령을 확인하세요.",
+      "timed_out": "검사 범위와 제한 시간을 확인한 뒤 다시 실행하세요.",
+      "signal": "다시 실행하세요. 반복되면 출력에서 비정상 종료 원인을 확인하세요.",
+      "target_changed": "파일을 바꾸지 않고 확인만 하는 명령을 사용하세요.",
+      "target_unconfirmed": "검사를 다시 실행하세요.",
+      "isolation_unconfirmed": "검사를 다시 실행하세요.",
+      "cleanup_unconfirmed": "검사 프로세스가 종료됐는지, 임시 파일이 정리됐는지 확인한 뒤 다시 실행하세요."
     }
   },
   "Claims": {
@@ -8257,6 +8444,27 @@
     "missing": "보고 없음",
     "unavailable": "보고를 읽지 못함",
     "notOffered": "보고 도구 없음",
+    "citations": "{total, plural, =0 {인용 없음} other {인용 {confirmed, number}/{total, number} 확인}}",
+    "viewUncited": "주장 보기 · 인용 없음",
+    "record": "인용 항목",
+    "file": "파일",
+    "status": {
+      "backed": "근거 있음",
+      "unbacked": "뒷받침할 근거 없음",
+      "contradicted": "근거와 어긋남",
+      "not_checkable": "확인할 수 없음"
+    },
+    "outcome": {
+      "pass_end": "확인",
+      "fail_end": "주장과 어긋남",
+      "earlier_snapshot": "이전 버전의 결과",
+      "no_verdict": "판정 없음",
+      "pending": "아직 끝나지 않음",
+      "no_end": "최종 버전 기록 없음",
+      "not_found": "찾지 못함",
+      "wrong_kind": "이 주장의 근거가 아님",
+      "lines": "인용한 줄을 찾지 못함"
+    },
     "kind": {
       "tests": "테스트",
       "build": "빌드",
@@ -8266,6 +8474,12 @@
     }
   },
   "ReviewScope": {
+    "opening": {
+      "earlier": "대화 전체 변경입니다. 이 실행 전에 바뀐 파일도 있습니다.",
+      "changed": "이 실행의 변경입니다. 그 뒤 워크트리 파일이 바뀌었습니다.",
+      "replaced": "워크트리를 다시 만든 뒤라 이 실행의 변경을 읽을 수 없습니다. 현재 대화 전체 변경입니다.",
+      "unknown": "이 실행이 끝났을 때와 지금 파일이 같은지 확인하지 못했습니다. 현재 대화 전체 변경입니다."
+    },
     "backToTrace": "Trace로 돌아가기",
     "backToComparison": "비교로 돌아가기",
     "confirmedFiles": "확인된 파일 변경",
@@ -8301,7 +8515,6 @@
   },
   "RunVerdict": {
     "earlierOnly": "이전 버전만 확인한 검사 {count}개",
-    "incomplete": "취소·오류로 미완료 {count}개",
     "sinceCheck": "검사 뒤 변경 보기",
     "openChecks": "검사 열기",
     "compareCheck": "검사 뒤 바뀐 내용",
@@ -8435,7 +8648,8 @@
     },
     "commandFailed": "실패",
     "commandPassed": "성공",
-    "moreViews": "더 보기"
+    "moreViews": "더 보기",
+    "contextWindow": "컨텍스트 창"
   },
   "TraceProviderUsage": {
     "heading": "공급자별 지표",
@@ -8465,7 +8679,7 @@
     "off": "사용 안 함",
     "unavailable": "{name} (사용할 수 없음)",
     "missingImage": "사용할 수 있는 이미지 프로필을 선택하거나 이미지 생성을 꺼 주세요.",
-    "addImage": "이미지를 생성하려면 설정 → 모델에서 프로필을 추가하세요.",
+    "addImage": "설정 → 모델 → 이미지 생성에서 이미지 프로필을 추가하세요.",
     "default": "대화 설정 따르기",
     "missingHarness": "하네스를 사용할 수 없습니다. 저장된 버전을 확인하거나 대화 설정을 선택하세요.",
     "clear": "초기화",
@@ -8538,6 +8752,7 @@
       "goal_failed": "목표를 달성하지 못했습니다.",
       "not_run": "필수 검사를 실행하지 못했습니다.",
       "target_changed": "검사한 결과가 바뀌었습니다. 현재 버전을 다시 확인하세요.",
+      "checked_earlier_tree": "이전 버전을 검사한 결과입니다. 현재 파일로 다시 검사하세요.",
       "interrupted": "결과를 확인하기 전에 요청이 중단됐습니다.",
       "inconclusive": "검토자가 결과를 판정하지 못했습니다.",
       "review_unavailable": "검토 모델의 연결을 확인하세요.",
@@ -8622,6 +8837,10 @@
     "cancelExecutionNamed": "취소: {name}"
   },
   "ReviewEvidence": {
+    "criteriaAtRun": "실행 #{number} 당시 기준",
+    "criteriaAtThisRun": "선택한 실행 당시 기준",
+    "criteriaUnavailable": "이 실행의 완료 기준을 읽을 수 없습니다. 현재 기준을 표시합니다.",
+    "criteriaUnavailableEmpty": "이 실행의 완료 기준을 읽을 수 없습니다.",
     "heading": "근거",
     "reading": "근거를 읽는 중…",
     "readFailed": "근거를 읽지 못했습니다: {message}",
@@ -8686,5 +8905,29 @@
     "comments": "의견 {count, number}개",
     "back": "변경",
     "menuChecks": "검사 기록"
+  },
+  "AgentCommands": {
+    "heading": "에이전트가 실행한 명령",
+    "note": "에이전트가 직접 실행한 명령입니다. 등록된 프로젝트 검사에 포함되지 않으며 Base와 비교하지 않습니다.",
+    "exited": "종료 코드 {code}",
+    "exitUnknown": "종료 코드 미확인",
+    "signalled": "{signal} 신호로 중단",
+    "signalUnknown": "신호로 중단",
+    "timedOut": "시간 초과",
+    "cancelled": "취소됨",
+    "cwd": "실행 위치 {cwd}",
+    "sameFiles": "실행 종료 시점의 파일과 일치",
+    "changedDuring": "명령 실행 중 파일이 바뀜",
+    "changedAfter": "명령 종료 후 실행이 끝나기 전에 파일이 바뀜",
+    "changedDuringUnknown": "명령 실행 중 파일 변경 여부 미확인",
+    "changedAfterUnknown": "실행 종료 시점의 파일과 비교할 수 없음",
+    "filesUnknown": "파일 변경 미확인",
+    "earlier": "이전 실행 {count, number}회",
+    "failedEarlier": "앞서 실패함",
+    "olderOmitted": "이 명령의 이전 실행 기록 일부를 생략했습니다.",
+    "moreOmitted": "이전 명령 일부를 생략했습니다.",
+    "register": "검사 초안에 추가",
+    "registered": "프로젝트 검사로 등록됨",
+    "registrationFull": "프로젝트에는 검사를 최대 {max}개까지 등록할 수 있습니다."
   }
 }

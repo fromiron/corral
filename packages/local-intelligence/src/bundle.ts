@@ -35,7 +35,21 @@ export interface Bundle {
   };
 }
 
-const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
+export const STAMP = 'install.json';
+export const WHEEL = 'runtime.whl.part';
+const SAFE_NAME = /^[A-Za-z0-9._-]*[A-Za-z0-9_-]$/;
+
+function distinctPaths(names: string[]) {
+  const paths = new Set([STAMP, WHEEL, 'cache']);
+  for (const name of names) {
+    const path = name.toLowerCase();
+    if (paths.has(path) || paths.has(`${path}.part`)) return false;
+    paths.add(path);
+    paths.add(`${path}.part`);
+  }
+  return true;
+}
+
 const SHA256 = /^[0-9a-f]{64}$/;
 
 function validSize(size: unknown) {
@@ -64,11 +78,11 @@ export function validBundle(bundle: Bundle): Bundle {
       return (
         validPinned(target) &&
         files.length > 0 &&
+        distinctPaths([model.file, ...Object.keys(target.files)]) &&
         Object.hasOwn(target.files, target.library) &&
         files.every(
           ([name, file]) =>
             SAFE_NAME.test(name) &&
-            name !== model.file &&
             typeof file.member === 'string' &&
             file.member.length > 0 &&
             validSize(file.size) &&

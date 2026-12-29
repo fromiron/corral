@@ -369,7 +369,7 @@ export function CheckpointPanel({
         </p>
       ))}
       {error ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       ) : null}

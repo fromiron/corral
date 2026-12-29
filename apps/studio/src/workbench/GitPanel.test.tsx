@@ -52,6 +52,7 @@ function status(): GitStatus {
       { kind: 'ordinary', path, indexStatus: 'M', worktreeStatus: 'M', submodule: false },
       {
         kind: 'untracked',
+        workingHash: 'c'.repeat(64),
         path: 'new\nfile.ts',
         indexStatus: '?',
         worktreeStatus: '?',
@@ -324,6 +325,7 @@ it('a trusted copy stages a row and commits the confirmed staged list with one r
   await act(async () => stage.at(-1)?.click());
   expect(gitChange).toHaveBeenLastCalledWith('session', {
     kind: 'stage',
+    workingHashes: ['c'.repeat(64)],
     operationId: expect.stringMatching(/^git_/),
     target: copy,
     expect: { head: 'a'.repeat(40), indexHash: 'b'.repeat(64) },
@@ -366,6 +368,35 @@ async function typeInto(field: HTMLTextAreaElement | HTMLInputElement | null, va
     field?.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+it('keeps the next commit draft when the previous receipt arrives late', async () => {
+  sessionStorage.clear();
+  const gate = Promise.withResolvers<void>();
+  const workspaces = {
+    gitStatus: async () => status(),
+    binding: async () => ({ missing: false }),
+    gitChange: async (_session: string, command: { operationId: string }) => {
+      await gate.promise;
+      return {
+        operationId: command.operationId,
+        target: { ...target, kind: undefined },
+        kind: 'git.commit',
+        state: 'succeeded',
+        result: { kind: 'applied' },
+      };
+    },
+  };
+  const view = await mount(workspaces);
+  await typeInto(commitField(view.container), 'First commit');
+  await act(async () => control(view.container, 'Git.commit')[0]?.click());
+  await typeInto(commitField(view.container), 'Next commit');
+  await act(async () => gate.resolve());
+  expect(commitField(view.container)?.value).toBe('Next commit');
+  await act(async () => view.root.unmount());
+  const again = await mount(workspaces);
+  expect(commitField(again.container)?.value).toBe('Next commit');
+  await typeInto(commitField(again.container), '');
+});
 
 it('keeps an unsent commit message for its conversation after the screen goes, until a commit lets it go (features/session-panel.md)', async () => {
   sessionStorage.clear();

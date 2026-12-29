@@ -131,8 +131,8 @@
     "confirmDelete": "Confirm delete",
     "cancel": "Cancel",
     "id": "Image profile ID",
-    "providerProfile": "Provider model profile",
-    "selectProfile": "Select a provider profile",
+    "providerProfile": "Model for API access",
+    "selectProfile": "Select a connected model",
     "model": "Image model ID",
     "modelHint": "There is no list of image models. Enter the model name sent to the Images API.",
     "timeout": "Timeout (seconds)",
@@ -142,7 +142,7 @@
     "save": "Save image profile",
     "saving": "Saving…",
     "add": "Add image profile",
-    "needsApiKey": "This profile uses a subscription sign-in. Image generation needs an API key."
+    "needsApiKey": "This model uses a subscription. Image generation needs an API key."
   },
   "Studio": {
     "title": "Corral Studio",
@@ -670,13 +670,12 @@
     "showKey": "Show API key",
     "hideKey": "Hide API key",
     "tryAgain": "Try again",
-    "profile": "Profile",
+    "profile": "Model",
     "model": "Model",
     "status": "Status",
     "ready": "Ready",
     "parts": {
       "connections": "Connections",
-      "profiles": "Profiles",
       "images": "Images",
       "meetingJudge": "Meeting judge",
       "localAi": "Local AI"
@@ -822,6 +821,9 @@
     "checkScope": "{execution} · attempt {attempt} · config r{revision} · {fingerprint} · tree {tree}",
     "checkIdentity": "Check identity and fingerprint",
     "checkOnce": "Runs this registered command once in a frozen copy.",
+    "checkPreparation": "Installs dependencies first · up to {minutes, number} min",
+    "checkPreparationNote": "Installation time is separate from the check’s time limit. Installation scripts are disabled. Corral may use the network.",
+    "checkPreparationInputs": "Installation input hash {digest}",
     "checkUnavailable": "Check details could not be verified. Dismiss this request and try again.",
     "checkLoading": "Loading the exact check command…",
     "approveCheck": "Run this check once",
@@ -969,7 +971,7 @@
     "fieldLabel": "Setting",
     "field": {
       "prompt": "Agent instructions",
-      "modelProfile": "Model profile",
+      "modelProfile": "Model",
       "criteria": "Review criteria (one per line)",
       "maxSpawns": "Child execution limit",
       "reasoning": "Model and reasoning"
@@ -996,7 +998,7 @@
     "loadingCriteria": "Loading current criteria…",
     "finished": "This run has ended. Its settings history remains available.",
     "snapshotsUnchanged": "Requests already prepared retain their recorded input snapshots.",
-    "reasoningModel": "Also change model profile (blank keeps current)",
+    "reasoningModel": "Also change model (blank keeps current)",
     "purpose": "Purpose"
   },
   "Demo": {
@@ -1047,7 +1049,7 @@
     "relationsLegend": "Observed relationships",
     "empty": "No agent activity yet",
     "models": "{count} models",
-    "profiles": "{count} model profiles",
+    "profiles": "{count} models",
     "unsettled": "Ended without a final state",
     "relationship": "{source} → {target}: {relations}",
     "relationCount": "{kind} {count}",
@@ -1390,6 +1392,8 @@
     "readFailed": "The runs could not be read.",
     "retry": "Try again",
     "released": "Released",
+    "reviewToApply": "Review before applying",
+    "viewApplied": "View record of applied changes",
     "viewChanges": "View changes",
     "split": "Where the runs split",
     "filesFromThen": "with the files from then",
@@ -1430,6 +1434,7 @@
       "pass": "Passed",
       "fail": "Failed",
       "inconclusive": "Inconclusive",
+      "unconfirmed": "Not confirmed",
       "none": "Not checked"
     },
     "checkLink": "{check}: {verdict}, open checks",
@@ -1790,6 +1795,16 @@
     "queueCancelled": "Queued request cancelled. Your draft is still here.",
     "queueAlreadyStarted": "This request already started. If it’s still running, use Stop in the composer.",
     "queueChanged": "The queued request changed. Check its status in the conversation.",
+    "queueEditStorage": "Couldn’t save recovery details in this tab. The request is still in the queue.",
+    "queueHeldTextLimit": "The request left the queue and is held in this tab. A request holds up to {max, number} text attachments. Remove {over, number} from the draft and try again.",
+    "queueHeldImageLimit": "The request left the queue and is held in this tab. You can attach up to {max, number} images. Remove {over, number} from the draft and try again.",
+    "queueHeldDraftChanged": "The request left the queue and is held in this tab. The draft changed in another window. Copy your edits before reloading this tab.",
+    "queueHeldDraftBlocked": "Couldn’t add the request to the draft. Both drafts and the request held in this tab are unchanged. Copy your edits, then reload this tab.",
+    "queueHeldStorage": "The request left the queue and is held in this tab. Couldn’t save the draft. Check your browser storage and try again.",
+    "queueRestoreToDraft": "Add to draft",
+    "queueDraftChanged": "Not moved. The draft changed in another window. The input is unchanged.",
+    "queueTextLimit": "Not moved. A request holds up to {max, number} text attachments. Remove {over, number} from the draft, then try again.",
+    "queueImageLimit": "Not moved. A request holds up to {max, number} images. Remove {over, number} from the draft, then try again.",
     "queueChangeUnknown": "Could not confirm the queue change. Check the queue before trying again.",
     "modelNotReady": "{model} is not connected",
     "replyLabel": "Assistant reply"
@@ -1802,9 +1817,27 @@
     "notGit": "Not a Git repository. A conversation reads it and runs commands in it. A worktree needs Git.",
     "gitStatus": "{branch} at {head} · {changed, plural, =0 {no uncommitted changes} one {# uncommitted change} other {# uncommitted changes}}",
     "checksHeading": "Checks",
-    "checksHint": "Commands run without a shell in a conversation's worktree, only when you press Run. One per line: name = command and arguments.",
+    "checksHint": "Checks run without a shell in a temporary copy. You can run them manually or automatically after a worktree run. In the source folder, you can manually check the current snapshot. Enter one check per line in the format name = command and arguments.",
     "saveChecks": "Save checks",
     "checksPlaceholder": "Tests = pnpm test",
+    "checkErrors": {
+      "heading": "Not saved. Fix {count, plural, one {# line} other {# lines}}.",
+      "notSaved": "Not saved.",
+      "limit": "You can save up to {max, number} checks. Remove {over, plural, one {# check} other {# checks}}.",
+      "more": "{count, plural, one {# more line} other {# more lines}} to fix.",
+      "line": "Line {line}: {reason}",
+      "reason": {
+        "format": "write it as name = command",
+        "name": "the name is missing",
+        "nameLength": "the name can have up to {max} characters",
+        "command": "the command is missing",
+        "quote": "a quote is not closed",
+        "emptyArgument": "an argument can’t be empty",
+        "parts": "the command and arguments can have up to {max, number} parts",
+        "argumentLength": "each command or argument can have up to {max, number} characters",
+        "nul": "contains a character that can’t be used (NUL)"
+      }
+    },
     "setupHeading": "Setup command",
     "setupCache": "Reuse the package cache and install dependencies in each worktree. If setup fails, check the lockfile and cache permissions.",
     "addSetupCommand": "Add {command}",
@@ -1884,7 +1917,6 @@
     },
     "checkMeta": "exit {code} · {ms} ms",
     "stale": "for an earlier version",
-    "timedOut": "timed out",
     "noChecks": "No checks for this project",
     "chooseFile": "Choose a file to see its changes",
     "operations": "File writes",
@@ -1925,10 +1957,32 @@
     "retry": "Try again",
     "runChangedNothing": "This run did not change any files",
     "nothingChanged": "No files changed",
-    "isolatedChecksNote": "Checks run in a frozen copy. Ignored dependencies are not copied; register a check script that prepares its own dependencies when needed.",
+    "isolatedChecksNote": "Checks run in a temporary copy that excludes files ignored by Git, such as installed dependencies. In project settings, you can enable dependency installation before individual checks. This option is unavailable with Linux isolation ({isolation}).",
     "cancelCheck": "Stop check",
     "checkEvidence": "Execution evidence",
     "checkFingerprint": "Config r{revision} · fingerprint {hash} · tree {tree}",
+    "preparation": {
+      "heading": "Install dependencies before checks",
+      "hint": "For each selected check, Corral runs {command} in the temporary copy using a private package store. Installation may use the network and is unavailable with Linux isolation ({isolation}). Install the exact {version} release specified by the project and make sure Git tracks {lockfile}.",
+      "title": "Preparation: {method}",
+      "state": {
+        "running": "in progress",
+        "succeeded": "succeeded",
+        "failed": "failed",
+        "cancelled": "cancelled"
+      },
+      "seconds": "{seconds, number} s",
+      "output": "Preparation output",
+      "loading": "Loading…",
+      "truncated": "Some output was omitted.",
+      "unavailable": "This output is no longer available. The server keeps up to 64 recently accessed preparation outputs and clears them on shutdown.",
+      "unread": "Could not read the preparation output. {reason}",
+      "refused": {
+        "runtime_unavailable": "Corral couldn’t verify the required {version} executable. Check that its version matches the packageManager entry in {manifest}.",
+        "preparation_inputs_unsupported": "The project configuration does not support dependency installation before this check. Check the exact {version} release in {manifest}, make sure Git tracks {lockfile}, and review the workspace and package manager settings."
+      },
+      "isolated": "Linux isolation does not support installing dependencies before a check. Turn off dependency installation for this check in project settings."
+    },
     "checkCleanupUnknown": "Process cleanup could not be confirmed. This result cannot establish a pass.",
     "checkReportState": {
       "queued": "Queued",
@@ -1996,7 +2050,33 @@
       "planned": "Started",
       "failed": "Failed"
     },
-    "folder": "Folder"
+    "folder": "Folder",
+    "suggestedChecks": "Suggested from {manifest}",
+    "addCheck": "Add {command}",
+    "checkNotice": {
+      "duplicate": "This command is already in the list.",
+      "limit": "You can add up to {max} checks. Remove one and try again.",
+      "invalid": "This command doesn’t match the required check format and wasn’t added."
+    },
+    "checkConflict": {
+      "heading": "Couldn’t save the checks. The registered checks or linked folder changed while you were editing. Your draft is still available.",
+      "current": "Currently saved checks. Saving your draft will replace this list.",
+      "none": "No checks are currently saved.",
+      "keep": "Keep my draft",
+      "discard": "Discard draft and use saved checks"
+    },
+    "snapshot": {
+      "run": "Verify current snapshot",
+      "runNamed": "Verify current snapshot: {name}",
+      "note": "Checks run on a temporary copy of the current source folder. They cannot verify an earlier run. The copy does not provide security isolation.",
+      "label": "Snapshot {tree} · {time}",
+      "records": "Snapshot checks",
+      "unconfirmed": "We couldn’t confirm whether the check started. Select the same check again on this screen to retry the original request without starting a duplicate.",
+      "unread": "Couldn’t refresh the snapshot check results. The displayed results may be out of date.",
+      "unknown": "Couldn’t load the check mode for this conversation. Try again before starting a check.",
+      "busy": "Another operation is writing to the source folder. Wait for it to finish, then try again.",
+      "limit": "The folder exceeds the snapshot limits of 10,000 files, 8 MiB per file or 64 MiB in total."
+    }
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2042,6 +2122,13 @@
     },
     "revert": "Revert",
     "retrySend": "Check the same request",
+    "finishRecord": "Retry saving the record",
+    "recordUnfinished": "Your request was delivered, but its record couldn’t be saved. Retry saving the record without resending the request.",
+    "deleteFailed": "Couldn’t delete the draft comment. Try again.",
+    "stateFailed": "Couldn’t update the comment status. Try again.",
+    "recordFull": "Your request was delivered, but the conversation reached its history limit. Don’t resend the request. Continue in a new conversation.",
+    "recordRefused": "Your request was delivered, but Corral couldn’t save it to the conversation history. {message}",
+    "recordConflict": "A different request is already recorded with this ID. Check the conversation history.",
     "sendUnconfirmed": "The request or its record could not be confirmed. Check the same request before sending another.",
     "modelsUnavailable": "Model connection information is not available yet. Check model settings before sending.",
     "tabReview": "Review",
@@ -2097,6 +2184,7 @@
     "ownerUnconfirmed": "Write unconfirmed",
     "checks": {
       "fail": "{count, plural, one {# check failed} other {# checks failed}}",
+      "unconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed",
       "open": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
       "running": "Checking",
       "pass": "{count, plural, one {# check passed} other {# checks passed}}",
@@ -2158,6 +2246,7 @@
       "waiting": "Waiting"
     },
     "earlier": "Earlier content",
+    "earlierSettings": "Excluded from this count",
     "required": "{count, number} required",
     "advisory": "{count, number} advisory",
     "before": "{name}, before",
@@ -2173,6 +2262,8 @@
     "wholeWorktree": "This plan covers the entire current worktree.",
     "nothing": "Nothing to apply to the source folder.",
     "held": "Apply after the run ends.",
+    "planMismatch": "The displayed changes and the apply plan don’t match. Check again before applying.",
+    "latestChecks": "Latest checks",
     "planChanged": "Things changed meanwhile, so the plan was read again. Check it, then apply again.",
     "planFailed": "The apply plan could not be read.",
     "planGone": {
@@ -2230,7 +2321,8 @@
       "partial": "Reverted {reverted, plural, one {# file} other {# files}}; {kept, plural, one {# was} other {# were}} left as is.",
       "failed": "The apply could not be reverted.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
-    }
+    },
+    "setUpChecks": "Set up checks"
   },
   "Goal": {
     "name": "Goal",
@@ -2435,6 +2527,8 @@
     "followUpJoin": "Add to current request",
     "followUpQueue": "Queue as next request",
     "followUpHint": "Applies to new drafts. You can change the destination for one message in the composer.",
+    "promptSuggestions": "AI message suggestions",
+    "promptSuggestionsHint": "After a reply, ask the same model to suggest your next message. Meetings use the model behind the last reply shown. This extra request may increase usage or cost.",
     "sendKey": "Send with",
     "sendEnter": "Enter",
     "sendModEnter": "Ctrl/⌘ + Enter",
@@ -2480,6 +2574,11 @@
     "notifyGroup": "Notifications"
   },
   "Composer": {
+    "prompts": {
+      "hint": "Suggested message. {text} Press Tab or the right arrow to insert it, or Escape to dismiss.",
+      "insert": "Insert suggestion"
+    },
+    "sendingMessage": "Sending…",
     "branchInputsUnavailable": "Some inputs are unavailable.",
     "joinTargetChecking": "Checking whether the work is still active…",
     "joinTargetChanged": "The work you were responding to has ended.",
@@ -2496,6 +2595,7 @@
       "unconfirmed": "The save could not be confirmed.",
       "recheck": "Check again",
       "unconfirmedSend": "Whether the Advisor is on could not be checked, so nothing was sent.",
+      "reasoningUnsupported": "The Advisor’s model doesn’t support the selected reasoning effort.",
       "unavailable": "Unavailable model",
       "onOnly": "On"
     },
@@ -2506,13 +2606,16 @@
     },
     "modelPicker": {
       "all": "All models",
+      "openaiApiKey": "OpenAI API key",
+      "chatgptSubscription": "ChatGPT subscription",
       "favorites": "Favorites",
-      "noFavorites": "Select a model and press the star.",
-      "favorite": "Favorite · {name}",
+      "noFavorites": "Click the star beside a model to add it here.",
+      "favorite": "Add {name} to favorites",
+      "unfavorite": "Remove {name} from favorites",
       "settings": "Model settings",
       "unavailable": "Not connected",
-      "missing": "Unavailable profile",
-      "empty": "No model profiles",
+      "missing": "Unavailable model",
+      "empty": "No models",
       "reasoning": "Reasoning",
       "effort": "Effort",
       "policyDefault": "Default",
@@ -2522,7 +2625,7 @@
       "simulationVariant": "Simulation {variant}",
       "search": "Search models",
       "noMatch": "No model matches “{query}”.",
-      "profiles": "Profiles",
+      "profiles": "Models",
       "noEligible": "No models are available to add to favorites."
     },
     "nextRequest": "From next request",
@@ -2578,6 +2681,8 @@
       "mockNote": "This conversation uses a simulated model.",
       "settings": "Model settings",
       "connect": "Connect a model",
+      "listFailed": "Couldn’t load the model list.",
+      "defaultFailed": "Couldn’t load the default model setting.",
       "useSimulated": "Use simulated agents",
       "state": {
         "ready": "Connected",
@@ -3759,7 +3864,7 @@
     "changes": "Changes",
     "fixedRun": "Fixed start/end trees for this Run",
     "changesSoFar": "Changes observed so far for this Run",
-    "linuxIsolationRequested": "Linux worker isolation requested by model profile. Model network is brokered by the host; inspect run failures if launch did not complete. Host tools retain their own permissions.",
+    "linuxIsolationRequested": "Model settings request Linux worker isolation. The host handles model network access. Check run errors if the worker did not start. Host tools retain their own permissions.",
     "compactRequest": "Compact at next safe boundary",
     "compactHint": "Queues history compaction after current tools and questions settle. Current work and permissions stay in place.",
     "compactUnavailable": "Compaction could not be sent.",
@@ -3947,7 +4052,7 @@
       "checkpoint_skipped": "A later checkpoint was skipped while work was in progress.",
       "newer_instruction": "A newer instruction is missing from this checkpoint.",
       "newer_external_effect": "An external action occurred after this checkpoint.",
-      "model_changed": "The model profile or endpoint changed.",
+      "model_changed": "The model or endpoint changed.",
       "resources_changed": "The pinned Harness resources changed.",
       "files_changed_or_uncertain": "Files changed or a file operation is unconfirmed.",
       "checkpoint_corrupt": "Checkpoint integrity could not be verified.",
@@ -4362,12 +4467,12 @@
     "defaultPath": "Use this source's default settings file",
     "preview": "Preview settings",
     "empty": "No model settings were found in this file.",
-    "add": "Add profile",
-    "replace": "Replace imported profile",
+    "add": "Add to favorites",
+    "replace": "Add to favorites on the existing connection",
     "previous": "Current: {model} · {endpoint}",
     "copyKey": "Copy the stored API key to this provider and endpoint (replaces its current key)",
     "commit": "Import selected ({count})",
-    "saved": "Settings saved and read back. Imported models are now available in the model selector.",
+    "saved": "Settings saved and read back. Imported models are in Favorites and become available when connected.",
     "keyFailure": "Model settings were saved. Some keys could not be saved; configure authentication in the provider section.",
     "failed": "The operation failed.",
     "metadataOnly": "Catalog prices and limits are reference metadata. Runtime model support and reasoning controls still come from the provider adapter. Prices are USD per million tokens.",
@@ -5236,7 +5341,8 @@
     "current": "Current",
     "output": "Output",
     "draftFix": "Draft a fix request",
-    "openProjectTools": "Open project settings"
+    "openProjectTools": "Open project settings",
+    "reviewSuggested": "Review {count, plural, one {# suggested check} other {# suggested checks}}"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -5402,7 +5508,14 @@
         "only_on_head": "Only on head",
         "not_run": "Not run"
       },
-      "output": "Output of {name}",
+      "conditions": {
+        "configuration_changed": "Check conditions differ"
+      },
+      "output": {
+        "base": "Base output",
+        "head": "Head output"
+      },
+      "outputUnread": "The output for this check record is unavailable.",
       "noOutput": "No output was recorded."
     },
     "visual": {
@@ -5736,6 +5849,9 @@
     "noDeployments": "No deployment setups yet."
   },
   "Meetings": {
+    "gitHistory": "Git history and changes",
+    "gitUnlinked": "No source folder is linked to this project.",
+    "gitNotRepository": "The source folder is not a Git repository.",
     "diagnostics": "Diagnostics",
     "copyDiagnostics": "Copy diagnostics",
     "diagnosticsCopied": "Copied",
@@ -5807,6 +5923,15 @@
     "openRun": "Open run",
     "stopRound": "Stop answering",
     "message": "Meeting message",
+    "draftParticipantsChanged": "Participants changed, so saved recipients or answer mode couldn’t be restored. Check before sending.",
+    "receiptChecking": "Checking whether the message was received…",
+    "receiptUnknown": "We couldn’t confirm the message was received. Your draft is unchanged.",
+    "receiptMissing": "The message was not received. Your draft is unchanged.",
+    "receiptMissingEdited": "The previous message was not received. Your current draft will be sent as a new message.",
+    "receiptEdited": "We couldn’t confirm the previous message was received. Your current draft will be sent as a new message.",
+    "receiptConfirmed": "Message received.",
+    "checkReceipt": "Check receipt",
+    "sendAgain": "Send again",
     "placeholder": "Write a message",
     "send": "Send",
     "queued": "Waiting message",
@@ -5885,13 +6010,35 @@
       "price": "Per 1M tokens · ${input} in · ${output} out",
       "unknown": "Price unavailable",
       "noChat": "Connect a chat model in Settings → Models.",
-      "noClassifier": "No connected decision model. Add an OpenAI or Google API key in Settings → Models.",
+      "keys": "Decisions-only API keys",
+      "keysHint": "Connect multiple providers and choose a decision model for each meeting. A dedicated key takes priority over the provider’s regular connection. API charges may apply.",
+      "keyFor": "{name} decision key",
+      "dedicatedKey": "Decisions only",
+      "sharedKey": "Using regular API key",
+      "addKey": "Add key",
+      "moveKey": "Move to Decisions only",
+      "replaceKey": "Replace key",
+      "removeKey": "Remove key",
+      "moveHint": "Move the saved {name} API key to Decisions only? Chat will lose access to this key. Other sign-ins and environment keys stay connected.",
+      "removeSharedHint": "After removal, meeting decisions will use the regular {name} API key and may incur charges.",
+      "removeHint": "Remove the dedicated {name} API key? Meetings that use it may switch to local rules.",
+      "saveKey": "Save key",
+      "cancelKey": "Cancel",
+      "confirmMove": "Confirm move",
+      "confirmRemoval": "Confirm removal",
+      "keyFailed": "Couldn’t confirm the key change. Check your connections and try again.",
+      "noClassifier": "No connected decision model. Add a decision provider in Settings → Models → Meeting judge.",
       "loadFailed": "Couldn’t load meeting judges.",
       "missing": "{model} is unavailable. Choose another model or use local selection.",
       "save": "Save meeting judge",
       "saveFailed": "Couldn’t save. Check the current meeting settings and try again.",
       "used": "Selected by {model}.",
-      "fallback": "Couldn’t use {model}. This device picked the speaker."
+      "fallback": "Couldn’t use {model}. This device picked the speaker.",
+      "addProvider": "Add decision provider",
+      "searchProviders": "Search providers or decision models",
+      "providers": "Decision providers",
+      "accountId": "Cloudflare account ID",
+      "accountHint": "Enter your 32-digit hexadecimal account ID. You can leave it blank if the server has CLOUDFLARE_ACCOUNT_ID set."
     },
     "selection": {
       "open": "{label}: how the recipients were chosen",
@@ -6285,8 +6432,13 @@
     "automaticFixes": "{count, plural, one {# automatic fix} other {# automatic fixes}}",
     "checksRunning": "Checks running",
     "checksWaiting": "Checks waiting to start",
-    "checksMissing": "Not checked: {commands} not found",
+    "requiredChecksPassed": "{count, plural, one {# required check} other {# required checks}} passed",
+    "requiredChecksFailed": "{failed, number} of {count, plural, one {# required check} other {# required checks}} failed",
+    "checksUnconfirmed": "{count, plural, one {# check} other {# checks}} not confirmed — {detail}",
+    "additionalChecksUnconfirmed": "{count, plural, one {# additional check} other {# additional checks}} not confirmed — {detail}",
     "checksUnjudged": "{count, plural, one {# check} other {# checks}} not confirmed",
+    "requiredChecksUnjudged": "{count, plural, one {# required check} other {# required checks}} not confirmed",
+    "additionalCheck": "Additional check · {reason}",
     "checksAlreadyFailing": "Already failing before the work",
     "checksNoBaseline": "Failed, earlier result unknown",
     "checksNone": "No checks recorded",
@@ -6621,8 +6773,25 @@
     "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
     "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}.",
     "statReadFailed": "Could not load usage for every request.",
-    "simulatedRequest": "Simulated model request {no}",
-    "simulatedReply": "Simulated reply. No model was called."
+    "simulatedRequest": "Simulated model request {no}"
+  },
+  "SimulatedReply": {
+    "reply": "Simulated reply. No model was called.",
+    "option": "Simulation: follow the example reply from {name}.",
+    "conclusion": "Simulation: no model was called. This is not a verified answer.",
+    "allClaims": "All claims",
+    "issue": "Simulation: review a proposal and hand it off to a work session.",
+    "noAgreement": "No model was called. These example minutes do not establish agreement.",
+    "goal": "Try the meeting handoff in simulation",
+    "scope": "Review and edit this example before adopting it.",
+    "excludedScope": "Actual model analysis or implementation",
+    "criterion": "A work session receives the decision you explicitly adopted.",
+    "risk": "This fixed example does not evaluate your conversation.",
+    "action": "Check the adopted decision in the target work session.",
+    "pointTitle": "Simulation: whose example reply to follow?",
+    "pointTopic": "Example reply",
+    "noModel": "No model was called",
+    "noteText": "Simulation: these notes are a fixed example and do not evaluate your conversation."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",
@@ -6739,6 +6908,9 @@
     },
     "cancelled": "This step was cancelled.",
     "diagnostics": "Diagnostics",
+    "copyDiagnostics": "Copy diagnostics",
+    "diagnosticsCopied": "Copied",
+    "diagnosticsCopyFailed": "Copy failed. Select and copy the diagnostic text.",
     "recorded": "Recorded reason",
     "code": {
       "TARGET_NOT_FOUND": "The requested file, folder, or target is unavailable.",
@@ -6862,12 +7034,19 @@
   "ModelSelect": {
     "search": "Search models",
     "noMatch": "No model matches “{query}”.",
-    "profiles": "Profiles",
+    "profiles": "Models",
     "unavailable": "Not connected",
-    "missing": "Unavailable profile",
+    "missing": "Unavailable model",
     "empty": "No models"
   },
   "Connections": {
+    "useModel": "Use {model}",
+    "enabledCount": "{count, number} of {total, number} enabled",
+    "enableAll": "Enable all",
+    "disableAll": "Disable all",
+    "enableMatches": "Enable matches",
+    "disableMatches": "Disable matches",
+    "switchFailed": "Couldn’t confirm the change. Check the model settings and try again.",
     "environmentCredential": "Environment credential",
     "heading": "Connections",
     "add": "Add provider",
@@ -6914,9 +7093,6 @@
     "noMatch": "No model matches “{query}”.",
     "modelList": "Models of {name}",
     "piSubscriptionModels": "This subscription uses the model list bundled with Pi. Corral updates refresh the list.",
-    "makeProfile": "Make a profile",
-    "makeProfileFor": "Make a profile for {model}",
-    "openProfile": "Open profile {profile}",
     "context": "Context window {value, number}",
     "reasoning": "Reasoning: {levels}",
     "reasoningOn": "Reasoning",
@@ -6935,7 +7111,7 @@
     "remove": "Remove",
     "removeNamed": "Remove {name}",
     "signInHere": "Sign in to Corral instead",
-    "usedBy": "Used by {profiles}",
+    "usedBy": "Used by saved models · {profiles}",
     "announce": {
       "connected": "{name} connected, {models}.",
       "needs": "{name}: {line}.",
@@ -6997,6 +7173,14 @@
     "addressField": "Address",
     "addressInvalid": "Use https, or http only on this computer (localhost, 127.0.0.1).",
     "access": "Access",
+    "keyScope": "API key usage",
+    "chatKey": "General use",
+    "decisionKey": "Decisions only",
+    "chatKeyHint": "Adds chat models. Meeting decisions can also use this key if no dedicated key is set.",
+    "replaceLoginHint": "This replaces the current sign-in for chat. Choose Decisions only to keep your sign-in.",
+    "decisionHint": "Only meeting decisions use this API key. Your chat models and sign-ins stay the same.",
+    "decisionSaved": "Saved the {name} API key for Decisions only. Choose a decision model in Meeting judge.",
+    "decisionFailed": "Couldn’t confirm the decision key. Check Meeting judge before trying again.",
     "accessKey": "API key",
     "accessNone": "No key",
     "keepKey": "Leave blank to keep the saved key",
@@ -7020,35 +7204,6 @@
     },
     "listFailed": "The model list could not be read.",
     "listFailedBecause": "The model list could not be read: {message}"
-  },
-  "ProfileEditor": {
-    "heading": "Profiles",
-    "add": "Add profile",
-    "addModel": "Model of the new profile",
-    "empty": "No profiles yet.",
-    "nameOf": "Name of profile {n}",
-    "modelOf": "Model of {profile}",
-    "advancedOf": "Advanced settings of {profile}",
-    "remove": "Remove {profile}",
-    "contextWindow": "Context window",
-    "reserveTokens": "Summary reserve",
-    "keepRecentTokens": "Recent history",
-    "effective": "{value, number} · {source}",
-    "inherit": "Default",
-    "isolation": "Linux isolation",
-    "isolationAbout": "About Linux isolation",
-    "isolationHint": "Linux isolation keeps model keys and network in the host. Requires bubblewrap. Supports file tools and content-only strict Harnesses; check commands, language servers, native extensions and MCP are unavailable. Launch failure stops execution without fallback.",
-    "contextInvalid": "A whole number from 1 to 10,000,000",
-    "compactionInvalid": "A whole number, 0 or more",
-    "nameInvalid": "Start with a letter, then letters, digits or - _ . :",
-    "nameTaken": "Another profile has this name",
-    "notConnected": "Not connected",
-    "save": "Save",
-    "cancel": "Cancel",
-    "unsaved": "{count, plural, one {# unsaved change} other {# unsaved changes}}",
-    "refused": "Not saved: {message}",
-    "conflict": "Profiles changed elsewhere. Your edits are still here.",
-    "reload": "Start from the latest"
   },
   "Presence": {
     "state": {
@@ -7885,7 +8040,9 @@
     "agentDefault": "Agent default",
     "warning": "The host account may access files outside the worktree.",
     "executionScope": "Execution scope",
-    "toolPolicy": "Pi harness tool limits do not apply. Corral applies its policy only to supported permission requests the agent sends."
+    "toolPolicy": "Pi harness tool limits do not apply. Corral applies its policy only to supported permission requests the agent sends.",
+    "save": "Save",
+    "cancel": "Cancel"
   },
   "SessionTriage": {
     "settle": "Settle",
@@ -8237,6 +8394,9 @@
     "skipped": "Not checked · {reason}",
     "passed": "{passed, number}/{total, number} passed",
     "failed": "{count, number} failed",
+    "unconfirmed": "{count, number} not confirmed",
+    "attemptsUnconfirmed": "{count, plural, one {# attempt has} other {# attempts have}} unconfirmed checks",
+    "commandMissing": "{command} not found",
     "reason": {
       "run_live": "waiting for another automatic check to finish",
       "slots_held": "waiting for a check slot",
@@ -8245,7 +8405,34 @@
       "fingerprint_unavailable": "environment could not be read",
       "direct_mode": "works in the source folder",
       "copy_unavailable": "no copy to check in",
-      "start_failed": "could not start"
+      "start_failed": "could not start",
+      "cancelled": "cancelled",
+      "error": "check error",
+      "inconclusive": "inconclusive",
+      "not_evaluated": "no verdict",
+      "unavailable": "result unavailable",
+      "runtime_unavailable": "required tool version not available",
+      "setup_failed": "dependency installation failed",
+      "setup_changed_tree": "dependency installation changed files in the temporary copy",
+      "timed_out": "time limit reached",
+      "signal": "stopped by a signal",
+      "target_changed": "files changed in the temporary copy during the check",
+      "checked_earlier_tree": "checked an earlier version",
+      "target_unconfirmed": "file state not confirmed",
+      "isolation_unconfirmed": "isolation not confirmed",
+      "cleanup_unconfirmed": "process termination or temporary file cleanup could not be confirmed"
+    },
+    "next": {
+      "runtime_unavailable": "Check that the required tool version is installed, then run the check again.",
+      "setup_failed": "Check the installation output for errors, then run the check again.",
+      "setup_changed_tree": "Check why dependency installation changed files in the temporary copy, then run the check again.",
+      "start_failed": "Check the command in the project settings.",
+      "timed_out": "Review the check’s scope and time limit, then run it again.",
+      "signal": "Run the check again. If it stops again, check the output for errors or termination signals.",
+      "target_changed": "Use a command that checks files without changing them.",
+      "target_unconfirmed": "Run the check again.",
+      "isolation_unconfirmed": "Run the check again.",
+      "cleanup_unconfirmed": "Check for remaining processes or temporary files before running the check again."
     }
   },
   "Claims": {
@@ -8257,6 +8444,27 @@
     "missing": "No report",
     "unavailable": "Report unreadable",
     "notOffered": "No report tool",
+    "citations": "{total, plural, =0 {No citations} one {{confirmed, number}/{total, number} citation confirmed} other {{confirmed, number}/{total, number} citations confirmed}}",
+    "viewUncited": "View claims · No citations",
+    "record": "Cited reference",
+    "file": "File",
+    "status": {
+      "backed": "Backed",
+      "unbacked": "Nothing backs it",
+      "contradicted": "Evidence contradicts it",
+      "not_checkable": "Can’t be checked"
+    },
+    "outcome": {
+      "pass_end": "Confirmed",
+      "fail_end": "Contradicts the claim",
+      "earlier_snapshot": "From an earlier version",
+      "no_verdict": "No verdict",
+      "pending": "Still in progress",
+      "no_end": "No record of the final version",
+      "not_found": "Not found",
+      "wrong_kind": "Not evidence for this claim",
+      "lines": "Cited lines not found"
+    },
     "kind": {
       "tests": "Tests",
       "build": "Build",
@@ -8266,6 +8474,12 @@
     }
   },
   "ReviewScope": {
+    "opening": {
+      "earlier": "These are all changes in this conversation, including files changed before this run.",
+      "changed": "These are this run’s changes. Worktree files have changed since.",
+      "replaced": "The worktree was recreated after this run, so its changes can’t be read. Showing the conversation’s current changes.",
+      "unknown": "We couldn’t confirm whether the files still match the end of this run. Showing the conversation’s current changes."
+    },
     "backToTrace": "Back to Trace",
     "backToComparison": "Back to comparison",
     "confirmedFiles": "Confirmed file changes",
@@ -8301,7 +8515,6 @@
   },
   "RunVerdict": {
     "earlierOnly": "{count, plural, one {# check on earlier files only} other {# checks on earlier files only}}",
-    "incomplete": "{count, plural, one {# check cancelled or interrupted} other {# checks cancelled or interrupted}}",
     "sinceCheck": "Changes since check",
     "openChecks": "Open checks",
     "compareCheck": "What changed after the check",
@@ -8435,7 +8648,8 @@
     },
     "commandFailed": "Failed",
     "commandPassed": "Passed",
-    "moreViews": "More"
+    "moreViews": "More",
+    "contextWindow": "Context window"
   },
   "TraceProviderUsage": {
     "heading": "Provider metrics",
@@ -8465,7 +8679,7 @@
     "off": "Off",
     "unavailable": "{name} (unavailable)",
     "missingImage": "Select an available image profile or turn image generation off.",
-    "addImage": "Add a profile in Settings → Models to generate images.",
+    "addImage": "Add an image profile in Settings → Models → Image generation.",
     "default": "Use conversation settings",
     "missingHarness": "This harness is unavailable. Check the saved version or use the conversation settings.",
     "clear": "Reset",
@@ -8538,6 +8752,7 @@
       "goal_failed": "The goal remains unmet.",
       "not_run": "A required check did not run.",
       "target_changed": "The checked result has changed. Verify the current version.",
+      "checked_earlier_tree": "The check covers an earlier version. Run it again on the current files.",
       "interrupted": "The request stopped before its result was confirmed.",
       "inconclusive": "The reviewer could not confirm the result.",
       "review_unavailable": "Check the review model connection.",
@@ -8622,6 +8837,10 @@
     "cancelExecutionNamed": "Cancel: {name}"
   },
   "ReviewEvidence": {
+    "criteriaAtRun": "Criteria from Run #{number}",
+    "criteriaAtThisRun": "Criteria from the selected run",
+    "criteriaUnavailable": "This run’s criteria can’t be read. Showing the current criteria.",
+    "criteriaUnavailableEmpty": "This run’s criteria can’t be read.",
     "heading": "Evidence",
     "reading": "Reading the evidence…",
     "readFailed": "Could not read the evidence: {message}",
@@ -8686,5 +8905,29 @@
     "comments": "{count, plural, one {# comment} other {# comments}}",
     "back": "Changes",
     "menuChecks": "Check records"
+  },
+  "AgentCommands": {
+    "heading": "Commands the agent ran",
+    "note": "These commands were run by the agent. They don’t count as registered checks and weren’t compared with the base.",
+    "exited": "Exit code {code}",
+    "exitUnknown": "Exit code unknown",
+    "signalled": "Stopped by {signal}",
+    "signalUnknown": "Stopped by a signal",
+    "timedOut": "Timed out",
+    "cancelled": "Cancelled",
+    "cwd": "Working directory: {cwd}",
+    "sameFiles": "Files match the end of the run",
+    "changedDuring": "Files changed while the command ran",
+    "changedAfter": "Files changed between the end of the command and the end of the run",
+    "changedDuringUnknown": "File changes during the command couldn’t be confirmed",
+    "changedAfterUnknown": "Couldn’t compare files with the end of the run",
+    "filesUnknown": "File changes unknown",
+    "earlier": "{count, plural, one {# earlier run} other {# earlier runs}}",
+    "failedEarlier": "failed earlier",
+    "olderOmitted": "Some earlier runs of this command are omitted.",
+    "moreOmitted": "Some earlier commands are omitted.",
+    "register": "Add to check draft",
+    "registered": "Registered as a project check",
+    "registrationFull": "This project has reached its limit of {max} checks."
   }
 }

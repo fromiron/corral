@@ -17,7 +17,7 @@ export const MeetingHandoffExecution = WorkOptions.pick({
   userApproval: true,
   maxContinuations: true,
 }).extend({
-  advisor: ModelChoice.pick({ modelProfile: true }).optional(),
+  advisor: ModelChoice.pick({ modelProfile: true, reasoning: true }).optional(),
 });
 export type MeetingHandoffExecution = z.infer<typeof MeetingHandoffExecution>;
 

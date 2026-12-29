@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react';
-import { focusRing } from '../lib/focus.ts';
+import { focusRingOutside } from '../lib/focus.ts';
 import { labelParts } from '../lib/label-parts.tsx';
 import { cn } from '../lib/utils.ts';
 
@@ -18,7 +18,7 @@ export function TextAction({
         !inline &&
           'relative inline-flex min-h-[max(1lh,1rem)] w-fit min-w-0 max-w-full items-center gap-1.5 after:absolute after:-inset-1',
         size === 'caption' && 'text-caption',
-        focusRing,
+        focusRingOutside,
         className,
       )}
       {...rest}

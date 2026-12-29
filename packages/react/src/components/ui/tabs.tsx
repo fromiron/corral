@@ -19,12 +19,13 @@ import {
 import { useFluidHover } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { surfaceClasses } from '../../lib/surface-classes.ts';
 import { useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 
 // -----------------------------------------------------------------------------
 // Tabs is a segmented control. The selected pill, hover pill and focus ring
@@ -152,7 +153,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
     // Pointer-over-list flag: a ref for blur, state for the hover pill's exit.
     const isMouseInside = useRef(false);
     const [mouseInside, setMouseInside] = useState(false);
-    const shape = useShape();
     const sizeClasses = useSize();
     const substrate = useSurface();
     // Active pill sits 3 surface levels above its substrate (page 1 → 4).
@@ -356,31 +356,7 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
               />
             )}
           </AnimatePresence>
-
-          {/* Focus ring */}
-          <AnimatePresence>
-            {/* One shared ring, 2px outside the focused tab. */}
-            {focusRect && (
-              <motion.div
-                className={cn(
-                  'absolute pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]',
-                  shape.focusRing,
-                )}
-                initial={false}
-                animate={{
-                  left: focusRect.left - 2,
-                  top: focusRect.top - 2,
-                  width: focusRect.width + 4,
-                  height: focusRect.height + 4,
-                }}
-                exit={{ opacity: 0, transition: spring.fast.exit }}
-                transition={{
-                  ...spring.fast,
-                  opacity: tween.fast,
-                }}
-              />
-            )}
-          </AnimatePresence>
+          <FluidFocusRing rect={focusRect} />
 
           {indexedChildren}
         </TabsPrimitive.List>
@@ -452,7 +428,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
             size={sizeClasses.icon}
             strokeWidth={isActive ? 2 : 1.5}
             className={cn(
-              'transition-[color,stroke-width] duration-80',
+              'transition-[color,stroke-width] duration-(--duration-fast)',
               isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
           />
@@ -469,7 +445,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
           </span>
           <span
             className={cn(
-              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
+              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast) trim-label',
               isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
             style={{

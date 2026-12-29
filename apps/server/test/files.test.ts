@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -45,7 +46,9 @@ import { HarnessService } from '../src/harness/service.ts';
 import * as ownedProcesses from '../src/processes/owned-process.ts';
 import { SharedConfig } from '../src/repo-config/service.ts';
 import { readInbox } from '../src/session-inbox.ts';
+import { writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { stdioProgram } from './fixtures/stdio-mcp.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 // The file broker's rules: paths, the read-before-change rule, and what a stop leaves.
 // These integration cases create real Git worktrees and capture multiple trees
@@ -161,6 +164,7 @@ it('a newly linked folder takes saved checks, a worktree and a check run with no
     await service.bind('default', original);
     expect(service.sharedConfig.projectScope('default')).not.toBeNull();
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         { id: 'ok', name: 'OK', argv: [process.execPath, '--version'], timeoutMs: 10000 },
       ],
@@ -1792,7 +1796,16 @@ describe('file broker', () => {
         s.clock.advance(1);
       }
       s.clock.advance(31 * 86400_000);
+      const ref = s.service.checkpointRef('session_1', 'checkpoint_gc1');
+      const lock = join(s.original, '.git', ref + '.lock');
+      writeFileSync(lock, 'busy');
+      await expect(s.service.pruneCheckpoints('session_1')).rejects.toThrow();
+      expect(
+        s.service.checkpoints('session_1').find((p) => p.checkpointId === 'checkpoint_gc1')?.state,
+      ).toBe('ready');
+      rmSync(lock);
       expect((await s.service.pruneCheckpoints('session_1')).expired).toEqual(['checkpoint_gc1']);
+      expect(existsSync(join(s.original, '.git', ref))).toBe(false);
       expect(
         s.service.checkpoints('session_1').find((item) => item.checkpointId === 'checkpoint_gc0')
           ?.state,
@@ -1929,7 +1942,10 @@ describe('file broker', () => {
         lspServers: [],
         mcpServers: [mcp],
       });
-      await s.service.configure('default', { verifyCommands: [] });
+      await s.service.configure('default', {
+        ...checkVersion(await s.service.view('default')),
+        verifyCommands: [],
+      });
       expect(s.service.projectTools.latest('default')?.mcpServers).toEqual([mcp]);
     } finally {
       s.db.close();
@@ -2673,6 +2689,7 @@ describe('file broker', () => {
         ready = new Gate();
       try {
         await service.configure('default', {
+          ...checkVersion(await service.view('default')),
           verifyCommands: [
             {
               id: 'checked',
@@ -2851,6 +2868,7 @@ describe('file broker', () => {
     async (isolation) => {
       const { service, call, db } = await setup();
       await service.configure('default', {
+        ...checkVersion(await service.view('default')),
         verifyCommands: [
           {
             id: 'ok',
@@ -2960,6 +2978,7 @@ describe('file broker', () => {
       "require('fs').writeFileSync('a.txt','changed only by check'); console.log('checked');",
     );
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         {
           id: 'copy',
@@ -3001,6 +3020,7 @@ describe('file broker', () => {
   it('manual cancellation is session scoped and shutdown drains owned checks', async () => {
     const { service } = await withCheck('setInterval(()=>{},1000)');
     await service.configure('default', {
+      ...checkVersion(await service.view('default')),
       verifyCommands: [
         {
           id: 'wait',
@@ -3028,17 +3048,26 @@ describe('file broker', () => {
   it('existing workspace settings write immutable check revisions and read their authority', async () => {
     const { service, db } = await setup();
     const check = { id: 'types', name: 'Types', argv: ['node', 'check.mjs'], timeoutMs: 10000 };
-    await service.configure('default', { verifyCommands: [check] });
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [check],
+    });
     const store = new SqliteProjectToolStore(db, new FakeClock());
     const first = store.latest('default');
     expect(first).toMatchObject({ checks: [check] });
-    await service.configure('default', { verifyCommands: [] });
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [],
+    });
     expect(store.latest('default')?.revision).toBe((first?.revision ?? 0) + 1);
     expect(store.get('default', first?.revision ?? 0)?.checks).toEqual([check]);
     db.prepare('UPDATE workspace_bindings SET verify_json = ?').run(JSON.stringify([check]));
     expect((await service.view('default'))?.verifyCommands).toEqual([]);
     await expect(
-      service.configure('default', { verifyCommands: [{ ...check, argv: [] }] }),
+      service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [{ ...check, argv: [] }],
+      }),
     ).rejects.toThrow();
     expect(store.latest('default')?.checks).toEqual([]);
   });
@@ -3344,7 +3373,7 @@ describe('review, applying and reverting', () => {
     review.recordBatch('session_1', {
       commentIds: [comment.commentId],
       intent: 'next',
-      runId: 'run_2',
+      runId: 'run_1',
       executionId: null,
       text: 'x',
       sent: true,
@@ -3473,18 +3502,28 @@ describe('change review evidence', () => {
         timeoutMs: 10000,
       };
       const other = { ...check, id: 'other', name: 'Other' };
-      await service.configure('default', { verifyCommands: [check] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [check],
+      });
       await service.waitVerification(await service.verify('session_1', 'default', 'quick'));
       const read = async () =>
         service.verifications('session_1', await service.currentTree('session_1'))[0];
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
-      await service.configure('default', { verifyCommands: [check, other] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [check, other],
+      });
       expect(await read()).toMatchObject({ stale: false, configChanged: false });
       await service.configure('default', {
+        ...checkVersion(await service.view('default')),
         verifyCommands: [{ ...check, argv: [process.execPath, '-v'] }, other],
       });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
-      await service.configure('default', { verifyCommands: [other] });
+      await service.configure('default', {
+        ...checkVersion(await service.view('default')),
+        verifyCommands: [other],
+      });
       expect(await read()).toMatchObject({ stale: false, configChanged: true });
     } finally {
       await service.dispose();
@@ -4307,4 +4346,240 @@ describe('review scopes for a call, another run and Git', () => {
       s.db.close();
     }
   });
+});
+
+it('binds frozen preparation to reviewed input, consumes one grant and refuses a changed or duplicate dispatch', async () => {
+  const { service, db } = await setup(undefined, undefined, undefined, writeWorkspace);
+  try {
+    const command: RegisteredCheck = {
+      id: 'ok',
+      name: 'Local',
+      argv: [process.execPath, '--version'],
+      timeoutMs: 2000,
+      preparation: 'pnpm_frozen',
+    };
+    await service.configure('default', {
+      ...checkVersion(await service.view('default')),
+      verifyCommands: [command],
+    });
+    const config = service.projectTools.latest('default')!;
+    const input = {
+      runId: 'run_1',
+      executionId: 'exec_1',
+      attemptNo: 1,
+      effectId: 'prepare_1',
+      commandId: 'ok',
+      selection: {
+        projectId: 'default',
+        revision: config.revision,
+        hash: config.hash,
+        checkIds: ['ok'],
+        lspServerIds: [],
+      },
+    };
+    const cancellation = { aborted: false, onCancel: () => () => {} };
+    await expect(
+      service.planCheck({ ...input, isolation: 'linux-bwrap' }, cancellation),
+    ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+    await expect(service.planCheck(input, cancellation)).rejects.toMatchObject({
+      code: 'REPOSITORY_TRUST_REQUIRED',
+    });
+    reviewLocalCheck(service);
+    const plan = await service.planCheck(input, cancellation);
+    expect(plan.preparation).toEqual({
+      method: 'pnpm_frozen',
+      timeoutMs: 300000,
+      inputDigest: expect.any(String),
+    });
+    expect(plan.fingerprint).toBe(
+      (await service.inspectProjectTool('default', 'check', 'ok')).fingerprint,
+    );
+    const grant = vi.fn();
+    await expect(
+      service.runCheck(
+        input,
+        { ...plan, preparation: undefined },
+        plan.fingerprint,
+        cancellation,
+        grant,
+      ),
+    ).rejects.toThrow();
+    expect(grant).not.toHaveBeenCalled();
+    const report = await service.runCheck(input, plan, plan.fingerprint, cancellation, grant);
+    expect(report).toMatchObject({
+      state: 'completed',
+      verdict: 'pass',
+      preparation: { state: 'succeeded', inputDigest: plan.preparation!.inputDigest },
+    });
+    await expect(
+      service.runCheck(input, plan, plan.fingerprint, cancellation, grant),
+    ).rejects.toThrow(/already|duplicate/);
+    expect(grant).toHaveBeenCalledOnce();
+    const revokeAfterAdmission = vi.fn(() => service.sharedConfig.revoke('default'));
+    const revoked = await service.runCheck(
+      { ...input, effectId: 'review_revoked' },
+      plan,
+      plan.fingerprint,
+      cancellation,
+      revokeAfterAdmission,
+    );
+    expect(revokeAfterAdmission).toHaveBeenCalledOnce();
+    expect(revoked).toMatchObject({
+      state: 'error',
+      verdict: 'inconclusive',
+      preparation: { state: 'failed' },
+      exitCode: null,
+      output: { bytes: 0 },
+      cleanupConfirmed: true,
+    });
+    expect(
+      (await service.sessionReview('session_1')).executions!.find(
+        (entry) => entry.recordId === revoked.verificationId,
+      )?.executionTrust.launchedCommand,
+    ).toBeNull();
+    reviewLocalCheck(service);
+    const copy = service.copyOf('session_1')!.worktree;
+    writeFileSync(
+      join(copy, 'packages/local/package.json'),
+      JSON.stringify({ name: 'fixture-local', version: '2.0.0' }),
+    );
+    await expect(
+      service.planCheck({ ...input, effectId: 'prepare_2' }, cancellation),
+    ).rejects.toMatchObject({ code: 'REPOSITORY_TRUST_REQUIRED' });
+    const review = await service.sessionReview('session_1');
+    const head = review.entries!['check:ok']!;
+    expect(head.inputs['packages/local/package.json']).toEqual({ hash: expect.any(String) });
+    expect(review.entries!['check-base:ok']!.digest).not.toBe(head.digest);
+  } finally {
+    await service.dispose();
+    db.close();
+  }
+});
+
+it('binds a reusable decision and a restore preview to the original copy generation', async () => {
+  const s = await setup();
+  try {
+    const id = 'session_1';
+    const copy = s.service.copyOf(id)!;
+    const review = new ReviewService({ db: s.db, clock: s.clock, files: s.service });
+    writeFileSync(join(copy.worktree, 'a.txt'), 'approved');
+    const point = await s.service.captureCheckpoint(id, {
+      checkpointId: 'generation',
+      label: 'Generation',
+    });
+    const request = {
+      from: copy.baseTree,
+      to: point.tree!,
+      decision: 'approved' as const,
+      note: '',
+      expectedCopyGeneration: copy.copyGeneration,
+    };
+    const decision = review.decide(id, request);
+    expect.soft(review.decide(id, request)).toBe(decision);
+    expect(await review.plan(id, decision)).toHaveLength(1);
+    writeFileSync(join(copy.worktree, 'a.txt'), 'one\n');
+    const plan = await s.service.planCheckpointRestore(id, point.checkpointId, point.manifestHash!);
+    await s.service.removeWorktree(id, copy.copyGeneration);
+    await s.service.createWorktree(id, 'default');
+    await expect(
+      s.service.restoreCheckpoint(id, {
+        operationId: 'stale_restore',
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+        expectedTree: plan.expectedTree,
+      }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(readFileSync(join(copy.worktree, 'a.txt'), 'utf8')).toBe('one\n');
+    await s.service.removeWorktree(id);
+    const other = join(s.original, 'unrelated.txt');
+    writeFileSync(other, 'my new work');
+    execFileSync('git', ['add', '.'], { cwd: s.original });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'new original'],
+      { cwd: s.original },
+    );
+    await s.service.createWorktree(id, 'default');
+    await expect(review.plan(id, decision)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    await expect(review.integrate(id, decision)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+    expect(readFileSync(other, 'utf8')).toBe('my new work');
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
+});
+
+it('preserves executable permissions through decision apply and revert', async () => {
+  const s = await setup(undefined, undefined, undefined, (root) =>
+    chmodSync(join(root, 'a.txt'), 0o755),
+  );
+  try {
+    const id = 'session_1';
+    const copy = s.service.copyOf(id)!;
+    const review = new ReviewService({ db: s.db, clock: s.clock, files: s.service });
+    writeFileSync(join(copy.worktree, 'a.txt'), 'approved');
+    const decision = review.decide(id, {
+      from: copy.baseTree,
+      to: (await s.service.latestTree(id))!,
+      decision: 'approved',
+      note: '',
+    });
+    const receipt = await review.integrate(id, decision);
+    const path = join(s.original, 'a.txt');
+    expect(readFileSync(path, 'utf8')).toBe('approved');
+    expect.soft(statSync(path).mode & 0o777).toBe(0o755);
+    expect((await review.revert(id, receipt.integrationId)).state).toBe('reverted');
+    expect(statSync(path).mode & 0o777).toBe(0o755);
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
+});
+
+it('restores raw CRLF and force-added ignored files without changing the real index', async () => {
+  const s = await setup(undefined, undefined, undefined, (root) => {
+    writeFileSync(join(root, '.gitattributes'), '*.txt text eol=lf\n');
+    writeFileSync(join(root, '.gitignore'), 'added.txt\n');
+  });
+  try {
+    const id = 'session_1';
+    const root = s.service.copyOf(id)!.worktree;
+    const file = join(root, 'a.txt');
+    const added = join(root, 'added.txt');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+    writeFileSync(file, 'edited\r\n');
+    writeFileSync(added, 'forced');
+    git('add', '-f', 'added.txt');
+    const point = await s.service.captureCheckpoint(id, {
+      checkpointId: 'raw',
+      label: 'Raw bytes',
+    });
+    const plan = () => s.service.planCheckpointRestore(id, point.checkpointId, point.manifestHash!);
+    const restore = (operationId: string, expectedTree: string) =>
+      s.service.restoreCheckpoint(id, {
+        operationId,
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+        expectedTree,
+      });
+    writeFileSync(file, 'later\n');
+    writeFileSync(added, 'changed');
+    const preview = await plan();
+    expect.soft(preview.files.map((f) => f.path)).toContain('added.txt');
+    writeFileSync(file, 'later\r\n');
+    await expect(restore('expired_preview', preview.expectedTree)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+    const result = await restore('current_preview', (await plan()).expectedTree);
+    expect(result.state).toBe('applied');
+    expect(git('show', result.from + ':a.txt')).toBe('later\r\n');
+    expect(readFileSync(file, 'utf8')).toBe('edited\r\n');
+    expect(readFileSync(added, 'utf8')).toBe('forced');
+    expect(git('show', ':added.txt')).toBe('forced');
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
 });

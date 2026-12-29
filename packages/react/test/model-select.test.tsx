@@ -27,12 +27,12 @@ describe('model field', () => {
     );
     expect(trigger()).toHaveAttribute(
       'aria-label',
-      'Model of writer: old-profile · Unavailable profile',
+      'Model of writer: old-profile · Unavailable model',
     );
     expect(trigger()).not.toHaveAttribute('aria-description');
     const missing = await screen.findByRole('option', { name: /old-profile/ });
     expect(missing).toHaveAttribute('aria-disabled', 'true');
-    expect(missing).toHaveAttribute('aria-label', 'old-profile, Unavailable profile');
+    expect(missing).toHaveAttribute('aria-label', 'old-profile, Unavailable model');
   });
 
   it('says why the current value is unavailable in the trigger’s name, as its text does', () => {

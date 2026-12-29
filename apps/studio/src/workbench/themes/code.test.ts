@@ -66,10 +66,10 @@ describe('editor (Monaco) theme', () => {
           'editor.foreground': editorColors.foreground,
           'editorLineNumber.foreground': editorColors['muted-foreground'],
           'editorLineNumber.activeForeground': editorColors.foreground,
-          'editorCursor.foreground': editorColors.primary,
+          'editorCursor.foreground': editorColors.foreground,
           'editorWidget.background': editorColors.card,
           'editorWidget.border': editorColors.border,
-          'editorError.foreground': editorColors.danger,
+          'editorError.foreground': editorColors.destructive,
           'editorWarning.foreground': editorColors.warning,
           focusBorder: editorColors['focus-ring'],
         },
@@ -112,7 +112,7 @@ describe('terminal (xterm) theme', () => {
     expect(terminalTheme(colors, null)).toEqual({
       background: colors.background,
       foreground: colors.foreground,
-      cursor: colors.primary,
+      cursor: colors.foreground,
       cursorAccent: colors.background,
     });
   });
@@ -140,7 +140,7 @@ describe('terminal (xterm) theme', () => {
     expect(theme.selectionBackground).toBe(monokai.ui.selection);
     expect(theme.background).toBe(colors.background);
     expect(theme.foreground).toBe(colors.foreground);
-    expect(theme.cursor).toBe(colors.primary);
+    expect(theme.cursor).toBe(colors.foreground);
   });
 });
 
@@ -149,10 +149,10 @@ describe('diff and source view theme', () => {
     const theme = { name: 'github-light', tokenColors: [{ settings: { foreground: '#D73A49' } }] };
     expect(readableOnChange(theme, 'light')).toEqual({
       name: DEFAULT_DIFF_THEMES.light,
-      tokenColors: [{ settings: { foreground: '#a62d38' } }],
+      tokenColors: [{ settings: { foreground: '#a02a35' } }],
     });
     for (const [type, grounds] of [
-      ['light', ['#c8e5cb', '#f5cacc']],
+      ['light', ['#c8e5cb', '#e7c7c6']],
       ['dark', ['#26562e', '#602c2e']],
     ] as const)
       for (const color of Object.values(READABLE_ON_CHANGE[type]))

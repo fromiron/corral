@@ -229,6 +229,7 @@ it('records a real merge conflict, exposes three sides and continues after an or
   expect(
     await s.service.changeGit('s1', {
       kind: 'stage',
+      workingHashes: [status.entries.find((entry) => entry.path === 'a.txt')?.workingHash ?? null],
       operationId: 'stage_resolution',
       target: s.target,
       expect: { head: status.head.oid, indexHash: status.indexHash },

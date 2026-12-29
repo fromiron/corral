@@ -164,7 +164,9 @@ describe('damaged credentials.json', () => {
       join(workspace, '.corral-state', 'config.json'),
       JSON.stringify({ schemaVersion: '0.1', modelProfiles: FAKE_PROFILES }),
     );
-    const { live } = fakeOpenAI({ configDir });
+    const fake = fakeOpenAI({ configDir });
+    fake.addDecisionModels();
+    const { live } = fake;
     const server = await start(workspace, { live });
     servers.push(server);
     const login = await fetch(`${server.url}/api/v1/session`, {
@@ -182,8 +184,19 @@ describe('damaged credentials.json', () => {
       signedIn: boolean;
     }[];
     expect(auth.find((provider) => provider.providerId === 'openai')?.signedIn).toBe(false);
+    const config = await fetch(`${server.url}/api/v1/model-config`, { headers });
+    expect(config.status).toBe(200);
+    expect(await config.json()).toMatchObject({
+      modelProfiles: FAKE_PROFILES,
+      decisionProviders: [],
+    });
+    const judges = await fetch(`${server.url}/api/v1/meeting-judges`, { headers });
+    expect(judges.status).toBe(200);
+    expect(await judges.json()).toEqual([]);
     for (const [path, method, body] of [
       ['/model-auth/openai/api-key', 'PUT', { key: 'sk-test' }],
+      ['/model-auth/openai/decision-key', 'PUT', { key: 'test-decision' }],
+      ['/model-auth/openai/decision-key', 'DELETE', undefined],
       ['/model-auth/openai', 'DELETE', undefined],
     ] as const) {
       const response = await fetch(`${server.url}/api/v1${path}`, {

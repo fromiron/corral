@@ -13,8 +13,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DirectCheckpointStore } from '../src/files/direct-checkpoints.ts';
 import { WorkspaceService } from '../src/files/service.ts';
+import { VerificationRunner } from '../src/files/verification.ts';
 
 // Direct mode reads and searches the linked folder, and runs commands there.
 // File tools do not write. A working copy, when present, is still the only tree the run uses.
@@ -185,6 +187,391 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 400 && !check(); i += 1) await new Promise((r) => setTimeout(r, 10));
   if (!check()) throw new Error('condition not reached');
 }
+
+async function snapshotIntent(s: Awaited<ReturnType<typeof directFolder>>, script?: string) {
+  const version = await s.service.view('default');
+  if (!version) throw new Error('No binding');
+  if (script) writeFileSync(join(s.root, 'verify.cjs'), script);
+  const binding = await s.service.configure('default', {
+    expectedBindingId: version.bindingId,
+    expectedChecksRevision: version.checksRevision,
+    verifyCommands: [
+      {
+        id: 'unit',
+        name: 'Unit',
+        argv: [process.execPath, script ? 'verify.cjs' : '--version'],
+        timeoutMs: 10000,
+      },
+    ],
+  });
+  if (script) {
+    const scope = await s.service.reviewTarget('session_1');
+    s.service.sharedConfig.trustScope(scope, s.service.sharedConfig.view(scope).diskHash!);
+  }
+  return {
+    operationId: 'once',
+    commandId: 'unit',
+    expectedBindingId: binding.bindingId,
+    expectedChecksRevision: binding.checksRevision,
+    expectedIdentity: s.service.grantTargetIdentity('session_1')!,
+  };
+}
+
+describe('explicit direct snapshot verification', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([true, false])(
+    'checks only current eligible bytes in an independent disposable Git repository (git=%s)',
+    async (isGit) => {
+      const s = await directFolder(false, isGit);
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: s.root });
+      try {
+        writeFileSync(join(s.root, 'old.txt'), 'old checkpoint only');
+        s.service.acquireRun('run_1', 'session_1', true);
+        await s.service.prepareRun('run_1', true);
+        s.service.releaseRun('run_1', true);
+        const point = s.service.checkpoints('session_1')[0]!;
+        expect(point.tree).toBeTruthy();
+        const old = git('hash-object', 'old.txt').toString().trim();
+        rmSync(join(s.root, 'old.txt'));
+        mkdirSync(join(s.root, '.corral'));
+        mkdirSync(join(s.root, 'node_modules'));
+        for (const path of [
+          '.corral/private',
+          'node_modules/private',
+          '.env.local',
+          'credentials.json',
+          'ignored.txt',
+        ])
+          writeFileSync(join(s.root, path), 'hidden');
+        writeFileSync(join(s.root, '.gitignore'), 'ignored.txt\n');
+        if (process.platform !== 'win32') execFileSync('mkfifo', [join(s.root, 'pipe')]);
+        if (isGit) {
+          writeFileSync(join(s.root, 'a.txt'), 'staged');
+          git('add', 'a.txt', '.env.local');
+        }
+        writeFileSync(join(s.root, 'a.txt'), 'current');
+        writeFileSync(join(s.root, '.gitattributes'), 'other.txt text eol=crlf\n');
+        writeFileSync(join(s.root, 'untracked.txt'), 'extra');
+        const body = await snapshotIntent(
+          s,
+          `
+        const fs = require('node:fs');
+        const git = (...args) => require('node:child_process').execFileSync('git',args,{stdio:['ignore','pipe','ignore']}).toString().trim();
+        const assert = require('node:assert/strict');
+        assert.equal(fs.readFileSync('a.txt','utf8'),'current');
+        assert.equal(fs.readFileSync('other.txt','utf8'),'nope\\n');
+        assert.equal(fs.readFileSync('untracked.txt','utf8'),'extra');
+        assert.equal(fs.statSync('a.txt').nlink,1);
+        assert.deepEqual(fs.readdirSync('.').sort(),['.git','.gitattributes','.gitignore','a.txt','other.txt','untracked.txt','verify.cjs']);
+        assert.equal(git('rev-list','--count','HEAD'),'1');
+        assert.throws(()=>git('cat-file','-e','${old}'));
+        assert.throws(()=>git('cat-file','-e','${point.tree}'));
+        assert.equal(fs.existsSync(git('rev-parse','--git-common-dir')+'/objects/info/alternates'),false);
+        console.log('verified');
+      `,
+        );
+        const original = () =>
+          isGit
+            ? {
+                refs: git('show-ref'),
+                worktrees: git('worktree', 'list', '--porcelain'),
+                index: readFileSync(join(s.root, '.git', 'index')),
+                objects: git('count-objects', '-v'),
+              }
+            : { git: existsSync(join(s.root, '.git')) };
+        const before = original();
+        const capture = vi.spyOn(DirectCheckpointStore.prototype, 'capture');
+        const run = vi.spyOn(VerificationRunner.prototype, 'run');
+        expect(s.service.snapshotVerifications('session_1').records).toEqual([]);
+        expect(capture).not.toHaveBeenCalled();
+        const id = await s.service.startSnapshotVerification('session_1', body);
+        expect(folderWriters(s.db)).toEqual([]);
+        expect(original()).toEqual(before);
+        writeFileSync(join(s.root, 'a.txt'), 'later');
+        writeFileSync(join(s.root, 'verify.cjs'), 'process.exit(1)');
+        const report = await s.service.waitVerification(id);
+        expect(report).toMatchObject({
+          owner: {
+            kind: 'direct_snapshot',
+            sessionId: 'session_1',
+            operationId: 'once',
+            identity: body.expectedIdentity,
+          },
+          verdict: 'pass',
+          cleanupConfirmed: true,
+          targetUnchanged: true,
+          output: { text: 'verified\n' },
+        });
+        expect(report).not.toHaveProperty('sourceHead');
+        expect(report.owner).not.toHaveProperty('runId');
+        expect(original()).toEqual(before);
+        expect(readFileSync(join(s.root, 'a.txt'), 'utf8')).toBe('later');
+        expect(s.service.snapshotVerifications('session_1').records).toMatchObject([
+          { report, tree: report.tree, configChanged: false },
+        ]);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(s.service.checkpoints('session_1')).toEqual([point]);
+        const input = run.mock.calls[0]![0];
+        for (const dir of [input.sourceDirectory, input.copyRoot]) {
+          expect(dir.startsWith(s.root + '/')).toBe(false);
+          expect(existsSync(dir)).toBe(false);
+        }
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'linux').each([true, false])(
+    'rejects non-UTF-8 filenames before admitting a partial snapshot (git=%s)',
+    async (isGit) => {
+      const s = await directFolder(false, isGit);
+      try {
+        const body = await snapshotIntent(s);
+        writeFileSync(join(s.root, 'good.txt'), 'good');
+        writeFileSync(Buffer.concat([Buffer.from(`${s.root}/bad-`), Buffer.from([0xff])]), 'bad');
+        if (isGit) execFileSync('git', ['add', '.'], { cwd: s.root });
+        await expect(s.service.startSnapshotVerification('session_1', body)).rejects.toMatchObject({
+          code: 'CAPABILITY_DENIED',
+          message: expect.stringContaining('UTF-8'),
+        });
+        expect(folderWriters(s.db)).toEqual([]);
+        expect(s.service.snapshotVerifications('session_1').records).toEqual([]);
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('preserves a leading UTF-8 BOM in the first filename of a snapshot', async () => {
+    const root = temp();
+    const store = new DirectCheckpointStore(temp());
+    const name = '\ufeff한글.txt';
+    writeFileSync(join(root, name), 'content');
+    const { tree } = await store.capture(
+      root,
+      false,
+      async (dir, path) => {
+        const bytes = readFileSync(join(dir, path));
+        return { bytes, size: bytes.length };
+      },
+      { excludedRoots: [] },
+    );
+    if (!tree) throw new Error('Missing snapshot tree');
+    const names = execFileSync('git', ['ls-tree', '-z', '--name-only', tree], {
+      cwd: store.directory,
+    });
+    expect(names).toEqual(Buffer.from(`${name}\0`));
+  });
+
+  it('refuses active and uncertain writers on a shared host, oversized files and missing Git without admission', async () => {
+    const s = await directFolder(true);
+    try {
+      const body = await snapshotIntent(s);
+      const start = () => s.service.startSnapshotVerification('session_1', body);
+      s.db
+        .prepare(
+          `INSERT INTO workspace_access VALUES ('user','writer','session_2',?,1,1,'active',NULL)`,
+        )
+        .run(s.root);
+      await expect(start()).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
+      s.db.prepare("UPDATE workspace_access SET state='uncertain'").run();
+      await expect(start()).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
+      s.db.prepare("UPDATE workspace_access SET state='released'").run();
+      writeFileSync(join(s.root, 'large'), Buffer.alloc(8 * 1024 * 1024 + 1));
+      await expect(start()).rejects.toMatchObject({ code: 'LIMIT_REACHED' });
+      vi.stubEnv('PATH', s.outside);
+      await expect(start()).rejects.toMatchObject({ code: 'GIT_NOT_INSTALLED' });
+      expect(folderWriters(s.db)).toEqual([]);
+      expect(s.db.prepare('SELECT id FROM verifications').all()).toEqual([]);
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it.each(['edit', 'delete', 'displace'] as const)(
+    'refuses a concurrent %s during capture and releases the reservation',
+    async (change) => {
+      const s = await directFolder();
+      try {
+        const body = await snapshotIntent(s);
+        const capture = DirectCheckpointStore.prototype.capture;
+        let snapshotDirectory = '';
+        vi.spyOn(DirectCheckpointStore.prototype, 'capture').mockImplementationOnce(async function (
+          this: DirectCheckpointStore,
+          root,
+          isGit,
+          read,
+          options,
+        ) {
+          snapshotDirectory = this.directory;
+          expect(folderWriters(s.db)).toMatchObject([{ owner_kind: 'user', state: 'active' }]);
+          const result = await capture.call(
+            this,
+            root,
+            isGit,
+            async (...args) => {
+              if (change === 'delete' && args[1] === 'a.txt') await unlink(join(root, 'a.txt'));
+              const value = await read(...args);
+              if (change === 'edit' && args[1] === 'a.txt')
+                writeFileSync(join(root, 'a.txt'), 'edited\n');
+              return value;
+            },
+            options,
+          );
+          if (change === 'displace') {
+            await rename(s.root, join(s.outside, 'old'));
+            mkdirSync(s.root);
+          }
+          return result;
+        });
+        await expect(s.service.startSnapshotVerification('session_1', body)).rejects.toMatchObject({
+          code: 'REVISION_CONFLICT',
+        });
+        expect(folderWriters(s.db)).toEqual([]);
+        expect(s.db.prepare('SELECT id FROM verifications').all()).toEqual([]);
+        expect(snapshotDirectory).not.toBe('');
+        expect(existsSync(snapshotDirectory)).toBe(false);
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('refuses a live folder command without waiting to capture after the writer exits', async () => {
+    const s = await directFolder(true);
+    try {
+      const body = await snapshotIntent(s);
+      s.service.acquireRun('run_2', 'session_2', true);
+      const input = command('run_2', 'writer', 'while [ ! -f go ]; do sleep 0.02; done');
+      const running = s.service.runCommand(
+        input,
+        await s.service.planCommand(input, live()),
+        null,
+        live(),
+      );
+      await until(() => folderWriters(s.db).length === 1);
+      const attempt = s.service.startSnapshotVerification('session_1', body);
+      writeFileSync(join(s.root, 'go'), '');
+      await expect(attempt).rejects.toMatchObject({ code: 'RUN_ALREADY_ACTIVE' });
+      expect(await running).toMatchObject({ exitCode: 0 });
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'never runs a registered absolute executable inside the original folder',
+    async () => {
+      const s = await directFolder();
+      try {
+        const script = join(s.root, 'entry');
+        writeFileSync(script, '#!/bin/sh\necho unsafe\n', { mode: 0o700 });
+        const body = await snapshotIntent(s);
+        const saved = await s.service.configure('default', {
+          expectedBindingId: body.expectedBindingId,
+          expectedChecksRevision: body.expectedChecksRevision,
+          verifyCommands: [{ id: 'unit', name: 'Unit', argv: [script], timeoutMs: 5000 }],
+        });
+        const id = await s.service.startSnapshotVerification('session_1', {
+          ...body,
+          expectedChecksRevision: saved.checksRevision,
+        });
+        expect(await s.service.waitVerification(id)).toMatchObject({
+          state: 'error',
+          verdict: 'inconclusive',
+          cleanupConfirmed: true,
+          output: { text: '' },
+        });
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+
+  it('rejects stale identity, worktrees, PR origin, independent drafts and missing links before capture', async () => {
+    const s = await directFolder(false, true);
+    try {
+      const body = await snapshotIntent(s);
+      await s.service.createWorktree('session_copy', 'default');
+      s.db
+        .prepare("UPDATE work_sessions SET review_pr_origin_json='{}' WHERE id='session_2'")
+        .run();
+      s.db
+        .prepare(
+          "INSERT INTO conversation_branch_drafts VALUES ('draft','h','session_1','{}','{}',?,1)",
+        )
+        .run(body.expectedBindingId);
+      const capture = vi.spyOn(DirectCheckpointStore.prototype, 'capture');
+      for (const id of ['session_copy', 'session_2', 'session_1']) {
+        expect(s.service.snapshotVerifications(id).target).toBeNull();
+        await expect(s.service.startSnapshotVerification(id, body)).rejects.toMatchObject({
+          code: 'CAPABILITY_DENIED',
+        });
+      }
+      s.db.prepare('DELETE FROM conversation_branch_drafts').run();
+      for (const change of [{ expectedIdentity: '1'.repeat(64) }, { expectedBindingId: 'other' }])
+        await expect(
+          s.service.startSnapshotVerification('session_1', { ...body, ...change }),
+        ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+      await expect(
+        s.service.startSnapshotVerification('session_1', { ...body, commandId: 'unknown' }),
+      ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+      s.db.prepare("UPDATE session_worktrees SET removed_at='x'").run();
+      await s.service.unbind('default');
+      expect(s.service.snapshotVerifications('session_1').target).toBeNull();
+      await expect(s.service.startSnapshotVerification('session_1', body)).rejects.toMatchObject({
+        code: 'CAPABILITY_DENIED',
+      });
+      expect(capture).not.toHaveBeenCalled();
+    } finally {
+      await s.service.dispose();
+      s.db.close();
+    }
+  });
+
+  it.each(['approval', 'registration', 'identity'] as const)(
+    'checks %s again between admission and process launch',
+    async (change) => {
+      const s = await directFolder();
+      try {
+        const body = await snapshotIntent(s, "console.log('must not run')");
+        const id = await s.service.startSnapshotVerification('session_1', body);
+        if (change === 'approval') s.service.sharedConfig.revoke('default');
+        if (change === 'registration')
+          await s.service.configure('default', {
+            expectedBindingId: body.expectedBindingId,
+            expectedChecksRevision: body.expectedChecksRevision,
+            verifyCommands: [],
+          });
+        if (change === 'identity') {
+          await rename(s.root, join(s.outside, 'old'));
+          mkdirSync(s.root);
+        }
+        expect(await s.service.waitVerification(id)).toMatchObject({
+          state: 'error',
+          verdict: 'inconclusive',
+          cleanupConfirmed: true,
+          output: { text: '' },
+        });
+        expect(await s.service.startSnapshotVerification('session_1', body)).toBe(id);
+      } finally {
+        await s.service.dispose();
+        s.db.close();
+      }
+    },
+  );
+});
 
 describe('direct folder file access', () => {
   it.each(['delete', 'replace'])(
@@ -1076,3 +1463,19 @@ it.each([false, true])(
     }
   },
 );
+
+it('rejects mixed file versions during ordinary direct checkpoint capture', async () => {
+  const root = temp();
+  const store = new DirectCheckpointStore(join(temp(), 'checkpoint.git'));
+  for (let i = 0; i < 13; i++) writeFileSync(join(root, 'p' + String(i).padStart(2, '0')), 'old');
+  await expect(
+    store.capture(root, false, async (dir, path) => {
+      if (path === 'p12') {
+        writeFileSync(join(dir, 'p00'), 'new');
+        writeFileSync(join(dir, 'p12'), 'new');
+      }
+      const bytes = readFileSync(join(dir, path));
+      return { bytes, size: bytes.length };
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});

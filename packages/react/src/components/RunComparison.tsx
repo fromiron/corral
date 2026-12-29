@@ -11,7 +11,6 @@ import { fontWeights } from '../lib/font-weight.ts';
 import {
   attemptCost,
   attemptUsage,
-  type CheckVerdict,
   type CompareKey,
   compareRuns,
   comparisonSlots,
@@ -46,6 +45,7 @@ import { LineDiff } from './LineDiff.tsx';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
+import { useUnconfirmedChecks } from './UnconfirmedChecks.tsx';
 
 type ComparedFile = Pick<ChangedFile, 'path' | 'status'> & Partial<ChangedFile>;
 
@@ -74,6 +74,9 @@ const VERDICT_COLOR = {
   pass: 'green',
   fail: 'red',
   inconclusive: 'amber',
+  unconfirmed: 'amber',
+  baseline_unavailable: 'amber',
+  already_failing: 'gray',
   none: 'gray',
   waiting: 'gray',
 } as const;
@@ -100,15 +103,17 @@ const startOf = (run: ComparedRun) =>
 const elapsedOf = ({ startedAt, endedAt }: RunProjection) =>
   startedAt && endedAt ? Math.max(0, Date.parse(endedAt) - Date.parse(startedAt)) : null;
 
+const checkKey = (id: string, name: string) => JSON.stringify([id, name]);
+
 function foreignEnvironments(runs: readonly ComparedRun[]): Set<string> {
   const first = new Map<string, string | null>();
   const foreign = new Set<string>();
   for (const run of runs)
     for (const check of run.bundle?.checks ?? []) {
-      if (!check.matchesFinalTree) continue;
-      if (!first.has(check.commandId)) first.set(check.commandId, check.fingerprint ?? null);
-      else if (first.get(check.commandId) !== (check.fingerprint ?? null))
-        foreign.add(run.projection.runId);
+      if (!check.matchesFinalTree || check.matchesQueue === false) continue;
+      const key = checkKey(check.commandId, check.name);
+      if (!first.has(key)) first.set(key, check.fingerprint ?? null);
+      else if (first.get(key) !== (check.fingerprint ?? null)) foreign.add(run.projection.runId);
     }
   return foreign;
 }
@@ -317,6 +322,8 @@ function RunPair({
   const t = useTranslations('Compare');
   const permissions = useTranslations('Composer.permissionMode');
   const tq = useTranslations('CheckQueue');
+  const tm = useTranslations('MeetingsHandoff');
+  const unconfirmedChecks = useUnconfirmedChecks();
   const tr = useTranslations('Reasoning');
   const to = useTranslations('Observation');
   const tStatus = usePresenceWord();
@@ -343,7 +350,9 @@ function RunPair({
   const withEvidence = runs.some((run) => run.evidence);
   const checkRows = [
     ...new Map(
-      runs.flatMap((run) => run.evidence?.checks ?? []).map((line) => [line.id, line.name]),
+      runs
+        .flatMap((run) => run.evidence?.checks ?? [])
+        .map(({ id, name }) => [checkKey(id, name), { id, name }]),
     ),
   ];
   const checksUnread = runs.some((run) => run.evidence && run.evidence.checks === null);
@@ -408,15 +417,43 @@ function RunPair({
   const verdict = (run: ComparedRun, id: string, name: string) => {
     const lines = run.evidence?.checks;
     if (!lines) return <span className="text-muted-foreground">{unread(run)}</span>;
-    const found: CheckVerdict = lines.find((line) => line.id === id)?.verdict ?? 'none';
-    const word = found === 'waiting' ? tq('waiting') : t(`verdict.${found}`);
-    return checkAs(
-      run,
-      <Badge variant="dot" color={VERDICT_COLOR[found]} data-verdict={found}>
-        {word}
-      </Badge>,
-      t('checkLink', { check: name, verdict: word }),
-      id,
+    const line = lines.find((item) => item.id === id && item.name === name);
+    if (!line)
+      return (
+        <Badge variant="dot" color="gray" data-verdict="none">
+          {t('verdict.none')}
+        </Badge>
+      );
+    const { unconfirmed, advisory } = line;
+    const found = unconfirmed ? 'unconfirmed' : (advisory ?? line.verdict);
+    const word =
+      found === 'waiting'
+        ? tq('waiting')
+        : found === 'already_failing'
+          ? tm('checksAlreadyFailing')
+          : found === 'baseline_unavailable'
+            ? tm('checksNoBaseline')
+            : t(`verdict.${found}`);
+    const reason = unconfirmed && unconfirmedChecks.reason(unconfirmed);
+    return (
+      <div className="flex min-w-0 flex-col items-start gap-0.5 max-md:items-end max-md:text-right">
+        {checkAs(
+          run,
+          <Badge
+            variant="dot"
+            color={VERDICT_COLOR[found]}
+            data-verdict={found}
+            className={advisory && 'h-auto min-h-6 whitespace-normal py-0.5'}
+          >
+            {word}
+          </Badge>,
+          t('checkLink', { check: name, verdict: word }),
+          id,
+        )}
+        {reason ? (
+          <span className="text-caption text-muted-foreground wrap-anywhere">{reason}</span>
+        ) : null}
+      </div>
     );
   };
 
@@ -592,8 +629,8 @@ function RunPair({
             })}
           </div>
         ) : null}
-        {checkRows.map(([id, name], index) => (
-          <div key={id} className={ROW}>
+        {checkRows.map(([key, { id, name }], index) => (
+          <div key={key} className={ROW}>
             <div data-part="check-name" className="flex min-w-0 flex-col text-body">
               {index === 0 ? <span className={LABEL}>{t('checks')}</span> : null}
               <span className="break-words">{name}</span>
@@ -699,10 +736,13 @@ function RunPair({
                         <div className="break-words">{tagOf(run)}</div>
                         <Accordion className="w-full">
                           <AccordionItem value={run.projection.runId} highlight="trigger">
-                            <AccordionTrigger className="font-mono">
-                              {run.projection.runId.length > 12
-                                ? `${run.projection.runId.slice(0, 4)}…${run.projection.runId.slice(-6)}`
-                                : run.projection.runId}
+                            <AccordionTrigger className="font-mono wrap-anywhere max-md:px-0">
+                              {run.projection.runId.slice(0, 4)}
+                              {run.projection.runId.length > 12 ? '…' : null}
+                              <wbr />
+                              {run.projection.runId.slice(
+                                run.projection.runId.length > 12 ? -6 : 4,
+                              )}
                             </AccordionTrigger>
                             <AccordionContent>
                               <code className="block break-all">{run.projection.runId}</code>
@@ -727,7 +767,7 @@ function RunPair({
                       <TableRow
                         key={row.key}
                         index={index}
-                        className={differs ? 'bg-primary/10' : undefined}
+                        className={differs ? 'bg-foreground/10' : undefined}
                         data-differs={differs}
                       >
                         <TableHead scope="row" className="break-keep align-top">

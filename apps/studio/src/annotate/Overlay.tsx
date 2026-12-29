@@ -958,7 +958,7 @@ export function Overlay({
               style={{ transform: `translate(${marker.x}px, ${marker.y}px)` }}
               className="absolute left-0 top-0"
             >
-              <span className="annotate-pop flex size-[18px] items-center justify-center rounded-full bg-emphasis font-mono text-micro tabular-nums text-background ring-1 ring-background forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]">
+              <span className="annotate-pop flex size-4.5 items-center justify-center rounded-full bg-emphasis font-mono text-micro tabular-nums text-background ring-1 ring-background forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]">
                 {marker.n}
               </span>
             </span>

@@ -177,7 +177,7 @@ export const TraceFlow = memo(function TraceFlow({
               y={7}
               dy="0.33em"
               textAnchor="middle"
-              className="fill-foreground text-2xs tabular-nums"
+              className="fill-foreground text-micro tabular-nums"
             >
               {label}
             </text>

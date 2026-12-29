@@ -45,9 +45,9 @@ export function BlindDeck({
       data-columns={answers.length < 2 ? 1 : answers.length % 2 === 0 && answers.length < 6 ? 2 : 3}
       data-layout={layout}
       aria-label={title}
-      className="blind-deck chat-turn min-w-0 rounded-xl border border-border/60"
+      className="blind-deck chat-turn min-w-0 rounded-xl border border-border-subtle"
     >
-      <header className="flex min-h-10 min-w-0 items-center gap-2 border-b border-border/60 py-1 ps-3 pe-1.5">
+      <header className="flex min-h-10 min-w-0 items-center gap-2 border-b border-border-subtle py-1 ps-3 pe-1.5">
         <EyeOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <h3
           className="min-w-0 flex-1 truncate text-caption text-muted-foreground"

@@ -148,7 +148,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
       )}
       {current ? (
         <div className="min-w-0 space-y-2">
-          <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption">
+          <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hover p-2 text-caption">
             {current.command ?? t('unavailableCommand')}
           </pre>
           <p className="break-words text-caption text-muted-foreground">
@@ -160,9 +160,11 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
             {report?.exitCode !== null && report?.exitCode !== undefined ? (
               <span>{t('exitCode', { code: report.exitCode })}</span>
             ) : null}
-            {report?.timedOut ? <span className="text-danger">{t('timedOut')}</span> : null}
+            {report?.timedOut ? <span className="text-destructive">{t('timedOut')}</span> : null}
             {report && state !== 'running' ? (
-              <span className={report.cleanupConfirmed ? 'text-muted-foreground' : 'text-danger'}>
+              <span
+                className={report.cleanupConfirmed ? 'text-muted-foreground' : 'text-destructive'}
+              >
                 {report.cleanupConfirmed ? t('cleanupConfirmed') : t('cleanupUnconfirmed')}
               </span>
             ) : null}
@@ -200,7 +202,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
             <summary className="cursor-pointer text-caption text-muted-foreground">
               {t('output')}
             </summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hover p-2 text-caption">
               {detail?.id === selected ? detail.output || t('noOutput') : t('loading')}
             </pre>
             {detail?.id === selected && detail.truncated ? (
@@ -210,7 +212,7 @@ function CommandPanel({ sessionId }: { sessionId: string }) {
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : null}

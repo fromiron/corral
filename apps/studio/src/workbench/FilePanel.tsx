@@ -5,6 +5,7 @@ import {
   Button,
   fontWeights,
   Input,
+  linkClass,
   Select,
   Textarea,
   Tooltip,
@@ -576,7 +577,7 @@ export function FilePanel({
         ) : (
           <p>{t('linkToBrowse')}</p>
         )}
-        <Link {...navigation.link('project', projectId)} className="text-primary underline">
+        <Link {...navigation.link('project', projectId)} className={linkClass}>
           {tf('openFolderSettings')}
         </Link>
       </div>
@@ -613,7 +614,7 @@ export function FilePanel({
       {retainedDrafts}
       {recoveryCandidates}
       {recoveryReadError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {te('recoveryReadFailed')}
         </p>
       ) : null}
@@ -763,7 +764,7 @@ export function FilePanel({
       {searchMode === 'names' ? (
         <>
           {results && madeFiles === null ? (
-            <p role="alert" className="p-2 text-caption text-danger">
+            <p role="alert" className="p-2 text-caption text-destructive">
               {tf('resultsFailed')}
             </p>
           ) : treeRows.length ? (
@@ -791,7 +792,7 @@ export function FilePanel({
         </>
       ) : null}
       {readError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {readError}
         </p>
       ) : null}

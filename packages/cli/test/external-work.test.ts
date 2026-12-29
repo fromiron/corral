@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import type { WorkSession } from '@corral/core';
 import { connectExecStudio, startCorralServer } from '@corral/server';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { runCli } from '../src/index.ts';
+import { isProjectPath } from '../src/outside-work.ts';
 
 const PRIVATE = 'only the person reads this';
 const cleanup: (() => unknown)[] = [];
@@ -61,7 +62,11 @@ async function studio(hold?: Gate) {
     expect(response.ok, path).toBe(true);
     return response.json() as Promise<T>;
   };
-  await send('PUT', '/projects/default/workspace', { path: source });
+  const { binding } = await send<{ binding: { bindingId: string; checksRevision: number } }>(
+    'PUT',
+    '/projects/default/workspace',
+    { path: source },
+  );
   const sessions = () => send<WorkSession[]>('GET', '/sessions?projectId=default');
   const ask = async (projectId = 'default') => {
     const { session } = await send<{ session: WorkSession }>('POST', '/sessions', {
@@ -79,7 +84,7 @@ async function studio(hold?: Gate) {
     if (!runId) throw new Error('expected a run');
     return { sessionId: session.sessionId, runId };
   };
-  return { cwd, source, root, token, close, send, sessions, ask };
+  return { cwd, source, root, token, close, send, sessions, ask, binding };
 }
 
 async function agent(root: string, cwd: string) {
@@ -143,6 +148,15 @@ async function agent(root: string, cwd: string) {
     },
   };
 }
+
+it('infers a Windows project only for its own folder and descendants on the same drive', () => {
+  const root = 'C:\\work\\project';
+  expect(isProjectPath(root, root, win32)).toBe(true);
+  expect(isProjectPath(root, 'c:\\work\\project\\src', win32)).toBe(true);
+  expect(isProjectPath(root, 'C:\\work', win32)).toBe(false);
+  expect(isProjectPath(root, 'C:\\work\\other', win32)).toBe(false);
+  expect(isProjectPath(root, 'D:\\work\\project', win32)).toBe(false);
+});
 
 it('starts work in a new copy, returns its masked answer, and keeps it readable with Studio closed', async () => {
   const s = await studio();
@@ -227,6 +241,8 @@ it('runs every registered check once in the copy of the conversation', async () 
   await mcp.call('work_status', { workId, waitSeconds: 30 });
   expect(await mcp.refused('run_checks', { sessionId })).toContain('no registered checks');
   await s.send('PATCH', '/projects/default/workspace', {
+    expectedBindingId: s.binding.bindingId,
+    expectedChecksRevision: s.binding.checksRevision,
     verifyCommands: [
       { id: 'good', name: 'Good', argv: ['node', '-e', '0'], timeoutMs: 30_000 },
       {

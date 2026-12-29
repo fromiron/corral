@@ -5,6 +5,7 @@ import type {
   CreateRunRequest,
   DeliveredDirective,
   EffectiveHarnessSnapshot,
+  RequestPermit,
   ToolOutcome,
 } from '@corral/contracts';
 import {
@@ -27,6 +28,7 @@ import {
   InMemoryRunStore,
   SESSION_ADVISOR_NAME,
   SESSION_ADVISOR_PROMPT,
+  type SessionAdvisor,
 } from '../src/index.ts';
 
 import { request } from './request-fixtures.ts';
@@ -69,6 +71,39 @@ describe('session advisor selection', () => {
       'search',
     ]);
     expect(copy.advisor?.allowedCollaborationTools).toEqual(['read_artifact']);
+  });
+
+  it('reports an unsupported advisor effort on its own chooser even with a shared model', async () => {
+    const planner = createWorkStarter({
+      prepareModels: () => ({
+        ok: true,
+        models: {
+          'model-a': {
+            profile: 'model-a',
+            provider: 'fixture',
+            modelId: 'fixture',
+            auth: 'api_key',
+            reasoning: { levels: ['low'], providerDefault: true },
+          },
+        },
+      }),
+      startRun: () => {
+        throw new Error('Unsupported advisor effort must not start work');
+      },
+    });
+    const body = request({
+      mode: 'live',
+      choice: { ...choice, reasoning: { mode: 'fixed', level: 'low' } },
+    });
+    const context = {
+      sessionAdvisor: { ...choice, reasoning: { mode: 'fixed', level: 'high' } as const },
+    };
+    const error = { code: 'CAPABILITY_DENIED', reason: 'advisor_model' };
+    expect(await planner.prepare(body, context)).toMatchObject({
+      ready: false,
+      problems: [{ field: 'advisor', ...error }],
+    });
+    expect(await planner.start(body, context)).toMatchObject({ runId: null, receipt: { error } });
   });
 
   it.each([
@@ -127,7 +162,7 @@ interface Run {
   harnesses?: HarnessResolver;
   files?: ConstructorParameters<typeof Coordinator>[0]['files'];
   harness?: CreateRunRequest['harness'];
-  advisorOn?: boolean;
+  advisorChoice?: SessionAdvisor | null;
   act?: (input: AgentStartInput, host: AgentHost) => Promise<void>;
   tools?: ConstructorParameters<typeof Coordinator>[0]['tools'];
   /** The conversation's roles read and write files. */
@@ -188,7 +223,7 @@ async function conversation(options: Run = {}) {
       choice,
       ...(options.harness ? { harness: options.harness } : {}),
     }),
-    { sessionAdvisor: options.advisorOn === false ? null : ON },
+    { sessionAdvisor: options.advisorChoice === undefined ? ON : options.advisorChoice },
   );
   const runId = result.runId;
   if (!runId) throw new Error(JSON.stringify(result.receipt));
@@ -215,6 +250,35 @@ const consult = async (_input: AgentStartInput, host: AgentHost) => {
 const advisors = (c: Awaited<ReturnType<typeof conversation>>) =>
   Object.values(c.projection().executions).filter((e) => e.purpose === 'advisor');
 describe('on-demand consultation', () => {
+  it('applies the selected effort to advisor requests only', async () => {
+    const reasoning = { mode: 'fixed', level: 'high' } as const;
+    const advisorPermits: RequestPermit[] = [];
+    const c = await conversation({
+      act: consult,
+      advisorChoice: { ...ON, reasoning },
+      advisor: {
+        reply: (_turn, _input, permit) => {
+          advisorPermits.push(permit);
+          return 'Check the timeout.';
+        },
+      },
+    });
+    await c.ended();
+    expect(advisorPermits).toMatchObject([
+      {
+        profile: ON.modelProfile,
+        reasoning: { requested: reasoning, resolved: 'high', source: 'fixed' },
+      },
+    ]);
+    const calls = Object.values(c.projection().modelCalls);
+    expect(calls.find((call) => call.profile === ON.modelProfile)?.reasoning).toEqual(
+      advisorPermits[0]?.reasoning,
+    );
+    expect(
+      calls.filter((call) => call.profile === choice.modelProfile).map((call) => call.reasoning),
+    ).toEqual([undefined]);
+  });
+
   it('keeps a selected model idle through multiple turns and the end of a request', async () => {
     const c = await conversation({ lead: { turns: 7 } });
     await c.ended();
@@ -285,7 +349,7 @@ describe('on-demand consultation', () => {
     async (enabled) => {
       const replies: ToolOutcome[] = [];
       const c = await conversation({
-        advisorOn: enabled,
+        advisorChoice: enabled ? ON : null,
         act: async (_, host) => {
           replies.push(await ask(host, enabled ? '   ' : question));
         },

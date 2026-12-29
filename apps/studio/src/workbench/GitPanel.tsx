@@ -58,10 +58,20 @@ const belongs = (entry: GitStatusEntry, side: Side) =>
       entry.kind !== 'unmerged' &&
       changed(side === 'staged' ? entry.indexStatus : entry.worktreeStatus);
 
+function changePaths(entries: GitStatusEntry[], side: Side) {
+  const paths = entries.map((entry) => entry.path);
+  if (side !== 'staged') return paths;
+  const renamed = entries.flatMap((entry) =>
+    entry.indexStatus === 'R' && entry.originalPath ? [entry.originalPath] : [],
+  );
+  return paths.length + renamed.length > 2000 ? paths : [...new Set([...paths, ...renamed])];
+}
+
 type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 type GitInput = WithoutId<GitWriteCommand>;
 type AdvancedInput = WithoutId<GitAdvancedCommand>;
 type Area = 'action' | 'sequence' | 'remote' | 'branch' | 'changes';
+type CommitDraft = { text: string; submittedAs?: string };
 type Pending = {
   operationId: string;
   kind: GitWriteCommand['kind'] | GitAdvancedCommand['kind'];
@@ -176,6 +186,7 @@ const typingElsewhere = () => {
 export function GitPanel({
   sessionId,
   projectId,
+  readOnlyProject,
   shown = true,
   mergeBranch,
   revealBranch = 0,
@@ -185,6 +196,7 @@ export function GitPanel({
 }: {
   sessionId: string;
   projectId: string;
+  readOnlyProject?: { bindingId: string };
   shown?: boolean;
   mergeBranch?: string;
   revealBranch?: number;
@@ -216,7 +228,8 @@ export function GitPanel({
     base?: string;
   } | null>(null);
   const hasCopy = copied?.sessionId === sessionId ? copied.present : null;
-  const source = chosen ?? (hasCopy === false ? 'project' : 'session');
+  const originalOnly = readOnlyProject !== undefined;
+  const source = originalOnly ? 'project' : (chosen ?? (hasCopy === false ? 'project' : 'session'));
   const [linked, setLinked] = useState(false);
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
@@ -233,12 +246,13 @@ export function GitPanel({
   const messageKey = `git-commit:${sessionId}`;
   const [typed, setTyped] = useState<{ key: string; text: string }>(() => ({
     key: messageKey,
-    text: keptInput<string>(messageKey) ?? '',
+    text: keptInput<CommitDraft>(messageKey)?.text ?? '',
   }));
-  const message = typed.key === messageKey ? typed.text : (keptInput<string>(messageKey) ?? '');
+  const message =
+    typed.key === messageKey ? typed.text : (keptInput<CommitDraft>(messageKey)?.text ?? '');
   const setMessage = useCallback(
     (text: string) => {
-      keepInput(messageKey, text === '' ? null : text);
+      keepInput(messageKey, text === '' ? null : { text });
       setTyped({ key: messageKey, text });
     },
     [messageKey],
@@ -257,7 +271,7 @@ export function GitPanel({
   useEffect(() => {
     void revision;
     let live = true;
-    if (!workspaces?.binding) return;
+    if (originalOnly || !workspaces?.binding) return;
     void workspaces.binding(projectId).then(
       (binding) => {
         if (!live) return;
@@ -278,9 +292,10 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [workspaces, projectId, revision, authorApi]);
+  }, [workspaces, projectId, revision, authorApi, originalOnly]);
   useEffect(() => {
     void revision;
+    if (originalOnly) return;
     let live = true;
     if (!workspaces || mode !== 'server' || !workspaceId) {
       setCopied({ sessionId, present: true });
@@ -299,7 +314,7 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [workspaces, workspaceId, mode, sessionId, revision]);
+  }, [workspaces, workspaceId, mode, sessionId, revision, originalOnly]);
   const settle = useCallback(
     (
       receipt: GitOperation | GitAdvancedOperation,
@@ -372,7 +387,8 @@ export function GitPanel({
       if (receipt.state === 'succeeded') {
         const applied = result?.kind === 'applied' ? result : null;
         if (pending.kind === 'commit') {
-          setMessage('');
+          if (keptInput<CommitDraft>(messageKey)?.submittedAs === pending.operationId)
+            setMessage('');
           context.current.author.settled(sent);
         }
         if (pending.kind === 'branch') setBranchName('');
@@ -419,7 +435,7 @@ export function GitPanel({
       }
       setRevision((value) => value + 1);
     },
-    [sessionId, workspaces, setMessage, say],
+    [sessionId, workspaces, messageKey, setMessage, say],
   );
   const check = useCallback(
     async (pending: Pending) => {
@@ -466,20 +482,30 @@ export function GitPanel({
   };
   // A change whose answer never arrived is read back by its own ID, never sent again.
   useEffect(() => {
-    const pending = readPending(sessionId);
+    const pending = originalOnly ? null : readPending(sessionId);
     setUnconfirmed(null);
     if (pending) void check(pending);
-  }, [sessionId, check]);
+  }, [sessionId, check, originalOnly]);
   const query = useMemo(
     () => ({
       client: workspaces,
       hostId: workspaceId,
       projectId,
+      bindingId: readOnlyProject?.bindingId,
       revision,
       mode,
       scope: { kind: source, id: source === 'session' ? sessionId : projectId } as FileBrowseScope,
     }),
-    [workspaces, workspaceId, projectId, revision, mode, source, sessionId],
+    [
+      workspaces,
+      workspaceId,
+      projectId,
+      readOnlyProject?.bindingId,
+      revision,
+      mode,
+      source,
+      sessionId,
+    ],
   );
   const [loaded, setLoaded] = useState<{
     query: typeof query;
@@ -525,7 +551,7 @@ export function GitPanel({
   }, [status, workspaces, sessionId]);
   const id = useId();
   // Until the copy is known, the source is not: nothing is read yet.
-  const sourceKnown = chosen !== null || hasCopy !== null;
+  const sourceKnown = originalOnly || chosen !== null || hasCopy !== null;
   useEffect(() => {
     let live = true;
     const client = query.client;
@@ -543,6 +569,7 @@ export function GitPanel({
             target.kind === query.scope.kind &&
             target.hostId === query.hostId &&
             target.projectId === query.projectId &&
+            (query.bindingId === undefined || target.bindingId === query.bindingId) &&
             (target.kind === 'project'
               ? target.projectId === query.scope.id
               : target.sessionId === query.scope.id);
@@ -712,6 +739,8 @@ export function GitPanel({
       },
     };
     const command = { ...input, operationId: pending.operationId };
+    if (input.kind === 'commit' && keptInput<CommitDraft>(messageKey)?.text === input.message)
+      keepInput(messageKey, { text: input.message, submittedAs: pending.operationId });
     writePending(sessionId, pending);
     setBusy(pending);
     say(null);
@@ -766,8 +795,21 @@ export function GitPanel({
     }
     if (status?.target.kind !== 'session' || !workspaces?.gitChange || busy || unconfirmed) return;
     const { kind: _kind, ...target } = status.target;
+    const hashes =
+      body.kind === 'stage'
+        ? new Map(
+            status.entries
+              .filter((entry) => entry.worktreeStatus !== '.')
+              .map((entry) => [entry.path, entry.workingHash]),
+          )
+        : null;
     const command = {
       ...body,
+      ...(body.kind === 'stage' &&
+      hashes &&
+      body.paths.every((path) => hashes.get(path) !== undefined)
+        ? { workingHashes: body.paths.map((path) => hashes.get(path) ?? null) }
+        : {}),
       target,
       expect: { head: status.head.oid, indexHash: status.indexHash },
     } as GitInput;
@@ -777,7 +819,14 @@ export function GitPanel({
   const latestExecute = useRef(execute);
   latestExecute.current = execute;
   const commit = async () => {
-    if (!shown || stopped || author.blocked || !staged.length || status?.target.kind !== 'session')
+    if (
+      !shown ||
+      stopped ||
+      author.blocked ||
+      !staged.length ||
+      status?.truncated ||
+      status?.target.kind !== 'session'
+    )
       return;
     const { kind: _kind, ...target } = status.target;
     const expect = { head: status.head.oid, indexHash: status.indexHash };
@@ -841,7 +890,7 @@ export function GitPanel({
     return (
       <div
         role={cancelled ? 'status' : 'alert'}
-        className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-danger'}`}
+        className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-destructive'}`}
       >
         <span>{t(said.failed)}</span>
         {said.rebase &&
@@ -997,27 +1046,29 @@ export function GitPanel({
       aria-label={t('title')}
       className="flex min-w-0 flex-col gap-3"
     >
-      <div className="flex flex-wrap items-end gap-2">
-        <Select
-          label={t('source')}
-          value={source}
-          onValueChange={(value) => setSource(value as 'session' | 'project')}
-          options={[
-            { value: 'session', label: t('sessionSource') },
-            { value: 'project', label: t('projectSource') },
-          ]}
-        />
-        <Button
-          variant="tertiary"
-          disabled={!result}
-          onClick={() => {
-            setRevision((value) => value + 1);
-            onRefresh?.();
-          }}
-        >
-          {t('refresh')}
-        </Button>
-      </div>
+      {!originalOnly ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <Select
+            label={t('source')}
+            value={source}
+            onValueChange={(value) => setSource(value as 'session' | 'project')}
+            options={[
+              { value: 'session', label: t('sessionSource') },
+              { value: 'project', label: t('projectSource') },
+            ]}
+          />
+          <Button
+            variant="tertiary"
+            disabled={!result}
+            onClick={() => {
+              setRevision((value) => value + 1);
+              onRefresh?.();
+            }}
+          >
+            {t('refresh')}
+          </Button>
+        </div>
+      ) : null}
       {!result ? (
         <p role="status" className="text-caption text-muted-foreground">
           {t('loading')}
@@ -1095,7 +1146,7 @@ export function GitPanel({
                     }}
                   />
                   {proposalState === 'failed' ? (
-                    <p role="alert" className="text-caption text-danger">
+                    <p role="alert" className="text-caption text-destructive">
                       {t('proposal.failed')}
                     </p>
                   ) : null}
@@ -1104,6 +1155,7 @@ export function GitPanel({
                     <Button
                       type="submit"
                       disabled={
+                        status.truncated ||
                         (!message.trim() && !status.commitMessageModelReady) ||
                         proposalState === 'writing' ||
                         author.blocked ||
@@ -1317,7 +1369,7 @@ export function GitPanel({
                       onClick={() =>
                         void change({
                           kind: side === 'staged' ? 'unstage' : 'stage',
-                          paths: entries.map((entry) => entry.path),
+                          paths: changePaths(entries, side),
                         })
                       }
                     >
@@ -1358,7 +1410,7 @@ export function GitPanel({
                           onClick={() =>
                             void change({
                               kind: side === 'staged' ? 'unstage' : 'stage',
-                              paths: [entry.path],
+                              paths: changePaths([entry], side),
                             })
                           }
                         >

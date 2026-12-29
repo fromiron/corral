@@ -125,7 +125,7 @@ export function ConversationFind({
             <search
               data-conversation-find
               aria-label={t('findConversation')}
-              className="absolute top-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-md"
+              className="absolute top-2 right-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-surface-3"
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === 'Escape') {

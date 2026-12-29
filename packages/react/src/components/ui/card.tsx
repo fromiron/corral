@@ -20,7 +20,7 @@ import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
@@ -103,7 +103,6 @@ const CardGroup = forwardRef<HTMLDivElement, CardGroupProps>(
     ref,
   ) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const shape = useShape();
 
     const axis = columns > 1 ? 'xy' : 'y';
     // Card grids have generous whitespace, so only route gap clicks close by.
@@ -163,7 +162,9 @@ const CardGroup = forwardRef<HTMLDivElement, CardGroupProps>(
           className={cn(
             'relative grid',
             // The shared frame clips highlight and dividers; tiles clip themselves.
-            outlined && !separated && `border border-border/60 overflow-hidden ${shape.container}`,
+            outlined &&
+              !separated &&
+              `border border-border-subtle overflow-hidden ${shape.container}`,
             separated ? 'gap-2' : 'gap-0',
             className,
           )}
@@ -235,7 +236,6 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
     ref,
   ) => {
     const internalRef = useRef<HTMLDivElement>(null);
-    const shape = useShape();
     // Uses the prop directly: this card renders the SizeProvider its parts read.
     const sizeClasses = useSize(size);
     const compact = sizeClasses.variant === 'compact';
@@ -287,7 +287,7 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
     const tileShape = !group
       ? cn(shape.container, 'overflow-hidden')
       : separated && outlined
-        ? cn(shape.container, 'overflow-hidden border border-border/60')
+        ? cn(shape.container, 'overflow-hidden border border-border-subtle')
         : '';
 
     // A stretched overlay makes the whole card clickable without nesting
@@ -361,7 +361,10 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
                 ? cn('flex flex-row items-center', compact ? 'gap-2.5 pl-3' : 'gap-3 pl-4')
                 : cn('flex flex-col', compact ? 'pb-3' : 'pb-4'),
             // No group highlight, so standalone cards tint on hover.
-            !group && clickable && !disabled && 'transition-colors duration-80 hover:bg-hover',
+            !group &&
+              clickable &&
+              !disabled &&
+              'transition-colors duration-(--duration-fast) hover:bg-hover',
             // Inline headers make room for the corner dismiss while it's shown.
             dismissible &&
               isInline &&
@@ -390,14 +393,14 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
           {showBottom && (
             <span
               aria-hidden
-              className="absolute inset-x-0 bottom-0 h-px bg-border/60 pointer-events-none -z-10"
+              className="absolute inset-x-0 bottom-0 h-px bg-border-subtle pointer-events-none -z-10"
             />
           )}
           {showRight && (
             <span
               aria-hidden
               className={cn(
-                'absolute top-0 right-0 w-px bg-border/60 pointer-events-none -z-10',
+                'absolute top-0 right-0 w-px bg-border-subtle pointer-events-none -z-10',
                 showBottom ? 'bottom-px' : 'bottom-0',
               )}
             />
@@ -413,14 +416,14 @@ const Card = forwardRef<HTMLDivElement, CardProps>(
               onClick={onDismiss}
               aria-label="Dismiss"
               className={cn(
-                'absolute right-2 top-2 z-30 flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors duration-80',
+                'absolute right-2 top-2 z-30 flex h-7 w-7 items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors duration-(--duration-fast)',
                 focusRing,
                 // Over an image the icon needs its own backdrop.
                 hasImage ? 'bg-card/70 backdrop-blur-sm hover:bg-card' : 'hover:bg-hover',
                 // pointer-events gates with opacity so the hidden control can't
                 // swallow taps (no hover on touch); keyboard focus still reaches it.
                 dismissOnHover &&
-                  'pointer-events-none opacity-0 transition-opacity duration-80 group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
+                  'pointer-events-none opacity-0 transition-opacity duration-(--duration-fast) group-hover/card:pointer-events-auto group-hover/card:opacity-100 group-focus-within/card:pointer-events-auto group-focus-within/card:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100',
                 shape.button,
               )}
             >
@@ -504,7 +507,7 @@ const CardTitle = forwardRef<HTMLSpanElement, HTMLAttributes<HTMLSpanElement>>(
         </span>
         <span
           className={cn(
-            'col-start-1 row-start-1 min-w-0 overflow-hidden text-ellipsis text-foreground transition-[font-variation-settings] duration-80',
+            'col-start-1 row-start-1 min-w-0 overflow-hidden text-ellipsis text-foreground transition-[font-variation-settings] duration-(--duration-fast)',
             trim,
           )}
           style={{
@@ -630,7 +633,6 @@ interface CardMediaProps {
 
 function CardMedia({ logo, logoAlt, icon: Icon, size = 22, className }: CardMediaProps) {
   const { orientation } = useContext(CardContext);
-  const shape = useShape();
   const sizeClasses = useSize();
   const compact = sizeClasses.variant === 'compact';
   // Stacked: mb-2 + the header's gap-1 makes a 12px gap below.
@@ -702,7 +704,7 @@ function CardImage({ src, alt, className }: CardImageProps) {
       // Fixed 2px radius in every layout. The inset outline keeps pale images
       // edged without changing geometry.
       className={cn(
-        'object-cover rounded-[2px] outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10',
+        'object-cover rounded-xs outline-1 -outline-offset-1 outline-black/10 dark:outline-white/10',
         orientation === 'inline' ? 'size-40 shrink-0' : 'w-full aspect-[16/9]',
         className,
       )}

@@ -16,7 +16,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  focusRing,
+  focusRingOutside,
   fontWeights,
   Meter,
   shortTree,
@@ -42,14 +42,18 @@ const SourceCode = lazy(() =>
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const pathText = 'min-w-0 font-mono [overflow-wrap:anywhere]';
-const pathLink = cn(pathText, focusRing, 'block w-fit max-w-full py-1 text-caption underline');
+const pathLink = cn(
+  pathText,
+  focusRingOutside,
+  'block w-fit max-w-full py-1 text-caption underline',
+);
 
 export function useGuideTranslations() {
   const locale = useLocale();
   return createTranslator({ locale, messages: reviewGuideMessages[locale === 'ko' ? 'ko' : 'en'] });
 }
 
-function generationFailure(error: unknown) {
+export function generationFailure(error: unknown) {
   if (error instanceof ApiError) {
     switch (error.code) {
       case 'COMMAND_NOT_SUPPORTED':
@@ -74,7 +78,7 @@ function reviewFile(sessionId: string, scope: ReviewGuideScope, file?: string) {
   } as const;
 }
 
-function fileLabel(path: string, line?: number, endLine = line) {
+export function fileLabel(path: string, line?: number, endLine = line) {
   if (line === undefined) return path;
   return `${path}:${line}${endLine === line ? '' : `–${endLine}`}`;
 }
@@ -170,7 +174,9 @@ export function ReviewGuideSection({
   brief,
   actions,
   focusRequest,
+  stopsElsewhere = false,
 }: {
+  stopsElsewhere?: boolean;
   brief: ProofBriefView;
   actions?: GuideActions | undefined;
   focusRequest?: number | undefined;
@@ -243,6 +249,7 @@ export function ReviewGuideSection({
   ) : null;
   const generate =
     actions &&
+    !(stale && stopsElsewhere && !delta) &&
     !empty &&
     !prDrift &&
     !unavailable &&
@@ -268,7 +275,7 @@ export function ReviewGuideSection({
           id={headingId}
           ref={reveal}
           tabIndex={-1}
-          className={cn(inRow ? 'sr-only' : 'm-0 min-w-0 text-subtitle', focusRing)}
+          className={cn(inRow ? 'sr-only' : 'm-0 min-w-0 text-subtitle', focusRingOutside)}
           style={semibold}
         >
           {t('title')}
@@ -364,6 +371,7 @@ export function ReviewGuideSection({
           scope={scope}
           guide={guide}
           heading={heading}
+          stops={!stopsElsewhere || Boolean(delta)}
         />
       ) : null}
       {actions?.markRead && !stale && !prDrift ? (
@@ -393,7 +401,9 @@ function GuideContent({
   sessionId,
   scope,
   heading,
+  stops,
 }: {
+  stops: boolean;
   guide: ReviewGuideView;
   sessionId: string;
   scope: ReviewGuideScope;
@@ -543,7 +553,7 @@ function GuideContent({
             </Dialog>
           </div>
         ) : null}
-        {guide.stops.length ? (
+        {!stops ? null : guide.stops.length ? (
           <div className="flex min-w-0 flex-col gap-2">
             <h4 className="m-0 text-body" style={semibold}>
               {t('walkthrough')}

@@ -17,10 +17,10 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRing, focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { nestedRadius, useShape } from '../../lib/shape-context.tsx';
+import { nestedRadius, shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { surfaceClasses } from '../../lib/surface-classes.ts';
@@ -275,7 +275,6 @@ function SaturationSquare({ h, s, v, label, onChange }: SaturationSquareProps) {
   const [focused, setFocused] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
-  const shape = useShape();
   // Nested inside the panel's 12px padding (p-3).
   const radius = nestedRadius(shape.containerRadius, 12);
 
@@ -512,7 +511,6 @@ function HexInput({
   const [draft, setDraft] = useState(value);
   const [invalid, setInvalid] = useState(false);
   const interactingRef = useRef(false);
-  const shape = useShape();
   const sizeClasses = useSize();
   const compact = sizeClasses.variant === 'compact';
   const messageId = useId();
@@ -540,7 +538,7 @@ function HexInput({
       <div
         className={cn(
           // Touch screens use 16px digits; halve the inset to fit them.
-          'flex select-none items-center bg-transparent px-2 transition-colors duration-80 hover:bg-hover focus-within:outline-2 focus-within:outline-[color:var(--focus-ring)] focus-within:outline-offset-2 focus-within:outline-solid active:bg-active pointer-coarse:px-1',
+          'flex select-none items-center bg-transparent px-2 transition-colors duration-(--duration-fast) hover:bg-hover focus-within:focus-ring active:bg-active pointer-coarse:px-1',
           invalid && 'shadow-[inset_0_0_0_1px_var(--destructive)]',
           sizeClasses.control,
           shape.input,
@@ -622,7 +620,6 @@ interface EyeDropperGlobal {
 }
 
 function EyeDropperButton({ label, onPick }: { label: string; onPick: (hex: string) => void }) {
-  const shape = useShape();
   const sizeClasses = useSize();
   const icons = useIcons();
   const PipetteIcon = icons.pipette;
@@ -651,7 +648,7 @@ function EyeDropperButton({ label, onPick }: { label: string; onPick: (hex: stri
         onClick={handleClick}
         aria-label={label}
         className={cn(
-          'flex shrink-0 cursor-pointer items-center justify-center bg-transparent text-muted-foreground transition-colors duration-80 hover:bg-hover hover:text-foreground active:bg-active',
+          'flex shrink-0 cursor-pointer items-center justify-center bg-transparent text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-hover hover:text-foreground active:bg-active',
           focusRing,
           sizeClasses.control,
           sizeClasses.px,
@@ -675,7 +672,6 @@ interface ColorTileProps {
 
 // The inset hairline keeps white or near-background colors visible.
 function ColorTile({ color, size = 24, className, style }: ColorTileProps) {
-  const shape = useShape();
   return (
     <span
       className={cn('relative inline-block shrink-0 overflow-hidden', shape.bg, className)}
@@ -696,7 +692,6 @@ function ColorTile({ color, size = 24, className, style }: ColorTileProps) {
 
 const ColorSwatch = forwardRef<HTMLButtonElement, ColorSwatchProps>(
   ({ color, size = 28, selected, label, className, onMouseEnter, onMouseLeave, ...props }, ref) => {
-    const shape = useShape();
     const [hovered, setHovered] = useState(false);
     // Hairline, a 2px background gap, then the ring; the gap keeps it readable
     // on any swatch color.
@@ -712,8 +707,8 @@ const ColorSwatch = forwardRef<HTMLButtonElement, ColorSwatchProps>(
         aria-label={label ?? color}
         aria-pressed={selected ?? false}
         className={cn(
-          'relative shrink-0 cursor-pointer overflow-hidden transition-shadow duration-80',
-          focusRing,
+          'relative shrink-0 cursor-pointer overflow-hidden transition-shadow duration-(--duration-fast)',
+          focusRingOutside,
           shape.bg,
           className,
         )}
@@ -853,7 +848,6 @@ const ColorPicker = forwardRef<HTMLDivElement, ColorPickerProps>(
       [hsv.h, emit],
     );
 
-    const shape = useShape();
     const substrate = useSurface();
     // Announce the panel's level so popups elevate above it.
     const pickerLevel = Math.max(substrate, 3);
@@ -938,7 +932,6 @@ const ColorPickerPopover = forwardRef<HTMLDivElement, ColorPickerPopoverProps>(
     const isOpenControlled = openProp !== undefined;
     const [internalOpen, setInternalOpen] = useState(defaultOpen);
     const open = isOpenControlled ? openProp : internalOpen;
-    const shape = useShape();
     // Uses the prop directly: these hooks run outside the SizeProvider below.
     const sizeClasses = useSize(size);
     const compact = sizeClasses.variant === 'compact';
@@ -1004,7 +997,7 @@ const ColorPickerPopover = forwardRef<HTMLDivElement, ColorPickerPopoverProps>(
           <div ref={ref} className="inline-flex">
             <Popover.Trigger
               className={cn(
-                'flex cursor-pointer items-center border border-border bg-transparent transition-colors duration-80 hover:bg-hover',
+                'flex cursor-pointer items-center border border-border bg-transparent transition-colors duration-(--duration-fast) hover:bg-hover',
                 focusRing,
                 sizeClasses.gap,
                 sizeClasses.control,

@@ -17,7 +17,7 @@ import { focusRing } from '../../lib/focus.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
 import { labelParts } from '../../lib/label-parts.tsx';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { useSizeVariant } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
@@ -25,7 +25,7 @@ const surfaceVariants = cva(
   [
     // whitespace-nowrap: labels never wrap, so tight rows don't squeeze the button.
     'group relative isolate inline-flex items-center justify-center cursor-pointer select-none whitespace-nowrap',
-    'transition-colors duration-80',
+    'transition-colors duration-(--duration-fast)',
     'disabled:opacity-50 disabled:pointer-events-none',
     focusRing,
   ],
@@ -40,12 +40,11 @@ const surfaceVariants = cva(
       },
       // default = 36px control height, compact = 28px for dense surfaces.
       size: {
-        default: 'h-9 px-4 text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] gap-1.5',
-        compact:
-          'h-7 px-3 text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] gap-1',
-        row: 'h-auto min-h-9 min-w-0 justify-start whitespace-normal px-2 py-1.5 text-left text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] gap-2',
+        default: 'h-9 px-4 text-body gap-1.5',
+        compact: 'h-7 px-3 text-body-compact gap-1',
+        row: 'h-auto min-h-9 min-w-0 justify-start whitespace-normal px-2 py-1.5 text-left text-body gap-2',
         'row-compact':
-          'h-auto min-h-7 min-w-0 justify-start whitespace-normal px-2 py-1 text-left text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)] gap-2',
+          'h-auto min-h-7 min-w-0 justify-start whitespace-normal px-2 py-1 text-left text-body-compact gap-2',
         icon: 'h-9 w-9 p-0 [&_svg]:h-4 [&_svg]:w-4',
         'icon-compact': 'h-7 w-7 p-0 [&_svg]:h-3.5 [&_svg]:w-3.5',
       },
@@ -102,7 +101,7 @@ interface SurfaceProps
    double up with their spread. */
 const bgVariants: Record<string, string> = {
   primary:
-    '[--btn-bg:var(--foreground)] group-hover:[--btn-bg:color-mix(in_oklab,var(--foreground)_90%,var(--background))] group-active:[--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
+    'group-focus-visible:inset-1 group-focus-visible:rounded-sm [--btn-bg:var(--foreground)] group-hover:[--btn-bg:color-mix(in_oklab,var(--foreground)_90%,var(--background))] group-active:[--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
   secondary:
     '[--btn-bg:var(--tint)] group-hover:[--btn-bg:var(--tint-hover)] group-active:[--btn-bg:var(--tint)] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
   // The border ring hands off from an outer to an inset shadow when pressed,
@@ -117,7 +116,7 @@ const bgVariants: Record<string, string> = {
    geometric press-collapse still reacts on top. */
 const activeBgVariants: Record<string, string> = {
   primary:
-    '[--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
+    'group-focus-visible:inset-1 group-focus-visible:rounded-sm [--btn-bg:color-mix(in_oklab,var(--foreground)_80%,var(--background))] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
   secondary:
     '[--btn-bg:var(--tint)] bg-[var(--btn-bg)] shadow-[0_0_0_1px_var(--btn-bg)] group-active:shadow-[0_0_0_0px_var(--btn-bg)]',
   tertiary:
@@ -171,7 +170,6 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
     const isRow = resolvedSize === 'row' || resolvedSize === 'row-compact';
     const iconSize = isCompact ? 14 : 16;
     const spinnerSizeClass = isCompact ? 'h-7 w-7' : 'h-9 w-9';
-    const shape = useShape();
     const bgClass = active
       ? activeBgVariants[variant ?? 'primary']
       : bgVariants[variant ?? 'primary'];
@@ -181,7 +179,7 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
         <span
           aria-hidden
           className={cn(
-            'absolute inset-px rounded-[inherit] transition-[box-shadow,background-color] [transition-duration:160ms,80ms] [transition-timing-function:cubic-bezier(0.23,1,0.32,1),ease] group-active:[transition-duration:80ms,80ms]',
+            'absolute inset-px rounded-[inherit] transition-[box-shadow,background-color] [transition-duration:var(--duration-moderate),var(--duration-fast)] [transition-timing-function:var(--ease-out-soft),ease] group-active:[transition-duration:var(--duration-fast)]',
             bgClass,
           )}
         />
@@ -211,17 +209,13 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
                     strokeWidth="1.125"
                     strokeLinecap="round"
                     pathLength="100"
-                    style={{
-                      strokeDasharray: '15 85',
-                      animation:
-                        'spinner-move 2s linear infinite, spinner-dash 4s ease-in-out infinite',
-                    }}
+                    className="spinner-arc"
                   />
                 </svg>
               </span>
             </>
           ) : isIconOnly ? (
-            <span className="contents [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 group-hover:[&_svg]:stroke-[2]">
+            <span className="contents [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-(--duration-fast) group-hover:[&_svg]:stroke-[2]">
               {label}
             </span>
           ) : (
@@ -230,7 +224,7 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
                 <LeadingIcon
                   size={iconSize}
                   strokeWidth={1.5}
-                  className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
+                  className="transition-[stroke-width] duration-(--duration-fast) group-hover:stroke-[2]"
                 />
               )}
               {labelParts(label)}
@@ -238,7 +232,7 @@ const ButtonSurface = forwardRef<HTMLButtonElement, SurfaceProps>(
                 <TrailingIcon
                   size={iconSize}
                   strokeWidth={1.5}
-                  className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
+                  className="transition-[stroke-width] duration-(--duration-fast) group-hover:stroke-[2]"
                 />
               )}
             </>
@@ -292,11 +286,11 @@ function toneClass(tone: ButtonTone | undefined, variant: ButtonVariant) {
   if (tone === 'destructive')
     return variant === 'primary'
       ? '[--foreground:var(--destructive)] [--background:var(--destructive-contrast)]'
-      : 'text-destructive-foreground hover:text-destructive-foreground';
+      : 'text-destructive hover:text-destructive';
   if (tone === 'warning')
     return variant === 'primary'
       ? '[--foreground:var(--warning)] [--background:var(--warning-contrast)]'
-      : 'text-warning-foreground hover:text-warning-foreground';
+      : 'text-warning hover:text-warning';
   return undefined;
 }
 

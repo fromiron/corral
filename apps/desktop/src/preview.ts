@@ -5,7 +5,11 @@ import {
   type PreviewCaptureSurface,
   previewCaptureOptions,
 } from './preview-capture.ts';
-import { previewRequestAllowed, validatePreviewTarget } from './preview-policy.ts';
+import {
+  previewRequestAllowed,
+  samePreviewTarget,
+  validatePreviewTarget,
+} from './preview-policy.ts';
 import { applyLeaseRules } from './preview-session.ts';
 
 /** Native preview surfaces have no preload, app cookie jar, or renderer IPC capability. */
@@ -29,23 +33,27 @@ export class DesktopPreviews {
     const key = `${sessionId}/${leaseId}`;
     const epoch = this.epochs.get(key) ?? 0;
     const current = this.windows.get(key);
-    if (current && !current.isDestroyed()) {
-      current.show();
-      current.focus();
-      return;
-    }
     const target = structuredClone(
       validatePreviewTarget(await this.resolveTarget(sessionId, leaseId)),
     );
-    if (target.shared) throw new Error('Open the managed preview in its browser tab');
-    if (generation !== this.generation || epoch !== (this.epochs.get(key) ?? 0))
+    if (
+      generation !== this.generation ||
+      epoch !== (this.epochs.get(key) ?? 0) ||
+      (current && this.windows.get(key) !== current)
+    )
       throw new Error('Preview was closed');
     const opened = this.windows.get(key);
     if (opened && !opened.isDestroyed()) {
+      const surface = this.views.get(key);
+      if (!surface || !samePreviewTarget(surface.target, target)) {
+        opened.close();
+        throw new Error('Preview lease changed');
+      }
       opened.show();
       opened.focus();
       return;
     }
+    if (target.shared) throw new Error('Open the managed preview in its browser tab');
     const partition = session.fromPartition(`preview-${crypto.randomUUID()}`, { cache: false });
     applyLeaseRules(partition, target);
     const window = new BrowserWindow({
@@ -68,12 +76,11 @@ export class DesktopPreviews {
       contents: view.webContents,
       target,
       revision: 0,
-      captureEpoch: 0,
     };
     this.views.set(key, surface);
     view.webContents.on('did-start-navigation', () => {
       surface.revision++;
-      this.cancelCapture(sessionId, leaseId);
+      surface.cancel?.();
     });
     view.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     window.contentView.addChildView(view);
@@ -88,18 +95,20 @@ export class DesktopPreviews {
     view.webContents.on('will-navigate', (event, url) => {
       if (!previewRequestAllowed(target, url)) event.preventDefault();
     });
+    const checkLease = async () => {
+      const valid = await this.resolveTarget(sessionId, leaseId)
+        .then((next) => samePreviewTarget(target, next))
+        .catch(() => false);
+      if (window.isDestroyed()) return false;
+      if (!valid) window.close();
+      return valid;
+    };
     view.webContents.on('before-input-event', (event, input) => {
       if ((input.control || input.meta) && input.key.toLowerCase() === 'r') {
         event.preventDefault();
-        void this.resolveTarget(sessionId, leaseId)
-          .then((next) => {
-            if (JSON.stringify(validatePreviewTarget(next)) !== JSON.stringify(target)) {
-              window.close();
-              return;
-            }
-            if (!view.webContents.isDestroyed()) view.webContents.reload();
-          })
-          .catch(() => window.close());
+        void checkLease().then((valid) => {
+          if (valid && !view.webContents.isDestroyed()) view.webContents.reload();
+        });
       }
     });
     this.windows.set(key, window);
@@ -107,22 +116,14 @@ export class DesktopPreviews {
     const watch = setInterval(() => {
       if (checking) return;
       checking = true;
-      void this.resolveTarget(sessionId, leaseId)
-        .then((next) => {
-          const active = validatePreviewTarget(next);
-          if (JSON.stringify(active) !== JSON.stringify(target)) window.close();
-        })
-        .catch(() => {
-          if (!window.isDestroyed()) window.close();
-        })
-        .finally(() => {
-          checking = false;
-        });
+      void checkLease().finally(() => {
+        checking = false;
+      });
     }, 1000);
     watch.unref();
     window.on('closed', () => {
       clearInterval(watch);
-      this.cancelCapture(sessionId, leaseId);
+      surface.cancel?.();
       this.views.delete(key);
       this.windows.delete(key);
       if (!view.webContents.isDestroyed()) view.webContents.close();
@@ -143,7 +144,6 @@ export class DesktopPreviews {
     const surface = this.views.get(key),
       window = this.windows.get(key);
     if (!surface || !window || window.isDestroyed()) throw new Error('Open this preview first');
-    this.cancelCapture(sessionId, leaseId);
     return capturePreviewSelection({
       sessionId,
       leaseId,
@@ -151,7 +151,6 @@ export class DesktopPreviews {
       options,
       alive: () => this.views.get(key) === surface && !window.isDestroyed(),
       resolveTarget: () => this.resolveTarget(sessionId, leaseId),
-      cancel: () => this.cancelCapture(sessionId, leaseId),
       reveal: () => {
         window.show();
         window.focus();
@@ -160,11 +159,7 @@ export class DesktopPreviews {
   }
 
   cancelCapture(sessionId: string, leaseId: string) {
-    const surface = this.views.get(`${sessionId}/${leaseId}`);
-    if (surface) {
-      surface.captureEpoch++;
-      surface.cancel?.();
-    }
+    this.views.get(`${sessionId}/${leaseId}`)?.cancel?.();
   }
 
   closeAll() {

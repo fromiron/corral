@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { open, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type Bundle, bundledManifest, validBundle } from './bundle.ts';
+import { type Bundle, bundledManifest, STAMP, validBundle, WHEEL } from './bundle.ts';
 import { extractZipMember } from './zip.ts';
 
 export type InstallState = 'current' | 'stale' | 'missing' | 'unsupported';
@@ -27,8 +27,12 @@ export interface InstallOptions {
   onProgress?(progress: InstallProgress): void;
 }
 
-const STAMP = 'install.json';
-const WHEEL = 'runtime.whl.part';
+function olderRelease(name: string, current: string) {
+  const [, prefix, release] = /^(.+-)(0|[1-9]\d*)$/.exec(current) ?? [];
+  if (!prefix || !name.startsWith(prefix)) return false;
+  const version = name.slice(prefix.length);
+  return /^(0|[1-9]\d*)$/.test(version) && Number(version) < Number(release);
+}
 
 export function bundleDir(root: string, bundle: Bundle = bundledManifest()): string {
   return join(root, bundle.release);
@@ -61,9 +65,9 @@ export function installState(
     return 'missing';
   }
   const other = entries.some((name) => {
-    if (name === bundle.release) return false;
+    if (!olderRelease(name, bundle.release)) return false;
     const found = readStamp(join(root, name));
-    return typeof found?.release === 'string' && found.target === target;
+    return found?.release === name && found.target === target;
   });
   return other ? 'stale' : 'missing';
 }
@@ -74,18 +78,13 @@ export function installState(
  */
 export function removeMeetingReleases(root: string, bundle: Bundle = bundledManifest()): void {
   try {
-    rmSync(bundleDir(root, bundle), { recursive: true, force: true });
-    let names: string[] = [];
-    try {
-      names = readdirSync(root);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      if (name === bundle.release) continue;
+    if (!existsSync(root)) return;
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const { name } = entry;
+      if (!entry.isDirectory() || (name !== bundle.release && !olderRelease(name, bundle.release)))
+        continue;
       const dir = join(root, name);
-      const stamp = readStamp(dir);
-      if (typeof stamp?.release === 'string') rmSync(dir, { recursive: true, force: true });
+      if (readStamp(dir)?.release === name) rmSync(dir, { recursive: true, force: true });
     }
   } catch (error) {
     const code = (error as { code?: unknown }).code;

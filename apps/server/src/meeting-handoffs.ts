@@ -32,7 +32,7 @@ import {
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { queuedCheckNames } from './background-checks/queue-read.ts';
+import { queuedCheckNames, skippedRunChecks } from './background-checks/queue-read.ts';
 import type { PreparedScheduleCopy, WorkspaceService } from './files/service.ts';
 import type { HarnessService } from './harness/service.ts';
 
@@ -56,7 +56,10 @@ function resultConditions(
   runId: string,
   work: ResultConditions,
   repairCount: number,
-): Pick<MeetingWorkResult, 'round' | 'checks' | 'review' | 'goal' | 'adoption' | 'reason'> {
+): Pick<
+  MeetingWorkResult,
+  'round' | 'checks' | 'additionalChecks' | 'review' | 'goal' | 'adoption' | 'reason'
+> {
   const checks =
     work.checks?.filter(
       (check) =>
@@ -72,10 +75,15 @@ function resultConditions(
     ...(work.options.checkIds ?? []),
     ...checks.map((check) => check.commandId),
   ]);
+  const additionalChecks = skippedRunChecks(db, runId).flatMap(
+    ({ commandId, name, reason, missingCommand }) =>
+      names.has(commandId) ? [] : [{ name, reason, ...(missingCommand ? { missingCommand } : {}) }],
+  );
   const review = work.reviews?.findLast((item) => item.target.runId === runId);
   const goal = work.judgements?.findLast((item) => item.runId === runId);
   return {
     round: repairCount + 1,
+    ...(additionalChecks.length ? { additionalChecks } : {}),
     checks: [...names].map((id) => {
       const check = checks.findLast((c) => c.commandId === id);
       const name =
@@ -394,7 +402,7 @@ export class MeetingHandoffService {
     const pending = this.pending.get(stored.start.commandId);
     if (pending) return pending.background ? this.view(stored) : pending.work;
     if (parsed.data.targetHasDraft) {
-      if (stored.receipt.state === 'drafted' && !stored.receipt.reason) {
+      if (stored.receipt.state === 'drafted' && stored.receipt.reason !== 'draft_open') {
         explain(stored, HELD.draft_open, 'draft_open');
         this.save(stored);
         this.updateEntry(stored);
@@ -439,6 +447,7 @@ export class MeetingHandoffService {
       !target ||
       target.archivedAt ||
       target.meeting ||
+      target.reviewPrOrigin ||
       !this.db
         .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL')
         .get(target.projectId) ||
@@ -718,7 +727,13 @@ export class MeetingHandoffService {
                   { now, sessionId: `session_handoff_${key}` },
                 ),
               );
-        if (!target || target.meeting || target.archivedAt || target.projectId !== source.projectId)
+        if (
+          !target ||
+          target.meeting ||
+          target.reviewPrOrigin ||
+          target.archivedAt ||
+          target.projectId !== source.projectId
+        )
           throw new MeetingHandoffError(
             'The target must be an unarchived work session in this project.',
           );

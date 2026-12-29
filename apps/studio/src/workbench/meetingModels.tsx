@@ -77,6 +77,7 @@ export function useMeetingModels(disabled: boolean) {
       />
     );
   return {
+    live: liveModels,
     field,
     pick,
     nameOf,

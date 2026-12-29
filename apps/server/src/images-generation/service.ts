@@ -387,8 +387,12 @@ export class ImageGenerationService {
     references: ImageReference[],
     left: AbortSignal,
   ): Promise<Buffer> {
+    if (left.aborted)
+      throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
     const resolved = await this.resolve(args.profileId);
     const key = await resolved?.apiKey();
+    if (left.aborted)
+      throw new ImageGenerationUnavailable('image generation cancelled', 'not_started');
     if (!resolved || !key)
       throw new ImageGenerationUnavailable(
         'configure an image generation profile in model settings',

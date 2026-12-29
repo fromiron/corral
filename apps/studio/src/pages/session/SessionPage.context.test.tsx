@@ -64,7 +64,6 @@ vi.mock('../../workbench/useMentionSearch.ts', () => ({
   useMentionSearch: () => async () => ({ items: [], unread: [] }),
 }));
 vi.mock('../../workbench/ImageAttachments.tsx', () => ({
-  ImageAttachmentPicker: () => null,
   ImageAttachmentList: () => null,
   useImageUploads: () => ({ available: false, busy: false, upload: async () => [] }),
 }));
@@ -330,11 +329,11 @@ it('shows simulation for the default on a server with live models switched off',
   const f = await mount('simulation_default', null);
   const picker = f.container.querySelector('[data-slot="model-picker-trigger"]');
   expect(picker?.textContent).toContain('Simulation');
-  expect(picker?.getAttribute('aria-description') ?? '').not.toMatch(/model-a|Unavailable profile/);
+  expect(picker?.getAttribute('aria-description') ?? '').not.toMatch(/model-a|Unavailable model/);
   await f.click('Model: Simulation');
   const dialog = document.querySelector('[role="dialog"]');
   expect(dialog?.textContent).toContain('No live model is called');
-  expect(dialog?.textContent).not.toMatch(/demo|model-a|Unavailable profile/i);
+  expect(dialog?.textContent).not.toMatch(/demo|model-a|Unavailable model/i);
   expect(dialog?.querySelector('[role="option"], [role="radio"]')).toBeNull();
 });
 

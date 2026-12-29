@@ -520,6 +520,16 @@ describe('the table of room and panel states', () => {
     },
   );
 
+  it('uncovers the answer when Back returns to a panel that was withdrawn before review', () => {
+    const { state } = reducePanel(
+      withTabs('drawer'),
+      { type: 'history', search: { panel: 'changes' }, returnToChat: true },
+      narrow(),
+    );
+    expect(state.presentation).toBe('withdrawn');
+    expect(state.selected).toBe('changes');
+  });
+
   it.each(ROWS)('Back/Forward to compose: %s, room %s → 닫힘', (from, room) => {
     const { state } = reducePanel(
       withTabs(from),

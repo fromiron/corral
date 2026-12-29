@@ -6,6 +6,7 @@ import {
   cn,
   DisclosureChevron,
   focusRing,
+  focusRingOutside,
   fontWeights,
   Menu,
   MenuItem,
@@ -110,7 +111,10 @@ export function HandoffRow({
                 to="/sessions/$sessionId"
                 params={{ sessionId: outgoing ? receipt.targetSessionId : receipt.sourceSessionId }}
                 title={t(outgoing ? 'targetLink' : 'sourceLink')}
-                className={cn('line-clamp-2 rounded-sm wrap-anywhere hover:underline', focusRing)}
+                className={cn(
+                  'line-clamp-2 rounded-sm wrap-anywhere hover:underline',
+                  focusRingOutside,
+                )}
                 style={{ fontVariationSettings: fontWeights.semibold }}
               >
                 {subject}
@@ -199,7 +203,7 @@ export function HandoffRow({
         </div>
       </div>
       <Collapse open={open} id={details}>
-        <div className="flex flex-col gap-3 pt-1 pl-6">
+        <div className="flex flex-col gap-3 pt-1 pb-1 pl-6">
           {decision ? (
             <DecisionDocument
               content={decision.content}

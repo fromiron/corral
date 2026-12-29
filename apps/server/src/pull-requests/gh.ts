@@ -29,6 +29,16 @@ export function ghReadFailure(result: GhResult) {
   return isGhSignedOut(result) ? 'gh_signed_out' : 'read_failed';
 }
 
+export async function prViewer(gh: GhRunner) {
+  const result = await gh(['api', 'user', '--jq', '.node_id']).catch(
+    (): GhResult => ({ code: 1, stdout: '' }),
+  );
+  const id = result.stdout.trim();
+  return result.code === 0 && /^[\w+/=-]+$/.test(id) && id !== 'null'
+    ? ({ id } as const)
+    : ({ kind: ghReadFailure(result) } as const);
+}
+
 export async function repositoryReadFailure(gh: GhRunner, result: GhResult) {
   const kind = ghReadFailure(result);
   if (

@@ -15,9 +15,8 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  EmptyState,
   EmptyView,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Input,
   Menu,
@@ -166,7 +165,7 @@ export function HarnessPreviewView({ preview }: { preview: HarnessPreview }) {
         preview.sections.map((section) => (
           <details key={section.name} open>
             <summary className="cursor-pointer text-body">{section.name}</summary>
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-3 text-caption">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hover p-3 text-caption">
               {section.text}
             </pre>
           </details>
@@ -737,7 +736,7 @@ export function HarnessManager({
       ))}
     </LibraryTiles>
   ) : !loaded ? null : profiles.length ? (
-    <EmptyState title={r('noMatches')} />
+    <EmptyView title={r('noMatches')} />
   ) : (
     <EmptyView
       title={r('emptyHarness')}
@@ -1063,7 +1062,7 @@ export function HarnessManager({
           )
         : null}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

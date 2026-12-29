@@ -14,22 +14,30 @@ import {
   type PrFileOrigin,
   type PrHowItRan,
   type ProofBriefView,
-  type ProofProvenance,
-  PrProofBrief,
+  type PrProofBrief,
   PrTesting,
   ResourcePath,
   type RunResultBundle,
   type RunStatus,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { type RunSnapshot, shareableVisuals } from '@corral/core';
+import { type RunSnapshot, summarizeChecks } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupFor } from '../attempt-groups/read.ts';
-import { readCheckQueue } from '../background-checks/queue-read.ts';
-import { observedPair, type RecordedChecks } from './evidence.ts';
+import { readCheckQueue, readRunChecks } from '../background-checks/queue-read.ts';
+import { checksCompare } from '../proof-brief/assemble.ts';
+import { proofReports } from '../proof-brief/reports.ts';
+import {
+  CHECKS_KEPT,
+  proofBriefFact,
+  proofRows,
+  type RecordedChecks,
+  recordedTesting,
+} from './evidence.ts';
 
 export const FILES_KEPT = 2000;
-const CHECKS_KEPT = 200;
+export { proofBriefFact };
+
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type Opened = Pick<PrBlockInput, 'summaryOrigin'> & {
@@ -61,106 +69,13 @@ export interface PrBlockInputDeps {
 export const blockInputHash = (input: unknown) =>
   createHash('sha256').update(canonicalJson(input)).digest('hex');
 
-const VERDICT = { pass: 'passed', fail: 'failed', inconclusive: 'inconclusive' } as const;
-const settled = (verdict: string | null): verdict is keyof typeof VERDICT =>
-  verdict !== null && verdict in VERDICT;
-const QUEUE_VERDICT = { waiting: 'queued', running: 'running', skipped: 'skipped' } as const;
-
 export function testingFact(
   checks: RecordedChecks,
   tree: string,
   queue: readonly CheckQueueEntry[],
 ): Fact<PrTesting> {
-  const names = new Map<string, string>();
-  for (const check of checks.registered) names.set(check.id, check.name);
-  for (const run of checks.runsNewestFirst)
-    if (!names.has(run.commandId)) names.set(run.commandId, run.name);
-  for (const entry of queue)
-    if (!names.has(entry.commandId)) names.set(entry.commandId, entry.name);
-  const value = {
-    tree,
-    checks: [...names].slice(0, CHECKS_KEPT).flatMap(([id, name]): PrTesting['checks'] => {
-      const label = name.trim().slice(0, 500);
-      if (!label) return [];
-      const own = checks.runsNewestFirst.filter((run) => run.commandId === id);
-      const done = own.filter((run) => run.state === 'completed' && settled(run.verdict));
-      const verdict = done.find((run) => run.tree === tree)?.verdict ?? null;
-      const last = done.find((run) => run.tree !== tree);
-      const elsewhere = last && settled(last.verdict) ? VERDICT[last.verdict] : null;
-      if (settled(verdict)) return [{ label, verdict: VERDICT[verdict], elsewhere: null }];
-      const queued = queue.findLast((entry) => entry.commandId === id);
-      if (queued) return [{ label, verdict: QUEUE_VERDICT[queued.state], elsewhere }];
-      const here = own.find((run) => run.tree === tree);
-      if (here && (here.state === null || here.state === 'running'))
-        return [{ label, verdict: 'running', elsewhere }];
-      if (here?.state === 'queued') return [{ label, verdict: 'queued', elsewhere }];
-      return [{ label, verdict: 'not_run' as const, elsewhere }];
-    }),
-  };
+  const value = recordedTesting(checks, tree, queue, CHECKS_KEPT);
   const parsed = PrTesting.safeParse(value);
-  return parsed.success
-    ? { state: 'ready', value: parsed.data }
-    : { state: 'missing', reason: 'unavailable' };
-}
-
-const status = (provenance: ProofProvenance, tree: string) =>
-  provenance.kind === 'unavailable'
-    ? { kind: provenance.kind, reason: provenance.reason }
-    : provenance.kind === 'observed' && provenance.tree !== tree
-      ? { kind: 'stale' as const }
-      : { kind: provenance.kind };
-
-export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> {
-  if (!view) return { state: 'missing', reason: 'not_recorded' };
-  const { baseTree, headTree, criteriaMatrix, checksCompare } = view;
-  const visualCompare = shareableVisuals(view.visualCompare);
-  const count = (key: 'reviewFindings' | 'counterFindings') =>
-    criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
-  const side = (value: (typeof checksCompare.rows)[number]['head'], tree: string) =>
-    value.verdict === 'not_run'
-      ? ('not_run' as const)
-      : value.provenance.kind === 'observed' && value.provenance.tree === tree
-        ? value.verdict
-        : ('stale' as const);
-  const parsed = PrProofBrief.safeParse({
-    brief: { baseTree, headTree },
-    comparison: { baseTree, headTree },
-    criteria: {
-      count: criteriaMatrix.rows.length,
-      reviewFindings: count('reviewFindings'),
-      counterFindings: count('counterFindings'),
-      status: status(criteriaMatrix.provenance, headTree),
-    },
-    checks: checksCompare.rows.slice(0, CHECKS_KEPT).flatMap((row) => {
-      const label = row.name.trim().slice(0, 500);
-      return label
-        ? [
-            {
-              label,
-              base: side(row.base, baseTree),
-              head: side(row.head, headTree),
-              change: row.change,
-            },
-          ]
-        : [];
-    }),
-    visual: {
-      status: status(visualCompare.provenance, headTree),
-      scenarios: (visualCompare.scenarioStatuses ?? []).map((scenario) => ({
-        scenarioId: scenario.scenarioId,
-        status: status(scenario.provenance, headTree),
-      })),
-      pairs: visualCompare.pairs.map((pair) => ({
-        scenarioId: pair.scenarioId,
-        scenarioRevision: pair.scenarioRevision,
-        width: pair.viewport.width,
-        height: pair.viewport.height,
-        theme: pair.theme,
-        observed: observedPair(pair, baseTree, headTree),
-      })),
-    },
-    captures: null,
-  });
   return parsed.success
     ? { state: 'ready', value: parsed.data }
     : { state: 'missing', reason: 'unavailable' };
@@ -176,17 +91,31 @@ function attemptLabel(index: number): string {
   return index < 26 ? suffix : String.fromCharCode(64 + Math.floor(index / 26)) + suffix;
 }
 
-function checkCounts(testing: Fact<PrTesting> | null): PrAttemptRow['checks'] {
-  if (testing?.state !== 'ready') return null;
-  const checks = testing.value.checks;
-  const count = (...verdicts: PrTesting['checks'][number]['verdict'][]) =>
-    checks.filter((check) => verdicts.includes(check.verdict)).length;
+function checkCounts({
+  checks,
+  checkQueue,
+}: {
+  checks: Parameters<typeof summarizeChecks>[0];
+  checkQueue: CheckQueueEntry[];
+}): PrAttemptRow['checks'] {
+  const { passed, failed, pending, advised, unconfirmed } = summarizeChecks(checks, checkQueue);
+  const inconclusive = unconfirmed.filter(
+    ({ reason, verificationId }) =>
+      reason === 'inconclusive' ||
+      (verificationId &&
+        checks.some(
+          (check) =>
+            check.verificationId === verificationId &&
+            (check.state === 'error' || check.verdict === 'inconclusive'),
+        )),
+  ).length;
   return {
-    passed: count('passed'),
-    failed: count('failed'),
-    inconclusive: count('inconclusive'),
-    running: count('running', 'queued'),
-    notRun: count('skipped', 'not_run'),
+    passed: passed.length,
+    failed: failed.length,
+    inconclusive:
+      inconclusive + advised.filter((check) => check.advisory === 'baseline_unavailable').length,
+    running: pending.length,
+    notRun: unconfirmed.length - inconclusive,
   };
 }
 
@@ -423,23 +352,38 @@ export class PrBlockInputs {
     );
   }
 
-  private testing(sessionId: string, tree: string) {
-    return testingFact(
-      this.deps.checks(sessionId),
-      tree,
-      readCheckQueue(this.deps.db, sessionId, null, tree),
-    );
+  private testing(sessionId: string, tree: string, records = this.deps.checks(sessionId)) {
+    return testingFact(records, tree, readCheckQueue(this.deps.db, sessionId, null, tree));
   }
 
   private current(sessionId: string, input: PrBlockInput, tree: string): PrBlockInput {
     try {
-      const testing = this.testing(sessionId, tree);
+      const records = this.deps.checks(sessionId);
+      const testing = this.testing(sessionId, tree, records);
+      let proofBrief = input.proofBrief;
+      if (proofBrief.state === 'ready' && proofBrief.value.brief.headTree === tree) {
+        const { baseTree } = proofBrief.value.brief;
+        const reports = proofReports(this.deps.db, sessionId, baseTree, tree, 'comparison');
+        if (reports.length) {
+          const { rows } = checksCompare(baseTree, tree, records.registered, reports);
+          proofBrief = {
+            state: 'ready',
+            value: { ...proofBrief.value, checks: proofRows(rows, baseTree, tree) },
+          };
+        }
+      }
       const attempt = input.attempt;
-      const checks =
-        attempt.state === 'ready' && attempt.value.endTree === tree ? checkCounts(testing) : null;
+      const runId =
+        attempt.state === 'ready' && attempt.value.endTree === tree
+          ? attempt.value.this.runId
+          : null;
+      const checks = runId
+        ? checkCounts(readRunChecks(this.deps.db, sessionId, runId, tree))
+        : null;
       return {
         ...input,
         testing,
+        proofBrief,
         attempt:
           attempt.state === 'ready' && checks
             ? { ...attempt, value: { ...attempt.value, this: { ...attempt.value.this, checks } } }
@@ -502,17 +446,6 @@ export class PrBlockInputs {
         ? await this.deps.bundle(member.sessionId, member.runId).catch(() => null)
         : null);
     const changes = bundle?.changes.kind === 'snapshot' ? bundle.changes : null;
-    const testing =
-      changes && bundle
-        ? testingFact(
-            {
-              registered: [],
-              runsNewestFirst: [...bundle.checks].reverse(),
-            },
-            changes.to,
-            bundle.checkQueue,
-          )
-        : null;
     const proposed = row ? undefined : member.externalAgent;
     const model =
       row?.driver.kind === 'acp'
@@ -527,7 +460,7 @@ export class PrBlockInputs {
         row?.driver ?? (proposed ? { kind: 'acp', preset: proposed.preset } : { kind: 'corral' }),
       runId: member.runId,
       status,
-      checks: checkCounts(testing),
+      checks: changes && bundle ? checkCounts(bundle) : null,
       files: changes?.files.length ?? null,
       claims:
         bundle?.claimReport === 'present'

@@ -164,7 +164,7 @@ export function SessionDeletionDialog({
               </li>
             ) : null}
             {unfinished ? (
-              <li className="text-danger">{t('deleteUnfinished', { count: unfinished })}</li>
+              <li className="text-destructive">{t('deleteUnfinished', { count: unfinished })}</li>
             ) : null}
             {plan ? <CopyLosses plan={plan} files={files} /> : null}
             {seen.unsaved.length ? (
@@ -188,7 +188,7 @@ export function SessionDeletionDialog({
           </ul>
         ) : null}
         {error ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {error}
           </p>
         ) : null}
@@ -232,7 +232,7 @@ function CopyLosses({
   return (
     <>
       {plan.owners.length ? (
-        <li className="text-danger">
+        <li className="text-destructive">
           {files('removalHeld', { what: [...new Set(plan.owners.map(owner))].join(', ') })}
         </li>
       ) : null}

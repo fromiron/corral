@@ -20,6 +20,7 @@ export interface ReviewBarProps {
   comments: ReviewCommentView[];
   changes: ChangeSetView;
   changed: number;
+  comparisonReady: boolean;
   decidable: boolean;
   judged: boolean;
   linked: boolean;
@@ -48,6 +49,7 @@ export function ReviewBar({
   runId,
   runNumber,
   changed,
+  comparisonReady,
   staleEvidence,
   composing,
   comments,
@@ -111,6 +113,7 @@ export function ReviewBar({
     sessionId,
     held: active,
     changed,
+    review: { tree: changes.to, revision: changed, ready: comparisonReady, refresh: onConflict },
     runNumber,
     quiet: pressing || composing,
     silent: !judged,
@@ -127,7 +130,7 @@ export function ReviewBar({
       data-testid="review-decision"
       className="hidden min-h-0 min-w-0 flex-col has-[button]:flex"
     >
-      <div className="min-w-0 max-h-[min(26rem,50dvh)] overflow-auto px-3 [&>*:not([data-apply])]:mt-2.5">
+      <div className="min-w-0 max-h-[min(26rem,50dvh)] scroll-py-2 overflow-auto px-3 [&>*:not([data-apply])]:mt-2.5">
         {staleEvidence ? (
           <p
             data-testid="brief-stale-warning"
@@ -149,7 +152,12 @@ export function ReviewBar({
             <p role="alert" className="m-0 text-caption text-destructive">
               {tf('folderReadFailed', { message: folderFailed })}
             </p>
-            <Button variant="tertiary" size="compact" onClick={readWorkspaceAgain}>
+            <Button
+              variant="tertiary"
+              size="compact"
+              className={press}
+              onClick={readWorkspaceAgain}
+            >
               {tf('retry')}
             </Button>
           </div>
@@ -190,7 +198,9 @@ export function ReviewBar({
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {sent ? (
               <span
+                ref={askable ? undefined : focusAsk}
                 role="status"
+                tabIndex={-1}
                 className={judged ? 'sr-only' : 'text-caption text-muted-foreground'}
               >
                 {t('sent')}
@@ -212,6 +222,7 @@ export function ReviewBar({
             {askable ? (
               <Button
                 ref={focusAsk}
+                data-review-request=""
                 variant={pressing ? 'primary' : 'tertiary'}
                 disabled={busy}
                 aria-expanded={false}
@@ -253,7 +264,7 @@ export function ReviewBar({
                           variant={applyAction && !apply.quiet ? 'primary' : 'secondary'}
                           size="icon"
                           aria-label={t('more')}
-                          className="peer-not-empty:rounded-l-none"
+                          className="peer-not-empty:rounded-l-none pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                         />
                       }
                     >

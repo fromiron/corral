@@ -265,7 +265,7 @@ const DropdownSearch = forwardRef<HTMLInputElement, DropdownSearchProps>(
       <div
         // Bleeds into the popup's 4px padding so the divider runs edge to edge.
         className={cn(
-          'group/search sticky top-0 z-20 -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
+          'group/search sticky top-0 z-20 -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border-subtle',
           SURFACE_BG[surface],
           sizeClasses.control,
           sizeClasses.gap,
@@ -276,7 +276,7 @@ const DropdownSearch = forwardRef<HTMLInputElement, DropdownSearchProps>(
         <SearchIcon
           size={sizeClasses.icon}
           strokeWidth={1.5}
-          className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
+          className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-(--duration-fast) group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
         />
         {/* biome-ignore lint/a11y/useSemanticElements: Retain the kit searchbox semantics without native search decorations. */}
         <input

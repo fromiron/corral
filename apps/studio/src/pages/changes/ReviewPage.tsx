@@ -9,7 +9,7 @@ import { Button, cn, EmptyView, fontWeights, Select, Tooltip } from '@corral/rea
 import { CircleAlert, CircleCheck, FilePen, MessageSquare, Search } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { changeGroups } from '../../workbench/changeGroups.ts';
@@ -27,19 +27,28 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { panelKey } from '../../workbench/panels/registry.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { FilePath } from '../../workbench/RunApply.tsx';
+import { RunCommands } from '../../workbench/RunCommands.tsx';
+import { RunResultChecks } from '../../workbench/RunResult.tsx';
 import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
 import { isAbsent } from '../../workbench/runResult.ts';
+import type { ReviewOpening } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
-import { BriefEvidence, checkStanding } from './brief/BriefEvidence.tsx';
+import {
+  BriefEvidence,
+  CriteriaEvidence,
+  CriteriaUnavailable,
+  checkStanding,
+} from './brief/BriefEvidence.tsx';
 import { useStaleEvidence } from './brief/ProofBrief.tsx';
+import { BackToGuide, ReviewGuideNav } from './brief/ReviewGuideNav.tsx';
 import { prComparisonDrift } from './brief/ReviewGuideSection.tsx';
-import { useProofBrief } from './brief/useProofBrief.tsx';
+import { recordedCriteria, useProofBrief } from './brief/useProofBrief.tsx';
 import { CommentsPanel, SentComments } from './CommentsPanel.tsx';
 import { type ComparisonJump, ComparisonSearch } from './ComparisonSearch.tsx';
 import { DecisionPanel } from './DecisionPanel.tsx';
@@ -104,6 +113,7 @@ function scopeFromSearch(search: ReviewSearch, git: GitRange): ReviewScope | nul
 export function ReviewContent({
   session,
   search,
+  opening,
   onSearch,
   onPrepareCopy,
   onSessionChange,
@@ -112,14 +122,17 @@ export function ReviewContent({
   copyChanged,
   onAttach,
   evidence = false,
+  briefRequested = false,
   prRefresh,
   onOpenView,
 }: {
   evidence?: boolean;
+  briefRequested?: boolean;
   prRefresh?: Parameters<typeof useProofBrief>[0]['prRefresh'];
   onOpenView?: ((view: 'git' | 'checks') => void) | undefined;
   session: WorkSession;
   search: ReviewSearch;
+  opening?: ReviewOpening | undefined;
   onSearch: (patch: Partial<ReviewSearch>) => void;
   onPrepareCopy?: () => void;
   onSessionChange?: () => void | Promise<void>;
@@ -191,6 +204,7 @@ export function ReviewContent({
   const readFor = `${session.sessionId}\n${scopeKey}`;
   const [loadedChanges, setChanges] = useState<{
     readFor: string;
+    version: number;
     changes: ChangeSetView;
     nextOffset?: number | null;
   } | null>(null);
@@ -204,6 +218,7 @@ export function ReviewContent({
     sessionId: string;
     read: boolean;
     copy: boolean;
+    copyGeneration: number | null;
   } | null>(null);
   const [loadedRuns, setRuns] = useState<{ sessionId: string; runs: RunSummary[] }>({
     sessionId: '',
@@ -220,13 +235,17 @@ export function ReviewContent({
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => window.removeEventListener(WORKSPACE_CHANGED, changed);
   }, []);
-  const [seen, setSeen] = useState({ shown, copyChanged });
-  if (seen.shown !== shown || seen.copyChanged !== copyChanged) {
-    if ((shown && !seen.shown) || seen.copyChanged !== copyChanged) {
+  const [seen, setSeen] = useState({ shown, copyChanged, opening, visit: 0 });
+  if (seen.shown !== shown || seen.copyChanged !== copyChanged || seen.opening !== opening) {
+    if (
+      (shown && !seen.shown) ||
+      seen.copyChanged !== copyChanged ||
+      (opening !== undefined && seen.opening !== opening)
+    ) {
       setVersion((value) => value + 1);
       setRunTick((tick) => tick + 1);
     }
-    setSeen({ shown, copyChanged });
+    setSeen({ shown, copyChanged, opening, visit: seen.visit + Number(seen.opening !== opening) });
   }
   const { binding, failed: folderFailed } = useBinding(session.projectId);
   const folderPending = binding === undefined && folderFailed === null;
@@ -240,8 +259,8 @@ export function ReviewContent({
   const reloadComments = useCallback(async () => {
     if (!workspaces) return;
     const sessionId = session.sessionId;
-    const value = await workspaces.comments(sessionId).catch(() => []);
-    if (current.current.services.workspaces === workspaces)
+    const value = await workspaces.comments(sessionId).catch(() => null);
+    if (value && current.current.services.workspaces === workspaces)
       setComments((shown) =>
         current.current.session.sessionId === sessionId ? { sessionId, comments: value } : shown,
       );
@@ -289,7 +308,12 @@ export function ReviewContent({
       const copy = await workspaces.worktree(sessionId).catch(() => undefined);
       if (!live) return;
       const hasCopy = Boolean(copy && !copy.missing);
-      setCopyRead({ sessionId, read: Boolean(copy?.reviewed), copy: hasCopy });
+      setCopyRead({
+        sessionId,
+        read: Boolean(copy?.reviewed),
+        copy: hasCopy,
+        copyGeneration: copy && !copy.missing ? copy.copyGeneration : null,
+      });
       if (!chosen) return;
       if (copy === null && (chosen.kind === 'session' || chosen.kind === 'review')) {
         if (folderPending) return;
@@ -326,6 +350,7 @@ export function ReviewContent({
             const earlierPaths = new Set(earlier.map((file) => file.path));
             return {
               readFor: key,
+              version,
               nextOffset: result.nextOffset,
               changes: {
                 from: result.from,
@@ -343,11 +368,12 @@ export function ReviewContent({
         if (!live) return;
         setError(null);
         setNoCopy(false);
-        setChanges((shown) =>
-          shown?.readFor === key && sameChanges(shown.changes, result)
-            ? shown
-            : { readFor: key, changes: result },
-        );
+        setChanges((shown) => ({
+          readFor: key,
+          version,
+          changes:
+            shown?.readFor === key && sameChanges(shown.changes, result) ? shown.changes : result,
+        }));
       } catch (failure) {
         if (!live) return;
         const nothingKept = !git && !hasCopy && (isAbsent(failure) || mode === 'browser');
@@ -415,12 +441,19 @@ export function ReviewContent({
     [own, comments, changes?.from, changes?.to],
   );
   const first = groups?.[0]?.files[0] ?? listed.find((f) => !foldedFile(f)) ?? listed[0];
+  const sessionOpening =
+    opening?.sessionId === session.sessionId && scope?.kind === 'session' && !('runId' in opening)
+      ? opening
+      : null;
+  const cannotCompare =
+    sessionOpening?.notice === 'unknown' || sessionOpening?.notice === 'replaced';
+  const criteriaUnavailable = sessionOpening?.criteriaUnavailable;
   const selected =
-    (basis || scope?.kind === 'session') &&
-    listed.length &&
-    search.file &&
+    ((basis && listed.length) || scope?.kind === 'session') &&
     !listed.some((file) => file.path === search.file)
-      ? (first?.path ?? null)
+      ? cannotCompare
+        ? null
+        : (first?.path ?? null)
       : (search.file ?? first?.path ?? null);
   const [hunkSaid, setHunkSaid] = useState<{
     path: string;
@@ -589,6 +622,26 @@ export function ReviewContent({
     reveal(row);
     return true;
   };
+  const fileRow = (paths: string[]) =>
+    [
+      ...(fileNav.current?.querySelectorAll<HTMLButtonElement>('button[data-review-file]') ?? []),
+    ].find((row) => paths.includes(row.dataset.reviewFile ?? ''));
+  const unfilteredRow = (paths: string[]) => {
+    const row = fileRow(paths);
+    if (row) return row;
+    flushSync(() => setFinding(false));
+    return fileRow(paths);
+  };
+  const focusShownFile = (path: string) => {
+    const first = unfilteredRow([path]);
+    const row =
+      fileNav.current?.querySelector<HTMLElement>(
+        `button[data-review-file="${CSS.escape(path)}"][aria-expanded="true"]`,
+      ) ?? first;
+    const fold = row?.closest('details');
+    if (fold) fold.open = true;
+    row?.focus({ preventScroll: true });
+  };
   const moves = useRef(moveFile);
   moves.current = moveFile;
   const evidenceId = useId();
@@ -630,6 +683,25 @@ export function ReviewContent({
     return null;
   const noFiles = Boolean(changes) && (Boolean(changes?.unavailable) || !changes?.files.length);
   const pinned = Boolean(changes?.from && changes.to);
+  const comparable = pinned && !changes?.unavailable && !error && !noCopy;
+  const past =
+    comparable &&
+    opening?.sessionId === session.sessionId &&
+    'runId' in opening &&
+    scope?.kind === 'run' &&
+    scope.runId === opening.runId &&
+    changes?.from === opening.from &&
+    changes.to === opening.to
+      ? opening
+      : null;
+  const pastNumber = past && (past.criterion?.number ?? runNumber(past.runId));
+  const message = past?.notice ?? sessionOpening?.notice;
+  const notice =
+    comparable && message
+      ? tc(`opening.${message}`)
+      : cannotCompare && noCopy && rangeSlot !== undefined
+        ? t('noCopyTitle')
+        : null;
   const idleFor = (file: (typeof listed)[number] | undefined) => {
     const hash = file && !pinned ? (file.afterBlob ?? file.beforeBlob) : null;
     return !changes
@@ -720,6 +792,7 @@ export function ReviewContent({
   );
   const live = comments.filter((c) => c.state === 'draft' || c.state === 'submitted').length;
   const standing = brief ? checkStanding(brief) : null;
+  const guide = brief && listed.length ? brief.reviewGuide : null;
   const finds = finding ?? listed.length > FIND_FROM;
   const dot = (
     <span aria-hidden className="text-muted-foreground">
@@ -803,6 +876,29 @@ export function ReviewContent({
   const waiting = sent.filter((c) => c.state === 'submitted').length;
   const records = (
     <>
+      {past && (past.checks.length || past.checkQueue.length) ? (
+        <div data-evidence="checks" className="px-3 py-1.5 text-caption">
+          <RunResultChecks checks={past.checks} queue={past.checkQueue} commandSaid={false} />
+        </div>
+      ) : null}
+      {past?.observedCommands?.length ? (
+        <div data-evidence="commands" className="px-3 py-1.5">
+          <RunCommands run={past} />
+        </div>
+      ) : null}
+      {past ? (
+        <CriteriaEvidence
+          brief={{ sessionId: session.sessionId, ...recordedCriteria(past.criteria) }}
+          selection={{
+            anchor: shown && past.criterion ? { ...past.criterion, at: seen.visit } : null,
+            opened: past.criterion ? seen.visit : undefined,
+            historical: pastNumber
+              ? te('criteriaAtRun', { number: pastNumber })
+              : te('criteriaAtThisRun'),
+            unavailable: false,
+          }}
+        />
+      ) : null}
       {sent.length ? (
         <EvidenceRow
           name="comments"
@@ -867,6 +963,7 @@ export function ReviewContent({
       main={
         <div
           ref={setRoot}
+          data-review-root=""
           className="@container/review flex h-full min-h-0 min-w-0 flex-1 flex-col"
         >
           {rangeSlot && !noCopy
@@ -884,6 +981,18 @@ export function ReviewContent({
               {tools}
             </header>
           ) : null}
+          {notice ? (
+            <p
+              role="status"
+              className={cn(
+                'm-0 shrink-0 px-3 py-1.5 text-caption wrap-anywhere',
+                cannotCompare ? 'text-warning' : 'text-muted-foreground',
+              )}
+            >
+              {notice}
+            </p>
+          ) : null}
+          {criteriaUnavailable && (!evidence || noCopy || error) ? <CriteriaUnavailable /> : null}
           {runsLost ? (
             <p role="alert" className="m-0 p-3 text-body text-destructive">
               {ts('connectionLost')}
@@ -956,7 +1065,11 @@ export function ReviewContent({
           >
             <div
               data-testid="review-stream"
-              className={wide ? 'contents' : 'min-h-0 min-w-0 flex-1 overflow-auto'}
+              className={
+                wide
+                  ? 'contents'
+                  : 'min-h-0 min-w-0 flex-1 scroll-py-2 overflow-auto [container-type:size]'
+              }
             >
               <nav
                 ref={fileNav}
@@ -966,7 +1079,50 @@ export function ReviewContent({
                   wide && 'col-start-1 row-span-2 row-start-1 min-h-0 border-r border-border',
                 )}
               >
+                {brief && guide ? (
+                  <ReviewGuideNav
+                    brief={brief}
+                    guide={guide}
+                    shown={{
+                      from: changes?.from ?? null,
+                      to: changes?.to ?? null,
+                      copyGeneration: copyKnown?.copyGeneration ?? null,
+                    }}
+                    wide={wide}
+                    current={
+                      jump?.path === selected &&
+                      jump?.from === changes?.from &&
+                      jump?.to === changes?.to
+                        ? (jump?.stop ?? null)
+                        : null
+                    }
+                    actions={reading.guideActions}
+                    onStop={(stop, key) => {
+                      if (!changes?.from || !changes.to) return;
+                      if (!wide) focusShownFile(stop.filePath);
+                      choose(stop.filePath);
+                      setJump({
+                        from: changes.from,
+                        to: changes.to,
+                        path: stop.filePath,
+                        side: 'head',
+                        line: stop.startLine,
+                        endLine: stop.endLine,
+                        stop: key,
+                        at: Date.now(),
+                      });
+                    }}
+                    onUncovered={(paths) => {
+                      const row = unfilteredRow(paths);
+                      const fold = row?.closest('details');
+                      if (fold) fold.open = true;
+                      row?.focus();
+                      reveal(row);
+                    }}
+                  />
+                ) : null}
                 <FileList
+                  key={cannotCompare ? seen.visit : 'comparison'}
                   changes={changes}
                   groups={groups}
                   runLabel={(runId) =>
@@ -984,6 +1140,11 @@ export function ReviewContent({
                   onChoose={choose}
                   finding={finds}
                   detail={wide ? undefined : detail}
+                  above={
+                    !wide && jump?.stop && jump.from === changes?.from && jump.to === changes?.to
+                      ? { path: jump.path, node: <BackToGuide /> }
+                      : undefined
+                  }
                   search={
                     mode === 'server' && workspaces && own && changes?.from && changes.to ? (
                       <ComparisonSearch
@@ -1033,7 +1194,8 @@ export function ReviewContent({
                   data-testid="review-evidence"
                   className={cn(
                     'min-w-0 pb-3 not-has-[[data-evidence]]:hidden',
-                    wide && 'col-start-3 row-start-1 min-h-0 overflow-auto border-l border-border',
+                    wide &&
+                      'col-start-3 row-start-1 min-h-0 scroll-py-2 overflow-auto border-l border-border',
                   )}
                 >
                   <h3
@@ -1047,7 +1209,9 @@ export function ReviewContent({
                     <BriefEvidence
                       sessionId={session.sessionId}
                       reading={reading}
-                      shown={shown}
+                      guideInNavigation={Boolean(guide)}
+                      shown={shown && briefRequested}
+                      criteriaUnavailable={criteriaUnavailable}
                       onOpenChecks={onOpenView ? () => onOpenView('checks') : undefined}
                     >
                       {records}
@@ -1075,12 +1239,17 @@ export function ReviewContent({
                   comments={comments}
                   changes={changes}
                   changed={version}
+                  comparisonReady={loadedChanges?.version === version && !error && !noCopy}
                   decidable={scope?.kind === 'session' && pinned}
                   judged={scope?.kind === 'session' && pinned && listed.length > 0}
                   linked={Boolean(binding)}
                   folderFailed={folderFailed}
                   active={active}
-                  runId={numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId}
+                  runId={
+                    cannotCompare
+                      ? undefined
+                      : numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId
+                  }
                   runNumber={(runId) => runNumber(runId) || undefined}
                   staleEvidence={staleEvidence}
                   composing={composing}

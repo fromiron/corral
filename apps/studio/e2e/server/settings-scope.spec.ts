@@ -1,3 +1,5 @@
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './harness.ts';
 
@@ -43,6 +45,68 @@ const bindings = (page: Page, second: string) =>
       ),
     ['project/default', `project/${second}`, 'personal/default'],
   );
+
+test.describe('narrow settings search', () => {
+  test.use({
+    hasTouch: true,
+    locale: 'ko-KR',
+    viewport: { width: 390, height: 844 },
+    reducedMotion: 'reduce',
+  });
+
+  test('tapping a project permission result above the personal cards saves no permission', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    const api = `${corral.server.url}/api/v1`;
+    const { csrfToken } = await (await page.request.get(`${api}/session`)).json();
+    const headers = { origin: corral.server.url, 'x-corral-csrf': csrfToken };
+    const created = await page.request.post(`${api}/projects`, {
+      headers,
+      data: { name: 'Second project' },
+    });
+    await expect(created).toBeOK();
+    const second = (await created.json()).project.projectId as string;
+    const linked = await page.request.put(`${api}/projects/${second}/workspace`, {
+      headers,
+      data: { path: mkdtempSync(join(corral.workspace, 'second-')) },
+    });
+    await expect(linked).toBeOK();
+    await page.goto(`${corral.server.url}/projects/${second}?settings=general`);
+    const personal = page.getByRole('radiogroup', { name: '새 대화의 권한' });
+    const saved = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && r.url().endsWith('/settings/permission-mode'),
+    );
+    await personal.getByRole('radio', { name: '매번 확인' }).tap();
+    expect((await saved).ok()).toBe(true);
+    let writes = 0;
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url().endsWith('/permission-mode')) writes++;
+    });
+    await personal
+      .getByRole('radio', { name: '자동', exact: true })
+      .evaluate((card) => card.scrollIntoView({ block: 'start' }));
+    const search = page.getByRole('searchbox', { name: '설정에서 찾기' });
+    await search.fill('권한');
+    const result = page.getByRole('button', { name: /이 프로젝트의 새 대화 권한/ });
+    await expect(result).toBeVisible();
+    const box = await result.boundingBox();
+    if (!box) throw new Error('Missing project permission result');
+    await page.touchscreen.tap(box.x + box.width * 0.8, box.y + box.height / 2);
+    await expect(page).toHaveURL(new RegExp(`settings=project&settingsProject=${second}`));
+    await expect(page.getByRole('textbox', { name: '검사', exact: true })).toBeVisible();
+    await expect(page.locator('[data-settings-match="project-permissions"]')).toBeFocused();
+    await expect(
+      page.getByRole('heading', { name: '이 프로젝트의 새 대화 권한' }),
+    ).toBeInViewport();
+    await expect(search).toHaveValue('');
+    expect(writes).toBe(0);
+    await page.reload();
+    await expect(page.getByRole('radio', { name: '매번 확인 · 내 설정' })).toBeChecked();
+    expect(corral.errors).toEqual([]);
+  });
+});
 
 test('each project has one settings page of its own, opened from the list by its name', async ({
   page,

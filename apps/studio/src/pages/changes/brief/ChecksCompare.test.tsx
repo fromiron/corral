@@ -80,7 +80,7 @@ it('names structural regressions and exact locations even without a command repo
   expect(textOf(container)).toContain('src/a.ts:7:4');
   expect(container.querySelector('[data-testid="checks-table"]')).toBeNull();
 });
-it('puts newly failing checks first, then fixed ones, then the rest', async () => {
+it('puts newly failing checks first, then uncompared ones, then fixed ones, then the rest', async () => {
   const { container } = await render(
     <ChecksCompare
       baseTree={BASE}
@@ -90,6 +90,7 @@ it('puts newly failing checks first, then fixed ones, then the rest', async () =
           row('lint', 'pass', 'pass', 'unchanged'),
           row('types', 'fail', 'pass', 'fixed'),
           row('e2e', 'not_run', 'pass', 'only_on_head'),
+          row('build', 'inconclusive', 'pass', 'comparison_unavailable'),
           row('unit', 'pass', 'fail', 'newly_failing'),
         ],
       })}
@@ -97,13 +98,14 @@ it('puts newly failing checks first, then fixed ones, then the rest', async () =
   );
   expect(names(container)).toEqual([
     'command_unit',
+    'command_build',
     'command_types',
     'command_lint',
     'command_e2e',
   ]);
   expect(
     [...table(container).querySelectorAll('[data-change]')].map((item) => textOf(item)),
-  ).toEqual(['Newly failing', 'Fixed', 'Unchanged', 'Only on head']);
+  ).toEqual(['Newly failing', 'Comparison unavailable', 'Fixed', 'Unchanged', 'Only on head']);
   expect([...table(container).querySelectorAll('th')].map(textOf)).toEqual([
     'Check',
     `Base · ${BASE.slice(0, 7)}`,
@@ -166,8 +168,10 @@ it("opens a row to show the check's output", async () => {
   await click(toggle);
   expect(toggle?.getAttribute('aria-expanded')).toBe('true');
   const output = document.getElementById(toggle?.getAttribute('aria-controls') ?? '');
-  expect(output?.getAttribute('aria-label')).toBe('Output of unit');
-  const pre = output?.querySelector('pre');
+  const region = output?.querySelector('[data-output-side="head"] section');
+  expect(region?.getAttribute('aria-label')).toBe('Head output · unit');
+  expect(region?.getAttribute('tabindex')).toBe('0');
+  const pre = region?.querySelector('pre');
   expect(pre?.className).toContain('font-mono');
   expect(pre?.textContent).toBe('FAIL editor.test.ts\n  expected 3');
   await click(toggle);
@@ -203,4 +207,91 @@ it('replaces the table with the reason and next step when no check has run', asy
   const note = container.querySelector('[data-testid="unavailable-checks"]');
   expect(textOf(note)).toContain('No check has run on either side. Run a check from Checks.');
   expect(container.querySelector('[data-testid="checks-table"]')).toBeNull();
+});
+
+const opened = async (compared: Row, reports: Parameters<typeof ChecksCompare>[0]['reports']) => {
+  const { container } = await render(
+    <ChecksCompare
+      baseTree={BASE}
+      headTree={HEAD}
+      {...(reports ? { reports } : {})}
+      block={checksBlock({ rows: [compared] })}
+    />,
+  );
+  await click(table(container).querySelector('button[aria-expanded]'));
+  return {
+    row: table(container).querySelector('[data-check-row]'),
+    base: table(container).querySelector('[data-output-side="base"]'),
+    head: table(container).querySelector('[data-output-side="head"]'),
+  };
+};
+
+it('keeps a Head failure visible when the check conditions differ, without calling it new or old', async () => {
+  const { row: shown } = await opened(
+    {
+      ...row('unit', 'fail', 'fail', 'comparison_unavailable'),
+      comparisonReason: 'configuration_changed',
+    },
+    new Map(),
+  );
+  const change = shown?.querySelector('[data-change]');
+  expect(textOf(change)).toBe('Comparison unavailableCheck conditions differ');
+  expect(change?.className).toContain('text-warning');
+  const [, head] = [...(shown?.querySelectorAll('[data-verdict]') ?? [])];
+  expect(textOf(head)).toBe('Failed');
+  expect(textOf(shown)).not.toMatch(/newly|before/i);
+});
+
+it('gives the reason on the side without a verdict and its next step once opened', async () => {
+  const compared = row('unit', 'pass', 'inconclusive', 'comparison_unavailable');
+  const {
+    row: shown,
+    base,
+    head,
+  } = await opened(
+    { ...compared, head: { ...compared.head, reason: 'runtime_unavailable' } },
+    new Map([report('base_unit', 10, 'base ok'), report('head_unit', 20, '')]),
+  );
+  const [before, after] = [...(shown?.querySelectorAll('[data-verdict]') ?? [])];
+  expect(textOf(before)).not.toContain('tool version');
+  expect(after?.querySelector('.text-warning')?.textContent).toBe(
+    'required tool version not available',
+  );
+  expect(textOf(head)).toBe(
+    'Head outputCheck that the required tool version is installed, then run the check again.No output was recorded.',
+  );
+  expect(textOf(base)).toBe('Base outputbase ok');
+});
+
+it.each([
+  ['base', 'head', 'base ok'],
+  ['head', 'base', 'head failed'],
+] as const)(
+  'says the %s output could be read and the %s one could not, never one in place of the other',
+  async (read, unread, output) => {
+    const sides = await opened(
+      row('unit', 'pass', 'fail', 'newly_failing'),
+      new Map([report(`${read}_unit`, 10, output)]),
+    );
+    expect(sides[read]?.querySelector('pre')?.textContent).toBe(output);
+    expect(sides[unread]?.querySelector('pre')).toBeNull();
+    expect(textOf(sides[unread])).toBe(
+      `${unread === 'head' ? 'Head' : 'Base'} outputThe output for this check record is unavailable.`,
+    );
+  },
+);
+
+it('does not call an output missing while the check records are still being read', async () => {
+  const { head } = await opened(row('unit', 'pass', 'fail', 'newly_failing'), undefined);
+  expect(textOf(head)).toBe('Head output');
+  expect(head?.getAttribute('aria-busy')).toBe('true');
+});
+
+it('offers no output for a side that never ran', async () => {
+  const sides = await opened(
+    row('unit', 'not_run', 'pass', 'only_on_head'),
+    new Map([report('head_unit', 10, 'ok')]),
+  );
+  expect(sides.base).toBeNull();
+  expect(textOf(sides.head)).toBe('Head outputok');
 });

@@ -256,7 +256,10 @@ export class SqliteEvidenceStore {
       .get() as number;
   }
 
-  nextRelease(idleBefore: string): EvidenceReleaseTarget | null {
+  nextRelease(
+    idleBefore: string,
+    canContinueMeeting?: (runId: string) => boolean,
+  ): EvidenceReleaseTarget | null {
     const candidates = this.db
       .prepare<
         [string],
@@ -270,16 +273,38 @@ export class SqliteEvidenceStore {
             JOIN runs x ON x.id=i.source_run_id WHERE i.status='pending' AND x.session_id IS NOT NULL)
         ORDER BY s.last_activity_at, o.rowid`)
       .all(idleBefore);
-    const participant = this.db.prepare<[string], { participant: string | null; at: number }>(
-      "SELECT json_extract(snapshot_json,'$.meeting.participantId') AS participant, rowid AS at FROM runs WHERE id=?",
+    const participant = this.db.prepare<
+      [string],
+      { participant: string | null; at: number; started: string }
+    >(
+      "SELECT json_extract(snapshot_json,'$.meeting.participantId') AS participant, rowid AS at,started_at AS started FROM runs WHERE id=?",
     );
-    const later = this.db.prepare(
-      "SELECT 1 FROM runs WHERE session_id=? AND rowid>? AND json_extract(snapshot_json,'$.meeting.participantId')=? LIMIT 1",
-    );
+    const later = this.db.prepare<[string, string, number, string, string], { id: string }>(`
+      SELECT r.id FROM runs r
+      WHERE r.session_id=? AND (r.started_at,r.rowid)>(?,?)
+        AND r.status='succeeded'
+        AND json_extract(r.snapshot_json,'$.meeting.sessionId')=?
+        AND json_extract(r.snapshot_json,'$.meeting.participantId')=?
+        AND NOT coalesce(json_extract(r.snapshot_json,'$.meeting.blind'),0)
+        AND EXISTS (
+          SELECT 1 FROM json_each(r.projection_json,'$.runtimeCheckpoints') cp
+          JOIN artifact_texts context ON context.run_id=r.id AND context.artifact_version_id=json_extract(cp.value,'$.contextRef')
+          JOIN artifact_texts manifest ON manifest.run_id=r.id AND manifest.artifact_version_id=json_extract(cp.value,'$.manifestRef')
+        )
+      ORDER BY r.started_at DESC,r.rowid DESC`);
     return (
       candidates.find((candidate) => {
         const run = participant.get(candidate.runId);
-        return !run?.participant || !!later.get(candidate.sessionId, run.at, run.participant);
+        if (!run?.participant) return true;
+        for (const next of later.iterate(
+          candidate.sessionId,
+          run.started,
+          run.at,
+          candidate.sessionId,
+          run.participant,
+        ))
+          if (!canContinueMeeting || canContinueMeeting(next.id)) return true;
+        return false;
       }) ?? null
     );
   }

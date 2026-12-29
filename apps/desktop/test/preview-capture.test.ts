@@ -35,6 +35,9 @@ vi.mock('electron', async () => {
     isDestroyed() {
       return this.destroyed;
     }
+    isLoadingMainFrame() {
+      return false;
+    }
     async loadURL(url: string) {
       this.url = url;
       this.emit('did-start-navigation');
@@ -144,6 +147,48 @@ it('captures only the native selection and opted-in console/image, revalidating 
   expect(f.wc.listenerCount('context-menu')).toBe(0);
 });
 
+it('keeps the latest 20 console messages in order after redaction', async () => {
+  const f = await setup();
+  const pending = f.previews.capture('session', 'lease', { screenshot: false, console: true });
+  await f.ready();
+  for (let i = 1; i <= 25; i++)
+    f.wc.emit('console-message', { level: 'warning', message: `line ${i} private-token` });
+  f.choose();
+  expect((await pending).console).toEqual(
+    Array.from({ length: 20 }, (_, i) => ({
+      level: 'warning',
+      message: `line ${i + 6} [redacted]`,
+    })),
+  );
+});
+
+it('navigation cancels a pending lease check immediately and a late reply leaves the next capture alone', async () => {
+  const f = await setup();
+  let reply!: (value: typeof f.target) => void;
+  f.resolve.mockReturnValueOnce(
+    new Promise((resolve) => {
+      reply = resolve;
+    }),
+  );
+  const options = { screenshot: false, console: false };
+  const first = f.previews.capture('session', 'lease', options).then(
+    () => 'captured',
+    () => 'cancelled',
+  );
+  f.wc.emit('did-start-navigation');
+  const outcome = await Promise.race([
+    first,
+    new Promise((resolve) => setImmediate(resolve, 'pending')),
+  ]);
+  const next = f.previews.capture('session', 'lease', options);
+  await f.ready();
+  reply(f.target);
+  await first;
+  f.choose();
+  await expect(next).resolves.toMatchObject({ element: { text: 'Save' } });
+  expect(outcome).toBe('cancelled');
+});
+
 it("at a page zoom the menu's point becomes the page's CSS pixels and the element's box the view's DIP", async () => {
   const f = await setup();
   f.wc.zoom = 1.5;
@@ -176,6 +221,13 @@ it('discards a selected result if its lease changes while the DOM read is pendin
   finish(element);
   await rejected;
   expect(f.wc.capturePage).not.toHaveBeenCalled();
+});
+
+it('does not reopen an existing preview window after its lease target changed', async () => {
+  const f = await setup();
+  f.target.headers['x-corral-preview'] = 'rotated-token';
+  await expect(f.previews.open('session', 'lease')).rejects.toThrow();
+  expect(f.wc.isDestroyed()).toBe(true);
 });
 
 it('escape, navigation, explicit cancellation and deadline end capture without closing the page', async () => {

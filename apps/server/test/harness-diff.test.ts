@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -6,6 +15,22 @@ import { expect, test } from 'vitest';
 import { listEvals, saveEval } from '../src/harness-diff/evals.ts';
 import { HarnessProposals, writeReviewedFile } from '../src/harness-diff/service.ts';
 import { digest } from '../src/repo-config/content.ts';
+
+test.skipIf(process.platform === 'win32')(
+  'keeps group write permissions on a reviewed text edit',
+  () => {
+    const root = mkdtempSync(join(tmpdir(), 'proposal-'));
+    try {
+      const file = join(root, 'rules.md');
+      writeFileSync(file, 'previous');
+      chmodSync(file, 0o664);
+      writeReviewedFile(file, 'new', digest('previous'), () => 'save');
+      expect(statSync(file).mode & 0o777).toBe(0o664);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
 
 test('saving a reviewed file preserves another edit and an occupied staging file', () => {
   const root = mkdtempSync(join(tmpdir(), 'proposal-'));

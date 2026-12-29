@@ -8,6 +8,7 @@ import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { Gate, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { startCorralServer } from '../src/index.ts';
 import type { ProfileConfig } from '../src/models/registry.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
@@ -659,10 +660,16 @@ it('preserves a manual rename while a regenerated title is being proposed', asyn
   expect((await s.repo.getSession(s.sid))?.title).toBe('Name from the person');
 }, 10000);
 
-it.each(['generate', 'rename', 'failure'])(
+it.each(['generate', 'rename', 'failure', 'check scheduling failure'])(
   'proposes one background title after the first live answer (%s)',
   async (action) => {
     const s = await setup();
+    if (action === 'check scheduling failure') {
+      const checks = vi.spyOn(BackgroundChecks.prototype, 'runEnded').mockImplementationOnce(() => {
+        throw new Error('Check registration unavailable');
+      });
+      cleanup.push(async () => checks.mockRestore());
+    }
     const created = await s.repo.createSession({
       projectId: 'default',
       title: 'New session',
@@ -736,7 +743,7 @@ it.each(['generate', 'rename', 'failure'])(
     } finally {
       db.close();
     }
-    const expected = action === 'generate' ? 'Room temperature' : brief;
+    const expected = action === 'rename' || action === 'failure' ? brief : 'Room temperature';
     expect((await s.repo.getSession(id))?.title).toBe(expected);
     s.fake.replyText('A follow-up answer.');
     const next = await ask('same_session');

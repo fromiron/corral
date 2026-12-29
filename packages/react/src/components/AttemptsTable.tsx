@@ -1,16 +1,20 @@
 import {
   type ChecksRollup,
+  ResourcePath,
+  type RunClaim,
+  type RunClaimCite,
   type RunResultBundle,
   type RunUsage,
   TERMINAL_RUN_STATUSES,
   TERMINAL_WORK_PHASES,
   type WorkPhase,
 } from '@corral/contracts';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { fontWeights } from '../lib/font-weight.ts';
 import { cn } from '../lib/utils.ts';
 import {
+  type AttemptCheck,
   type AttemptCost,
   type AttemptRepeat,
   attemptChecks,
@@ -26,6 +30,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  Collapse,
   DisclosureChevron,
   Input,
   Table,
@@ -37,6 +42,7 @@ import {
 } from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
 import { TextAction } from './TextAction.tsx';
+import { useUnconfirmedChecks } from './UnconfirmedChecks.tsx';
 
 export interface Attempt {
   id: string;
@@ -83,6 +89,51 @@ const CARD_ROW =
 const CARD_CELL =
   'max-md:flex max-md:items-baseline max-md:justify-between max-md:gap-3 max-md:px-0 max-md:py-1 max-md:text-right max-md:before:shrink-0 max-md:before:text-left max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]';
 
+function CellDetails({
+  summary,
+  className,
+  children,
+}: {
+  summary: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [seen, setSeen] = useState(false);
+  return (
+    <div className="flex min-w-0 flex-col max-md:items-end">
+      <TextAction
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => {
+          setSeen(true);
+          setOpen(!open);
+        }}
+        size="inherit"
+        className={className}
+      >
+        {summary}
+        <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+      </TextAction>
+      <Collapse id={id} open={open} hideWhenClosed innerClassName="pt-1">
+        {seen ? children : null}
+      </Collapse>
+    </div>
+  );
+}
+
+const CELL_LIST =
+  'm-0 flex list-none flex-col gap-1 p-0 text-caption text-muted-foreground wrap-anywhere md:max-w-64';
+const citeKey = ({ ref, lines }: RunClaimCite) => JSON.stringify([ref, lines?.from, lines?.to]);
+const citesOf = ({ cites }: RunClaim) => [
+  ...new Map(cites.map((cite) => [citeKey(cite), cite])).values(),
+];
+const citeOutcome = ({ outcome, linesValid }: RunClaimCite) =>
+  outcome === 'pass_end' && linesValid === false ? 'lines' : outcome;
+const citedFile = (ref: string) =>
+  ResourcePath.safeParse(ref).success && /[./]/.test(ref) && !/^[~$%]|:/.test(ref) ? ref : null;
+
 export type AttemptsView = { query: string; open: readonly string[] };
 
 export function AttemptsTable({
@@ -114,6 +165,8 @@ export function AttemptsTable({
   const tq = useTranslations('CheckQueue');
   const tv = useTranslations('RunVerdict');
   const tl = useTranslations('Claims');
+  const tm = useTranslations('MeetingsHandoff');
+  const unconfirmedChecks = useUnconfirmedChecks();
   const to = useTranslations('Observation');
   const word = usePresenceWord();
   const format = useFormatter();
@@ -176,6 +229,26 @@ export function AttemptsTable({
   const repeatWord = (item: Placed) =>
     item.repeat ? t('repeat', { ...item.repeat }) : repeated && item.modelKey ? t('once') : null;
 
+  const citeName = ({ kind }: RunClaim, { ref, evidenceName }: RunClaimCite) =>
+    kind === 'files'
+      ? (citedFile(evidenceName ?? ref) ?? tl('file'))
+      : (evidenceName ?? tl('record'));
+  const citations = (cites: readonly RunClaimCite[]) =>
+    tl('citations', {
+      confirmed: cites.filter((cite) => citeOutcome(cite) === 'pass_end').length,
+      total: cites.length,
+    });
+
+  const checkWord = (checks: AttemptCheck, bundle: RunResultBundle | null): string => {
+    if (checks.kind === 'counts')
+      return tq('passed', { passed: checks.passed, total: checks.total });
+    if (checks.kind === 'waiting') return tq('waiting');
+    if (checks.kind === 'no_record') return bundle ? tc('noRecord') : '—';
+    return checks.kind === 'skipped' && checks.reason
+      ? tq('skipped', { reason: tq(`reason.${checks.reason}`) })
+      : tc('verdict.none');
+  };
+
   const cell = (column: Column, item: Placed): ReactNode => {
     const { bundle } = item;
     if (column === 'status') {
@@ -231,30 +304,62 @@ export function AttemptsTable({
       const checks = attemptChecks(bundle, live(item));
       if (bundle?.verdict?.checks.kind === 'unconfigured' && checks.kind === 'not_checked')
         return tv('unconfigured');
-      if (checks.kind === 'waiting') return tq('waiting');
-      if (checks.kind === 'no_record') return bundle ? tc('noRecord') : '—';
-      if (checks.kind === 'not_checked') return tc('verdict.none');
-      if (checks.kind === 'skipped')
-        return checks.reason
-          ? tq('skipped', { reason: tq(`reason.${checks.reason}`) })
-          : tc('verdict.none');
+      const { unconfirmed = [], advised = [] } = checks;
+      const main = checkWord(checks, bundle);
+      const failed = checks.kind === 'counts' ? checks.failed : [];
+      if (!unconfirmed.length && !advised.length && checks.kind !== 'counts') return main;
+      const advisories = (['baseline_unavailable', 'already_failing'] as const).flatMap((kind) => {
+        const names = advised.flatMap((check) => (check.advisory === kind ? [check.name] : []));
+        return names.length ? [{ kind, names: names.join(', ') }] : [];
+      });
       return (
-        <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
-          <span>{tq('passed', { passed: checks.passed, total: checks.total })}</span>
-          {item.differentEnvironment ? (
+        <div className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+          {checks.kind === 'counts' || checks.kind === 'waiting' ? <span>{main}</span> : null}
+          {checks.kind === 'counts' && item.differentEnvironment ? (
             <Badge variant="dot" color="amber">
               {t('differentEnvironment')}
             </Badge>
           ) : null}
-          {checks.failed.length ? (
+          {failed.length ? (
             <span className="text-destructive">
-              {tq('failed', { count: checks.failed.length })}
+              {tq('failed', { count: failed.length })}
               <span className="break-words text-caption text-muted-foreground">
-                {` · ${checks.failed.join(', ')}`}
+                {` · ${failed.join(', ')}`}
               </span>
             </span>
           ) : null}
-        </span>
+          {unconfirmed.length > 1 ? (
+            <CellDetails
+              className="text-warning hover:text-warning"
+              summary={tq('unconfirmed', { count: unconfirmed.length })}
+            >
+              <ul className={CELL_LIST}>
+                {unconfirmed.map((check) => (
+                  <li key={check.commandId}>{unconfirmedChecks.said(check)}</li>
+                ))}
+              </ul>
+            </CellDetails>
+          ) : unconfirmed.length ? (
+            <span className="text-warning">
+              {tq('unconfirmed', { count: 1 })}
+              <span className="text-caption text-muted-foreground wrap-anywhere">
+                {` · ${unconfirmedChecks.detail(unconfirmed)}`}
+              </span>
+            </span>
+          ) : null}
+          {advisories.map(({ kind, names }) => (
+            <span
+              key={kind}
+              className={cn(
+                'text-caption wrap-anywhere',
+                kind === 'baseline_unavailable' ? 'text-warning' : 'text-muted-foreground',
+              )}
+            >
+              {tm(kind === 'baseline_unavailable' ? 'checksNoBaseline' : 'checksAlreadyFailing')}
+              {`: ${names}`}
+            </span>
+          ))}
+        </div>
       );
     }
     if (column === 'time')
@@ -299,8 +404,9 @@ export function AttemptsTable({
     const claims = attemptClaims(bundle);
     if (claims.kind !== 'counts')
       return tl(claims.kind === 'not_offered' ? 'notOffered' : claims.kind);
+    const cited = bundle.claims.flatMap(citesOf);
     return (
-      <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+      <div className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
         <span className="flex flex-wrap gap-x-2 max-md:justify-end">
           {(['backed', 'unbacked', 'contradicted', 'notCheckable'] as const).map((key) =>
             claims[key] ? (
@@ -310,10 +416,32 @@ export function AttemptsTable({
             ) : null,
           )}
         </span>
-        {claims.cites.length ? (
-          <span className="break-words text-caption">{claims.cites.slice(0, 3).join(', ')}</span>
-        ) : null}
-      </span>
+        <CellDetails
+          className="text-caption"
+          summary={cited.length ? citations(cited) : tl('viewUncited')}
+        >
+          <ul className={cn(CELL_LIST, 'gap-2')}>
+            {bundle.claims.map((claim) => (
+              <li key={claim.claimId} className="flex flex-col">
+                <span className="text-foreground">{claim.text}</span>
+                <span className={claim.status === 'contradicted' ? 'text-warning' : undefined}>
+                  {tl(`status.${claim.status}`)}
+                  {bundle.claims.length > 1 ? ` · ${citations(citesOf(claim))}` : null}
+                </span>
+                {citesOf(claim).map((cite) => (
+                  <span
+                    key={citeKey(cite)}
+                    className={cite.outcome === 'fail_end' ? 'text-warning' : undefined}
+                  >
+                    {citeName(claim, cite)}
+                    {`: ${tl(`outcome.${citeOutcome(cite)}`)}`}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </CellDetails>
+      </div>
     );
   };
 
@@ -446,6 +574,9 @@ export function AttemptsTable({
           : results.some((check) => check === null)
             ? tc('noRecord')
             : tv('notRun');
+    const unconfirmed = members.filter(
+      (item) => !item.readFailed && attemptChecks(item.bundle, live(item)).unconfirmed?.length,
+    ).length;
     const groupChecks = evaluated.length
       ? [
           tq('passed', { passed, total: evaluated.length }),
@@ -454,9 +585,17 @@ export function AttemptsTable({
           .filter(Boolean)
           .join(' · ')
       : withoutResults;
+    const groupUnconfirmed = unconfirmed ? tq('attemptsUnconfirmed', { count: unconfirmed }) : null;
     const totals = members.flatMap((item) => (item.usage ? [item.usage.outputTokens] : []));
     const summary: Partial<Record<Column, ReactNode>> = {
-      checks: groupChecks,
+      checks: groupUnconfirmed ? (
+        <span className="flex min-w-0 flex-col gap-0.5 max-md:items-end">
+          {evaluated.length || withoutResults === tq('waiting') ? <span>{groupChecks}</span> : null}
+          <span className="text-warning">{groupUnconfirmed}</span>
+        </span>
+      ) : (
+        groupChecks
+      ),
       tokens: tokenCell(
         totals.length
           ? t('tokenRange', {

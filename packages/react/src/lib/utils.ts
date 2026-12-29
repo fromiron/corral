@@ -2,30 +2,20 @@ import { type ClassValue, clsx } from 'clsx';
 import type { Ref } from 'react';
 import { extendTailwindMerge } from 'tailwind-merge';
 
-// The type-scale role utilities are font sizes, but tailwind-merge treats an
-// unknown text-<word> as a text *color*, so cn("text-body",
-// "text-muted-foreground") would silently drop the size.
-const twMerge = extendTailwindMerge({
+// tailwind-merge reads an unknown text-<word> as a color and an unknown shadow-<word> as a shadow
+// color, so cn("text-body", "text-muted-foreground") would silently drop the size.
+const typeRoles = ['display', 'title', 'subtitle', 'body', 'caption', 'micro'];
+const twMerge = extendTailwindMerge<'focus-ring'>({
   extend: {
     classGroups: {
       'font-size': [
-        'text-2xs',
-        'text-ui',
-        'text-reader',
+        ...typeRoles.flatMap((role) => [`text-${role}`, `text-${role}-compact`]),
+        'text-field-touch',
         'text-chat',
-        'text-display',
-        'text-title',
-        'text-subtitle',
-        'text-body',
-        'text-caption',
-        'text-micro',
-        'text-site-display',
-        'text-site-title',
-        'text-site-subtitle',
-        'text-site-body',
-        'text-site-caption',
-        'text-site-micro',
+        'text-reader',
       ],
+      'focus-ring': ['focus-ring', 'focus-ring-outside'],
+      shadow: [1, 2, 3, 4, 5, 6, 7, 8].map((level) => `shadow-surface-${level}`),
     },
   },
 });

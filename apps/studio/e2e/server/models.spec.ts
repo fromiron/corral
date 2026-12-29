@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { FAKE_CODEX_ACCESS, FAKE_REDIRECT_OK } from '@corral/server/testing';
 import type { Locator, Page } from '@playwright/test';
 import {
+  chooseModel,
   closeSettings,
   lastRunSucceeded,
   modelSettingsGroup,
@@ -54,21 +55,6 @@ async function openAddressFace(page: Page) {
 /** The last face of Add provider: the models the connection made usable. */
 const foundModels = (dialog: Locator) =>
   dialog.getByRole('list', { name: 'Models now available', exact: true });
-
-/** A profile's model field on the Profiles tab; it reads "Model of <profile>: <model>". */
-const modelField = (panel: Locator, profile: string) =>
-  panel.getByRole('button', { name: new RegExp(`^Model of ${profile}: `) });
-
-/** Chooses a profile's model from its searchable model list. */
-async function chooseModel(page: Page, panel: Locator, profile: string, model: string) {
-  await modelField(panel, profile).click();
-  const list = page.getByRole('dialog', { name: `Model of ${profile}`, exact: true });
-  await list.getByRole('combobox', { name: 'Search models', exact: true }).fill(model);
-  // An option reads its name, then its marks ("Test B, Image input").
-  const name = new RegExp(`^${model.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(, |$)`);
-  await list.getByRole('option', { name }).click();
-  await expect(modelField(panel, profile)).toHaveAccessibleName(`Model of ${profile}: ${model}`);
-}
 
 /** Signs in to the fake OpenAI through the API the Settings page uses (as this tab). */
 async function signInOpenAI(page: Page) {
@@ -209,11 +195,8 @@ test('signing in from Settings shows the connection and its models, never the to
   await openModels(page);
   const openai = connection(page, 'OpenAI');
   await expect(openai).toContainText('Not connected');
-  // Until then the profiles point at a model no connection offers.
-  let profiles = await modelSettingsGroup(page, 'Profiles');
-  await expect(modelField(profiles, 'model-a')).toContainText('Not connected');
-
-  await modelSettingsGroup(page, 'Connections');
+  await expand(openai);
+  await expect(openai.getByRole('switch', { name: 'Use Test A' })).toHaveCount(0);
   await openai.getByRole('button', { name: 'Connect: OpenAI', exact: true }).click();
   const dialog = sheet(page);
   // A provider with both ways starts nothing until one is chosen (model-connections.md).
@@ -235,10 +218,61 @@ test('signing in from Settings shows the connection and its models, never the to
   await expect(requestBox(page)).toBeFocused();
   await openModels(page);
   await expect(openai).toContainText('Subscription · 2 models');
-  profiles = await modelSettingsGroup(page, 'Profiles');
-  await expect(modelField(profiles, 'model-a')).toHaveAccessibleName('Model of model-a: Test A');
-  await expect(modelField(profiles, 'model-a')).not.toContainText('Not connected');
+  await expand(openai);
+  await expect(openai.getByRole('switch', { name: 'Use Test A', exact: true })).toBeChecked();
+  await expect(openai.getByRole('switch', { name: 'Use Test B', exact: true })).toBeChecked();
   expect(await page.content()).not.toContain('secret');
+  expect(corral.errors).toEqual([]);
+});
+
+test('favorites a different chat model without selecting it and shares the star with Connections', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  await signInOpenAI(page);
+  await page.reload();
+  await newConversation(page);
+  const draft = requestBox(page);
+  await draft.fill('Keep this draft');
+  const model = page
+    .getByRole('region', { name: 'Request', exact: true })
+    .getByRole('button', { name: /^Model:/ });
+  await expect(model).toContainText('Test A');
+  const saved = await readConfig(page);
+  await model.click();
+  const search = page.getByRole('combobox', { name: 'Search models' });
+  await search.fill('Test B');
+  await page
+    .getByRole('button', { name: 'Add Test B · ChatGPT subscription to favorites' })
+    .click();
+  await expect(search).toHaveValue('Test B');
+  await expect(model).toContainText('Test A');
+  await page.keyboard.press('Escape');
+  await expect(draft).toHaveValue('Keep this draft');
+  await page.reload();
+  await expect(model).toContainText('Test A');
+  await model.click();
+  await expect(page.getByRole('button', { name: 'Favorites', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await expect(page.getByRole('option')).toContainText('Test B');
+  await page.keyboard.press('Escape');
+  await openModels(page);
+  const openai = connection(page, 'OpenAI');
+  await expand(openai);
+  await openai.getByRole('button', { name: 'Remove Test B from favorites' }).click();
+  await closeSettings(page);
+  await model.click();
+  await expect(page.getByRole('button', { name: 'All models' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.getByRole('option')).toHaveCount(2);
+  expect(await readConfig(page)).toEqual(saved);
+  expect(corral.fake?.seen.tokens).toHaveLength(0);
   expect(corral.errors).toEqual([]);
 });
 
@@ -315,9 +349,8 @@ test.describe('a borrowed Codex CLI login', () => {
     await expand(openai);
     await expect(openai.getByRole('button', { name: 'Sign in to Corral instead' })).toBeVisible();
     await expect(openai.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
-    const profiles = await modelSettingsGroup(page, 'Profiles');
-    await expect(modelField(profiles, 'model-a')).toHaveAccessibleName('Model of model-a: Test A');
-    await expect(modelField(profiles, 'model-a')).not.toContainText('Not connected');
+    await expect(openai.getByRole('switch', { name: 'Use Test A', exact: true })).toBeChecked();
+    await expect(openai.getByRole('button', { name: 'Add Test A to favorites' })).toBeEnabled();
     const content = await page.content();
     expect(content).not.toContain(FAKE_CODEX_ACCESS);
     expect(content).not.toContain('secret');
@@ -330,6 +363,192 @@ test.describe('a borrowed Codex CLI login', () => {
     expect(corral.fake?.seen.tokens.every((token) => token === FAKE_CODEX_ACCESS)).toBe(true);
     expect(corral.errors).toEqual([]);
   });
+});
+
+test('adds multiple decision providers by model name without creating chat connections', async ({
+  page,
+  corral,
+}) => {
+  corral.fake?.addDecisionModels();
+  await corral.open('/settings/models');
+  const add = page.getByRole('button', { name: 'Add decision provider' });
+  const dialog = sheet(page);
+  const row = (name: string) => page.getByRole('form', { name: `${name} decision key` });
+  for (const [name, search] of [
+    ['TypeSafe', 'jev-latest'],
+    ['OpenAI', 'luna'],
+  ] as const) {
+    await add.click();
+    await field(dialog, 'Search providers or decision models').fill(search);
+    await dialog.getByRole('button', { name: new RegExp(`^${name}\\b`) }).click();
+    await expect(dialog.getByRole('tab')).toHaveCount(0);
+    await dialog.getByLabel('API key', { exact: true }).fill(`fixture-judge-${name}`);
+    await dialog.getByRole('button', { name: 'Save key' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row(name)).toContainText('Decisions only');
+  }
+  await expect(connection(page, 'OpenAI')).toContainText('Not connected');
+  await expect(connection(page, 'TypeSafe')).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Meeting judge type' }).click();
+  await page.getByRole('option', { name: 'Dedicated decision model' }).click();
+  await chooseModel(page, 'Meeting judge model', /Jev/);
+  await page.getByRole('button', { name: 'Save meeting default' }).click();
+  await expect(page.getByText('Saved for new meetings', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Meeting judge model: Jev/ })).toBeVisible();
+  await expect(row('TypeSafe')).toContainText('Decisions only');
+  await row('OpenAI').getByRole('button', { name: 'Remove key' }).click();
+  await row('OpenAI').getByRole('button', { name: 'Confirm removal' }).click();
+  await expect(row('OpenAI')).toHaveCount(0);
+  expect((await readConfig(page)).newMeetingJudge).toEqual({
+    kind: 'classifier',
+    provider: 'typesafe',
+    modelId: 'jev-latest',
+  });
+  expect(await page.content()).not.toContain('fixture-judge-');
+  expect(corral.fake?.seen.hostRequests).toHaveLength(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test.describe('advisor reasoning', () => {
+  test.use({ codexLogin: true, reasoningApi: true });
+  test('keeps the default and conversation efforts independent across reloads', async ({
+    page,
+    corral,
+  }) => {
+    await corral.open('/projects/default');
+    await openModels(page);
+    await page.getByRole('switch', { name: 'Advisor', exact: true }).click();
+    const defaultAdvisor = page.getByRole('button', { name: /^Advisor model:/ });
+    const high = page.getByRole('radio', { name: 'High', exact: true });
+    await defaultAdvisor.click();
+    await high.click();
+    await expect(high).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await defaultAdvisor.scrollIntoViewIfNeeded();
+    await expect(defaultAdvisor.getByText('High', { exact: true })).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await closeSettings(page);
+    await page.reload();
+    await newConversation(page);
+    await requestBox(page).fill('Keep this draft');
+    const advisor = page.locator('[data-slot="composer-advisor"]');
+    const sessionModel = page
+      .locator('[data-slot="advisor-popover"]')
+      .getByRole('button', { name: /^Model:/ });
+    await advisor.click();
+    await sessionModel.click();
+    await expect(high).toBeChecked();
+    const low = page.getByRole('radio', { name: 'Low', exact: true });
+    await low.click();
+    await expect(low).toBeChecked();
+    await page.reload();
+    await expect(requestBox(page)).toHaveValue('Keep this draft');
+    await advisor.click();
+    await sessionModel.click();
+    await expect(low).toBeChecked();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await openModels(page);
+    await defaultAdvisor.click();
+    await expect(high).toBeChecked();
+    expect(corral.fake?.seen.tokens).toHaveLength(0);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test('moves the chat API key to Decisions only and retains the judge across a restart', async ({
+  page,
+  corral,
+}) => {
+  corral.fake?.addDecisionModels();
+  await corral.open('/');
+  await openModels(page);
+  const openai = connection(page, 'OpenAI');
+  await openai.getByRole('button', { name: 'Connect: OpenAI', exact: true }).click();
+  const dialog = sheet(page);
+  await dialog.getByRole('button', { name: 'API key', exact: true }).click();
+  await expect(dialog.getByRole('tab', { name: 'Decisions only' })).toBeVisible();
+  await dialog.getByLabel('API key', { exact: true }).fill('fixture-chat-to-judge');
+  await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(foundModels(dialog)).toContainText('Test A');
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(page.locator('[data-settings-screen]')).toHaveCount(0);
+  await openModels(page);
+  const judge = page.getByRole('form', { name: 'OpenAI decision key' });
+  await judge.getByRole('button', { name: 'Move to Decisions only' }).click();
+  await expect(openai).toContainText('API key · 3 models');
+  await judge.getByRole('button', { name: 'Confirm move' }).click();
+  await expect(openai).toContainText('Not connected');
+  await expect(judge).toContainText('Decisions only');
+  await page.goto('about:blank');
+  await corral.restart();
+  await corral.open('/settings/models');
+  await expect(judge).toContainText('Decisions only');
+  await expect(openai).toContainText('Not connected');
+  const choices = await page.evaluate(async () => (await fetch('/api/v1/meeting-judges')).json());
+  expect(choices).toMatchObject([
+    { judge: { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' } },
+  ]);
+  expect(await page.content()).not.toContain('fixture-chat-to-judge');
+  expect(JSON.stringify(await readConfig(page))).not.toContain('fixture-chat-to-judge');
+  expect(corral.errors).toEqual([]);
+});
+
+test('a model switched off from a connection can be restored there after restart', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await corral.open('/settings/models');
+  await signInOpenAI(page);
+  await page.reload();
+  const openai = connection(page, 'OpenAI');
+  await expect(openai).toContainText('Subscription · 2 models');
+  await expand(openai);
+  const first = openai.getByRole('switch', { name: 'Use Test A' });
+  const second = openai.getByRole('switch', { name: 'Use Test B' });
+  await first.focus();
+  await first.press('ArrowDown');
+  await expect(second).toBeFocused();
+  await second.press('Space');
+  await expect(second).not.toBeChecked();
+  await expect(first).toBeChecked();
+  await expect(openai).toContainText('1 of 2 enabled');
+  const list = openai.getByRole('list', { name: 'Models of OpenAI' });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect
+      .poll(() =>
+        list.evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          const name = el.querySelector('[title="Test B"]')?.getBoundingClientRect();
+          return (
+            el.scrollWidth <= el.clientWidth &&
+            !!name &&
+            name.width >= 48 &&
+            name.left >= bounds.left &&
+            name.right <= bounds.right
+          );
+        }),
+      )
+      .toBe(true);
+  }
+  await page.goto('about:blank');
+  await corral.restart();
+  await corral.open('/settings/models');
+  await expand(openai);
+  await expect(first).toBeChecked();
+  await expect(second).not.toBeChecked();
+  await expect(openai.getByRole('button', { name: 'Add Test B to favorites' })).toBeDisabled();
+  await second.click();
+  await expect(second).toBeChecked();
+  await expect(openai.getByRole('button', { name: 'Add Test B to favorites' })).toBeEnabled();
+  await expect(openai).toContainText('Subscription · 2 models');
+  expect((await readConfig(page)).disabledModels).toEqual([]);
+  expect(corral.errors).toEqual([]);
 });
 
 test('an API key typed under Models runs live, is never shown, and can be removed', async ({
@@ -375,6 +594,27 @@ test('an API key typed under Models runs live, is never shown, and can be remove
   expect(corral.errors).toEqual([]);
 });
 
+test('opening a connection from the keyboard keeps the focused row and its actions in view with reduced motion', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await corral.open('/settings/models');
+  await signInOpenAI(page);
+  await page.reload();
+  const openai = connection(page, 'OpenAI');
+  await expect(openai).toContainText('Subscription · 2 models');
+  await openai.getByRole('button', { expanded: false }).press('Enter');
+  await expect(
+    openai.getByRole('button', { name: 'Disconnect OpenAI', exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  const toggle = openai.getByRole('button', { expanded: true });
+  await expect(toggle).toBeFocused();
+  await expect(toggle).toBeInViewport({ ratio: 1 });
+  expect(corral.errors).toEqual([]);
+});
+
 test.describe('a keyless OpenAI-compatible endpoint', () => {
   test.use({ compatibleEndpoint: true });
 
@@ -390,11 +630,8 @@ test.describe('a keyless OpenAI-compatible endpoint', () => {
     await expect(local).toContainText(new URL(corral.endpoint?.baseUrl ?? '').host);
     await expect(local.getByLabel('API key')).toHaveCount(0);
     await expect(local.getByRole('button', { name: /^Disconnect/ })).toHaveCount(0);
-    const profiles = await modelSettingsGroup(page, 'Profiles');
-    await expect(modelField(profiles, 'model-a')).toHaveAccessibleName(
-      'Model of model-a: llama3.2',
-    );
-    await expect(modelField(profiles, 'model-a')).not.toContainText('Not connected');
+    await expect(local.getByRole('switch', { name: 'Use llama3.2', exact: true })).toBeChecked();
+    await expect(local.getByRole('button', { name: 'Add llama3.2 to favorites' })).toBeEnabled();
 
     await page.getByRole('button', { name: 'Close settings', exact: true }).click();
     await chat(page);
@@ -466,62 +703,15 @@ test.describe('editing models on the Models page', () => {
     expect(corral.errors.filter((e) => !e.includes('503'))).toEqual([]);
   });
 
-  test('a refreshed loader cannot overwrite a concurrent profile edit and keeps the draft', async ({
-    page,
-    corral,
-  }) => {
-    await corral.open('/settings/models');
-    const profiles = await modelSettingsGroup(page, 'Profiles');
-    await profiles
-      .getByRole('button', { name: 'Advanced settings of model-b', exact: true })
-      .click();
-    const advanced = profiles.getByRole('group', { name: 'Advanced settings of model-b' });
-    await field(advanced, 'Context window').fill('64000');
-    await page.evaluate(async () => {
-      const { csrfToken } = await (await fetch('/api/v1/session')).json();
-      const config = await (await fetch('/api/v1/model-config')).json();
-      config.modelProfiles[0].model = 'gpt-test-b';
-      const response = await fetch('/api/v1/model-config', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },
-        body: JSON.stringify({
-          revision: config.revision,
-          modelProfiles: config.modelProfiles,
-          modelProviders: config.modelProviders,
-        }),
-      });
-      if (!response.ok) throw new Error('fixture config update failed');
-    });
-    // Starting a sign-in refreshes the page's lists while the editor stays mounted on its hidden
-    // Profiles tab (every model settings tab stays mounted).
-    await modelSettingsGroup(page, 'Connections');
-    await connection(page, 'OpenAI')
-      .getByRole('button', { name: 'Connect: OpenAI', exact: true })
-      .click();
-    const dialog = sheet(page);
-    await dialog.getByRole('button', { name: 'Subscription', exact: true }).click();
-    await expect(dialog.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    await modelSettingsGroup(page, 'Profiles');
-    await expect(field(advanced, 'Context window')).toHaveValue('64000');
-    await profiles.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(profiles.getByRole('alert')).toContainText('Profiles changed elsewhere');
-    await expect(field(advanced, 'Context window')).toHaveValue('64000');
-    const saved = await readConfig(page);
-    expect(saved.modelProfiles[0].model).toBe('gpt-test-b');
-    expect(saved.modelProfiles[1].contextWindow).toBeUndefined();
-  });
-
-  test('changes profiles’ models, one to a model of an added local address, saved to the workspace', async ({
+  test('an added local connection keeps its models across reloads without creating a profile', async ({
     page,
     corral,
   }) => {
     const ollama = await serveModelList(['llama3.2']);
     try {
       await corral.open('/');
-      // OpenAI's models become choosable once it is connected.
       await signInOpenAI(page);
+      const before = await readConfig(page);
       await openModels(page);
       const dialog = await openAddressFace(page);
       await field(dialog, 'Name').fill('Ollama');
@@ -530,40 +720,23 @@ test.describe('editing models on the Models page', () => {
       await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
       await expect(foundModels(dialog)).toContainText('llama3.2');
       await dialog.getByRole('button', { name: 'Done', exact: true }).click();
-      await expect(connection(page, 'Ollama')).toContainText('No key · 1 model');
-
-      const profiles = await modelSettingsGroup(page, 'Profiles');
-      await chooseModel(page, profiles, 'model-a', 'Test B');
-      await chooseModel(page, profiles, 'model-b', 'llama3.2');
-      await profiles
-        .getByRole('button', { name: 'Advanced settings of model-b', exact: true })
-        .click();
-      await profiles
-        .getByRole('group', { name: 'Advanced settings of model-b' })
-        .getByRole('switch', { name: 'Linux isolation' })
-        .click();
-      await profiles.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect(profiles.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+      const local = connection(page, 'Ollama');
+      await expect(local).toContainText('No key · 1 model');
+      await expand(local);
+      const model = local.getByRole('switch', { name: 'Use llama3.2', exact: true });
+      await expect(model).toBeChecked();
       const saved = await readConfig(page);
-      expect(saved.modelProfiles).toMatchObject([
-        { id: 'model-a', provider: 'openai', model: 'gpt-test-b' },
-        { id: 'model-b', provider: 'ollama', model: 'llama3.2', workerIsolation: 'linux-bwrap' },
-      ]);
+      expect(saved.modelProfiles).toEqual(before.modelProfiles);
       // The address's models are fetched, not written into the workspace.
       expect(saved.modelProviders).toMatchObject([{ id: 'ollama', models: [] }]);
 
       await page.reload();
-      const after = await modelSettingsGroup(page, 'Profiles');
-      await expect(modelField(after, 'model-a')).toHaveAccessibleName('Model of model-a: Test B');
-      await expect(modelField(after, 'model-b')).toHaveAccessibleName('Model of model-b: llama3.2');
-      await after
-        .getByRole('button', { name: 'Advanced settings of model-b', exact: true })
-        .click();
+      await expand(local);
+      await expect(model).toBeChecked();
+      await expect(local.getByRole('button', { name: 'Add llama3.2 to favorites' })).toBeEnabled();
       await expect(
-        after
-          .getByRole('group', { name: 'Advanced settings of model-b' })
-          .getByRole('switch', { name: 'Linux isolation' }),
-      ).toBeChecked();
+        local.getByRole('button', { name: /Make a profile|Open profile/, includeHidden: true }),
+      ).toHaveCount(0);
       expect(corral.errors).toEqual([]);
     } finally {
       await ollama.close();
@@ -600,31 +773,40 @@ test.describe('editing models on the Models page', () => {
   });
 });
 
-test('profile context preview, explicit zero and round-trip', async ({ page, corral }) => {
+test('saves and clears the context window from a connection without changing saved profiles', async ({
+  page,
+  corral,
+}) => {
   await corral.open('/settings/models');
-  const profiles = await modelSettingsGroup(page, 'Profiles');
-  await profiles.getByRole('button', { name: 'Advanced settings of model-a', exact: true }).click();
-  const advanced = profiles.getByRole('group', { name: 'Advanced settings of model-a' });
-  await field(advanced, 'Context window').fill('64000');
-  await field(advanced, 'Summary reserve').fill('0');
-  await field(advanced, 'Recent history').fill('0');
-  // The server's preview of this very draft: an explicit zero reserve is below the output cap.
-  await expect(advanced).toContainText('Summary reserve is below the request output cap');
-  await profiles.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(profiles.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  await signInOpenAI(page);
   await page.reload();
-  const after = await modelSettingsGroup(page, 'Profiles');
-  await after.getByRole('button', { name: 'Advanced settings of model-a', exact: true }).click();
-  const reopened = after.getByRole('group', { name: 'Advanced settings of model-a' });
-  await expect(field(reopened, 'Context window')).toHaveValue('64000');
-  await expect(field(reopened, 'Summary reserve')).toHaveValue('0');
-  await expect(field(reopened, 'Recent history')).toHaveValue('0');
+  const before = await readConfig(page);
+  const openai = connection(page, 'OpenAI');
+  await expand(openai);
+  const model = openai.getByRole('listitem').filter({ hasText: 'Test A' });
+  const context = model.getByRole('button', { name: /^Context window / });
+  await expect(context).toHaveAccessibleName('Context window 128,000');
+  await context.click();
+  const input = page.getByRole('textbox', { name: 'Context window for Test A', exact: true });
+  await input.fill('64k');
+  await input.press('Enter');
+  await expect(context).toHaveAccessibleName('Context window 64,000; the model’s own is 128,000');
   const saved = await readConfig(page);
-  expect(saved.modelProfiles[0]).toMatchObject({
-    contextWindow: 64000,
-    compaction: { reserveTokens: 0, keepRecentTokens: 0 },
-  });
-  expect(JSON.stringify(saved.modelProfiles)).not.toContain('uid');
+  expect(saved.modelContextWindows).toEqual([
+    { provider: 'openai', model: 'gpt-test-a', contextWindow: 64_000 },
+  ]);
+  expect(saved.modelProfiles).toEqual(before.modelProfiles);
+
+  await page.reload();
+  await expand(openai);
+  await context.click();
+  await expect(input).toHaveValue('64000');
+  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(context).toHaveAccessibleName('Context window 128,000');
+  const cleared = await readConfig(page);
+  expect(cleared.modelContextWindows).toEqual([]);
+  expect(cleared.modelProfiles).toEqual(before.modelProfiles);
+  expect(corral.errors).toEqual([]);
 });
 
 test('endpoint renaming keeps original model metadata', async ({ page, corral }) => {

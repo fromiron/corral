@@ -831,3 +831,29 @@ it('a meeting the person named keeps that name', async () => {
     expect.objectContaining({ title: '가격 정책', autoTitle: false }),
   );
 });
+
+it('asks before Cancel throws away what was written, and closes at once when nothing was', async () => {
+  const f = await mount([profile('one'), profile('two')]);
+  const press = async (label: string) => act(async () => f.button(label)?.click());
+  await press('cancel');
+  expect(f.container.querySelector('form')).toBeNull();
+
+  await act(async () => openNewMeeting('project_1'));
+  const name = f.container.querySelector<HTMLInputElement>('input');
+  if (!name) throw new Error('Missing the meeting name');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+      name,
+      'Release review',
+    );
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await press('cancel');
+  expect(f.container.querySelector('[role="alert"]')?.textContent).toBe('unsaved');
+  await press('keepEditing');
+  expect(f.container.querySelector('[role="alert"]')).toBeNull();
+  expect(f.container.querySelector('input')?.value).toBe('Release review');
+  await press('cancel');
+  await press('discard');
+  expect(f.container.querySelector('form')).toBeNull();
+});

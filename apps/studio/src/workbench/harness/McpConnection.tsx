@@ -1,6 +1,6 @@
 import type { HarnessApi, McpProbeResult } from '@corral/client';
 import type { RegisteredMcpServer } from '@corral/contracts';
-import { Button, fontWeights, Input, Select } from '@corral/react/components';
+import { Button, fontWeights, Input, linkClass, Select } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -327,7 +327,7 @@ export function McpConnection({
                       ) : null}
                       <li>
                         • {t('mcpStepStyle')}{' '}
-                        <Link {...navigation.link('harness')} className="underline">
+                        <Link {...navigation.link('harness')} className={linkClass}>
                           {n('addToWorkStyle')}
                         </Link>
                       </li>
@@ -556,7 +556,7 @@ export function McpConnection({
         </div>
       </section>
       {error ? (
-        <div role="alert" className="text-body text-danger">
+        <div role="alert" className="text-body text-destructive">
           <p>{failureKind ? r(`probeFailure.${failureKind}`) : error}</p>
           {failureKind ? (
             <details className="text-muted-foreground">

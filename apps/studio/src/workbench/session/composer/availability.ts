@@ -1,5 +1,5 @@
 import { type ModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
-import { REQUEST_TEXT_MAX, type SessionIntent } from '@corral/core';
+import { REQUEST_TEXT_MAX, type SessionAdvisor, type SessionIntent } from '@corral/core';
 import { modelNotReady, reasoningUnsupported } from '../../modelChoice.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 
@@ -43,6 +43,8 @@ export function composerAvailability({
   live,
   profiles,
   choice,
+  advisor,
+  choiceUnread,
   draft,
   steerTarget,
   loading,
@@ -52,6 +54,8 @@ export function composerAvailability({
   live: boolean;
   profiles: ProfileInfo[] | null;
   choice: ModelChoice;
+  advisor: SessionAdvisor | null;
+  choiceUnread: boolean;
   draft: {
     attachmentsBusy: boolean;
     imagesBusy: boolean;
@@ -71,17 +75,27 @@ export function composerAvailability({
   const chipCount = draft.chips.length;
   const missingChipCount = draft.missingChips.length;
   const forNewRun = intent === 'next' || intent === 'queue';
-  const modelBlocked = forNewRun && profiles !== null && modelNotReady(choice, profiles, runMode);
+  const unreadChoice = forNewRun && choiceUnread;
+  const modelBlocked =
+    forNewRun && !choiceUnread && profiles !== null && modelNotReady(choice, profiles, runMode);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
-  const reasoningBlocked = forNewRun && reasoningUnsupported(choice, profiles, runMode);
+  const reasoningBlocked =
+    forNewRun && !unreadChoice && !modelBlocked && reasoningUnsupported(choice, profiles, runMode);
+  const advisorReasoningBlocked =
+    forNewRun &&
+    !!advisor?.reasoning &&
+    !modelNotReady(advisor, profiles, runMode) &&
+    reasoningUnsupported(advisor, profiles, runMode);
   const liveUnavailable = runMode === 'live' && !live && forNewRun;
   const unavailable =
     liveUnavailable ||
     attachmentsBusy ||
     imagesBusy ||
     loading ||
+    unreadChoice ||
     modelBlocked ||
     reasoningBlocked ||
+    advisorReasoningBlocked ||
     missingChipCount > 0 ||
     startItemsOver(intent, draft) > 0 ||
     (requestTextCount(intent, draft.text)?.over ?? 0) > 0 ||
@@ -97,6 +111,7 @@ export function composerAvailability({
     modelBlocked,
     profile,
     reasoningBlocked,
+    advisorReasoningBlocked,
     liveUnavailable,
     unavailable,
     heldForNew,

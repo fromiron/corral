@@ -571,6 +571,21 @@ it('the shared viewer and CDP attach while the initial document is still loading
   }
 });
 
+it('refuses a changed shared target before replacing the connected browser or attaching a viewer', async () => {
+  const f = setup({ shared: true });
+  const send = vi.fn();
+  const connect = (target: unknown, id: string) =>
+    f.tabs.connectPreviewBrowser('session_1', 'lease_1', target, id, send, vi.fn());
+  await connect(f.lease, 'agent_1');
+  const changed = { ...f.lease, headers: { 'x-corral-preview': 'changed' } };
+  await expect(connect(changed, 'agent_2')).rejects.toThrow();
+  f.ports.resolveLease.mockResolvedValueOnce(changed);
+  await expect(f.tabs.openPreview('tab-p', 'session_1', 'lease_1')).rejects.toThrow();
+  f.tabs.previewBrowserCommand('lease_1', 'agent_1', { id: 1, method: 'Target.getTargetInfo' });
+  expect(send).toHaveBeenCalledWith({ id: 1, result: expect.any(Object) });
+  f.tabs.closeAll();
+});
+
 it.each(['detach', 'revoke'] as const)(
   '%s rejects a pending CDP connection and prevents any late relay',
   async (ending) => {
@@ -743,6 +758,42 @@ it('a preview whose lease ends shows the end, unloads, clears its storage and st
   expect(r.reload).not.toHaveBeenCalled();
 });
 
+it.each(['watch', 'reload'])('a late %s failure cannot end a reopened preview', async (check) => {
+  const f = setup();
+  await f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+  let fail!: (error: Error) => void;
+  f.ports.resolveLease.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  if (check === 'watch') await f.tick();
+  else f.tabs.reload('tab-p');
+  f.tabs.unload('tab-p');
+  await f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+  fail(new Error('old lease unavailable'));
+  await f.tick();
+  expect(f.last('tab-p')?.page).toBe('live');
+  expect(view(f, 1).webContents.isDestroyed()).toBe(false);
+});
+
+it('keeps the same preview when only the order of the lease fields changes', async () => {
+  const f = setup();
+  await f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+  const { headers, ...rest } = f.lease;
+  f.ports.resolveLease.mockResolvedValueOnce({ headers, ...rest });
+  await f.tick();
+  expect(f.last('tab-p')?.page).toBe('live');
+});
+
+it('does not reuse an open preview tab for a changed lease target', async () => {
+  const f = setup();
+  await f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+  f.lease.headers['x-corral-preview'] = 'changed';
+  await expect(f.tabs.openPreview('tab-p', 'session_1', 'lease_1')).rejects.toThrow();
+  expect(f.last('tab-p')?.page).toBe('ended');
+});
+
 it('a preview tab closed while its lease is being resolved does not open', async () => {
   const f = setup();
   let answer!: (value: unknown) => void;
@@ -796,6 +847,28 @@ it('element capture works on a preview tab and refuses ordinary pages', async ()
   await expect(
     f.tabs.capturePreview('tab-a', { screenshot: false, console: false }),
   ).rejects.toThrow();
+});
+
+it('refuses to select from the old document when a preview navigation is already in progress', async () => {
+  const f = setup();
+  await f.tabs.openPreview('tab-p', 'session_1', 'lease_1');
+  const page = view(f, 0).webContents;
+  page.commit(f.lease.url);
+  page.emit('did-start-navigation', { url: f.lease.url, isMainFrame: true, isSameDocument: false });
+  page.isLoadingMainFrame.mockReturnValue(true);
+  page.executeJavaScriptInIsolatedWorld.mockResolvedValue({
+    element: { tag: 'button', role: null, selector: 'button', text: 'Old page', styles: {} },
+    screenshotSafe: true,
+  });
+  const capture = f.tabs.capturePreview('tab-p', { screenshot: false, console: false });
+  const outcome = capture.then(
+    () => 'captured',
+    () => 'cancelled',
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  page.rightClick({ frame: page.mainFrame });
+  expect(await outcome).toBe('cancelled');
+  expect(page.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled();
 });
 
 it('removing a project closes its tabs, clears its storage and deletes it at the next start', async () => {

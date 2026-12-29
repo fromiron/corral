@@ -54,7 +54,7 @@ export function UsageRequests({ models }: { models: ModelsApi }) {
   return (
     <div className="flex min-w-0 flex-col items-start gap-3">
       {error ? (
-        <p role="alert" className="flex flex-wrap items-center gap-3 text-body text-danger">
+        <p role="alert" className="flex flex-wrap items-center gap-3 text-body text-destructive">
           {t('failed')}
           <Button variant="tertiary" size="compact" disabled={busy} onClick={() => void load()}>
             {t('refresh')}

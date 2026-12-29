@@ -17,9 +17,30 @@ Use shared focus and popup behavior. Restore focus when closing a surface and ke
 
 ## Colors
 
-Use [kit tokens](packages/react/src/tokens.css) and [Corral's semantic roles](packages/react/src/theme.css).
-Keep raw palette values in the theme module. Use `muted` for quiet backgrounds, `muted-foreground` for secondary text,
-`emphasis` for a live or selected state and `focus-ring` for keyboard focus. A status needs a text or icon cue alongside color.
+Every token has one name and one definition. Do not add an alias or override a value in a later file.
+
+| File | Holds |
+| --- | --- |
+| [tokens.css](packages/react/src/tokens.css) | Colors, surfaces, shadows, type scale, motion |
+| [theme.css](packages/react/src/theme.css) | Corral's own roles: code syntax, charts, control heights, layout widths, focus, scrollbars |
+| [typeset.css](packages/react/src/typeset.css) | Markdown styles |
+| [effects.css](packages/react/src/effects.css) | Shared keyframes and effect classes |
+
+| Role | Use |
+| --- | --- |
+| `background`, `card`, `surface-1` to `surface-8` | The floor, raised content and the elevation ladder |
+| `muted` | Quiet fills such as a tab track or a code block |
+| `foreground`, `muted-foreground` | Text and secondary text |
+| `hover`, `active`, `selected`, `tint` | Pointer, press, choice and a see-through control fill |
+| `border`, `border-subtle` | An outer edge, and a hairline inside a bordered group |
+| `emphasis` | Live, in progress or switched on |
+| `success`, `warning`, `destructive`, `info` | Outcomes, errors and destructive actions |
+| `focus-ring` | Keyboard focus and nothing else |
+| `hue-red`, `-amber`, `-green`, `-blue`, `-purple` | A badge or tag's tint or dot, never its text |
+
+Keep raw palette values in the token files and the theme module. A status needs a text or icon cue alongside color.
+[One map](packages/react/src/components/tone.ts) turns a state's tone into its dot, text and badge colors.
+Only the neutral dot is lighter than its text, because the text needs contrast.
 Menus rise two surface levels and dialogs four, capped at eight. Nested surfaces must remain distinct in dark mode.
 
 ## Themes
@@ -43,8 +64,10 @@ Previewing must leave a way to restore the previous appearance. A failed save pr
 
 ## Typography
 
-Use the [six shared type roles](packages/react/src/lib/type-scale.ts). Scale text and line height together.
-Keep editable fields at least 16 CSS pixels on coarse pointers to prevent focus zoom. A multiline draft must remain
+Use the [six shared type roles](packages/react/src/lib/type-scale.ts): `text-display`, `title`, `subtitle`, `body`, `caption`
+and `micro`. Each sets its line height and has a `-compact` step. `text-chat` and `text-reader` are for long reading.
+Never write a size as a value or a variable in a class. Use the [kit weights](packages/react/src/lib/font-weight.ts).
+Keep editable fields at least 16 CSS pixels on coarse pointers with `text-field-touch` to prevent focus zoom. A multiline draft must remain
 readable, editable and sendable at twice the default text size. Reflow the composer when its line height changes.
 
 [Bundle fonts locally](packages/react/src/fonts.css). Use Inter for Latin and Pretendard Variable for Hangul.
@@ -55,10 +78,26 @@ Keep ligatures off where exact code characters matter.
 
 - Use the 4px spacing scale. Leave 4–8px within a control group, 12–16px within a component and 24px between sections.
   The page owns outer padding.
-- Use the default Tailwind steps. Small badges use `rounded-sm` (4px), controls and rows use `rounded-lg` (8px),
-  and grouped panels and popup containers use `rounded-xl` (12px). Preserve the kit's native control shapes.
+- Name radii by step. The [shape map](packages/react/src/lib/shape.ts) gives one per kind of control.
+  Use `rounded-xs` (2px) for links and slivers, `rounded-sm` (4px) for key caps, counters and check boxes,
+  `rounded-lg` (8px) for controls, rows and badges, `rounded-xl` (12px) for cards, panels and popups,
+  and `rounded-full` for dots, avatars and composer chips.
+- Take elevation from `shadow-surface-1` to `shadow-surface-8`, paired with the surface of the same number.
 - Respect system colors. Keep input boundaries, selected states and focus visible in forced colors.
   Input hints must leave the draft and controls unobstructed.
+
+## Components
+
+| Need | Use |
+| --- | --- |
+| An action | [Button](packages/react/src/components/ui/button.tsx): one `primary` in a decision, then `secondary`, `tertiary` and `ghost`. `tone` marks a destructive or warning action. `loading` keeps the button's size. |
+| A state | [StatusBadge](packages/react/src/components/StatusBadge.tsx) or [PresenceBadge](packages/react/src/components/PresenceBadge.tsx), never a hand-colored Badge |
+| A key | [Kbd](packages/react/src/components/ui/kbd.tsx): `plain` beside an action, `cap` in a hint line, `tone="inverse"` on a tooltip |
+| Waiting | [Spinner](packages/react/src/components/ui/spinner.tsx) for a short wait beside text, [Skeleton](packages/react/src/components/ui/skeleton.tsx) for content whose shape is known |
+| An empty list or view | [EmptyView](packages/react/src/components/EmptyView.tsx) with at most one next step |
+| A row that is one button or link | [`rowClass`](packages/react/src/components/interactive.ts) for pointer, press and focus; the caller adds layout and radius |
+| A link in text or beside a value | [`linkClass`](packages/react/src/components/interactive.ts): underlined, in the color of its text. A record's own title underlines on hover instead. |
+| Keyboard focus | The base rule draws one 2px ring just inside the control's edge, so no scroller or clipped container can cut it. Use [`focusRing`](packages/react/src/lib/focus.ts) to beat an outline utility, `has-focus-visible:focus-ring` on a box around its field and [`FluidFocusRing`](packages/react/src/components/ui/fluid-focus-ring.tsx) for a list that shares one ring. Use `focusRingOutside` only where nothing inside has room, such as bare text, a switch or a color swatch, and keep 4px clear around it. A filled surface leaves a gap to the ring. Never draw a ring by hand. |
 
 ## Terminology and hints
 
@@ -75,7 +114,9 @@ Keep the description available to screen readers even while closed. Escape dismi
 
 ## Motion and accessibility
 
-Keep the kit's motion tiers. The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
+Keep the kit's motion tiers: `duration-(--duration-fast)`, `-moderate` and `-slow` with `ease-(--ease-out-soft)`,
+and the matching [springs](packages/react/src/lib/springs.ts). Loops use the classes in
+[effects.css](packages/react/src/effects.css), such as `pulse-soft`. The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
 Switches and sliders track the pointer during drag and settle immediately with reduced motion.
 Preserve keyboard alternatives, IME composition and recovery paths. Recheck focus, contrast and reflow in the actual UI,
 including dark and forced colors. Use observable interactions for regression tests.

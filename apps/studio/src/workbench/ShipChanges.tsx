@@ -1,5 +1,5 @@
 import type { GitShipProgress, GitStatus, PullRequestView } from '@corral/contracts';
-import { Button, Input, Switch } from '@corral/react/components';
+import { Button, Input, linkClass, Switch } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -37,7 +37,7 @@ export function ShipReceipts({
             <span>{t(kind)}</span>
             <span>{t(state)}</span>
             {pr ? (
-              <a className="underline" target="_blank" rel="noopener noreferrer" href={pr.url}>
+              <a className={linkClass} target="_blank" rel="noopener noreferrer" href={pr.url}>
                 #{pr.number}
               </a>
             ) : step?.head ? (
@@ -227,7 +227,7 @@ function ShipForm({ sessionId, view, children, openGit }: ShipProps) {
         )
       ) : null}
       {flow.error && !(flow.error === 'unknown' && group?.link) ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('error.' + flow.error)}
         </p>
       ) : null}

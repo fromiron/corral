@@ -23,7 +23,7 @@ import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconName } from '../../lib/icon-context.tsx';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -49,7 +49,6 @@ const TriggerRow = forwardRef<HTMLButtonElement, TriggerRowProps>(
   ({ open, children, className, ...props }, ref) => {
     const icons = useIcons();
     const ChevronRight = icons['chevron-right'];
-    const shape = useShape();
     const sizeClasses = useSize();
     const [isHovered, setIsHovered] = useState(false);
     const highlighted = open || isHovered;
@@ -94,7 +93,7 @@ const TriggerRow = forwardRef<HTMLButtonElement, TriggerRowProps>(
             </span>
             <span
               className={cn(
-                'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80',
+                'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast)',
                 highlighted ? 'text-foreground' : 'text-muted-foreground',
               )}
               style={{
@@ -114,7 +113,7 @@ const TriggerRow = forwardRef<HTMLButtonElement, TriggerRowProps>(
               size={sizeClasses.icon}
               strokeWidth={highlighted ? 2 : 1.5}
               className={cn(
-                'transition-[color,stroke-width] duration-80',
+                'transition-[color,stroke-width] duration-(--duration-fast)',
                 highlighted ? 'text-foreground' : 'text-muted-foreground',
               )}
             />
@@ -354,7 +353,6 @@ function ThinkingStep({
 }: ThinkingStepProps) {
   const icons = useIcons();
   const Icon = icons[icon];
-  const shape = useShape();
   const sizeClasses = useSize();
   const [stepRef, stepHeight] = useStepHeight();
   // A step that mounts with an already-open panel (a row remounted into view)
@@ -388,7 +386,7 @@ function ThinkingStep({
       >
         <div className={cn('flex gap-2.5 px-2', compact ? 'py-0.5' : 'py-1.5', shape.item)}>
           {/* Icon column with connector line */}
-          <div className="flex flex-col items-center shrink-0 w-[14px]">
+          <div className="flex flex-col items-center shrink-0 w-3.5">
             <div className={compact ? 'pt-1' : 'pt-0.5'}>
               {showIcon ? (
                 <Icon
@@ -397,12 +395,12 @@ function ThinkingStep({
                   className="text-muted-foreground"
                 />
               ) : (
-                <div className="w-[14px] h-[14px] flex items-center justify-center">
+                <div className="w-3.5 h-3.5 flex items-center justify-center">
                   <div className="w-1.5 h-1.5 rounded-full bg-muted-foreground/60" />
                 </div>
               )}
             </div>
-            {!isLast && !compact && <div className="flex-1 w-px bg-border/60 mt-1" />}
+            {!isLast && !compact && <div className="flex-1 w-px bg-border-subtle mt-1" />}
           </div>
 
           <div className={cn('flex-1 flex flex-col min-w-0', !compact && 'gap-1')}>
@@ -556,7 +554,6 @@ function ThinkingStepImage({
   delay = 0,
   className,
 }: ThinkingStepImageProps) {
-  const shape = useShape();
   const compact = useSize().variant === 'compact';
   return (
     <motion.div

@@ -2,10 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingHandoffRequest, Receipt } from '@corral/contracts';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { emptyProjection } from '@corral/core';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
-import { type MeetingHandoffDeps, MeetingHandoffService } from '../src/meeting-handoffs.ts';
+import {
+  type MeetingHandoffDeps,
+  MeetingHandoffService,
+  type MeetingHandoffStart,
+} from '../src/meeting-handoffs.ts';
 
 const databases: ReturnType<typeof openDatabase>[] = [];
 const directories: string[] = [];
@@ -69,11 +74,21 @@ async function setup(path = ':memory:') {
     source.session.sessionId,
   );
   const starts = new Map<string, { runId: string | null; receipt: Receipt }>();
-  const start = vi.fn<MeetingHandoffDeps['start']>(async (input) => {
-    const result = { runId: 'run_1', receipt: accepted(input.commandId) };
+  const recordStart = (
+    input: MeetingHandoffStart,
+    result = { runId: 'run_1', receipt: accepted(input.commandId) },
+    database = db,
+  ) => {
+    new SqliteRunStore(database).insertRun({
+      runId: result.runId,
+      sessionId: input.sessionId,
+      snapshot: runSnapshot(),
+      projection: { ...emptyProjection(result.runId), status: 'succeeded' },
+    });
     starts.set(input.commandId, result);
     return result;
-  });
+  };
+  const start = vi.fn<MeetingHandoffDeps['start']>(async (input) => recordStart(input));
   const activeRun = vi.fn(() => false);
   let cancelled = false;
   const cancelStart = vi.fn(async () => {
@@ -123,6 +138,7 @@ async function setup(path = ':memory:') {
     activeRun,
     cancelStart,
     starts,
+    recordStart,
     discuss,
   };
 }
@@ -259,7 +275,7 @@ it('repeats a new-session command without another session, entry or run, includi
 it('reconciles a lost start response from its receipt without dispatching again', async () => {
   const f = await setup();
   f.start.mockImplementationOnce(async (input) => {
-    f.starts.set(input.commandId, { runId: 'run_1', receipt: accepted(input.commandId) });
+    f.recordStart(input);
     throw new Error('connection dropped');
   });
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({
@@ -280,7 +296,7 @@ it('cancellation wins a start race and later resends never restart it', async ()
     (input) =>
       new Promise((resolve) => {
         finish = (result) => {
-          f.starts.set(input.commandId, result);
+          f.recordStart(input, result);
           resolve(result);
         };
       }),
@@ -417,6 +433,20 @@ it('discusses the last revision while preserving the handoff start identity', as
         },
         { runId: 'run_2', commandId: 'build', verdict: 'pass' },
         { runId: 'run_2', commandId: 'types', verdict: 'unverified', advisory: 'unavailable' },
+        {
+          runId: 'run_2',
+          commandId: 'prepared',
+          name: 'Prepared',
+          verdict: 'unverified',
+          reason: 'setup_failed',
+        },
+        {
+          runId: 'run_2',
+          commandId: 'earlier',
+          name: 'Earlier',
+          verdict: 'unverified',
+          reason: 'checked_earlier_tree',
+        },
       ],
       judgements: [
         { runId: 'run_2', verdict: 'unmet', modelCallId: 'judge', inputTokens: 1, outputTokens: 1 },
@@ -460,6 +490,8 @@ it('discusses the last revision while preserving the handoff start identity', as
       { name: 'lint', verdict: 'unverified', reason: 'unavailable' },
       { verdict: 'pass' },
       { name: 'types', verdict: 'unverified', reason: 'unavailable' },
+      { name: 'Prepared', verdict: 'unverified', reason: 'setup_failed' },
+      { name: 'Earlier', verdict: 'unverified', reason: 'checked_earlier_tree' },
     ],
     review: 'pass',
     goal: 'unmet',
@@ -520,6 +552,61 @@ it.each(['queued', 'uncertain', 'missing receipt'] as const)(
   },
 );
 
+it('excludes pinned PR reviews when selecting a target and launching a saved draft', async () => {
+  const f = await setup();
+  const id = f.source.sessionId;
+  const draft = await f.service.send(id, { ...f.request, action: 'draft' });
+  f.db.prepare('UPDATE work_sessions SET review_pr_origin_json=? WHERE id=?').run(
+    JSON.stringify({
+      repository: 'acme/widgets',
+      number: 12,
+      baseRefName: 'main',
+      headRefName: 'topic',
+      baseSha: 'a'.repeat(40),
+      headSha: 'b'.repeat(40),
+      mergeBase: 'a'.repeat(40),
+      observedAt: decision.createdAt,
+    }),
+    f.target.sessionId,
+  );
+  await expect(f.service.send(id, { ...f.request, commandId: 'other' })).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(
+    await f.service.startDraft(id, draft.commandId, { commandId: 'launch', targetHasDraft: false }),
+  ).toMatchObject({ state: 'drafted', runId: null });
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.repository.session(f.target.sessionId)?.entries).toHaveLength(1);
+});
+
+it('updates the handoff and its entry when a draft replaces pending work as the blocker', async () => {
+  const f = await setup();
+  const target = f.target.sessionId;
+  const saved = await f.repository.addSessionEntry(target, {
+    intent: 'next',
+    state: 'undelivered',
+    text: 'First',
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const held = await f.service.send(f.source.sessionId, f.request);
+  expect(held.reason).toBe('pending_requests');
+  const pending = saved.session.entries[0];
+  if (!pending) throw new Error('Missing pending request');
+  await f.repository.updateSessionEntry(target, pending.entryId, {
+    state: 'dismissed',
+  });
+  const retry = await f.service.startDraft(f.source.sessionId, held.commandId, {
+    commandId: 'launch',
+    targetHasDraft: true,
+  });
+  expect(retry).toMatchObject({ state: 'drafted', reason: 'draft_open' });
+  expect(f.repository.session(target)?.entries.at(-1)).toMatchObject({
+    entryId: held.entryId,
+    detail: retry.detail,
+  });
+  expect(f.start).not.toHaveBeenCalled();
+});
+
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();
   const drafted = await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });
@@ -544,7 +631,7 @@ it('pins the chosen advisor when handing off a meeting draft', async () => {
   const f = await setup();
   const execution = {
     choice: { modelProfile: 'model-a' },
-    advisor: { modelProfile: 'model-b' },
+    advisor: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } as const },
   };
   const drafted = await f.service.send(f.source.sessionId, {
     ...f.request,
@@ -639,7 +726,7 @@ it('a cancelled start whose response is lost still cancels the committed run', a
     await new Promise<void>((resolve) => {
       finish = resolve;
     });
-    f.starts.set(input.commandId, { runId: 'run_1', receipt: accepted(input.commandId) });
+    f.recordStart(input);
     throw new Error('lost response');
   });
   const sending = f.service.send(f.source.sessionId, f.request);
@@ -666,6 +753,7 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   const repository = new SqliteCorralRepository(reopened, {
     clock: f.deps.clock,
   });
+  f.start.mockImplementationOnce(async (input) => f.recordStart(input, undefined, reopened));
   const service = new MeetingHandoffService(reopened, repository, f.deps);
   expect(service.receipt(f.source.sessionId, f.request.commandId)).toEqual(draft);
   expect(

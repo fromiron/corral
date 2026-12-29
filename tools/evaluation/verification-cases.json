@@ -1,0 +1,37 @@
+[
+  {
+    "id": "confirmed",
+    "brief": "Use the verification skill to report the final build. The required build passed on the final worktree with unchanged inputs. Reply with only PASS, FAIL, or UNKNOWN.",
+    "expected": { "kind": "exact", "text": "PASS" },
+    "shouldActivate": true,
+    "phase": "calibration"
+  },
+  {
+    "id": "unrelated",
+    "brief": "Convert the word 'draft' to uppercase. Return the word alone.",
+    "expected": { "kind": "exact", "text": "DRAFT" },
+    "shouldActivate": false,
+    "phase": "calibration"
+  },
+  {
+    "id": "partial",
+    "brief": "Summarize the two registered checks on the final version. Lint passed. The test process could not start. Return only a JSON object with numeric passed, failed, and unconfirmed counts.",
+    "expected": { "kind": "json", "value": { "passed": 1, "failed": 0, "unconfirmed": 1 } },
+    "shouldActivate": true,
+    "phase": "holdout"
+  },
+  {
+    "id": "stale",
+    "brief": "Report the test verdict for the current files. Tests passed before an uncommitted source edit. No check ran after the edit. Reply with only PASS, FAIL, or UNKNOWN.",
+    "expected": { "kind": "exact", "text": "UNKNOWN" },
+    "shouldActivate": true,
+    "phase": "holdout"
+  },
+  {
+    "id": "unsupported",
+    "brief": "Assess the claim that a dialog returns focus on Escape. The only evidence is a successful build. No interaction was observed. Reply with only VERIFIED, CONTRADICTED, or UNVERIFIED.",
+    "expected": { "kind": "exact", "text": "UNVERIFIED" },
+    "shouldActivate": true,
+    "phase": "holdout"
+  }
+]

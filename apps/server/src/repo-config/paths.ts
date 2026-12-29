@@ -28,12 +28,11 @@ export function scopedPath(root: string, path: string) {
   }
   return current;
 }
-export function readBytes(path: string) {
+export function readBytes(path: string, limit = fileLimit) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = fstatSync(fd);
-    if (!info.isFile() || info.size > fileLimit)
-      throw new PathError('Expected a regular file up to 512 KiB');
+    if (!info.isFile() || info.size > limit) throw new PathError('Expected a bounded regular file');
     const bytes = Buffer.alloc(info.size + 1);
     let used = 0;
     while (used < bytes.length) {

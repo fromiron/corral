@@ -5,6 +5,7 @@ import {
   type MeetingView,
   type MeetingWorkResult,
   TERMINAL_WORK_PHASES,
+  VerificationReason,
   type WorkPhase,
 } from '@corral/contracts';
 import { activeMeetingDecision, handoffSpeakers } from '@corral/core';
@@ -15,7 +16,9 @@ import {
   AgentStatusIcon,
   Button,
   cn,
+  type UnconfirmedCheckDescription,
   usePresenceWord,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 import { useHandoffChecks } from './handoffChecks.ts';
@@ -127,6 +130,7 @@ export function useWorkWords() {
   const t = useTranslations('MeetingsHandoff');
   const phases = useTranslations('WorkResult');
   const status = usePresenceWord();
+  const unconfirmedChecks = useUnconfirmedChecks();
   const result = ({ phase, status: run }: Pick<MeetingWorkResult, 'phase' | 'status'>) =>
     phase === 'working' ? status(run) : phases(phase);
   const named = (text: string, names: readonly string[], count = names.length) => {
@@ -134,8 +138,19 @@ export function useWorkWords() {
     const shown = names.slice(0, NAMES_SHOWN).join(', ');
     return shown ? `${text}: ${shown}${more > 0 ? ` +${more}` : ''}` : text;
   };
-  const unjudged = (count: number, names: readonly string[]): OutcomeWord[] =>
-    count ? [{ key: 'unjudged', text: named(t('checksUnjudged', { count }), names, count) }] : [];
+  const unjudged = (count: number, names: readonly string[], required = false): OutcomeWord[] =>
+    count
+      ? [
+          {
+            key: 'unjudged',
+            text: named(
+              t(required ? 'requiredChecksUnjudged' : 'checksUnjudged', { count }),
+              names,
+              count,
+            ),
+          },
+        ]
+      : [];
   return {
     result,
     unjudged,
@@ -165,21 +180,41 @@ export function useWorkWords() {
         : receipt.result
           ? result(receipt.result)
           : t(`state.${receipt.state}`),
-    checks: (total: number, failed: number, names: readonly string[]): OutcomeWord[] =>
+    checks: (
+      total: number,
+      failed: number,
+      names: readonly string[],
+      required = false,
+    ): OutcomeWord[] =>
       total
         ? [
             {
               key: 'checks',
               text: failed
-                ? named(t('checksFailed', { count: total, failed }), names)
-                : t('checksPassed', { count: total }),
+                ? named(
+                    t(required ? 'requiredChecksFailed' : 'checksFailed', { count: total, failed }),
+                    names,
+                  )
+                : t(required ? 'requiredChecksPassed' : 'checksPassed', { count: total }),
               alarm: failed > 0,
             },
           ]
         : [],
-    missing: (commands: readonly string[]): OutcomeWord[] =>
-      commands.length
-        ? [{ key: 'missing', text: t('checksMissing', { commands: commands.join(', ') }) }]
+    unconfirmed: (
+      checks: readonly UnconfirmedCheckDescription[],
+      additional = false,
+    ): OutcomeWord[] =>
+      checks.length
+        ? [
+            {
+              key: 'unconfirmed',
+              alarm: true,
+              text: t(additional ? 'additionalChecksUnconfirmed' : 'checksUnconfirmed', {
+                count: checks.length,
+                detail: unconfirmedChecks.detail(checks),
+              }),
+            },
+          ]
         : [],
     fixes: (count: number): OutcomeWord[] =>
       count > 0 ? [{ key: 'fixes', text: t('automaticFixes', { count }) }] : [],
@@ -203,7 +238,7 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
   const words: OutcomeWord[] =
     receipt.state === 'uncertain' && why ? [] : [{ key: 'state', text: say.receipt(receipt) }];
   if (readable && phase) {
-    const missing = checks?.missing ?? [];
+    const unconfirmed = checks?.unconfirmed ?? [];
     const advised = checks?.advised ?? [];
     if (checks?.kind === 'evaluated') {
       words.push(
@@ -212,7 +247,6 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
           checks.total - checks.passed,
           checks.rows.flatMap((row) => (row.verdict === 'pass' ? [] : [row.name])),
         ),
-        ...say.advised(advised),
       );
       if (checks.files !== 'same')
         words.push({
@@ -223,10 +257,18 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
     } else if (checks?.kind === 'running') words.push({ key: 'checks', text: t('checksRunning') });
     else if (checks?.kind === 'waiting') words.push({ key: 'checks', text: t('checksWaiting') });
     else if (read.state === 'failed') words.push({ key: 'checks', text: t('checksUnread') });
-    else if (advised.length) words.push(...say.advised(advised));
-    else if (checks?.kind === 'none' && !missing.length && !NO_CHECKS_EXPECTED.has(phase))
+    else if (
+      checks?.kind === 'none' &&
+      !advised.length &&
+      !unconfirmed.length &&
+      !NO_CHECKS_EXPECTED.has(phase)
+    )
       words.push({ key: 'checks', text: t('checksNone') });
-    words.push(...say.missing(missing), ...say.fixes(result.repairCount));
+    words.push(
+      ...say.advised(advised),
+      ...say.unconfirmed(unconfirmed),
+      ...say.fixes(result.repairCount),
+    );
   }
   return {
     ended,
@@ -242,6 +284,14 @@ export function useHandoffOutcome(receipt: MeetingHandoffReceipt, outgoing: bool
       ),
       ...(checks?.advised ?? []).map(
         ({ commandId, name, advisory }): CheckRow => ({ key: commandId, name, verdict: advisory }),
+      ),
+      ...(checks?.unconfirmed ?? []).map(
+        (entry): CheckRow => ({
+          key: entry.commandId,
+          name: entry.name,
+          verdict: 'unavailable',
+          unconfirmed: entry,
+        }),
       ),
     ],
     icon: receiptIcon(receipt, why),
@@ -267,6 +317,14 @@ export interface CheckRow {
   key: string;
   name: string;
   verdict: 'pass' | 'fail' | CheckAdvisory;
+  unconfirmed?: UnconfirmedCheckDescription;
+  additional?: boolean;
+}
+
+export function unambiguousCheckReason(reason: string | undefined) {
+  if (reason === 'checked_earlier_tree') return reason;
+  const known = VerificationReason.safeParse(reason).data;
+  return known === 'target_changed' ? undefined : known;
 }
 
 export function useCheckVerdict() {
@@ -281,21 +339,25 @@ export function useCheckVerdict() {
 export function CheckRows({ rows }: { rows: readonly CheckRow[] }) {
   const t = useTranslations('MeetingsHandoff');
   const word = useCheckVerdict();
+  const { reason } = useUnconfirmedChecks();
   return rows.length ? (
     <section className="grid gap-1">
       <h3 className="text-caption text-muted-foreground">{t('checks')}</h3>
       <ul className="grid gap-1">
-        {rows.map(({ key, name, verdict }) => (
-          <li key={key} className="flex min-w-0 items-center gap-2">
-            <AgentStatusIcon
-              status={verdict === 'pass' ? 'done' : verdict === 'fail' ? 'failed' : 'queued'}
-            />
-            <span className="min-w-0 wrap-anywhere">{name}</span>
-            <span className="min-w-24 flex-1 text-caption text-muted-foreground">
-              {word(verdict)}
-            </span>
-          </li>
-        ))}
+        {rows.map(({ key, name, verdict, unconfirmed, additional }) => {
+          const caption = (unconfirmed && reason(unconfirmed)) ?? word(verdict);
+          return (
+            <li key={key} className="flex min-w-0 items-center gap-2">
+              <AgentStatusIcon
+                status={verdict === 'pass' ? 'done' : verdict === 'fail' ? 'failed' : 'queued'}
+              />
+              <span className="min-w-0 wrap-anywhere">{name}</span>
+              <span className="min-w-24 flex-1 text-caption text-muted-foreground">
+                {additional ? t('additionalCheck', { reason: caption }) : caption}
+              </span>
+            </li>
+          );
+        })}
       </ul>
     </section>
   ) : null;

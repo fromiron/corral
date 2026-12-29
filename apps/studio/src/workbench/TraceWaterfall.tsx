@@ -1,7 +1,7 @@
 import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
 import { type RunTrace, type TraceCall, type TraceTiming, useAgentName } from '@corral/react';
-import { Button, cn, focusRing, useNow } from '@corral/react/components';
+import { Button, cn, focusRingOutside, useNow } from '@corral/react/components';
 import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons';
 import { type CSSProperties, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -172,7 +172,7 @@ export function TraceWaterfall({
         <h3
           id={headingId}
           tabIndex={-1}
-          className={cn('inline-flex items-center gap-2 rounded-sm', focusRing)}
+          className={cn('inline-flex items-center gap-2 rounded-sm', focusRingOutside)}
         >
           <GitBranch className="size-3.5 text-muted-foreground" aria-hidden="true" />
           {t('activity')}
@@ -299,7 +299,7 @@ export function TraceWaterfall({
                 >
                   <button
                     type="button"
-                    className={cn('trace-role-label', focusRing)}
+                    className={cn('trace-role-label', focusRingOutside)}
                     style={{ '--trace-role-at': `${roleStart}cqi` } as CSSProperties}
                     onClick={() => onSelectExecution(step.executionId)}
                     aria-pressed={selected}
@@ -346,7 +346,7 @@ export function TraceWaterfall({
                           data-trace-span=""
                           data-trace-active={active && s === liveSpan ? '' : undefined}
                           data-failed={step.status === 'failed' || undefined}
-                          className={cn('trace-block trace-work', focusRing)}
+                          className={cn('trace-block trace-work', focusRingOutside)}
                           style={geo}
                           title={description}
                           aria-label={description}
@@ -380,7 +380,7 @@ export function TraceWaterfall({
                           key={callPieceKey(piece)}
                           ref={restoreFocus}
                           data-call-kind={call.kind}
-                          className={cn('trace-call-block', focusRing)}
+                          className={cn('trace-call-block', focusRingOutside)}
                           type="button"
                           style={geo}
                           title={callLabel}

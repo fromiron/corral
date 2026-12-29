@@ -6,6 +6,9 @@ import { enMessages, koMessages } from '@corral/react';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registeredCommands } from '../../commandRegistry.ts';
+import { holdCheck } from '../../workbench/checkHandoff.ts';
+import { settingsOpenState } from '../../workbench/navigation.ts';
+import { findSettings } from '../../workbench/settingsIndex.ts';
 import { createShellWorld, mountShell, stubBrowser } from '../session/sessionShell.fixture.tsx';
 
 beforeEach(() => {
@@ -259,6 +262,24 @@ it('reveals a cleanup rule and the project history by their other-language names
   }
 });
 
+it('finds connection settings in both languages without listing a chat profile editor', () => {
+  const available = {
+    desktop: false,
+    server: true,
+    project: true,
+    serverVersion: true,
+    models: true,
+    tools: true,
+  };
+  for (const locale of [enMessages, koMessages]) {
+    const results = findSettings(locale.Models.parts.connections, available);
+    expect(results.some((row) => row.id === 'models:connections')).toBe(true);
+  }
+  for (const query of ['Profiles', '프로필']) {
+    expect(findSettings(query, available).filter((row) => row.section === 'models')).toEqual([]);
+  }
+});
+
 it('reveals the same model setting again after focus moved elsewhere on the page', async () => {
   const world = await createShellWorld({ server: true });
   const unavailable = vi.fn(async () => Response.json({}, { status: 503 }));
@@ -417,6 +438,66 @@ it('lets a read failure retry the setting without sending a write and keeps the 
     expect(document.activeElement).toBe(toggle);
     expect(writes).toEqual([{ autoResumeInterruptedRuns: false, expectedRevision: 7 }]);
     expect(row()?.textContent).not.toContain('private failure');
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('writes a handed-over command into the check draft once, never again from history', async () => {
+  const world = await createShellWorld();
+  const binding = await world.services.workspaces?.bind('default', 'demo://example-repo');
+  assert(binding);
+  const shell = await mountShell(world, ['/projects/default']);
+  const { history } = shell.router;
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>('[data-settings-row="checks"] textarea');
+  const open = async (candidate: string, section: 'project' | 'general' = 'project') => {
+    await act(async () => {
+      await shell.router.navigate({
+        to: '/projects/$projectId',
+        params: { projectId: 'default' },
+        search: { settings: section, settingsProject: 'default' },
+        state: (previous) =>
+          settingsOpenState(previous, {
+            owner: 'test',
+            oneShot: false,
+            item: 'row:checks',
+            candidate,
+          }),
+      });
+    });
+    if (section === 'project')
+      await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLTextAreaElement));
+  };
+  const candidate = { name: 'test', argv: ['pnpm', 'run', 'test'] };
+  const offer = (bindingId: string) => holdCheck({ projectId: 'default', bindingId, candidate });
+  const leave = async () => {
+    await act(async () => history.back());
+    const discard = [...document.querySelectorAll('button')].find(
+      (item) => item.textContent === enMessages.SettingsDialog.discard,
+    );
+    if (discard) await act(async () => discard.click());
+    await vi.waitFor(() => expect(field()).toBeNull());
+  };
+  try {
+    const reference = offer(binding.bindingId);
+    await open(reference);
+    await vi.waitFor(() => expect(field()?.value).toBe('test = pnpm run test'));
+    expect(document.activeElement).toBe(field());
+    expect(shell.router.state.location.href).not.toContain(reference);
+    await leave();
+    await act(async () => history.forward());
+    await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLTextAreaElement));
+    expect(field()?.value).toBe('');
+    await leave();
+    await open(offer('another_binding'));
+    expect(field()?.value).toBe('');
+    await leave();
+    const unread = offer(binding.bindingId);
+    await open(unread, 'general');
+    await leave();
+    await open(unread);
+    expect(field()?.value).toBe('');
   } finally {
     await shell.unmount();
   }

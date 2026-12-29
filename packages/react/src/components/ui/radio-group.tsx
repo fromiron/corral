@@ -16,10 +16,11 @@ import {
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 
 // -----------------------------------------------------------------------------
@@ -82,7 +83,6 @@ const RadioGroup = forwardRef<HTMLDivElement, RadioGroupProps>(
 
     const focusRect = focusedIndex !== null ? itemRects[focusedIndex] : null;
     const selectedRect = resolvedSelectedIndex >= 0 ? itemRects[resolvedSelectedIndex] : null;
-    const shape = useShape();
 
     const content = (
       <div
@@ -178,28 +178,7 @@ const RadioGroup = forwardRef<HTMLDivElement, RadioGroupProps>(
 
         {/* Hover background */}
         <FluidHoverHighlight hover={hover} className={shape.bg} />
-
-        {/* Focus ring: 2px outside the row, with shape.focusRing = row radius
-            + 2px so the corners stay concentric. */}
-        <AnimatePresence>
-          {focusRect && (
-            <motion.div
-              className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
-              initial={false}
-              animate={{
-                left: focusRect.left - 2,
-                top: focusRect.top - 2,
-                width: focusRect.width + 4,
-                height: focusRect.height + 4,
-              }}
-              exit={{ opacity: 0, transition: spring.fast.exit }}
-              transition={{
-                ...spring.fast,
-                opacity: tween.fast,
-              }}
-            />
-          )}
-        </AnimatePresence>
+        <FluidFocusRing rect={focusRect} />
 
         {children}
       </div>
@@ -266,7 +245,6 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
     useRegisterFluidHoverItem(registerItem, index, internalRef);
 
     const isActive = activeIndex === index;
-    const shape = useShape();
     const sizeClasses = useSize();
     const compact = sizeClasses.variant === 'compact';
     // Value equality when both sides have one; else `selected`, then selectedIndex.
@@ -328,13 +306,11 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
         {...props}
       >
         {/* Radio circle */}
-        <div
-          className={cn('relative shrink-0', compact ? 'w-[14px] h-[14px]' : 'w-[16px] h-[16px]')}
-        >
+        <div className={cn('relative shrink-0', compact ? 'w-3.5 h-3.5' : 'w-4 h-4')}>
           {/* Border: transparent when selected (the dot marks it). */}
           <div
             className={cn(
-              'absolute inset-0 rounded-full border-solid transition-all duration-80',
+              'absolute inset-0 rounded-full border-solid transition-all duration-(--duration-fast)',
               isSelected
                 ? 'border-[1.5px] border-transparent'
                 : isActive
@@ -378,7 +354,7 @@ const RadioItem = forwardRef<HTMLDivElement, RadioItemProps>(
           </span>
           <span
             className={cn(
-              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
+              'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast) trim-label',
               isSelected || isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
             style={{

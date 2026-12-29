@@ -1,4 +1,4 @@
-import { Button, Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
+import { Button, cn, Elevated, InputMessage, shape, Tooltip } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import {
   cloneElement,
@@ -19,6 +19,7 @@ import type {
   PinItem,
 } from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
+import type { PromptSuggestion } from '../../promptSuggestion.ts';
 import { useSettledAppearance } from '../settle.ts';
 
 // Conversations and meetings share the input and its actions. The host supplies the targets and tools.
@@ -50,9 +51,10 @@ export interface ComposerStop {
   sentRevision: number | null;
   label: string;
   disabled: boolean;
-  onStop: () => void;
+  onStop: (byKeyboard: boolean) => void;
 }
 
+const PLAIN_NOTICE_GAP = 'has-[>:is(p,div,span):not(.sr-only,[data-slot=banner])]:pt-2';
 const DROP_EDGE = '0 0 0 1px var(--emphasis)';
 const noMentions = async (): Promise<MentionSearch> => ({ items: [], unread: [] });
 const same = (item: MentionItem) => item;
@@ -60,6 +62,7 @@ const same = (item: MentionItem) => item;
 export function ComposerCard({
   label,
   placeholder,
+  suggestion,
   describedBy,
   maxLength,
   inputRef,
@@ -85,6 +88,7 @@ export function ComposerCard({
   /** The region's and the box's name. */
   label: string;
   placeholder: string;
+  suggestion?: PromptSuggestion | null;
   describedBy?: string;
   maxLength?: number;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -118,8 +122,8 @@ export function ComposerCard({
 }) {
   const framed = above !== undefined;
   const hasText = !!text.trim();
+  const showSend = !target.hideSend && (!stop || hasText || pending);
   const settled = useSettledAppearance(stop ? `${stop.targetId}:${stop.sentRevision}` : false);
-  const shape = useShape();
   const input = (
     <InputMessage
       toolbar="single"
@@ -160,7 +164,7 @@ export function ComposerCard({
       }
       renderAction={(action) => (
         <>
-          {!target.hideSend && (!stop || hasText) ? (
+          {showSend ? (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
               {pending
                 ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<
@@ -174,12 +178,12 @@ export function ComposerCard({
             <Tooltip content={stop.label}>
               <Button
                 type="button"
-                variant={hasText ? 'secondary' : 'primary'}
+                variant={showSend ? 'secondary' : 'primary'}
                 size="icon-compact"
                 aria-label={stop.label}
                 data-testid="composer-stop"
                 disabled={stop.disabled || !settled}
-                onClick={stop.onStop}
+                onClick={(event) => stop.onStop(event.detail === 0)}
               >
                 <Square className="size-3 fill-current" />
               </Button>
@@ -189,7 +193,12 @@ export function ComposerCard({
       )}
       contentSlot={
         notices ? (
-          <div className="flex min-w-0 flex-col gap-1.5 has-[ul]:pt-2 has-data-[slot=banner]:pb-1">
+          <div
+            className={cn(
+              'flex min-w-0 flex-col gap-1.5 has-[ul]:pt-2 has-data-[slot=banner]:pb-1',
+              framed && PLAIN_NOTICE_GAP,
+            )}
+          >
             {notices}
           </div>
         ) : null
@@ -200,6 +209,7 @@ export function ComposerCard({
           textareaProps={inputProps}
           label={label}
           placeholder={placeholder}
+          suggestion={pending || dropping ? null : suggestion}
           value={text}
           onChange={onText}
           onKeyDown={onKeyDown ?? (() => {})}
@@ -258,7 +268,6 @@ function ComposerFrame({
     'onDragOver' | 'onDragLeave' | 'onDrop' | 'onKeyDown'
   >;
 }) {
-  const shape = useShape();
   return (
     <Elevated
       offset={2}

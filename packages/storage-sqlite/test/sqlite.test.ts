@@ -23,12 +23,15 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import Database from 'better-sqlite3';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { initialize } from '../src/database.ts';
 import {
+  openReadOnlyDatabase,
   openDatabase as openSqliteDatabase,
   SqliteCorralRepository,
   SqliteRunStore,
 } from '../src/index.ts';
+import { V1_SCHEMA } from '../src/schema.ts';
 
 const dirs: string[] = [];
 const databases: Database.Database[] = [];
@@ -60,7 +63,20 @@ function repository(db: Database.Database, clock = new FakeClock()) {
 describeRunStoreContract('sqlite', () => new SqliteRunStore(openDatabase(':memory:')), {
   recordsProject: true,
 });
-describeCorralRepositoryContract('sqlite', () => repository(openDatabase(':memory:')));
+describeCorralRepositoryContract('sqlite', () => {
+  const db = openDatabase(':memory:');
+  const runs = new SqliteRunStore(db);
+  return Object.assign(repository(db), {
+    seedRun(sessionId: string, runId: string) {
+      runs.insertRun({
+        sessionId,
+        runId,
+        snapshot: runSnapshot({ requestId: 'request_' + runId }),
+        projection: { ...emptyProjection(runId), status: 'succeeded' },
+      });
+    },
+  });
+});
 describeTransportContract(
   'in-process over SQLite',
   (agents) =>
@@ -76,6 +92,238 @@ describeTransportContract(
 
 const settled = (p: RunProjection) =>
   ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status);
+
+function legacyDatabase(file: string, additions: 'none' | 'indexes' | 'all' = 'none') {
+  const db = trackDatabase(new Database(file));
+  db.exec(V1_SCHEMA);
+  db.pragma('application_id = 0x43524c50');
+  db.pragma('user_version = 1');
+  if (additions === 'all')
+    db.exec(`CREATE TABLE IF NOT EXISTS run_check_revisions (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+        config_revision INTEGER NOT NULL
+      ) STRICT`);
+  if (additions !== 'none')
+    db.exec(`CREATE INDEX IF NOT EXISTS runs_waiting_by_session ON runs(session_id)
+        WHERE status IN ('awaiting_user','paused');
+      CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(session_id,created_at)
+        WHERE decision='approved'`);
+  return db;
+}
+
+function catalog(db: Database.Database) {
+  return db
+    .prepare('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name')
+    .all();
+}
+
+function rawState(db: Database.Database) {
+  return {
+    application: db.pragma('application_id', { simple: true }),
+    version: db.pragma('user_version', { simple: true }),
+    journal: db.pragma('journal_mode', { simple: true }),
+    catalog: catalog(db),
+    projects: db.prepare('SELECT * FROM projects').all(),
+  };
+}
+
+describe('SQLite schema upgrades', () => {
+  it.each(['none', 'indexes', 'all'] as const)(
+    'preserves v1 sessions, events and recorded check revisions with %s of the additions',
+    async (additions) => {
+      const file = tempFile();
+      const db = legacyDatabase(file, additions);
+      const created = await repository(db).createSession({ projectId: 'default', title: 'Saved' });
+      if (!created.ok) throw new Error(created.message);
+      const store = new SqliteRunStore(db);
+      const transport = new InProcessTransport(
+        new Coordinator({
+          clock: new FakeClock(),
+          ids: new SequentialIdFactory(),
+          agents: new ScriptedAgentAdapter({ turns: 1 }),
+          store,
+        }),
+      );
+      const { runId } = await transport.startRun(
+        runRequest({ sessionId: created.session.sessionId }),
+      );
+      if (!runId) throw new Error('Run did not start');
+      await waitForProjection(transport, runId, settled);
+      const session = await repository(db).getSession(created.session.sessionId);
+      expect(session).toMatchObject(created.session);
+      const events = store.readEvents(runId, 0);
+      if (additions === 'all')
+        db.prepare('INSERT INTO run_check_revisions VALUES (?, 17)').run(runId);
+      db.close();
+
+      const upgraded = openDatabase(file);
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+      expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
+      expect(await repository(upgraded).getSession(created.session.sessionId)).toEqual(session);
+      expect(new SqliteRunStore(upgraded).readEvents(runId, 0)).toEqual(events);
+      expect(upgraded.prepare('SELECT * FROM run_check_revisions').all()).toEqual(
+        additions === 'all' ? [{ run_id: runId, config_revision: 17 }] : [],
+      );
+    },
+  );
+
+  it('upgrades a v2 workspace without discarding existing orphaned drafts', () => {
+    const file = tempFile();
+    const db = legacyDatabase(file, 'all');
+    db.pragma('user_version = 2');
+    db.prepare(
+      `INSERT INTO review_comments VALUES ('draft','deleted','a','b','path','after',1,1,'quote','body','draft',NULL,'t','t')`,
+    ).run();
+    db.close();
+    expect(() => openReadOnlyDatabase(file)).toThrow(/writable.*upgrade/i);
+    const upgraded = openDatabase(file);
+    expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
+    expect(upgraded.prepare('SELECT id FROM review_comments').pluck().all()).toEqual(['draft']);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+  });
+
+  it('drops the retired work_sessions.playbook_json column when migrating v1 to v2', async () => {
+    const file = tempFile();
+    const db = trackDatabase(new Database(file));
+    const legacyV1 = V1_SCHEMA.replace(
+      'project_id TEXT NOT NULL REFERENCES projects(id),\n  title TEXT NOT NULL,',
+      "project_id TEXT NOT NULL REFERENCES projects(id),\n  playbook_json TEXT CHECK (playbook_json IS NULL OR (json_valid(playbook_json) AND json_type(playbook_json)='object')),\n  title TEXT NOT NULL,",
+    );
+    expect(legacyV1).not.toBe(V1_SCHEMA);
+    db.exec(legacyV1);
+    db.pragma('application_id = 0x43524c50');
+    db.pragma('user_version = 1');
+    const created = await repository(db).createSession({
+      projectId: 'default',
+      title: 'Legacy alpha session',
+      objective: 'Keep history after dropping playbook_json',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    db.close();
+
+    const upgraded = openDatabase(file);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+    expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
+    expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
+      sessionId: created.session.sessionId,
+      title: 'Legacy alpha session',
+    });
+
+    const brokenFile = tempFile();
+    const broken = trackDatabase(new Database(brokenFile));
+    broken.exec(legacyV1);
+    broken.exec('ALTER TABLE work_requests DROP COLUMN indicator_json');
+    broken.pragma('application_id = 0x43524c50');
+    broken.pragma('user_version = 1');
+    const beforeBroken = rawState(broken);
+    broken.close();
+    expect(() => openDatabase(brokenFile)).toThrow(/incompatible table work_requests/i);
+    expect(rawState(trackDatabase(new Database(brokenFile, { readonly: true })))).toEqual(
+      beforeBroken,
+    );
+  });
+
+  it('requires a writable upgrade before reading history and never repairs the current version on reopen', () => {
+    const file = tempFile();
+    legacyDatabase(file).close();
+    expect(() => trackDatabase(openReadOnlyDatabase(file))).toThrow(/writable.*upgrade/i);
+    const upgraded = openDatabase(file);
+    const before = rawState(upgraded);
+    upgraded.close();
+    const reader = trackDatabase(openReadOnlyDatabase(file));
+    expect(reader.pragma('query_only', { simple: true })).toBe(1);
+    expect(rawState(reader)).toEqual(before);
+    reader.close();
+    const current = openDatabase(file);
+    expect(rawState(current)).toEqual(before);
+    current.exec('DROP INDEX runs_waiting_by_session');
+    current.close();
+    expect(
+      openDatabase(file)
+        .prepare("SELECT 1 FROM sqlite_schema WHERE name='runs_waiting_by_session'")
+        .get(),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    [
+      'primary key',
+      'CREATE TABLE run_check_revisions (run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, config_revision INTEGER NOT NULL) STRICT',
+    ],
+    [
+      'foreign key',
+      'CREATE TABLE run_check_revisions (run_id TEXT PRIMARY KEY REFERENCES runs(id), config_revision INTEGER NOT NULL) STRICT',
+    ],
+    [
+      'strictness',
+      'CREATE TABLE run_check_revisions (run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, config_revision INTEGER NOT NULL)',
+    ],
+    [
+      'waiting predicate',
+      "CREATE INDEX runs_waiting_by_session ON runs(session_id) WHERE status='paused'",
+    ],
+    [
+      'approval predicate',
+      "CREATE INDEX review_approvals_by_session ON review_decisions(session_id,created_at) WHERE decision='APPROVED'",
+    ],
+    ['obsolete work request shape', 'ALTER TABLE work_requests DROP COLUMN indicator_json'],
+  ])('rejects v1 with an incompatible %s without modifying the file', (_reason, ddl) => {
+    const file = tempFile();
+    const db = legacyDatabase(file);
+    db.exec(ddl);
+    const before = rawState(db);
+    db.close();
+    expect(() => openDatabase(file)).toThrow(/unsupported|incompatible/i);
+    expect(rawState(trackDatabase(new Database(file, { readonly: true })))).toEqual(before);
+  });
+
+  it('rolls back added indexes and the version bump when a recorded revision is orphaned', () => {
+    const file = tempFile();
+    const db = legacyDatabase(file, 'all');
+    db.pragma('foreign_keys = OFF');
+    db.exec(`DROP INDEX runs_waiting_by_session;
+      DROP INDEX review_approvals_by_session;
+      INSERT INTO run_check_revisions VALUES ('missing', 19)`);
+    const before = rawState(db);
+    db.close();
+    expect(() => openDatabase(file)).toThrow(/foreign key/i);
+    const read = trackDatabase(new Database(file, { readonly: true }));
+    expect(rawState(read)).toEqual(before);
+    expect(read.prepare('SELECT * FROM run_check_revisions').all()).toEqual([
+      { run_id: 'missing', config_revision: 19 },
+    ]);
+  });
+
+  it.each(['missing', 'failed'])(
+    'rolls back every step when an intermediate migration is %s',
+    (problem) => {
+      const file = tempFile();
+      const db = legacyDatabase(file);
+      const before = rawState(db);
+      const steps = {
+        2(database: Database.Database): undefined {
+          database.exec("CREATE TABLE added(id INTEGER); UPDATE projects SET name='changed'");
+        },
+        3:
+          problem === 'missing'
+            ? undefined
+            : (database: Database.Database) => {
+                expect(database.pragma('user_version', { simple: true })).toBe(2);
+                throw new Error('Injected migration error');
+              },
+        4() {
+          throw new Error('Skipped an intermediate step');
+        },
+      };
+      expect(() => initialize(db, 4, steps)).toThrow(
+        problem === 'missing' ? /missing.*migration.*3/i : /injected migration error/i,
+      );
+      db.close();
+      expect(rawState(trackDatabase(new Database(file, { readonly: true })))).toEqual(before);
+    },
+  );
+});
 
 describe('SQLite database', () => {
   it('refuses an unrelated SQLite file without changing its data or journal mode', () => {
@@ -125,6 +373,49 @@ describe('SQLite database', () => {
     expect(await reopened.createSession(input)).toMatchObject({ ok: false, error: 'not_found' });
     expect(await reopened.listSessions('default')).toHaveLength(0);
   });
+  it('does not overwrite a project when its generated ID is already taken', async () => {
+    const db = openDatabase(':memory:');
+    const repo = new SqliteCorralRepository(db, {
+      clock: new FakeClock(),
+      newProjectId: () => 'project_same',
+    });
+    const first = await repo.createProject({ name: 'First' });
+    expect(first.ok).toBe(true);
+    expect((await repo.createProject({ name: 'Second' })).ok).toBe(false);
+    expect((await repo.listProjects()).find((row) => row.projectId === 'project_same')?.name).toBe(
+      'First',
+    );
+  });
+
+  it('keeps sessions with identical UUID prefixes separate and refuses an exact collision', async () => {
+    const db = openDatabase(':memory:');
+    const repo = repository(db);
+    const id = '00abc123-0000-4000-8000-111111111111';
+    const uuid = vi.spyOn(globalThis.crypto, 'randomUUID');
+    try {
+      uuid.mockReturnValueOnce(id);
+      const first = await repo.createSession({ projectId: 'default', title: 'First' });
+      if (!first.ok) throw new Error(first.message);
+      const saved = await repo.addSessionEntry(first.session.sessionId, {
+        intent: 'queue',
+        state: 'queued',
+        text: 'Keep me',
+      });
+      if (!saved.ok) throw new Error(saved.message);
+      uuid.mockReturnValueOnce('00abc123-2222-4000-8000-222222222222');
+      const second = await repo.createSession({ projectId: 'default', title: 'Second' });
+      if (!second.ok) throw new Error(second.message);
+      expect(second.session.sessionId).not.toBe(first.session.sessionId);
+      uuid.mockReturnValueOnce(id);
+      expect((await repo.createSession({ projectId: 'default', title: 'Collision' })).ok).toBe(
+        false,
+      );
+      expect(await repo.getSession(first.session.sessionId)).toEqual(saved.session);
+    } finally {
+      uuid.mockRestore();
+    }
+  });
+
   it('keeps pending automatic titles across restart', async () => {
     const file = tempFile();
     const original = openDatabase(file);
@@ -148,7 +439,8 @@ describe('SQLite database', () => {
 
   it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
-    expect(db.pragma('user_version', { simple: true })).toBeGreaterThan(0);
+    expect(db.pragma('application_id', { simple: true })).toBe(0x43524c50);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
@@ -208,15 +500,19 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it('refuses an unsupported version for writing and read-only history', async () => {
-    const { openReadOnlyDatabase } = await import('../src/database.ts');
-    const file = tempFile();
-    const db = openDatabase(file);
-    db.pragma('user_version = 999');
-    db.close();
-    expect(() => openDatabase(file)).toThrow(/unsupported/i);
-    expect(() => openReadOnlyDatabase(file)).toThrow(/unsupported/i);
-  });
+  it.each(['application_id = 123', 'user_version = 0', 'user_version = 4', 'user_version = 999'])(
+    'refuses %s for writing and read-only history without changes',
+    (pragma) => {
+      const file = tempFile();
+      const db = legacyDatabase(file);
+      db.pragma(pragma);
+      const before = rawState(db);
+      db.close();
+      expect(() => openDatabase(file)).toThrow(/unsupported/i);
+      expect(() => openReadOnlyDatabase(file)).toThrow(/unsupported/i);
+      expect(rawState(trackDatabase(new Database(file, { readonly: true })))).toEqual(before);
+    },
+  );
 
   it('rejects edits to committed events and artifact bodies at the database level', () => {
     const db = openDatabase(':memory:');
@@ -399,8 +695,7 @@ describe('Coordinator over a SQLite file', () => {
 });
 
 describe('read-only history', () => {
-  it('opens records without modifying a running run', async () => {
-    const { openReadOnlyDatabase } = await import('../src/database.ts');
+  it('opens records without modifying a running run', () => {
     const file = tempFile();
     const writable = openDatabase(file);
     describeOnce(new SqliteRunStore(writable));

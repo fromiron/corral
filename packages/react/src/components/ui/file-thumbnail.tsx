@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useSyncExternalStore } from 'react';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { cn } from '../../lib/utils.ts';
+import { Spinner } from './spinner.tsx';
 
 // ─── Object URLs ─────────────────────────────────────────────────────────────
 // One ref-counted blob URL per File. Created on subscribe (not in a memo) so
@@ -49,7 +50,6 @@ interface FileThumbnailProps {
 }
 
 function FileThumbnail({ file, size, radius, className }: FileThumbnailProps) {
-  const shape = useShape();
   const isImage = file.type.startsWith('image/');
 
   // The first render has no URL yet; bg-accent covers that frame.
@@ -81,11 +81,9 @@ function FileThumbnail({ file, size, radius, className }: FileThumbnailProps) {
         />
       ) : isPending ? (
         <div className="absolute inset-0 flex items-center justify-center">
-          <div
-            className="w-6 h-6 rounded-full border-2 border-border border-t-muted-foreground motion-safe:animate-spin"
-            aria-label="Loading preview"
-            role="status"
-          />
+          <span role="status" aria-label="Loading preview">
+            <Spinner className="size-5 text-muted-foreground" />
+          </span>
         </div>
       ) : (
         // Generic document glyph; inline SVG keeps the component self-contained.

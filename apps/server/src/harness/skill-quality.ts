@@ -57,7 +57,7 @@ export class SkillQualityService {
     const key = SkillKey.parse(raw);
     const resource = this.deps.harness.store.getResource(key.resourceHash);
     if (!resource?.trustedAt) throw new Error('skill requires trust');
-    this.deps.harness.readEntry(key);
+    this.deps.harness.readEntry(key, true);
     if (
       this.deps.harness.store.entryManagement(key).archivedAt ||
       this.deps.harness.store.packageManagement(key.resourceHash).status !== 'enabled'

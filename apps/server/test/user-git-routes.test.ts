@@ -62,6 +62,7 @@ async function fixture(
     gh?: (args: string[]) => Promise<GhResult>;
   },
   isolateGit = false,
+  copyNames = ['A', 'B'],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-user-git-http-'));
   if (isolateGit) {
@@ -107,7 +108,7 @@ async function fixture(
   const workspaces = new WorkspacesApi(options);
   const binding = await workspaces.bind('default', original);
   const copies: { sessionId: string; path: string; prefix: string; generation: number }[] = [];
-  for (const name of ['A', 'B']) {
+  for (const name of copyNames) {
     const created = await repository.createSession({ projectId: 'default', title: `Git ${name}` });
     assert(created.ok);
     const sessionId = created.session.sessionId;
@@ -503,7 +504,10 @@ async function watchedMergeFixture() {
   let remote: () => Promise<GhResult> = async () => ({ code: 0, stdout: '[]' });
   const s = await fixture({
     clock,
-    gh: async (args) => (args[1] === 'list' ? remote() : { code: 1, stdout: '' }),
+    gh: async (args) => {
+      if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+      return args[1] === 'list' ? remote() : { code: 1, stdout: '' };
+    },
   });
   const [copy] = s.copies;
   assert(copy);
@@ -808,8 +812,12 @@ it('uses watched copy and head identity and actual merge time for PR settle evid
   let remote: unknown[] = [];
   const s = await fixture({
     clock,
-    gh: async (args) =>
-      args[1] === 'list' ? { code: 0, stdout: JSON.stringify(remote) } : { code: 1, stdout: '' },
+    gh: async (args) => {
+      if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+      return args[1] === 'list'
+        ? { code: 0, stdout: JSON.stringify(remote) }
+        : { code: 1, stdout: '' };
+    },
   });
   const [copy] = s.copies;
   assert(copy);
@@ -1039,6 +1047,51 @@ it('notifies the session of a ready preview and its stop through the lifecycle s
   }
 });
 
+it('reads project history and working diffs with no session copy and leaves the source untouched', async () => {
+  const { workspaces, original } = await fixture(undefined, true, []);
+  const scope = { kind: 'project', id: 'default' } as const;
+  const file = join(original, 'a.txt');
+  writeFileSync(file, 'committed\n');
+  git(original, 'commit', '-qam', 'Update the plan');
+  writeFileSync(file, 'staged\n');
+  git(original, 'add', 'a.txt');
+  writeFileSync(file, 'working\n');
+  const index = readFileSync(join(original, '.git', 'index'));
+  const before = git(original, 'worktree', 'list', '--porcelain');
+  const commit = git(original, 'rev-parse', 'HEAD').toString().trim();
+
+  const binding = await workspaces.binding(scope.id);
+  const status = await workspaces.gitStatus(scope);
+  expect(status.target).toMatchObject({ kind: 'project', bindingId: binding?.bindingId });
+  expect(
+    await workspaces.gitDiff(scope, {
+      target: status.target,
+      side: 'unstaged',
+      path: 'a.txt',
+      head: status.head.oid,
+      indexHash: status.indexHash,
+    }),
+  ).toMatchObject({ before: { text: 'staged\n' }, after: { text: 'working\n' } });
+  const history = await workspaces.gitCommits?.(scope, { offset: 0 });
+  expect(history?.commits[0]).toMatchObject({ sha: commit, subject: 'Update the plan' });
+  const changes = await workspaces.gitComparison?.(scope, { commit });
+  assert(changes?.kind === 'files');
+  expect(changes.files).toMatchObject([{ path: 'a.txt', status: 'modified' }]);
+  const patch = await workspaces.gitComparison?.(scope, {
+    commit,
+    from: changes.from,
+    to: changes.to,
+    path: 'a.txt',
+  });
+  expect(patch).toMatchObject({
+    kind: 'patch',
+    patch: expect.stringContaining('-base\n+committed\n'),
+  });
+  expect(readFileSync(file, 'utf8')).toBe('working\n');
+  expect(readFileSync(join(original, '.git', 'index'))).toEqual(index);
+  expect(git(original, 'worktree', 'list', '--porcelain')).toEqual(before);
+});
+
 it('discovers the original and two copies and reads each real index and worktree separately', async () => {
   const s = await fixture();
   const places = [
@@ -1183,11 +1236,17 @@ it('stages through the client with a readable receipt, only in the addressed cop
   const { kind: _kind, ...target } = before.target;
   const command = {
     kind: 'stage' as const,
+    workingHashes: [before.entries.find((entry) => entry.path === 'a.txt')?.workingHash ?? null],
     operationId: 'http_stage',
     target,
     expect: { head: before.head.oid, indexHash: before.indexHash },
     paths: ['a.txt'],
   };
+  const { workingHashes: _hashes, ...legacy } = command;
+  expect(
+    await f.workspaces.gitChange(a.sessionId, { ...legacy, operationId: 'legacy_stage' }),
+  ).toMatchObject({ state: 'failed', result: { code: 'REVISION_CONFLICT' } });
+  expect(indexHash(a.path)).toBe(before.indexHash);
   const receipt = await f.workspaces.gitChange(a.sessionId, command);
   expect(receipt).toMatchObject({ kind: 'git.stage', state: 'succeeded' });
   expect(await f.workspaces.gitOperation(a.sessionId, 'http_stage')).toEqual(receipt);
@@ -1869,6 +1928,9 @@ it('resumes only PR creation after push succeeded and the server restarts, using
     branch = '',
     head = '';
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+    if (args[1]?.includes('/commits/')) return { code: 0, stdout: head };
+    if (args[1]?.includes('/compare/')) return { code: 0, stdout: base };
     if (args[1] === 'create') {
       creates++;
       if (uncertain) return { code: 'timeout', stdout: '' };
@@ -1903,6 +1965,7 @@ it('resumes only PR creation after push succeeded and the server restarts, using
   };
   const f = await fixture({ clock: new FakeClock(), gh }, true),
     copy = f.copies[0]!;
+  const base = git(f.original, 'rev-parse', 'HEAD').toString().trim();
   const remote = join(f.root, 'ship.git');
   git(f.original, 'init', '--bare', '-q', remote);
   const ssh = join(f.root, 'ship-transport.sh');
@@ -2018,6 +2081,11 @@ it('resumes only PR creation after push succeeded and the server restarts, using
     const lost = { ...request, operationId: 'ship_lost' };
     expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
     expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
+    expect((await retry({ ...lost, title: 'Changed' })).status).toBe(409);
+    open = true;
+    expect(await (await retry(lost)).json()).toMatchObject({ pr: { number: 29, headSha: head } });
+    open = false;
+    expect(await (await retry(lost)).json()).toMatchObject({ pr: { number: 29, headSha: head } });
     expect(creates).toBe(3);
     const outsider = await fetch(
       second.url + suffix.replace(copy.sessionId, f.copies[1]!.sessionId),
@@ -2205,13 +2273,13 @@ it('worktree cleanup on deletion keeps a dirty conversation, then removes its cl
   const s = await fixture({ clock: new FakeClock() });
   const [copy] = s.copies;
   assert(copy);
-  const del = async () => {
-    const session = await s.repository.getSession(copy.sessionId);
-    assert(session);
+  const del = async (expectedRevision?: number) => {
+    const revision =
+      expectedRevision ?? (await s.repository.deletionPreview(copy.sessionId)).revision;
     return cleanupHttp(
       s,
       '/api/v1/sessions/' + copy.sessionId,
-      { expectedRevision: session.revision },
+      { expectedRevision: revision },
       'DELETE',
     );
   };
@@ -2226,6 +2294,18 @@ it('worktree cleanup on deletion keeps a dirty conversation, then removes its cl
   });
   expect(existsSync(copy.path)).toBe(true);
   unlinkSync(join(copy.path, 'mine'));
+  const before = await s.repository.deletionPreview(copy.sessionId);
+  const recorded = await s.repository.addSessionEntry(copy.sessionId, {
+    intent: 'next',
+    state: 'refused',
+    text: 'Preserve this entry',
+  });
+  assert(recorded.ok);
+  expect((await del(before.revision)).status).toBe(409);
+  expect(existsSync(copy.path)).toBe(true);
+  expect((await s.repository.getSession(copy.sessionId))?.entries).toEqual(
+    recorded.session.entries,
+  );
   expect((await del()).status).toBe(204);
   await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', rule: 'conversation_deleted' });
   expect(existsSync(copy.path)).toBe(false);

@@ -179,7 +179,7 @@ export function AnswerCard({
                   ? tp('state.stopping')
                   : t(`status.${answer.status}`)
               }
-              className={failed ? 'text-danger' : undefined}
+              className={failed ? 'text-destructive' : undefined}
             />
           ) : null}
           {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
@@ -272,7 +272,7 @@ export function AnswerCard({
             <FailureNotice message={answer.detail} />
           ) : (
             <div className="text-caption">
-              <p className="text-danger">
+              <p className="text-destructive">
                 {t(httpStatus ? 'requestFailed' : 'answerFailedHint', { status: httpStatus ?? '' })}
               </p>
               <MeetingDiagnostics text={answer.detail} />
@@ -425,12 +425,20 @@ function StreamingAnswer({ runId }: { runId: string }) {
   const reading = Object.values(state.projection?.toolCalls ?? {})
     .flatMap((call) => (call.readPath ? [call.readPath] : []))
     .at(-1);
-  const text = Object.entries(state.streams)
-    .filter(([id, stream]) => {
-      const call = state.projection?.modelCalls[id];
-      return call && !call.finished && !stream.broken && !stream.completed;
-    })
-    .at(-1)?.[1].text;
+  const callId = Object.keys(state.projection?.modelCalls ?? {}).findLast((id) => {
+    const call = state.projection?.modelCalls[id];
+    const stream = state.streams[id];
+    return (
+      call &&
+      !call.failed &&
+      !call.interrupted &&
+      stream &&
+      !stream.broken &&
+      (!stream.completed || stream.next > 0) &&
+      /\S/.test(stream.text)
+    );
+  });
+  const text = callId ? state.streams[callId]?.text : null;
   return (
     <>
       {reading ? (

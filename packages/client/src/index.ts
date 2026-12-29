@@ -234,6 +234,7 @@ import {
   type McpServerDraft,
   PersonalPermissionSetting,
   type PortCandidate,
+  type PreparationOutput,
   PreviewCandidateList,
   ProjectPermissionSetting,
   type ProjectToolConfig,
@@ -249,6 +250,8 @@ import {
   RunEvent,
   type RunReadiness,
   SessionPermissionSetting,
+  type SnapshotVerifications,
+  type StartSnapshotVerification,
   type StreamFrame,
   TerminalStreamMessage,
   type TextAttachment,
@@ -633,7 +636,9 @@ export class MeetingsApi implements MeetingsClient {
     } | null;
     return {
       ok: false,
-      error: MEETING_ERRORS[error?.error?.code ?? ''] ?? 'invalid',
+      error:
+        MEETING_ERRORS[error?.error?.code ?? ''] ??
+        (response.status >= 500 || response.status === 408 ? 'storage_unavailable' : 'invalid'),
       message: error?.error?.message ?? `HTTP ${response.status}`,
     };
   }
@@ -1661,6 +1666,18 @@ export class RestCorralRepository implements CorralRepository {
     });
   }
 
+  promptSuggestion(
+    sessionId: string,
+    source: { kind: 'run' | 'round'; id: string },
+    signal?: AbortSignal,
+  ): Promise<{ text: string | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/prompt-suggestion`, {
+      method: 'POST',
+      body: JSON.stringify({ kind: source.kind, id: source.id }),
+      signal,
+    });
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`, {
       signal: this.http.receiptSignal(),
@@ -1881,6 +1898,7 @@ export interface ModelProfileView {
   modelName: string | null;
   releaseDate?: string;
   available: boolean;
+  disabled?: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
   reasoningCapabilities?: ReasoningCapabilities;
@@ -1893,7 +1911,7 @@ export interface ModelProfileView {
   subscriptionSupported: boolean | null;
 }
 
-/** A provider and its models, for the profile editor. No credentials or status. */
+/** A provider and its models, without credentials or sign-in status. */
 export interface CatalogProvider {
   providerId: string;
   name: string;
@@ -1955,8 +1973,19 @@ export interface ModelContextWindow {
   contextWindow: number;
 }
 
+export interface DecisionProvider {
+  provider: string;
+  name: string;
+  models?: { id: string; name: string }[];
+  dedicated: boolean;
+  shared: boolean;
+  canMove: boolean;
+}
+
 export interface ModelConfig {
   newMeetingJudge?: MeetingJudge;
+  decisionProviders?: DecisionProvider[];
+  disabledModels?: { provider: string; model: string }[];
   effectiveProfiles?: Record<string, ProfileContextResolution>;
   modelProfiles: ProfileConfig[];
   modelProviders: EndpointConfig[];
@@ -1996,6 +2025,15 @@ export class ModelsApi {
 
   meetingJudges(): Promise<MeetingJudgeOption[]> {
     return this.http.json('/meeting-judges');
+  }
+  setDecisionKey(
+    provider: string,
+    change: { key: string; accountId?: string } | { move: true } | null,
+  ): Promise<DecisionProvider[]> {
+    return this.http.json(
+      `/model-auth/${encodeURIComponent(provider)}/decision-key`,
+      change === null ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(change) },
+    );
   }
   newMeetingJudge(): Promise<{ choice: MeetingJudge | null; revision: string }> {
     return this.http.json('/settings/meeting-judge');
@@ -2140,6 +2178,15 @@ export class ModelsApi {
       method: 'PUT',
       body: JSON.stringify(change),
     });
+  }
+
+  setModelAvailability(change: {
+    revision: string;
+    provider: string;
+    models: string[];
+    enabled: boolean;
+  }): Promise<{ disabledModels: { provider: string; model: string }[]; revision: string }> {
+    return this.http.json('/model-availability', { method: 'PUT', body: JSON.stringify(change) });
   }
 
   /**
@@ -2607,12 +2654,7 @@ export class HarnessApi {
   }
 }
 
-export interface VerifyCommand {
-  id: string;
-  name: string;
-  argv: string[];
-  timeoutMs: number;
-}
+export type VerifyCommand = RegisteredCheck;
 
 export interface WorkspaceBindingView {
   bindingId: string;
@@ -2620,6 +2662,7 @@ export interface WorkspaceBindingView {
   path: string;
   isGit: boolean;
   verifyCommands: VerifyCommand[];
+  checksRevision: number;
   setupCommand: string | null;
   setupRevision: number;
   lastSetupMs: number | null;
@@ -2783,6 +2826,12 @@ export interface FileListView {
   truncated: boolean;
 }
 
+export type {
+  SnapshotVerifications,
+  SnapshotVerificationView,
+  StartSnapshotVerification,
+} from '@corral/contracts';
+
 export interface VerificationResultView {
   executionTrust?: import('@corral/contracts').RegisteredExecutionRecord;
   verificationId: string;
@@ -2926,9 +2975,13 @@ export class SchedulesApi {
     return this.http.json('/schedules');
   }
   create(
-    draft: import('@corral/contracts').ScheduleDraft,
+    draft: import('@corral/contracts').CreateScheduleRequest,
   ): Promise<import('@corral/contracts').Schedule> {
-    return this.http.json('/schedules', { method: 'POST', body: JSON.stringify(draft) });
+    return this.http.json('/schedules', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+      signal: this.http.receiptSignal(),
+    });
   }
   update(
     scheduleId: string,
@@ -2964,6 +3017,7 @@ export class SchedulesApi {
     return this.http.json(this.path(scheduleId) + '/run', {
       method: 'POST',
       body: JSON.stringify(command),
+      signal: this.http.receiptSignal(),
     });
   }
   occurrences(
@@ -3842,14 +3896,12 @@ export class WorkspacesApi {
       })
     ).binding;
   }
+  checkCandidates(projectId: string): Promise<import('@corral/contracts').ProjectCheckCandidates> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/workspace/check-candidates`);
+  }
   async configure(
     projectId: string,
-    change: {
-      verifyCommands?: VerifyCommand[];
-      setupCommand?: string | null;
-      setupRevision?: number;
-      expectedHash?: string;
-    },
+    change: import('@corral/contracts').WorkspaceConfiguration,
   ): Promise<WorkspaceBindingView> {
     const p = encodeURIComponent(projectId);
     return (
@@ -4256,6 +4308,24 @@ export class WorkspacesApi {
   verifications(sessionId: string): Promise<VerificationResultView[]> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/verifications`);
   }
+  snapshotVerifications(sessionId: string): Promise<SnapshotVerifications> {
+    return this.send(`/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`);
+  }
+  startSnapshotVerification(
+    sessionId: string,
+    body: StartSnapshotVerification,
+  ): Promise<{ verificationId: string }> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/snapshot-verifications`,
+      'POST',
+      body,
+    );
+  }
+  preparationOutput(sessionId: string, verificationId: string): Promise<PreparationOutput> {
+    return this.send(
+      `/sessions/${encodeURIComponent(sessionId)}/verifications/${encodeURIComponent(verificationId)}/preparation-output`,
+    );
+  }
   cancelVerification(sessionId: string, verificationId: string): Promise<void> {
     return this.send(
       `/sessions/${encodeURIComponent(sessionId)}/verifications/${encodeURIComponent(verificationId)}/cancel`,
@@ -4318,6 +4388,7 @@ export class WorkspacesApi {
   recordFeedback(
     sessionId: string,
     batch: {
+      commandId?: string;
       commentIds: string[];
       intent: 'steer' | 'next';
       runId: string | null;

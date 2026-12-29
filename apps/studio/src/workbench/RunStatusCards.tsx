@@ -6,6 +6,7 @@ import {
   AccordionTrigger,
   fontWeights,
   HarnessDetails,
+  linkClass,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
@@ -97,7 +98,7 @@ export function RunStatusCards({
                 ? { view: 'results', result: lineage.branchedFrom.artifactVersionId }
                 : { view: 'run' }
             }
-            className="underline"
+            className={linkClass}
           >
             {branchText('source')}
           </Link>
@@ -193,11 +194,11 @@ export function RunStatusCards({
             </ul>
             <p>{t('pinnedProfiles', { count: Object.keys(harnesses ?? {}).length })}</p>
             {failedLoads.length ? (
-              <p role="status" className="text-danger">
+              <p role="status" className="text-destructive">
                 {t('failedLoads', { count: failedLoads.length })}
               </p>
             ) : null}
-            <Link className="underline" {...navigation.link('models')}>
+            <Link className={linkClass} {...navigation.link('models')}>
               {t('modelSettings')}
             </Link>
             <HarnessDetails session={session} skillLabel={skillLabel} />

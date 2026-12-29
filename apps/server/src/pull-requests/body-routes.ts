@@ -143,7 +143,8 @@ export function registerPrBodyRoutes(app: FastifyInstance, deps: PrBodyRouteDeps
       return fail(reply, 'TARGET_NOT_FOUND', 'No such session');
     const body = parsed.data;
     const result = await deps.operations
-      .run<PrEvidenceBlockResult>(sessionId, 'pr.refresh', body, async (recoverDigest) => {
+      .run<PrEvidenceBlockResult>(sessionId, 'pr.refresh', body, async (recovery) => {
+        const recoverDigest = recovery?.kind === 'pr.refresh' ? recovery.blockDigest : undefined;
         try {
           const watched = deps.watched(sessionId);
           if (

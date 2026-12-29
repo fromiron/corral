@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  RegisteredCheck,
+  SharedCheck,
   type SharedConfigStatus,
   type SharedItem,
   VisualScenarioConfig,
@@ -146,8 +146,7 @@ export function inspectConfig(root: string | null): ConfigInspection {
             let valid = 0;
             for (const [index, value] of array.entries()) {
               try {
-                if (kind === 'check')
-                  collect({ kind, path, definition: RegisteredCheck.parse(value) });
+                if (kind === 'check') collect({ kind, path, definition: SharedCheck.parse(value) });
                 else
                   collect({
                     kind: 'scenario',

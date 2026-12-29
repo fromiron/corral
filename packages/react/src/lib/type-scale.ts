@@ -61,29 +61,24 @@ const typeScale = Object.fromEntries(
   ]),
 ) as Record<TypeScaleRole, TypeScaleStep>;
 
-// Class strings per role and step. Arbitrary values over the CSS variables with
-// px fallbacks, so they work without the type-scale tokens and tailwind-merge
-// reads them as font sizes. Literal on purpose: Tailwind only emits classes it
-// sees verbatim.
+// Class strings per role and step, each a size with its leading (tokens.css). Literal on purpose:
+// Tailwind only emits classes it sees verbatim.
 const typeClasses = {
   default: {
-    display: 'text-[length:var(--fs-display,28px)] leading-[var(--lh-display,34px)]',
-    title: 'text-[length:var(--fs-title,16px)] leading-[var(--lh-title,22px)]',
-    subtitle: 'text-[length:var(--fs-subtitle,14px)] leading-[var(--lh-subtitle,20px)]',
-    body: 'text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)]',
-    caption: 'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)]',
-    micro: 'text-[length:var(--fs-micro,11px)] leading-[var(--lh-micro,14px)]',
+    display: 'text-display',
+    title: 'text-title',
+    subtitle: 'text-subtitle',
+    body: 'text-body',
+    caption: 'text-caption',
+    micro: 'text-micro',
   },
   compact: {
-    display:
-      'text-[length:var(--fs-display-compact,24px)] leading-[var(--lh-display-compact,30px)]',
-    title: 'text-[length:var(--fs-title-compact,15px)] leading-[var(--lh-title-compact,20px)]',
-    subtitle:
-      'text-[length:var(--fs-subtitle-compact,13px)] leading-[var(--lh-subtitle-compact,18px)]',
-    body: 'text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)]',
-    caption:
-      'text-[length:var(--fs-caption-compact,11px)] leading-[var(--lh-caption-compact,14px)]',
-    micro: 'text-[length:var(--fs-micro-compact,10px)] leading-[var(--lh-micro-compact,12px)]',
+    display: 'text-display-compact',
+    title: 'text-title-compact',
+    subtitle: 'text-subtitle-compact',
+    body: 'text-body-compact',
+    caption: 'text-caption-compact',
+    micro: 'text-micro-compact',
   },
 } as const satisfies Record<TypeScaleVariant, Record<TypeScaleRole, string>>;
 
@@ -94,7 +89,7 @@ function typeClass(role: TypeScaleRole, variant: TypeScaleVariant = 'default'): 
 
 /** Added after an editable field's role: 16px font size on touch screens, so
  *  iOS Safari doesn't zoom into the focused field. Leading is unchanged. */
-const fieldTouchClass = 'pointer-coarse:text-[length:var(--fs-field-touch,16px)]';
+const fieldTouchClass = 'pointer-coarse:text-field-touch';
 
 export type { TypeScalePair, TypeScaleRole, TypeScaleStep, TypeScaleVariant };
 export { fieldTouchClass, typeClass, typeClasses, typeScale, typeScaleRoles, typeStyles };

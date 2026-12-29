@@ -642,6 +642,7 @@ export const ToolFinished = event(
     errorCode: ErrorCode.optional(),
     progressHash: ContentHash.optional(),
     meetingReadPath: MeetingReadPath.optional(),
+    fallback: z.literal('server_missing').optional(),
   }),
 );
 export const ExternalToolKind = z.enum([

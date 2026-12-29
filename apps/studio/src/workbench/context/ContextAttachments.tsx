@@ -341,7 +341,7 @@ function CaptureRow({
         </Button>
       </div>
       {failed ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('replacementFailed')}
         </p>
       ) : null}

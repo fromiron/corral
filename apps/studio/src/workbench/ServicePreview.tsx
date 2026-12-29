@@ -255,7 +255,7 @@ export function ServicePreview({ sessionId, projectId }: { sessionId: string; pr
         />
       ) : null}
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : null}

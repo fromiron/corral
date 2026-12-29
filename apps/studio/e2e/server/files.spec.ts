@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage } from '@corral/server/testing';
@@ -30,6 +30,65 @@ function gitRepo() {
   git('commit', '-q', '-m', 'first');
   return dir;
 }
+
+test('malformed checks keep the draft and saved commands until the list is explicitly cleared', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/projects/default?settings=project&settingsProject=default');
+    await page.getByLabel('Path on this computer').fill(original);
+    await page.getByRole('button', { name: 'Link folder' }).click();
+    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const save = page.getByRole('button', { name: 'Save checks' });
+    const path = '/api/v1/projects/default/workspace';
+    const writes: unknown[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && request.url().endsWith(path))
+        writes.push(request.postDataJSON().verifyCommands);
+    });
+    const saved = () =>
+      page.evaluate(async (url) => (await (await fetch(url)).json()).binding.verifyCommands, path);
+    const unit = 'Unit = node --help';
+    await checks.fill(unit);
+    await save.click();
+    await expect(checks).toBeEnabled();
+    const initial = await saved();
+    expect(initial).toMatchObject([{ name: 'Unit', argv: ['node', '--help'] }]);
+    const mixed = `${unit}\n\nLint node --version`;
+    await checks.fill(mixed);
+    await save.click();
+    await expect(checks).toBeFocused();
+    await expect(checks).toHaveAccessibleDescription(/Line 3: write it as name = command/);
+    await expect(checks).toHaveValue(mixed);
+    expect(
+      await checks.evaluate((field: HTMLTextAreaElement) =>
+        field.value.slice(field.selectionStart, field.selectionEnd),
+      ),
+    ).toBe('Lint node --version');
+    expect(await saved()).toEqual(initial);
+
+    await checks.fill('Unit node --help');
+    await expect(checks).toHaveAccessibleDescription(/Line 1: write it as name = command/);
+    await save.click();
+    await expect(checks).toHaveValue('Unit node --help');
+    expect(await saved()).toEqual(initial);
+    expect(writes).toEqual([initial]);
+
+    await checks.fill('');
+    await expect(checks).not.toHaveAttribute('aria-invalid', 'true');
+    await save.click();
+    await expect(checks).toBeEnabled();
+    expect(writes).toEqual([initial, []]);
+    await page.reload();
+    await expect(checks).toHaveValue('');
+    expect(await saved()).toEqual([]);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
 
 test('a session works in its own copy, and its changes are reviewed and checked', async ({
   page,
@@ -248,6 +307,139 @@ test('a session works in its own copy, and its changes are reviewed and checked'
         .filter({ hasText: 'Before checkpoint restore' })
         .filter({ hasText: 'Worktree' }),
     ).toBeVisible();
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+test('reviewing an older answer keeps its files and criteria apart from the current ones', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/');
+    const url = corral.server.url;
+    const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+    const send = async (path: string, data: object, method = 'POST') => {
+      const response = await page.request.fetch(`${url}/api/v1${path}`, {
+        method,
+        headers: { origin: url, 'x-corral-csrf': csrfToken },
+        data,
+      });
+      expect(response.ok(), path).toBe(true);
+      return response.json();
+    };
+    const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
+    const { session } = await send('/sessions', {
+      projectId: 'default',
+      title: 'Notes',
+      criteria: ['Include a heading'],
+    });
+    const { sessionId } = session;
+    const path = `/sessions/${sessionId}`;
+    await send(`${path}/worktree`, {});
+    const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
+    mkdirSync(join(copy, 'notes'));
+    const write = async (commandId: string) => {
+      const { runId } = await send('/runs', {
+        schemaVersion: '0.1',
+        commandId,
+        sessionId,
+        brief: 'Write the notes',
+        choice: { modelProfile: 'model-a' },
+        mode: 'mock',
+      });
+      await expect
+        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+        .toBe('succeeded');
+      return runId;
+    };
+    const firstId = await write('review_first');
+    const notes = join(copy, 'notes/main.md');
+    const saved = readFileSync(notes);
+    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
+    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+    const secondId = await write('review_second');
+    expect(readFileSync(notes)).not.toEqual(saved);
+    await page.goto(url + path);
+    const first = page.getByTestId('chat-timeline').getByTestId('run-result').first();
+    const review = first.getByRole('button', { name: 'Review changes', exact: true });
+    await review.press('Enter');
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === firstId &&
+        searchParams.get('file') === 'notes/main.md',
+    );
+    const notice = page
+      .getByRole('status')
+      .filter({ hasText: 'Worktree files have changed since.' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByTestId('file-diff')).toBeVisible();
+    await expect(page.getByTestId('review-actions').getByTestId('apply-original')).toHaveCount(0);
+    await page.goBack();
+    await expect(review).toBeFocused();
+    rmSync(notes);
+    const other = join(copy, 'cart.ts');
+    writeFileSync(other, 'export const count = 2;\n');
+    await review.click();
+    await expect(notice).toBeVisible();
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'session');
+    await expect(notice).toHaveCount(0);
+    const list = page.getByRole('navigation', { name: 'Review changes', exact: true });
+    await expect(list.locator('[data-review-file="cart.ts"]')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(list.locator('[data-review-file="notes/main.md"]')).toHaveCount(0);
+    await closePanel(page);
+    await first.getByTestId('run-result-line').click();
+    await first.getByRole('button', { name: /Include a heading/ }).click();
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('scope') === 'run' && searchParams.get('runId') === firstId,
+    );
+    await expect(list.locator('[data-review-file="notes/main.md"]')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(list.locator('[data-review-file="cart.ts"]')).toHaveCount(0);
+    const evidence = page.getByTestId('review-evidence');
+    await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await expect(evidence.locator('[aria-current="true"]:visible')).toContainText(
+      'Include a heading',
+    );
+    await expect(evidence).not.toContainText('Include a summary');
+    await closePanel(page);
+    const planUrl = `${url}/api/v1${path}/integration-plan?runId=${secondId}`;
+    const stale = await page.request.get(planUrl);
+    expect(stale.ok()).toBe(true);
+    await page.route(planUrl, (route) => route.fulfill({ response: stale }));
+    rmSync(other);
+    writeFileSync(notes, saved);
+    await review.click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'session');
+    const apply = page.getByTestId('review-actions').getByTestId('apply-original');
+    await expect(apply).toBeVisible();
+    await expect(evidence.getByRole('button', { name: /Criteria from Run #1/ })).toHaveCount(0);
+    const decision = page.getByTestId('review-decision');
+    await expect(decision.getByTestId('apply-plan-changed')).toContainText(
+      'The displayed changes and the apply plan don’t match',
+    );
+    await expect(apply).toBeDisabled();
+    await page.unroute(planUrl);
+    await decision.getByRole('button', { name: 'Check again', exact: true }).press('Enter');
+    await expect(decision.getByTestId('apply-plan-changed')).toHaveCount(0);
+    await expect(apply).toBeEnabled();
+    await expect(apply).toBeFocused();
+    expect(existsSync(join(original, 'notes/main.md'))).toBe(false);
+    expect(existsSync(join(original, 'cart.ts'))).toBe(false);
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });

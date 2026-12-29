@@ -31,11 +31,21 @@ vi.mock('../../../workbench/AutoModelMenu.tsx', () => ({
   AutoModelMenu: ({
     onChange,
     missingName,
+    showReasoning,
   }: {
     onChange(choice: object): void;
     missingName?: string;
+    showReasoning: boolean;
   }) => (
-    <button type="button" onClick={() => onChange({ modelProfile: 'model-b' })}>
+    <button
+      type="button"
+      onClick={() =>
+        onChange({
+          modelProfile: 'model-b',
+          ...(missingName && showReasoning ? { reasoning: { mode: 'fixed', level: 'high' } } : {}),
+        })
+      }
+    >
       {missingName ? 'switchAdvisor' : 'switchModel'}
     </button>
   ),
@@ -473,7 +483,9 @@ it('sends the chosen model, permissions and an Advisor only when it was turned o
   expect(sheet.api.send.mock.calls[1]?.[1]).toMatchObject({
     action: 'draft',
     permissionMode: 'accept_checks',
-    execution: { advisor: { modelProfile: 'model-b' } },
+    execution: {
+      advisor: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } },
+    },
   });
 });
 

@@ -1,11 +1,12 @@
 import type { ModelProfileView } from '@corral/client';
 import type { ModelChoice } from '@corral/contracts';
-import { Switch } from '@corral/react/components';
+import { Button, Switch } from '@corral/react/components';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { AutoModelMenu } from '../../workbench/AutoModelMenu.tsx';
 import { useAssistant } from '../../workbench/assistant.ts';
 import { useExternalAgents } from '../../workbench/automation.ts';
+import { NO_MODEL } from '../../workbench/implicitChoice.ts';
 import { modelChoiceFor } from '../../workbench/modelChoice.ts';
 import { useNewConversationDefault } from '../../workbench/newConversationDefault.ts';
 import { changePreferences, usePreferences } from '../../workbench/preferences.ts';
@@ -15,6 +16,8 @@ import { type ProfileInfo, useModelProfiles } from '../../workbench/useModels.ts
 
 export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] }) {
   const t = useTranslations('Models.roles');
+  const ts = useTranslations('Sessions');
+  const tc = useTranslations('Composer.models');
   const profiles = useModelProfiles();
   const agents = useExternalAgents().value?.agents ?? [];
   const { newAdvisor } = usePreferences();
@@ -26,6 +29,8 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
   const saveStanding = useSettingsTask('new-conversation-model');
   const [standingState, setStandingState] = useState<'idle' | 'saving' | 'failed'>('idle');
   if (!profiles || (!listed.length && !agents.length)) return null;
+  const inherited =
+    standing.state === 'ready' ? modelChoiceFor(standing.choice, profiles) : NO_MODEL;
   const assistantModel = async (model: ModelChoice) => {
     if (!client || !assistant) return;
     setSaving(true);
@@ -50,14 +55,28 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
   };
   return (
     <SettingsGroup title={t('title')}>
-      <Role name={t('new')} problem={standingState === 'failed' ? t('failed') : null}>
+      <Role
+        name={t('new')}
+        problem={
+          standing.state === 'failed' ? (
+            <>
+              {tc('defaultFailed')}{' '}
+              <Button variant="tertiary" size="compact" onClick={() => void standing.reload()}>
+                {ts('retry')}
+              </Button>
+            </>
+          ) : standingState === 'failed' ? (
+            t('failed')
+          ) : null
+        }
+      >
         <RoleModel
           label={t('new')}
-          value={modelChoiceFor(standing.choice, profiles)}
+          value={inherited}
           profiles={profiles}
           agents={agents}
           readOnly
-          disabled={!standing.ready || standingState === 'saving'}
+          disabled={standing.state !== 'ready' || standingState === 'saving'}
           onChange={(model) => void standingModel(model)}
         />
       </Role>
@@ -65,7 +84,7 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
         <Role name={assistant.name} problem={failed ? t('failed') : null}>
           <RoleModel
             label={assistant.name}
-            value={modelChoiceFor(assistant.model ?? null, profiles)}
+            value={assistant.model ?? inherited}
             profiles={profiles}
             agents={agents}
             readOnly
@@ -78,10 +97,9 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
         {newAdvisor ? (
           <RoleModel
             label={t('advisorModel')}
-            value={{ modelProfile: newAdvisor }}
+            value={newAdvisor}
             profiles={profiles}
-            plain
-            onChange={(model) => changePreferences({ newAdvisor: model.modelProfile })}
+            onChange={(model) => changePreferences({ newAdvisor: model })}
           />
         ) : null}
         <Switch
@@ -90,7 +108,7 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
           checked={Boolean(newAdvisor)}
           onToggle={() =>
             changePreferences({
-              newAdvisor: newAdvisor ? null : modelChoiceFor(null, profiles).modelProfile,
+              newAdvisor: newAdvisor ? null : modelChoiceFor(null, profiles),
             })
           }
         />
@@ -105,7 +123,7 @@ function Role({
   children,
 }: {
   name: string;
-  problem?: string | null;
+  problem?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -113,9 +131,9 @@ function Role({
       <div className="shrink-0">
         <h3>{name}</h3>
         {problem ? (
-          <p role="alert" className="text-danger">
+          <div role="alert" className="text-destructive">
             {problem}
-          </p>
+          </div>
         ) : null}
       </div>
       <div className="flex w-full min-w-0 items-center justify-end gap-2 has-[>[role=switch]:only-child]:w-auto sm:max-w-96">
@@ -130,7 +148,6 @@ function RoleModel({
   value,
   profiles,
   agents,
-  plain = false,
   readOnly = false,
   disabled = false,
   onChange,
@@ -139,7 +156,6 @@ function RoleModel({
   value: ModelChoice;
   profiles: ProfileInfo[];
   agents?: Parameters<typeof AutoModelMenu>[0]['agents'];
-  plain?: boolean;
   readOnly?: boolean;
   disabled?: boolean;
   onChange: (model: ModelChoice) => void;
@@ -151,7 +167,7 @@ function RoleModel({
       value={value}
       profiles={profiles}
       {...(agents ? { agents } : {})}
-      showReasoning={!plain}
+      showReasoning
       readOnly={readOnly}
       disabled={disabled}
       open={open}

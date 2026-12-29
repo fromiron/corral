@@ -14,7 +14,6 @@ import {
 import {
   type CreatePrReviewSessionResponse,
   planSessionCreate,
-  redactCredentialsAndPaths,
   type WorkSession,
 } from '@corral/core';
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
@@ -25,6 +24,7 @@ import {
   type GhRunner,
   type ghReadFailure,
   parseGitHubRemote,
+  prViewer,
   repositoryReadFailure,
 } from './gh.ts';
 import { type RawPr, summarize } from './service.ts';
@@ -42,7 +42,7 @@ export class PrReadError extends Error {
 }
 const fields =
   'number,url,title,state,isDraft,headRepositoryOwner,headRepository,headRefName,baseRefName,headRefOid,baseRefOid,statusCheckRollup,reviewDecision,mergeable';
-type Observation = { pr: PullRequestSummary; baseSha: string; observedAt: string };
+type Observation = { pr: PullRequestSummary; baseSha: string; observedAt: string; viewer?: string };
 type Reservation = {
   session_id: string;
   binding_id: string;
@@ -139,8 +139,7 @@ export class PrReviewSessions {
         !TreeHash.safeParse(raw.baseRefOid).success
       )
         throw conflict('Comparison unavailable: incomplete GitHub comparison');
-      const pr = PullRequestSummary.parse(summarize(raw, raw.headRefName));
-      pr.title = redactCredentialsAndPaths(pr.title, [root]).replace(/\s+/g, ' ').trim();
+      const pr = PullRequestSummary.parse(summarize(raw, raw.headRefName, [root]));
       return { pr, baseSha: raw.baseRefOid, observedAt: this.deps.now() };
     } catch (error) {
       if (error instanceof WorkspaceError || error instanceof PrReadError) throw error;
@@ -384,21 +383,38 @@ export class PrReviewSessions {
     const { db, files } = this.deps;
     const copy = files.copyOf(session.sessionId);
     if (!copy) return { kind: 'hidden', reason: 'no_paddock' };
-    let observed = readRemote ? null : lastPrReviewObservation(db, session.sessionId);
-    if (!observed) {
+    const discard = () =>
+      db.prepare('DELETE FROM pr_review_observations WHERE session_id=?').run(session.sessionId);
+    const viewer = await prViewer(this.deps.gh);
+    if (viewer.kind) {
+      discard();
+      return { kind: viewer.kind, branch: origin.headRefName };
+    }
+    let observed = lastPrReviewObservation(db, session.sessionId);
+    if (observed && observed.viewer !== viewer.id) {
+      discard();
+      observed = null;
+    }
+    if (readRemote || !observed) {
       try {
         observed = await this.observe(origin.repository, origin.number, copy.root);
       } catch (error) {
+        if (error instanceof PrReadError && error.kind !== 'read_failed') discard();
         return {
           kind: error instanceof PrReadError ? error.kind : 'read_failed',
           branch: origin.headRefName,
         };
       }
+      const current = await prViewer(this.deps.gh);
+      if (current.id !== viewer.id) {
+        discard();
+        return { kind: current.kind ?? 'read_failed', branch: origin.headRefName };
+      }
       if (files.copyOf(session.sessionId)?.copyGeneration !== copy.copyGeneration)
         return { kind: 'read_failed' };
       db.prepare('INSERT OR REPLACE INTO pr_review_observations VALUES(?,?)').run(
         session.sessionId,
-        JSON.stringify(observed),
+        JSON.stringify({ ...observed, viewer: viewer.id }),
       );
     }
     const { pr, baseSha, observedAt } = observed;

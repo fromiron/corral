@@ -47,10 +47,13 @@ export function requestTools(value: unknown): ToolSettings | undefined {
 export interface ComposerDraft extends ToolSettings {
   skill?: ComposerSkill;
   meetingMentions?: string[];
+  meetingMethod?: 'apart' | 'together';
+  meetingVerify?: true;
   images?: ImageAttachment[];
   taskScope?: 'review_only';
   verificationScope?: 'release';
   attachments?: TextAttachment[];
+  steeringFiles?: { commandId: string; indexes: number[] };
   pinTokens?: Record<string, string>;
   text: string;
   steering?: SteeringDraft;
@@ -122,6 +125,7 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
           )
         : undefined;
     const pinTokens = rawPinTokens ? migratePinTokens(attachments, rawPinTokens) : undefined;
+    const steeringFiles = value.steeringFiles as Partial<ComposerDraft['steeringFiles']> | null;
     return {
       ...(skill.success && typeof selected?.name === 'string'
         ? { skill: { ...skill.data, name: selected.name } }
@@ -137,10 +141,20 @@ export function parseComposerDraft(raw: string | null): ComposerDraft {
             ),
           }
         : {}),
+      ...(value.meetingMethod === 'apart' || value.meetingMethod === 'together'
+        ? { meetingMethod: value.meetingMethod }
+        : {}),
+      ...(value.meetingVerify === true ? { meetingVerify: true } : {}),
       text: typeof value.text === 'string' ? value.text : '',
       ...(value.taskScope === 'review_only' ? { taskScope: 'review_only' as const } : {}),
       ...(value.verificationScope === 'release' ? { verificationScope: 'release' as const } : {}),
       ...(attachments !== undefined ? { attachments } : {}),
+      ...(attachments?.length &&
+      typeof steeringFiles?.commandId === 'string' &&
+      Array.isArray(steeringFiles.indexes) &&
+      steeringFiles.indexes.every(Number.isInteger)
+        ? { steeringFiles: { commandId: steeringFiles.commandId, indexes: steeringFiles.indexes } }
+        : {}),
       ...(pinTokens && Object.keys(pinTokens).length ? { pinTokens } : {}),
       ...(value.queue === true ? { queue: true as const } : {}),
       ...(value.steering &&
@@ -162,6 +176,8 @@ export function serializeComposerDraft(draft: ComposerDraft): string | null {
   if (
     !draft.text &&
     !draft.meetingMentions?.length &&
+    !draft.meetingMethod &&
+    !draft.meetingVerify &&
     !draft.references.length &&
     !draft.attachments?.length &&
     !draft.images?.length &&
@@ -193,6 +209,16 @@ export function readComposerDraft(sessionId: string): ComposerDraft {
     return parseComposerDraft(window.localStorage.getItem(key(sessionId)));
   } catch {
     return empty();
+  }
+}
+
+export function composerDraftSnapshot(sessionId: string) {
+  try {
+    const stamp = window.localStorage.getItem(revisionKey(sessionId));
+    const draft = parseComposerDraft(window.localStorage.getItem(key(sessionId)));
+    return { draft, stamp };
+  } catch {
+    return null;
   }
 }
 
@@ -283,21 +309,41 @@ function recordRevision(sessionId: string, value: string | null) {
   return revision;
 }
 
-const writtenElsewhere = (sessionId: string) =>
-  !derived.has(sessionId) ||
-  window.localStorage.getItem(revisionKey(sessionId)) !== derived.get(sessionId);
+const writtenElsewhere = (sessionId: string, stamp = derived.get(sessionId)) =>
+  stamp === undefined || window.localStorage.getItem(revisionKey(sessionId)) !== stamp;
 
-function persistDraft(sessionId: string, value: string | null, checkRevision: boolean) {
-  if (checkRevision && writtenElsewhere(sessionId)) return 'changed';
+export function reenterComposerDraft(sessionId: string, revision: number) {
+  const previous = revisions.get(sessionId);
+  if (previous?.revision !== revision) return revision;
+  const next = { ...previous, revision: revision + 1 };
+  try {
+    if (!writtenElsewhere(sessionId, previous.stored)) {
+      const stamp = crypto.randomUUID();
+      window.localStorage.setItem(revisionKey(sessionId), stamp);
+      derived.set(sessionId, stamp);
+      next.stored = stamp;
+    }
+  } catch {}
+  revisions.set(sessionId, next);
+  return next.revision;
+}
+
+function persistDraft(
+  sessionId: string,
+  value: string | null,
+  checkRevision: boolean,
+  stamp?: string | null,
+) {
+  if (checkRevision && writtenElsewhere(sessionId, stamp)) return 'changed';
   const storage = window.localStorage;
   if (storage.getItem(key(sessionId)) !== value) {
+    if (value) storage.setItem(key(sessionId), value);
+    else storage.removeItem(key(sessionId));
     try {
       storage.setItem(revisionKey(sessionId), crypto.randomUUID());
     } catch {
       storage.removeItem(revisionKey(sessionId));
     }
-    if (value) storage.setItem(key(sessionId), value);
-    else storage.removeItem(key(sessionId));
   }
   derived.set(sessionId, storage.getItem(revisionKey(sessionId)));
   return 'stored';
@@ -328,10 +374,14 @@ export function isComposerDraftChangedElsewhere(sessionId: string) {
   }
 }
 
-export function storeComposerDraft(sessionId: string, draft: ComposerDraft): StoredDraft {
+export function storeComposerDraft(
+  sessionId: string,
+  draft: ComposerDraft,
+  stamp?: string | null,
+): StoredDraft {
   const value = serializeComposerDraft(draft);
   try {
-    if (persistDraft(sessionId, value, true) === 'changed') return 'changed';
+    if (persistDraft(sessionId, value, true, stamp) === 'changed') return 'changed';
   } catch {
     return 'unavailable';
   }
@@ -382,11 +432,12 @@ export function clearSentComposerDraft(
   sessionId: string,
   revision: number,
   preserveAttachments = false,
-  preserveImages = preserveAttachments,
+  preserveForNext = preserveAttachments,
+  steering?: { commandId: string; attachments: TextAttachment[] },
 ) {
   consumed.set(sessionId, Math.max(consumed.get(sessionId) ?? -1, revision));
   const current = revisions.get(sessionId);
-  if (current?.revision !== revision) return;
+  if (!current || (current.revision !== revision && !steering)) return;
   try {
     if (
       !writtenElsewhere(sessionId) &&
@@ -397,19 +448,48 @@ export function clearSentComposerDraft(
     // Without storage the mounted Composer still owns its in-memory draft revision.
   }
   const previous = parseComposerDraft(current.value);
+  if (current.revision !== revision) {
+    const { steeringFiles, attachments, ...rest } = previous;
+    if (!steering || steeringFiles?.commandId !== steering.commandId || !attachments) return;
+    const delivered = new Set(steering.attachments.map(textAttachmentKey));
+    const remaining = attachments.filter(
+      (item, index) =>
+        !steeringFiles.indexes.includes(index) || !delivered.has(textAttachmentKey(item)),
+    );
+    const pinTokens = migratePinTokens(remaining, rest.pinTokens ?? {});
+    writeComposerDraft(
+      sessionId,
+      {
+        ...rest,
+        attachments: remaining,
+        pinTokens,
+      },
+      { onChanged: null },
+    );
+    window.dispatchEvent(
+      new CustomEvent(COMPOSER_DRAFT_SENT, {
+        detail: { sessionId, revision: current.revision, remaining, pinTokens },
+      }),
+    );
+    return;
+  }
+  const references = preserveForNext
+    ? previous.references.map((item) => ({ ...item, inline: false as const }))
+    : [];
   writeComposerDraft(
     sessionId,
     {
-      ...empty(),
+      text: '',
+      references,
       ...(preserveAttachments ? { attachments: previous.attachments } : {}),
       ...(preserveAttachments && previous.pinTokens ? { pinTokens: previous.pinTokens } : {}),
-      ...(preserveImages ? { images: previous.images, ...requestTools(previous) } : {}),
+      ...(preserveForNext ? { images: previous.images, ...requestTools(previous) } : {}),
     },
     { onChanged: null },
   );
   window.dispatchEvent(
     new CustomEvent(COMPOSER_DRAFT_SENT, {
-      detail: { sessionId, revision, preserveAttachments, preserveImages },
+      detail: { sessionId, revision, preserveAttachments, preserveForNext, references },
     }),
   );
 }

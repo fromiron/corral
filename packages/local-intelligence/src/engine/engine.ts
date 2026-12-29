@@ -315,7 +315,6 @@ export class LocalEmbeddingEngine {
           this.helper = helper;
           this.actualDevice = backend;
           this.running = 'ready';
-          this.starting = null;
           this.pump();
           return;
         } catch (error) {
@@ -323,10 +322,11 @@ export class LocalEmbeddingEngine {
         }
       }
       if (generation !== this.generation) return;
-      this.starting = null;
       this.fail(lastError.message);
       throw lastError;
-    })();
+    })().finally(() => {
+      if (generation === this.generation) this.starting = null;
+    });
     return this.starting;
   }
 
@@ -382,10 +382,21 @@ export class LocalEmbeddingEngine {
         settle(new Error(`the local AI helper did not start within ${READY_TIMEOUT_MS / 1000} s`)),
       );
       helper.onLine((line) => {
-        let message: HelperMessage;
+        let message: HelperMessage | null;
         try {
-          message = JSON.parse(line) as HelperMessage;
+          message = JSON.parse(line);
         } catch {
+          message = null;
+        }
+        if (
+          !message ||
+          typeof message.type !== 'string' ||
+          ((message.type === 'fatal' || message.type === 'error') &&
+            typeof message.message !== 'string')
+        ) {
+          const reason = 'the local AI helper returned an invalid message';
+          if (!started) settle(new Error(reason));
+          else if (helper === this.helper) this.retire(reason);
           return;
         }
         if (!started) {
@@ -410,20 +421,44 @@ export class LocalEmbeddingEngine {
     });
   }
 
+  private retire(reason: string) {
+    const helper = this.helper;
+    this.helper = null;
+    this.fail(reason);
+    void helper?.kill();
+  }
+
   private onMessage(message: HelperMessage) {
-    if ((message.type !== 'result' && message.type !== 'error') || message.id !== this.activeId)
+    if (
+      (message.type !== 'result' && message.type !== 'error') ||
+      !Number.isSafeInteger(message.id)
+    ) {
+      this.retire('the local AI helper returned an invalid message');
       return;
-    const job = this.active;
-    this.active = null;
-    if (job) {
-      if (message.type === 'error') job.reject(new Error(message.message));
-      else if (
-        message.embeddings.length !== job.request.texts.length ||
-        message.embeddings.some((vector) => vector.length !== this.bundle.models.meeting.dims)
-      )
-        job.reject(new Error('the local AI helper returned an unexpected embedding shape'));
-      else job.resolve(message.embeddings.map((vector) => Float32Array.from(vector)));
     }
+    const job = this.active;
+    if (!job || message.id !== this.activeId) return;
+    if (message.type === 'error') job.reject(new Error(message.message));
+    else {
+      const { embeddings } = message;
+      if (
+        !Array.isArray(embeddings) ||
+        embeddings.length !== job.request.texts.length ||
+        embeddings.some(
+          (vector) =>
+            !Array.isArray(vector) ||
+            vector.length !== this.bundle.models.meeting.dims ||
+            vector.some(
+              (value) => typeof value !== 'number' || !Number.isFinite(Math.fround(value)),
+            ),
+        )
+      ) {
+        this.retire('the local AI helper returned an unexpected embedding shape');
+        return;
+      }
+      job.resolve(embeddings.map((vector) => Float32Array.from(vector)));
+    }
+    this.active = null;
     this.pump();
   }
 

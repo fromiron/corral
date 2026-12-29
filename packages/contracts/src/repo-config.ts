@@ -4,6 +4,7 @@ import { McpServerDraft } from './harness-management.ts';
 import { Identifier } from './ids.ts';
 import { RegisteredCheck } from './project-tools.ts';
 import { VisualScenarioConfig } from './proof-brief.ts';
+export const SharedCheck = RegisteredCheck.omit({ preparation: true });
 export const SharedItem = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('skill'),
@@ -12,7 +13,7 @@ export const SharedItem = z.discriminatedUnion('kind', [
     description: z.string(),
     content: z.string(),
   }),
-  z.strictObject({ kind: z.literal('check'), path: ResourcePath, definition: RegisteredCheck }),
+  z.strictObject({ kind: z.literal('check'), path: ResourcePath, definition: SharedCheck }),
   z.strictObject({
     kind: z.literal('scenario'),
     path: ResourcePath,
@@ -81,7 +82,7 @@ export interface SharedConfigStatus {
   trustedHash: string | null;
   items: SharedItem[];
   trustedItems: SharedItem[];
-  commands: (RegisteredCheck & { trusted: boolean; digest?: string })[];
+  commands: (z.infer<typeof SharedCheck> & { trusted: boolean; digest?: string })[];
   executions?: {
     recordId: string;
     operationId: string | null;

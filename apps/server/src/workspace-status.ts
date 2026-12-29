@@ -43,25 +43,27 @@ function finishedResults(db: Db, rows: WorkRow[]) {
     WITH targets AS (
       SELECT t.* FROM json_each(?) selected JOIN result_run_targets t ON t.run_id=selected.value
       WHERE t.end_confirmed=1 AND t.source<>'none'
-    ), ${endCheckReports}, ${endCheckQueue}, checks AS (
+    ), ${endCheckQueue}, ${endCheckReports}, checks AS (
       SELECT run_id, CASE
           WHEN advisory='already_failing' THEN NULL
-          WHEN advisory='baseline_unavailable' THEN 'partial'
+          WHEN advisory IN ('baseline_unavailable','unavailable') THEN 'partial'
           WHEN state='running' THEN 'waiting'
           WHEN state='failed' THEN 'fail'
           WHEN state='passed' THEN 'pass'
           ELSE 'partial' END standing
-      FROM end_checks WHERE latest
+      FROM end_checks c WHERE c.latest AND NOT EXISTS (
+        SELECT 1 FROM check_queue q WHERE q.run_id=c.run_id AND q.command_id=c.command_id AND q.state<>'skipped'
+      )
       UNION ALL
-      SELECT q.run_id, CASE WHEN q.dropped THEN 'partial' WHEN q.state='skipped' THEN 'skipped' ELSE 'waiting' END
-      FROM check_queue q WHERE NOT q.dropped OR NOT EXISTS (
-        SELECT 1 FROM ranked_checks c WHERE c.run_id=q.run_id AND c.command_id=q.command_id
+      SELECT q.run_id, CASE WHEN q.state='skipped' THEN 'partial' ELSE 'waiting' END
+      FROM check_queue q WHERE q.state<>'skipped' OR NOT EXISTS (
+        SELECT 1 FROM end_checks c WHERE c.run_id=q.run_id AND c.command_id=q.command_id AND c.latest
       )
     ), standing AS (
       SELECT run_id, CASE
         WHEN max(standing='fail') THEN 'fail'
         WHEN max(standing='waiting') THEN 'waiting'
-        WHEN max(standing='partial') OR (max(standing='pass') AND max(standing='skipped')) THEN 'partial'
+        WHEN max(standing='partial') THEN 'partial'
         WHEN max(standing='pass') THEN 'pass'
       END checks FROM checks GROUP BY run_id
     )

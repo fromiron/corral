@@ -26,14 +26,9 @@ const kitPath = (path: string) =>
     path,
   );
 
-function unnamedTypeSizes(path: string, source: string): string[] {
-  // The copied kit's editable-field role prevents iOS focus zoom on touch screens.
-  // Only this exact shared declaration is exempt; local pixel sizes still fail.
-  const body =
-    where(path) === 'packages/react/src/lib/type-scale.ts'
-      ? source.replace(/^const fieldTouchClass = 'pointer-coarse:text-\[16px\]';$/m, '')
-      : source;
-  return [...body.matchAll(/\btext-\[[0-9.]+(?:px|rem)\]/g)].map((match) => match[0]);
+/** Font sizes written as a value or a variable instead of a named role. */
+function unnamedTypeSizes(source: string): string[] {
+  return [...source.matchAll(/\btext-\[(?:length:|[0-9.]+(?:px|rem)\])/g)].map((match) => match[0]);
 }
 
 function themeColorTokens(
@@ -63,19 +58,18 @@ const runtime =
   /^--(diffs-|label$|anchor-|popup-|available-|transform-origin|nested-dialogs|scroll-area-|positioner-|collapsible-|accordion-|tw-|spacing|radius-|color-(black|white)|tab-|active-tab-|indicator-|text-|font-|shadow-|default-|z-)/;
 
 describe('design guard (Workbench polish P0)', () => {
-  it('uses the named type scale apart from the shared touch-field role', () => {
+  it('uses the named type scale, in the kit too', () => {
     const found = [...text].flatMap(([path, body]) =>
-      unnamedTypeSizes(path, body).map((size) => `${where(path)}: ${size}`),
+      unnamedTypeSizes(body).map((size) => `${where(path)}: ${size}`),
     );
     expect(found).toEqual([]);
   });
 
-  // DESIGN.md: controls 8px, panels and popup containers 12px, compact badges 4px, through the
-  // kit's radius classes. Only the kit itself sets a radius in pixels (its shape map's
-  // concentric focus rings and chips).
-  it('rounds corners with the kit radii, never an arbitrary pixel radius outside the kit', () => {
+  // DESIGN.md: corners take a radius step by name. Only the shape map writes one in pixels, for the
+  // focus ring drawn 2px outside an 8px item.
+  it('rounds corners with the named radii, never an arbitrary pixel radius', () => {
     const found = [...text]
-      .filter(([path]) => !kitPath(where(path)))
+      .filter(([path]) => where(path) !== 'packages/react/src/lib/shape.ts')
       .flatMap(([path, body]) =>
         [...body.matchAll(/\brounded(?:-[a-z]{1,2})?-\[[0-9.]+px\]/g)].map(
           (match) => `${where(path)}: ${match[0]}`,
@@ -99,14 +93,13 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
-  // DESIGN.md: radii are Tailwind's default scale, one value per name. Corral draws sm, lg and xl
-  // (3xl is the kit's pill shape); md (6px), 2xl (16px) and the bare `rounded` stay out of its code.
-  it('names radii by the Tailwind steps Corral draws, never md, 2xl or the bare alias', () => {
+  // DESIGN.md: radii are Tailwind's default scale, one value per name. Corral draws xs, sm, lg, xl
+  // and full; md (6px), 2xl (16px), 3xl and the bare `rounded` stay out of its code.
+  it('names radii by the Tailwind steps Corral draws, never md, 2xl, 3xl or the bare alias', () => {
     const side = '(?:-(?:t|b|l|r|s|e|tl|tr|bl|br|ss|se|es|ee))?';
-    const unused = new RegExp(`(?<![\\w-])rounded${side}(?:-(?:md|2xl))?(?![\\w(-])`, 'g');
+    const unused = new RegExp(`(?<![\\w-])rounded${side}(?:-(?:md|2xl|3xl))?(?![\\w(-])`, 'g');
     const found = [...text]
-      .filter(([path]) => /\.tsx?$/.test(path))
-      .filter(([path]) => !kitPath(where(path)))
+      .filter(([path]) => /\.tsx$/.test(path))
       .flatMap(([path, body]) =>
         [
           ...body
@@ -116,22 +109,6 @@ describe('design guard (Workbench polish P0)', () => {
         ].map((match) => `${where(path)}: ${match[0]}`),
       );
     expect(found).toEqual([]);
-  });
-
-  it('does not extend the touch-field exception to local or other pixel sizes', () => {
-    const shared = join(root, 'packages/react/src/lib/type-scale.ts');
-    const touchRole = "const fieldTouchClass = 'pointer-coarse:text-[16px]';";
-    expect(unnamedTypeSizes(shared, touchRole)).toEqual([]);
-    expect(unnamedTypeSizes(join(root, 'apps/studio/src/Local.tsx'), touchRole)).toEqual([
-      'text-[16px]',
-    ]);
-    expect(
-      unnamedTypeSizes(shared, `${touchRole}\nconst local = 'text-[16px] text-[1rem]';`),
-    ).toEqual(['text-[16px]', 'text-[1rem]']);
-    expect(unnamedTypeSizes(shared, touchRole.replace('16px', '15px'))).toEqual(['text-[15px]']);
-    expect(unnamedTypeSizes(shared, touchRole.replace('pointer-coarse:', ''))).toEqual([
-      'text-[16px]',
-    ]);
   });
 
   it('defines every CSS variable it reads', () => {
@@ -212,6 +189,21 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
+  it("draws keyboard focus with the kit's ring, never by hand", () => {
+    // The composer keeps its quieter hairline; the splitter colors its own line.
+    const own = /(ComposerSurface|composer\/ComposerCard|ui\/splitter)\.tsx$/;
+    const found = [...text].flatMap(([path, body]) =>
+      own.test(where(path))
+        ? []
+        : [
+            ...body.matchAll(
+              /[^\s'"`]*focus[^\s'"`]*:(?:-?outline-(?!none)|ring-(?:\d|focus)|border-focus)[^\s'"`]*/g,
+            ),
+          ].map((m) => `${where(path)}: ${m[0]}`),
+    );
+    expect(found).toEqual([]);
+  });
+
   it('uses one select on the workbench screens, never a native one', () => {
     const workbench = [
       ...files(join(root, 'apps/studio/src/workbench'), /\.tsx$/),
@@ -267,8 +259,8 @@ describe('design guard (Workbench polish P0)', () => {
   });
 
   it('merges the extra type steps as font sizes, not colors', () => {
-    expect(cn('text-ui text-muted')).toBe('text-ui text-muted');
-    expect(cn('text-xs text-ui')).toBe('text-ui');
+    expect(cn('text-body text-muted')).toBe('text-body text-muted');
+    expect(cn('text-body text-body-compact')).toBe('text-body-compact');
     expect(cn('text-xs text-chat')).toBe('text-chat');
   });
 
@@ -346,8 +338,8 @@ function themeColorLiterals(path: string, source: string): string[] {
 
 // The kit's six type roles and its variable-font weights replace Tailwind's default steps, and
 // transitions use the kit's motion tokens (DESIGN.md Typography, Motion and Accessibility).
-// The vendored kit, tests, stories and message catalogs are not product call sites.
-const callSites = [...text].filter(([path]) => /\.tsx?$/.test(path) && !kitPath(where(path)));
+// The kit follows them too; tests, stories and message catalogs are not product code.
+const callSites = [...text].filter(([path]) => /\.tsx$/.test(path));
 
 // Highlighted code is set in the monospace family, which has no variable weight axis, and a
 // keyword's weight is its only highlight. Only this exact declaration is exempt.
@@ -410,7 +402,7 @@ describe('design guard (kit type roles and motion)', () => {
     ).toEqual(['text-sm', 'text-xs', 'text-lg', 'font-medium', 'font-semibold', 'text-2xl']);
     expect(
       defaultTypeClasses(
-        'text-body text-caption text-subtitle text-2xs text-ui font-mono font-sans text-sm-wide --text-sm',
+        'text-body text-caption text-subtitle text-micro-compact text-field-touch font-mono font-sans text-sm-wide --text-sm',
       ),
     ).toEqual([]);
   });
@@ -451,15 +443,15 @@ describe('design guard (kit type roles and motion)', () => {
   });
 });
 
-// DESIGN.md: new UI uses the canonical roles, compatibility aliases go once their callers are
-// migrated, and the Corral theme holds no value nothing reads.
-const themeCss = readFileSync(join(root, 'packages/react/src/theme.css'), 'utf8');
+// DESIGN.md: one name per color, one definition per token, and no token that nothing reads.
+const tokenFiles = ['tokens.css', 'theme.css'].map((name) => `packages/react/src/${name}`);
+const themeCss = tokenFiles.map((path) => readFileSync(join(root, path), 'utf8')).join('\n');
 const corralCss = [
   join(root, 'packages/react/src/theme.css'),
   join(root, 'apps/studio/src/index.css'),
 ].map((path) => [where(path), readFileSync(path, 'utf8')] as const);
 
-/** The custom properties the Corral theme declares, without Tailwind's `--x--y` sub-keys. */
+/** The custom properties the token files declare, without Tailwind's `--x--y` sub-keys. */
 function themeDeclarations(css: string): string[] {
   const body = css.replace(/\/\*[\s\S]*?\*\//g, '');
   return [
@@ -490,7 +482,8 @@ function tokenRead(name: string, sourcesByPath: Iterable<[string, string]>): boo
     .find(Boolean);
   for (const [path, source] of sourcesByPath) {
     const body =
-      where(path) === 'packages/react/src/theme.css'
+      // The declaration itself is not a read; the `--color-x: var(--x)` mapping is.
+      tokenFiles.includes(where(path))
         ? source.replace(new RegExp(`^\\s*--${name}\\s*:.*$`, 'gm'), '')
         : source;
     if (reference.test(body) || utility?.test(body)) return true;
@@ -498,15 +491,27 @@ function tokenRead(name: string, sourcesByPath: Iterable<[string, string]>): boo
   return false;
 }
 
-/** The kit's former names that DESIGN.md calls compatibility aliases. */
-const aliasNames = ['surface', 'raised', 'line', 'text', 'on-accent'];
+/** Former names of a color that has one name now. */
+const aliasNames = [
+  ...['surface', 'raised', 'line', 'text', 'on-accent'],
+  ...['danger', 'subtle', 'primary', 'primary-foreground', 'popover', 'popover-foreground'],
+  ...['sidebar', 'ring', 'input', 'card-foreground', 'accent-foreground'],
+];
 const aliasUse = new RegExp(
   `(?<![\\w-])(?:[a-z-]+:)*(?:border(?:-[trblxyse])?|divide|outline|ring|bg|text|fill|stroke|decoration|from|via|to)-(${aliasNames.join('|')})(?![\\w-])|var\\(--(${aliasNames.join('|')})\\)`,
   'g',
 );
 
 describe('design guard (token cleanup)', () => {
-  it('declares no token in the Corral theme that nothing reads', () => {
+  it('declares each token once in a scope, so no later file overrides an earlier value', () => {
+    const declared = tokenFiles.flatMap((path) => {
+      const css = readFileSync(join(root, path), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+      return themeDeclarations(css);
+    });
+    expect(declared.filter((name, index) => declared.indexOf(name) !== index)).toEqual([]);
+  });
+
+  it('declares no token that nothing reads', () => {
     // A named theme's syntax colors are read through `var(--syntax-${role})`; the theme function
     // computes the text color for a filled error surface, which DESIGN.md keeps as a role.
     const readElsewhere = (name: string) =>
@@ -529,7 +534,7 @@ describe('design guard (token cleanup)', () => {
     expect(tokenRead('gap-tight', sample)).toBe(true);
   });
 
-  it('keeps the compatibility color aliases out of the theme and its callers', () => {
+  it('keeps the former color names out of the token files and their callers', () => {
     const declared = themeDeclarations(themeCss).filter((name) =>
       aliasNames.some((alias) => name === alias || name === `color-${alias}`),
     );

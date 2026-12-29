@@ -107,7 +107,8 @@ export function useMeetingJudge(
                   ...(mark ? { mark } : {}),
                   markText: providerName,
                   source: { id: judge.provider, label: providerName },
-                  description: [providerName, price(option)].join(' · '),
+                  sourceDetail: providerName,
+                  description: price(option),
                   keywords: [providerName, judge.provider, judge.modelId, keyOf(judge)].join(' '),
                 };
               })}
@@ -193,7 +194,7 @@ export function MeetingJudgeEditor({
     <div className="mt-4 flex flex-col gap-2">
       {field}
       {failed ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('judge.saveFailed')}
         </p>
       ) : null}

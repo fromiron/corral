@@ -170,8 +170,19 @@ describe('local AI install from the settings panel', () => {
 
   it('removes only the meeting release folders', async () => {
     const root = tempDir();
-    const bundle = testBundle();
+    const bundle = testBundle({ release: 'corral-local-ai-4' });
     markInstalled(root, bundle);
+    const keep = [
+      'corral-local-ai-5',
+      'other-component',
+      'corral-local-ai-3',
+      'corral-local-ai-next',
+    ];
+    for (const release of keep) markInstalled(root, { ...bundle, release });
+    writeFileSync(
+      join(root, 'corral-local-ai-3', 'install.json'),
+      JSON.stringify({ release: 'corral-local-ai-2', target: 'linux-x64' }),
+    );
     const older = join(root, 'corral-local-ai-1');
     mkdirSync(older, { recursive: true });
     writeFileSync(
@@ -210,6 +221,7 @@ describe('local AI install from the settings panel', () => {
     expect(launcher.last().killed).toBe(true);
     expect(existsSync(bundleDir(root, bundle))).toBe(false);
     expect(existsSync(older)).toBe(false);
+    for (const name of keep) expect(existsSync(join(root, name, 'install.json'))).toBe(true);
     expect(existsSync(join(notes, 'keep'))).toBe(true);
 
     await li.remove();
@@ -249,6 +261,8 @@ describe('local AI install from the settings panel', () => {
 
     const removing = li.remove();
     await vi.waitFor(() => expect(exit).toBeDefined());
+    expect(li.status().state).toBe('missing');
+    expect(li.install().state).toBe('missing');
     const late = li.engine.embed({ texts: ['hi'], task: 'classification', overflow: 'truncate' });
     exit();
     await removing;

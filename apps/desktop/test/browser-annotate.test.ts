@@ -686,7 +686,7 @@ it("a preview tab's send: the lease again, the address inside it, the console wh
   overlay.emit('did-finish-load');
   const call = (name: string, ...args: unknown[]) =>
     f.tabs.fromOverlay(overlay as never, overlay.mainFrame as never, name, args);
-  for (let i = 0; i < 25; i++)
+  for (let i = 1; i <= 25; i++)
     page.emit('console-message', { level: 'warning', message: `line ${i} lease-token` });
   const { pick } = (await call('pick', { x: 1, y: 1 })) as {
     pick: { pickId: string; page: unknown; element: { text: string } };
@@ -716,7 +716,9 @@ it("a preview tab's send: the lease again, the address inside it, the console wh
     path: '/settings',
   });
   expect(submitted.material.console).toHaveLength(20);
-  expect(submitted.material.console[0]?.message).toBe('line 5 [redacted]');
+  expect(submitted.material.console.map(({ message }) => message)).toEqual(
+    Array.from({ length: 20 }, (_, i) => `line ${i + 6} [redacted]`),
+  );
   expect(submitted.material.console).toEqual(shown);
   expect(JSON.stringify(submitted)).not.toMatch(/lease-token|key-path/);
   // The lease changed meanwhile: nothing is sent.
@@ -967,6 +969,32 @@ async function annotatedSharedPreview() {
   expect(await call('preview', pick.pickId, 'color', 'red')).toEqual({ ok: true });
   return { f, page, leaseId, tabId, pick, call };
 }
+
+it.each(['navigation', 'lease change'])(
+  'does not submit a preview note after %s during the screenshot',
+  async (change) => {
+    const { f, page, pick, call } = await annotatedSharedPreview();
+    agent(page, {
+      shot: () => ({ bounds: element.bounds, safe: true, selector: ':root > :nth-child(2)' }),
+    });
+    page.capturePage.mockImplementationOnce(async () => {
+      if (change === 'navigation') {
+        page.isLoadingMainFrame.mockReturnValue(true);
+        page.emit('did-start-navigation', {
+          url: f.lease.url,
+          isMainFrame: true,
+          isSameDocument: false,
+        });
+      } else f.lease.headers['x-corral-preview'] = 'changed';
+      return fakeImage();
+    });
+    const sending = call('submit', note(pick.pickId));
+    await flush();
+    expect(page.capturePage).toHaveBeenCalled();
+    expect(f.events.some((event) => event.type === 'annotate-submit')).toBe(false);
+    await expect(sending).resolves.toEqual({ kind: 'page-changed' });
+  },
+);
 
 it('returning shared preview control waits for active and late annotation rules to come out', async () => {
   const { f, page, leaseId, pick, call } = await annotatedSharedPreview();

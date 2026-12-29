@@ -185,7 +185,7 @@ export function TraceCallInspector({
             <span
               className={cn(
                 'inline-flex shrink-0 items-center gap-1',
-                (status === 'failed' || exitCode) && 'text-danger',
+                (status === 'failed' || exitCode) && 'text-destructive',
               )}
             >
               <StatusIcon className="size-3" aria-hidden="true" />

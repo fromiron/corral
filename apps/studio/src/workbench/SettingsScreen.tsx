@@ -1,4 +1,4 @@
-import { Button, cn, Select, SidebarProvider, Tooltip, useShape } from '@corral/react/components';
+import { Button, cn, Select, SidebarProvider, shape, Tooltip } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useState } from 'react';
@@ -6,6 +6,7 @@ import { useTranslations } from 'use-intl';
 import { desktop, onTopbarDoubleClick } from '../desktop.tsx';
 import { projectName } from '../projects.ts';
 import { holdPages } from './browser/overlap.ts';
+import { dropCheck } from './checkHandoff.ts';
 import { SETTINGS_GROUPS, type SettingsSection, useSettingsNavigation } from './navigation.ts';
 import { SettingsContent } from './SettingsContent.tsx';
 import { SettingsFind } from './SettingsFind.tsx';
@@ -49,7 +50,12 @@ function returnFocus(opener: Element | null) {
   if (!view) return;
   let checks = 0;
   const settle = () => {
-    if (document.querySelector(SCREEN)) return true;
+    if (
+      typeof document === 'undefined' ||
+      document.defaultView !== view ||
+      document.querySelector(SCREEN)
+    )
+      return true;
     if (document.activeElement === document.body)
       (usable(opener) ?? fallbackFocus())?.focus({ preventScroll: true });
     return ++checks > 15;
@@ -88,6 +94,9 @@ function holdScreen(screen: HTMLElement | null) {
     document.removeEventListener('keydown', leaveWithoutFocus);
     release();
     returnFocus(opener);
+    queueMicrotask(() => {
+      if (!screen.isConnected) dropCheck();
+    });
   };
 }
 
@@ -108,7 +117,6 @@ export function SettingsScreen({
   const n = useTranslations('Navigation');
   const p = useTranslations('Projects');
   const label = useSettingsSectionLabel();
-  const shape = useShape();
   const [generalVisit, setGeneralVisit] = useState(0);
   const [query, setQuery] = useState('');
   const leave = () => navigation.close?.();
@@ -155,10 +163,7 @@ export function SettingsScreen({
           data-focus-region="page"
           className={cn(
             'app-main relative overflow-hidden bg-background',
-            !narrow && [
-              'm-2 ml-0 bg-surface-2 shadow-surface-2',
-              shape.bgRadius >= 20 ? 'rounded-3xl' : 'rounded-xl',
-            ],
+            !narrow && ['m-2 ml-0 bg-surface-2 shadow-surface-2', 'rounded-xl'],
           )}
         >
           {narrow ? (
@@ -208,7 +213,7 @@ export function SettingsScreen({
           ) : desktop ? (
             <div className="app-topbar border-b-0" />
           ) : null}
-          <div className="min-h-0 min-w-0 flex-1">
+          <div className="isolate min-h-0 min-w-0 flex-1">
             <SettingsContent
               key={`${here}:${section === 'general' ? generalVisit : ''}`}
               section={section}

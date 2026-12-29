@@ -7,6 +7,7 @@ import {
   type Clock,
   canonicalJson,
   type MeetingBotBook,
+  type MeetingBotDraft,
   SaveAssistant,
   type WorkspaceStatus,
 } from '@corral/contracts';
@@ -82,10 +83,8 @@ export function guardAssistantProject(app: FastifyInstance) {
   });
 }
 
-const called = (book: MeetingBotBook) =>
-  new Set(
-    book.bots.flatMap(({ name, aliases = [] }) => [name, ...aliases].map((x) => x.toLowerCase())),
-  );
+export const botNames = ({ name, aliases = [] }: Pick<MeetingBotDraft, 'name' | 'aliases'>) =>
+  [name, ...aliases].map((text) => text.toLowerCase());
 
 export function registerAssistantRoutes(
   app: FastifyInstance,
@@ -110,7 +109,7 @@ export function registerAssistantRoutes(
       const request = SaveAssistant.safeParse(body);
       if (!request.success) return refuse(reply, 400, 'SCHEMA_INVALID', 'Invalid assistant.');
       const { draft, expectedRevision } = request.data;
-      if (called(bots()).has(draft.name.toLowerCase()))
+      if (bots().bots.some((bot) => botNames(bot).includes(draft.name.toLowerCase())))
         return refuse(reply, 400, 'SCHEMA_INVALID', 'A saved bot already has this name.');
       return (
         profiles.save(draft, expectedRevision) ??

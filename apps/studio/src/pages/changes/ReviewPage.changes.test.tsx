@@ -13,6 +13,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import type { ReviewSearch } from '../../workbench/panels/routes.ts';
 import { parseCommentBody } from '../../workbench/reviewComments.ts';
+import {
+  bundleCheck,
+  planFile,
+  resultBundle,
+  wholeCopyPlan,
+} from '../../workbench/runResult.fixture.ts';
+import type { ReviewOpening } from '../../workbench/runReview.ts';
 import { CommentsPanel, ReviewContent } from './ReviewPage.tsx';
 
 const fixture = vi.hoisted(() => ({
@@ -39,28 +46,52 @@ vi.mock('../../workbench/PierreCode.tsx', () => ({
     diff,
     selection,
     onPick,
+    handle,
   }: {
     diff: unknown;
     selection?: Picked | null;
-    onPick?: (range: Picked) => void;
-  }) =>
-    diff === null ? null : (
+    onPick?: (range: Picked, opener: 'gutter' | 'lines') => void;
+    handle?: { current: unknown };
+  }) => {
+    if (handle)
+      handle.current = {
+        focusGutterButton: () => {
+          const plus = document.querySelector<HTMLElement>('[data-plus]');
+          plus?.focus();
+          return Boolean(plus);
+        },
+      };
+    return diff === null ? null : (
       <div
         data-testid="diff"
         data-selection={selection ? `${selection.side}:${selection.start}-${selection.end}` : ''}
       >
         {onPick ? (
           <>
-            <button type="button" onClick={() => onPick({ start: 1, end: 1, side: 'additions' })}>
+            <button
+              type="button"
+              onClick={() => onPick({ start: 1, end: 1, side: 'additions' }, 'lines')}
+            >
               pick line 1
             </button>
-            <button type="button" onClick={() => onPick({ start: 3, end: 2, side: 'additions' })}>
+            <button
+              type="button"
+              onClick={() => onPick({ start: 3, end: 2, side: 'additions' }, 'lines')}
+            >
               pick lines 2-3
+            </button>
+            <button
+              type="button"
+              data-plus=""
+              onClick={() => onPick({ start: 2, end: 2, side: 'additions' }, 'gutter')}
+            >
+              gutter line 2
             </button>
           </>
         ) : null}
       </div>
-    ),
+    );
+  },
 }));
 vi.mock('@corral/react/components', async (original) => ({
   ...(await original<typeof import('@corral/react/components')>()),
@@ -190,6 +221,7 @@ function setValue(field: HTMLTextAreaElement | HTMLInputElement, value: string) 
 
 async function mount({
   search: initial = {},
+  opening = undefined as ReviewOpening | undefined,
   files = ['README.md'],
   provenance = {} as Record<string, string>,
   duringCommand = [] as string[],
@@ -352,16 +384,20 @@ async function mount({
     },
   };
   const searches: Partial<ReviewSearch>[] = [];
-  type Host = { shown: boolean; copyChanged?: string };
+  type Host = { shown: boolean; copyChanged?: string; opening?: ReviewOpening };
   let setHost: (host: Host) => void = () => {};
   function Embedded() {
     const [search, setSearch] = useState<ReviewSearch>(initial);
     const [host, setHostState] = useState<Host>({ shown: true });
-    setHost = setHostState;
+    setHost = (next) => {
+      if (next.opening) setSearch(initial);
+      setHostState(next);
+    };
     return (
       <ReviewContent
         session={session}
         search={search}
+        opening={host.opening ?? opening}
         onSearch={(patch) => {
           searches.push(patch);
           setSearch((previous) => ({ ...previous, ...patch }));
@@ -529,6 +565,12 @@ it('picking lines in the changes opens the comment form on that range and saves 
   });
   // Saved as a draft the request will carry; the form closes and the highlight goes with it.
   expect(area.querySelector('form')).toBeNull();
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
+  await view.click('Review.addComment');
+  await act(async () => area.querySelector<HTMLElement>('form textarea')?.focus());
+  await view.click('Review.cancel');
+  expect(area.querySelector('form')).toBeNull();
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
   await view.click('ReviewBar.requestCount:{"count":1}', area);
   expect(area.textContent).toContain('README.md:2–3');
   await view.click('ReviewBar.cancel', area);
@@ -554,6 +596,35 @@ it('picking lines in the changes opens the comment form on that range and saves 
     body: 'Start with a title.',
   });
   for (const write of Object.values(view.writes)) expect(write).not.toHaveBeenCalled();
+});
+
+it('gives the focus back to the gutter button that opened the form, or to the toolbar once it is gone', async () => {
+  const view = await mount({ search: { scope: 'session', file: 'README.md' } });
+  const area = view.container.querySelector<HTMLElement>('[data-testid="review-actions"]');
+  const diff = view.container.querySelector<HTMLElement>('[data-testid="diff"]');
+  const plus = view.container.querySelector<HTMLElement>('[data-plus]');
+  const write = async (text: string) => {
+    const note = area?.querySelector<HTMLTextAreaElement>('form textarea');
+    if (!note) throw new Error('Missing the comment field');
+    note.focus();
+    await act(async () => setValue(note, text));
+  };
+  await view.click('gutter line 2');
+  await write('Not this one.');
+  await view.click('Review.cancel');
+  expect(document.activeElement).toBe(plus);
+  expect(diff?.dataset.selection).toBe('additions:2-2');
+  await view.click('gutter line 2');
+  await write('Name this line.');
+  await view.click('Review.addComment');
+  expect(view.addComment).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(plus);
+  await view.click('gutter line 2');
+  await write('Moved on.');
+  plus?.removeAttribute('data-plus');
+  await view.click('Review.cancel');
+  expect(document.activeElement).toBe(view.button('Review.addComment'));
+  expect(diff?.dataset.selection).toBe('');
 });
 
 it('a form opened at another range and moved onto lines with a kept comment shows that comment, and it stays kept (features/session-panel.md)', async () => {
@@ -637,6 +708,33 @@ it('keeps a comment not added yet after the review goes, for the same file and l
   const after = await mount({ search: { scope: 'session', file: 'README.md' } });
   await after.click('pick lines 2-3');
   expect(noteOf(after)?.value).toBe('');
+});
+
+it('keeps the next draft on the same line when the first comment receipt arrives late', async () => {
+  const search = { scope: 'session' as const, file: 'README.md' };
+  const view = await mount({ search });
+  const note = (shown: typeof view) =>
+    shown.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="review-actions"] form textarea',
+    );
+  const real = view.addComment.getMockImplementation();
+  const gate = Promise.withResolvers<void>();
+  view.addComment.mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return (real as NonNullable<typeof real>)(...args);
+  });
+  await view.click('pick line 1');
+  const field = note(view);
+  if (!field) throw new Error('Missing the comment field');
+  await act(async () => setValue(field, 'First comment'));
+  await view.click('Review.addComment');
+  await act(async () => setValue(field, 'Next comment'));
+  await act(async () => gate.resolve());
+  expect(note(view)?.value).toBe('Next comment');
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  const again = await mount({ search });
+  await again.click('pick line 1');
+  expect(note(again)?.value).toBe('Next comment');
 });
 
 it('a comment added while its lines are changed is kept neither for the lines it was added on nor for the new ones (features/session-panel.md)', async () => {
@@ -1156,6 +1254,344 @@ it('an existing review address keeps its run and file, and names the run by numb
   expect(view.fileButton('a.ts')?.getAttribute('aria-current')).toBeNull();
 });
 
+it.each(['checkout.ts', 'cart.ts'])(
+  'keeps the past check with its run and selects the current %s on View all changes',
+  async (path) => {
+    const view = await mount({
+      search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },
+      opening: {
+        sessionId: session.sessionId,
+        notice: 'changed',
+        runId: 'run_a',
+        from,
+        to,
+        checks: [bundleCheck('checkout check', 'pass', { tree: to })],
+        checkQueue: [],
+        criteria: resultBundle().criteria,
+      },
+      files: ['checkout.ts'],
+      runs: [run('run_a', date)],
+    });
+    const status = () => view.container.querySelector('[role="status"]');
+    expect(status()?.textContent).toBe('ReviewScope.opening.changed');
+    expect(
+      view.container.querySelector('[data-testid="run-result-checks"]')?.textContent,
+    ).toContain('checkout check');
+    expect(view.container.querySelector('[data-testid="apply-original"]')).toBeNull();
+    view.copy.files = path === 'checkout.ts' ? ['cart.ts', path] : [path];
+    view.copy.to = 'c'.repeat(40);
+    await view.click('ReviewBar.openWhole');
+    expect(view.scope()?.value).toBe('session');
+    expect(view.fileButton(path)?.getAttribute('aria-current')).toBe('true');
+    expect(view.container.textContent).not.toContain('ReviewScope.opening.changed');
+    expect(view.container.textContent).not.toContain('checkout check');
+  },
+);
+
+it('opens and scrolls to an old criterion once per visit, even as the workspace refreshes', async () => {
+  const scroll = Element.prototype.scrollIntoView;
+  const brought: string[] = [];
+  Element.prototype.scrollIntoView = function () {
+    if (this.getAttribute('aria-current') === 'true') brought.push(this.textContent ?? '');
+  };
+  cleanups.push(async () => {
+    Element.prototype.scrollIntoView = scroll;
+  });
+  const opening: ReviewOpening = {
+    sessionId: session.sessionId,
+    notice: 'changed',
+    runId: 'run_a',
+    from,
+    to,
+    checks: [],
+    checkQueue: [],
+    criterion: { runId: 'run_a', versionId: 'old', number: 1, criterion: 1 },
+    criteria: {
+      versionId: 'old',
+      candidateVersionId: null,
+      latestVerdict: null,
+      rows: [
+        { index: 1, text: 'Checkout', reviewFindings: [], counterFindings: [], linkedChecks: [] },
+      ],
+    },
+  };
+  const view = await mount({
+    search: { scope: 'run', runId: 'run_a' },
+    opening,
+    runs: [run('run_a', date)],
+  });
+  const head = () =>
+    view.container.querySelector<HTMLButtonElement>(
+      '[data-evidence="criteria"] button[aria-expanded]',
+    );
+  const first = brought.filter((text) => text.includes('Checkout'));
+  expect(first.length).toBeGreaterThan(0);
+  await act(async () => head()?.click());
+  expect(head()?.getAttribute('aria-expanded')).toBe('false');
+  await view.host({ shown: true, copyChanged: 'after save' });
+  expect(head()?.getAttribute('aria-expanded')).toBe('false');
+  expect(brought.filter((text) => text.includes('Checkout'))).toEqual(first);
+  await view.host({ shown: true, copyChanged: 'after save', opening: { ...opening } });
+  expect(head()?.getAttribute('aria-expanded')).toBe('true');
+  expect(brought.filter((text) => text.includes('Checkout'))).toEqual([...first, ...first]);
+});
+
+it('shows what the agent ran beside that run only, not beside the whole conversation', async () => {
+  const opening: ReviewOpening = {
+    sessionId: session.sessionId,
+    notice: 'changed',
+    runId: 'run_a',
+    from,
+    to,
+    checks: [],
+    checkQueue: [],
+    criteria: { versionId: null, candidateVersionId: null, latestVerdict: null, rows: [] },
+    observedCommands: [
+      {
+        operationId: 'operation_1',
+        outcome: 'exited',
+        exitCode: 0,
+        signal: null,
+        durationMs: 10,
+        endedAt: date,
+        changedDuring: false,
+        differsFromEnd: false,
+        display: 'pnpm run test',
+        cwd: '.',
+        kind: 'test',
+        earlier: [],
+        truncated: false,
+      },
+    ],
+  };
+  const shown = async (search: ReviewSearch, given: ReviewOpening) => {
+    const view = await mount({ search, opening: given, runs: [run('run_a', date)] });
+    return view.container.querySelectorAll('[data-evidence="commands"] [data-testid="run-command"]')
+      .length;
+  };
+  expect(await shown({ scope: 'run', runId: 'run_a' }, opening)).toBe(1);
+  expect(await shown({ scope: 'run', runId: 'run_a' }, { ...opening, to: 'c'.repeat(40) })).toBe(0);
+  expect(await shown({ scope: 'session' }, opening)).toBe(0);
+});
+
+it('clears the former file when View all changes has no files left', async () => {
+  const view = await mount({
+    search: { scope: 'run', runId: 'run_a', file: 'checkout.ts' },
+    files: ['checkout.ts'],
+    runs: [run('run_a', date)],
+  });
+  view.copy.files = [];
+  view.copy.to = from;
+  await view.click('ReviewBar.openWhole');
+  expect(view.container.querySelector('[data-testid="no-changes"]')?.textContent).toContain(
+    'Files.nothingChanged',
+  );
+  expect(view.container.querySelector('[data-testid="file-diff"]')).toBeNull();
+});
+
+it('explains a missing worktree when an answer opened the embedded review', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'unknown', criteriaUnavailable: true },
+    noCopy: true,
+    embedded: true,
+    runs: [run('run_a', date)],
+  });
+  expect(view.container.querySelector('[role="status"]')?.textContent).toContain(
+    'Files.noCopyTitle',
+  );
+  expect(view.container.textContent).toContain('ReviewEvidence.criteriaUnavailableEmpty');
+});
+
+it('only names a missing worktree once in standalone review', async () => {
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'unknown' },
+    noCopy: true,
+  });
+  expect(view.container.textContent?.match(/Files\.noCopyTitle/g)).toHaveLength(1);
+});
+
+it('leaves an unrelated replacement file closed until a person chooses it', async () => {
+  reviewWidth(473);
+  const view = await mount({
+    search: { scope: 'session' },
+    opening: { sessionId: session.sessionId, notice: 'replaced' },
+    files: ['cart.ts'],
+  });
+  const row = view.fileButton('cart.ts');
+  expect(row?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => row?.click());
+  expect(row?.getAttribute('aria-expanded')).toBe('true');
+  expect(view.container.querySelector('[data-testid="diff"]')).not.toBeNull();
+  await view.host({
+    shown: true,
+    opening: { sessionId: session.sessionId, notice: 'replaced' },
+  });
+  expect(view.fileButton('cart.ts')?.getAttribute('aria-expanded')).toBe('false');
+});
+
+it.each(['replaced', 'unknown'] as const)(
+  'uses a fresh current plan when the answer cannot be compared (%s)',
+  async (notice) => {
+    fixture.folder = { binding: { isGit: true }, failed: null };
+    cleanups.push(async () => {
+      fixture.folder = { binding: null };
+    });
+    const plan = vi.fn(async (_sessionId: string, runId?: string) => {
+      if (runId)
+        throw new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'copy_changed' });
+      return {
+        ...wholeCopyPlan([planFile('cart.ts')]),
+        copyTree: to,
+        scope: { kind: 'whole_copy' },
+      };
+    });
+    const view = await mount({
+      search: { scope: 'session' },
+      opening: { sessionId: session.sessionId, notice },
+      files: ['cart.ts'],
+      runs: [run('run_a', date)],
+      gitBrowse: {
+        runResultBundle: async () =>
+          resultBundle({ changes: { kind: 'unavailable', reason: 'snapshot_missing' } }),
+        wholeCopyPlan: plan,
+      },
+    });
+    expect(
+      view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]')?.disabled,
+    ).toBe(false);
+    expect(plan).not.toHaveBeenCalledWith(session.sessionId, 'run_a');
+    expect(view.fileButton('cart.ts')?.getAttribute('aria-current')).toBeNull();
+    expect(view.container.querySelector('[data-testid="diff"]')).toBeNull();
+  },
+);
+
+it('reads the new plan when reopening the same review after an external edit', async () => {
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  const opening = { sessionId: session.sessionId, notice: 'replaced' } as const;
+  const plan = vi.fn().mockResolvedValueOnce({
+    ...wholeCopyPlan([planFile('cart.ts')]),
+    copyTree: to,
+    scope: { kind: 'whole_copy' },
+  });
+  const view = await mount({
+    search: { scope: 'session' },
+    opening,
+    files: ['cart.ts'],
+    gitBrowse: { wholeCopyPlan: plan },
+  });
+  view.copy.to = 'c'.repeat(40);
+  view.copy.files.push('other.ts');
+  plan.mockResolvedValueOnce({
+    ...wholeCopyPlan([planFile('cart.ts'), planFile('other.ts')], 'c'),
+    copyTree: view.copy.to,
+    scope: { kind: 'whole_copy' },
+  });
+  await view.host({ shown: true, opening: { ...opening } });
+  expect(view.fileButton('other.ts')).toBeDefined();
+  expect(view.container.querySelector('[data-testid="apply-original"]')?.textContent).toBe(
+    'ReviewBar.apply:{"count":2}',
+  );
+});
+
+it.each(['stay', 'move'] as const)(
+  'rechecks conflicting reads before any apply and respects focus while waiting (%s)',
+  async (focus) => {
+    fixture.folder = { binding: { isGit: true }, failed: null };
+    cleanups.push(async () => {
+      fixture.folder = { binding: null };
+    });
+    const fresh = 'c'.repeat(40);
+    const plan = vi.fn(async () => ({ ...wholeCopyPlan([planFile('cart.ts')]), copyTree: fresh }));
+    const view = await mount({
+      search: { scope: 'session' },
+      files: ['cart.ts'],
+      gitBrowse: { wholeCopyPlan: plan },
+    });
+    const apply = () =>
+      view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
+    expect(apply()?.disabled).toBe(true);
+    expect(view.container.textContent).toContain('RunResult.planMismatch');
+    expect(view.container.textContent).not.toContain('RunResult.planChanged');
+    const check = view.button('RunResult.checkAgain');
+    const held = Promise.withResolvers<unknown>();
+    view.changes.changes.mockReturnValueOnce(held.promise);
+    check?.focus();
+    await view.click('RunResult.checkAgain');
+    expect(view.button('RunResult.checkAgain')?.disabled).toBe(true);
+    expect(view.container.textContent).not.toContain('RunResult.planMismatch');
+    expect(apply()?.disabled).toBe(true);
+    if (focus === 'move') view.scope()?.focus();
+    await act(async () =>
+      held.resolve({ from, to: fresh, files: [file('cart.ts')], unavailable: null }),
+    );
+    expect(view.button('RunResult.checkAgain')).toBeUndefined();
+    expect(apply()?.disabled).toBe(false);
+    expect(document.activeElement).toBe(focus === 'stay' ? apply() : view.scope());
+  },
+);
+
+it('holds a refreshed apply plan until the visible comparison catches up after a refusal', async () => {
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  const fresh = 'c'.repeat(40);
+  const row = planFile('cart.ts');
+  const plan = vi
+    .fn()
+    .mockResolvedValueOnce({ ...wholeCopyPlan([row]), copyTree: to })
+    .mockResolvedValue({ ...wholeCopyPlan([row], 'c'), copyTree: fresh });
+  const apply = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ApiError(409, 'REVISION_CONFLICT', 'conflict', { reason: 'copy_changed' }),
+    );
+  const view = await mount({
+    search: { scope: 'session' },
+    files: ['cart.ts'],
+    runs: [run('run_2', date)],
+    gitBrowse: {
+      wholeCopyPlan: plan,
+      applyWholeCopy: apply,
+      runResultBundle: async () => resultBundle(),
+    },
+  });
+  const button = () =>
+    view.container.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
+  const held = Promise.withResolvers<unknown>();
+  view.changes.changes.mockReturnValueOnce(held.promise);
+  await act(async () => button()?.click());
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(view.container.textContent).toContain('RunResult.planChanged');
+  expect(view.button('RunResult.checkAgain')).toBeUndefined();
+  expect(button()?.disabled).toBe(true);
+  await act(async () => button()?.click());
+  expect(apply).toHaveBeenCalledTimes(1);
+  await act(async () => held.resolve({ from, to, files: [file('cart.ts')], unavailable: null }));
+  expect(view.container.textContent).toContain('RunResult.planMismatch');
+  expect(view.container.textContent).not.toContain('RunResult.planChanged');
+  expect(button()?.disabled).toBe(true);
+  view.copy.to = fresh;
+  await view.click('RunResult.checkAgain');
+  expect(apply).toHaveBeenCalledTimes(1);
+  const workspace = fixture.services.workspaces as { fileVersions: ReturnType<typeof vi.fn> };
+  expect(workspace.fileVersions).toHaveBeenLastCalledWith(
+    session.sessionId,
+    from,
+    fresh,
+    'cart.ts',
+  );
+  expect(button()?.disabled).toBe(false);
+  await act(async () => button()?.click());
+  expect(apply.mock.calls.map(([, command]) => command.copyTree)).toEqual([to, fresh]);
+  expect(apply.mock.calls[0]?.[1].operationId).not.toBe(apply.mock.calls[1]?.[1].operationId);
+});
+
 it('offers no run as a range while the whole conversation is compared', async () => {
   const view = await mount({
     search: { scope: 'session' },
@@ -1245,7 +1681,11 @@ it('marks a sent comment whose quoted range changed in the current comparison', 
           <CommentsPanel
             session={session}
             runs={[]}
-            comments={[earlier('comment_moved', '# Setup'), earlier('comment_same', '# Title')]}
+            comments={[
+              earlier('comment_moved', '# Setup'),
+              earlier('comment_same', '# Title'),
+              { ...earlier('comment_draft', '# Setup\nintro'), endLine: 2, state: 'draft' },
+            ]}
             current={{ from, to, unavailable: null, files: [] }}
             onChange={async () => {}}
           />
@@ -1259,6 +1699,10 @@ it('marks a sent comment whose quoted range changed in the current comparison', 
     [...container.querySelectorAll('li')].find((li) => li.textContent?.includes(id));
   expect(item('comment_moved')?.textContent).toContain('Review.rangeChanged');
   expect(item('comment_same')?.textContent).not.toContain('Review.rangeChanged');
+  const draft = container.querySelector('[data-comment="comment_draft"]');
+  expect(draft?.textContent).toContain('README.md:1–2');
+  expect(draft?.textContent).toContain('Review.rangeChanged');
+  expect(draft?.textContent).toContain('comment_draft');
   // The pinned quote and the existing state stay.
   expect(item('comment_moved')?.querySelector('blockquote')?.textContent).toBe('# Setup');
   expect(item('comment_moved')?.textContent).toContain('Review.commentState.submitted');
@@ -1303,6 +1747,20 @@ it('groups the whole conversation by run, newest first, with what changed outsid
   expect(view.container.querySelector('[data-testid="review-summary"] h3')?.textContent).toBe(
     'Files.files:{"count":3}',
   );
+});
+
+it('keeps the file open in a narrow review when View all changes groups the same path by run', async () => {
+  reviewWidth(473);
+  const view = await mount({
+    ...twoRuns,
+    search: { scope: 'run', runId: 'run_a', file: 'b.ts' },
+  });
+  const expanded = () =>
+    rowsOf(view.container, 'b.ts').map((row) => row.getAttribute('aria-expanded'));
+  expect(expanded()).toEqual(['true']);
+  await view.click('ReviewBar.openWhole');
+  expect(expanded()).toEqual(['true', 'false']);
+  expect(view.container.querySelectorAll('nav [data-testid="diff"]')).toHaveLength(1);
 });
 
 it('opens on the first row as shown, and a file in two groups is one file whichever row is picked', async () => {
@@ -1680,6 +2138,7 @@ it('reads the changes of a conversation that works in the source folder, without
       path: '/workspace/source',
       isGit: true,
       verifyCommands: [],
+      checksRevision: 0,
       setupCommand: null,
       setupRevision: 0,
       lastSetupMs: null,

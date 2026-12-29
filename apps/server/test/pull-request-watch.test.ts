@@ -723,6 +723,59 @@ it('ends the watch and drops its waiting wake when the copy moves to a branch wi
   expect(f.watch().ended_at).not.toBeNull();
 });
 
+it('discards a previous head wake as soon as the screen sees a push', async () => {
+  const f = await setup();
+  await queuedWake(f);
+  await f.screen(pr({ headRefOid: HEAD_B }));
+  expect(await settled(f)).toEqual([['dismissed', 'newer_push']]);
+  expect(f.watcher.wakeLog(f.sessionId, 12)[0]).toMatchObject({
+    outcome: 'discarded',
+    reason: 'newer_push',
+    headSha: HEAD_A,
+    nextHeadSha: HEAD_B,
+  });
+  f.set(pr({ headRefOid: HEAD_B, statusCheckRollup: failing('test') }));
+  await f.sweep();
+  expect((await f.wakes()).filter((entry) => entry.state === 'queued')).toMatchObject([
+    { pullRequest: { headSha: HEAD_B } },
+  ]);
+});
+
+it('ends archived watches even if the remote is unreachable and the screen reads again', async () => {
+  const options: { read?: () => Promise<boolean> } = {};
+  const f = await setup(options);
+  await queuedWake(f);
+  const session = f.repository.session(f.sessionId);
+  if (!session) throw new Error('Missing session to archive');
+  await f.repository.updateSession(f.sessionId, {
+    expectedRevision: session.revision,
+    archived: true,
+  });
+  options.read = async () => false;
+  await f.sweep();
+  expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
+  await f.screen(pr());
+  expect(f.watcher.watched(f.sessionId)).toBeNull();
+});
+
+it('checks the watched head again before dispatching an old queued entry', async () => {
+  const f = await setup();
+  await f.screen(pr({ headRefOid: HEAD_B }));
+  const wake = { number: 12, headSha: HEAD_A };
+  const saved = await f.repository.addSessionEntry(f.sessionId, {
+    intent: 'queue',
+    state: 'queued',
+    text: 'Check the previous failure',
+    pullRequest: wake,
+    start: START,
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const entry = saved.session.entries.at(-1);
+  if (!entry) throw new Error('Missing queued wake');
+  expect(await f.watcher.canStart(f.sessionId, entry.entryId, wake)).toBe(false);
+  expect(await settled(f)).toEqual([['dismissed', 'newer_push']]);
+});
+
 it('drops the old PR’s waiting wake before it watches the PR of the branch it moved to', async () => {
   const f = await setup();
   await queuedWake(f);

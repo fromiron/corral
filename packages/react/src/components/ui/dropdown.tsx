@@ -32,7 +32,7 @@ import {
   popupScrollAreaClass,
   popupViewportClass,
 } from '../../lib/popup.ts';
-import { shapeMap } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -51,6 +51,7 @@ import {
   useReportSubmenu,
   useSubmenuHost,
 } from './dropdown-sub.tsx';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import {
   DropdownContext,
@@ -65,7 +66,6 @@ import { ScrollArea } from './scroll-area.tsx';
 
 // Popovers always use the "rounded" radii, whatever the global shape: pill
 // corners distort perceived padding at this scale.
-const shape = shapeMap.rounded;
 
 // -----------------------------------------------------------------------------
 // Panel context, shared by the inline Dropdown and the popup DropdownContent.
@@ -212,27 +212,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
 
           {/* Hover background */}
           <FluidHoverHighlight hover={hover} from={checkedRect} className={shape.bg} />
-
-          {/* Focus ring */}
-          <AnimatePresence>
-            {focusRect && (
-              <motion.div
-                className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
-                initial={false}
-                animate={{
-                  left: focusRect.left - 2,
-                  top: focusRect.top - 2,
-                  width: focusRect.width + 4,
-                  height: focusRect.height + 4,
-                }}
-                exit={{ opacity: 0, transition: spring.fast.exit }}
-                transition={{
-                  ...spring.fast,
-                  opacity: tween.fast,
-                }}
-              />
-            )}
-          </AnimatePresence>
+          <FluidFocusRing rect={focusRect} />
 
           {children}
         </Elevated>
@@ -852,7 +832,7 @@ const DropdownSeparator = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivEleme
     <div
       ref={ref}
       role="separator"
-      className={cn('my-1 -mx-1 h-px shrink-0 bg-border/60', className)}
+      className={cn('my-1 -mx-1 h-px shrink-0 bg-border-subtle', className)}
       {...props}
     />
   ),

@@ -61,7 +61,6 @@ export function TraceContext({
   snapshot: RunSnapshot;
 }) {
   const t = useTranslations('RunSummary');
-  const profile = useTranslations('ProfileEditor');
   const format = useFormatter();
   const nameOf = useTelemetryLabel(projection, snapshot);
   const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
@@ -107,7 +106,7 @@ export function TraceContext({
         </h3>
         {sharedWindow !== null && (
           <span>
-            {profile('contextWindow')} · {number(sharedWindow)}
+            {t('contextWindow')} · {number(sharedWindow)}
           </span>
         )}
       </header>

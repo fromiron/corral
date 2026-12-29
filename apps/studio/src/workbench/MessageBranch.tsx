@@ -177,7 +177,7 @@ function RerunRequest({ runId, request, disabled }: RerunProps) {
         </Tooltip>
         <MenuPopup align="end" className="w-[300px]">
           {error ? (
-            <p role="alert" className="px-2 py-1.5 text-caption text-danger">
+            <p role="alert" className="px-2 py-1.5 text-caption text-destructive">
               {error}
             </p>
           ) : null}

@@ -10,7 +10,7 @@ import {
   type Attempt,
   AttemptsTable,
   Button,
-  focusRing,
+  focusRingOutside,
   fontWeights,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
@@ -190,7 +190,7 @@ export function RunChain({ group, runId }: { group: AttemptGroup; runId: string 
                 params={{ sessionId: before.sessionId }}
                 search={{ scope: 'runs', runId: before.runId, otherRunId: member.runId }}
                 aria-label={t('between', { from: index, to: index + 1 })}
-                className={`rounded-sm hover:text-foreground ${focusRing}`}
+                className={`rounded-sm hover:text-foreground ${focusRingOutside}`}
               >
                 →
               </Link>

@@ -10,11 +10,11 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  useUnconfirmedChecks,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useRef } from 'react';
 import { useTranslations } from 'use-intl';
-import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
 import { MeetingCriterion } from '../../../workbench/MeetingCriterion.tsx';
 import { BriefBlock, NoFinding, UnavailableNotice } from './BriefBlock.tsx';
 
@@ -28,6 +28,7 @@ const findingsOf = (row: CriterionRow) => row.reviewFindings.length + row.counte
 
 export function CriteriaMatrix({
   block,
+  title,
   sessionId,
   source,
   renderCriterionEnd,
@@ -35,11 +36,12 @@ export function CriteriaMatrix({
   anchor = null,
 }: {
   block: CriteriaMatrixBlock;
+  title?: string | undefined;
   sessionId: string;
   source?: MeetingCriteriaSource | undefined;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
-  anchor?: BriefAnchor | null;
+  anchor?: { at: number; criterion?: number } | null;
 }) {
   const t = useTranslations('ProofBrief.criteria');
   const tp = useTranslations('Projects.column');
@@ -95,8 +97,9 @@ export function CriteriaMatrix({
         ),
     }));
   return (
-    <BriefBlock title={t('title')} provenance={block.provenance} testId="brief-criteria">
-      {block.provenance.kind === 'unavailable' ? (
+    <BriefBlock title={title ?? t('title')} provenance={block.provenance} testId="brief-criteria">
+      {block.provenance.kind === 'unavailable' &&
+      (!block.rows.length || block.provenance.reason !== 'not_run') ? (
         <UnavailableNotice provenance={block.provenance} block="criteria" />
       ) : (
         <>
@@ -157,7 +160,7 @@ export function CriteriaMatrix({
                     data-criterion={row.index}
                     {...anchored(row)}
                     className={cn(
-                      'flex min-w-0 flex-wrap items-start gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0',
+                      'flex min-w-0 flex-wrap items-start gap-2 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 last:pb-0',
                       anchor?.criterion === row.index && 'bg-selected',
                     )}
                   >
@@ -257,6 +260,7 @@ function Findings({ sessionId, findings }: { sessionId: string; findings: readon
 
 function Checks({ checks }: { checks: readonly Check[] }) {
   const t = useTranslations('ProofBrief.criteria');
+  const { reason } = useUnconfirmedChecks();
   if (checks.length === 0) return <NoFinding />;
   return (
     <ul className="m-0 flex list-none flex-col gap-1 p-0">
@@ -267,6 +271,11 @@ function Checks({ checks }: { checks: readonly Check[] }) {
           className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere"
         >
           <span>{t(`check.${check.verdict}`, { name: check.name })}</span>
+          {check.reason ? (
+            <span className="text-caption text-warning">
+              {reason({ name: check.name, reason: check.reason })}
+            </span>
+          ) : null}
           {check.provenance.kind === 'stale' ? <Provenance provenance={check.provenance} /> : null}
         </li>
       ))}

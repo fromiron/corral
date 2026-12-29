@@ -5,7 +5,7 @@ import { type CorralRepository, DEFAULT_PROJECT_ID } from '../repository/index.t
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function describeCorralRepositoryContract(
   name: string,
-  makeRepository: () => CorralRepository,
+  makeRepository: () => CorralRepository & { seedRun?(sessionId: string, runId: string): void },
 ) {
   describe(`CorralRepository contract: ${name}`, () => {
     it('keeps queued model and verification choices when the conversation changes', async () => {
@@ -158,6 +158,7 @@ export function describeCorralRepositoryContract(
           commandId: 'title_first',
           runId: 'run_first',
         };
+        repo.seedRun?.(id, request.runId);
         const first = await repo.addSessionEntry(id, request);
         if (!first.ok) throw new Error(first.message);
         expect(first.session).toMatchObject({
@@ -295,6 +296,7 @@ export function describeCorralRepositoryContract(
           text: 'Then summarise it',
           state: 'queued',
         });
+        repo.seedRun?.(b.session.sessionId, 'run_1');
         const started = await repo.updateSessionEntry(b.session.sessionId, entry?.entryId ?? '', {
           state: 'started',
           runId: 'run_1',
@@ -327,6 +329,7 @@ export function describeCorralRepositoryContract(
         if (!saved.ok) throw new Error(saved.message);
         const entryId = saved.session.entries[0]?.entryId ?? '';
         const outcome = { state: 'started' as const, runId: 'winner', detail: null, refusal: null };
+        repo.seedRun?.(id, outcome.runId);
         const started = await repo.updateSessionEntry(id, entryId, outcome);
         expect(started.ok).toBe(true);
         expect(await repo.updateSessionEntry(id, entryId, outcome)).toEqual(started);
@@ -356,6 +359,7 @@ export function describeCorralRepositoryContract(
           if (!saved.ok) throw new Error(saved.message);
           const entryId = saved.session.entries.at(-1)?.entryId ?? '';
           expect((await repo.updateSessionEntry(id, entryId, { state })).ok).toBe(true);
+          repo.seedRun?.(id, `run_${state}`);
           const started = await repo.updateSessionEntry(id, entryId, {
             state: 'started',
             runId: `run_${state}`,
@@ -653,6 +657,7 @@ export function describeCorralRepositoryContract(
         expect(entry.attachments).toEqual([attachment]);
         expect((await repo.addSessionEntry(created.session.sessionId, request)).ok).toBe(true);
         expect((await repo.getSession(created.session.sessionId))?.entries).toHaveLength(1);
+        repo.seedRun?.(created.session.sessionId, 'run_fixture');
         const next = await repo.updateSessionEntry(created.session.sessionId, entry.entryId, {
           state: 'started',
           runId: 'run_fixture',
@@ -720,6 +725,7 @@ export function describeCorralRepositoryContract(
           error: 'invalid',
         });
         // A new request keeps its references too.
+        repo.seedRun?.(id, 'run_fixture');
         const next = await repo.addSessionEntry(id, {
           ...request,
           commandId: 'cmd_next_image',
@@ -807,6 +813,7 @@ export function describeCorralRepositoryContract(
             harness: { profileId: 'trusted_tools', revision: 4 },
           }),
         ).toMatchObject({ ok: false, error: 'invalid' });
+        repo.seedRun?.(id, 'run_queued');
         const updated = await repo.updateSessionEntry(
           id,
           queued.session.entries[0]?.entryId ?? '',
@@ -940,6 +947,7 @@ export function describeCorralRepositoryContract(
           });
         expect((await repo.getSession(id))?.entries).toHaveLength(2);
         // A new request keeps the snapshot it started with, so a carried request can copy it.
+        repo.seedRun?.(id, 'run_sent');
         const sent = await repo.addSessionEntry(id, {
           intent: 'next',
           text: 'Started by the screen',

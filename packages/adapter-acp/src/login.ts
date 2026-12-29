@@ -11,6 +11,7 @@ export interface AcpLoginOptions {
   readonly killGroup?: ((child: ChildProcess) => void) | undefined;
   readonly startupTimeoutMs?: number | undefined;
   readonly limitMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export type AcpLogin =
@@ -42,6 +43,7 @@ export async function loginAcpAgent(
   try {
     connection = await negotiateAcpAgent(
       () => {
+        options.signal?.throwIfAborted();
         const peer: AgentConnection = launch(
           { binary, args: agent.args ?? [], cwd: tmpdir(), env, killGroup: options.killGroup },
           {
@@ -64,6 +66,11 @@ export async function loginAcpAgent(
             },
           },
         );
+        if (options.signal) {
+          const stop = () => void peer.close();
+          options.signal.addEventListener('abort', stop, { once: true });
+          void peer.closed.then(() => options.signal?.removeEventListener('abort', stop));
+        }
         latest = peer;
         return peer;
       },

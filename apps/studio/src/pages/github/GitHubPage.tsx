@@ -6,6 +6,7 @@ import {
   EmptyView,
   fontWeights,
   Page,
+  rowClass,
   SectionLabel,
 } from '@corral/react/components';
 import {
@@ -61,7 +62,7 @@ function ListRow({ row, select, now }: { row: Row; select: (v: Selection) => voi
       <button
         type="button"
         aria-haspopup="dialog"
-        className="flex w-full min-w-0 items-start gap-3 rounded-lg p-3 text-left text-body hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--focus-ring)]"
+        className={cn(rowClass, 'flex w-full min-w-0 items-start gap-3 rounded-lg p-3 text-body')}
         onClick={(e) => select({ row, origin: e.currentTarget })}
       >
         <Icon
@@ -249,7 +250,7 @@ function Results({
             <div className="border-b border-border px-3 pb-2">
               <SectionLabel count={rows.length}>{t(section)}</SectionLabel>
             </div>
-            <ul className="min-w-0 divide-y divide-border/50">
+            <ul className="min-w-0 divide-y divide-border-subtle">
               {rows.map((row) => (
                 <ListRow key={keyOf(row)} row={row} now={now} select={select} />
               ))}

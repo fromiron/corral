@@ -29,8 +29,10 @@ pnpm corral eval examples/eval/suite.json --demo --out report.json
 ## 비교 조건 고정하기
 
 - `comparison`이 `personal_harness`이면 `baseline`, `mandatory_skill`, `deterministic_check`, `review_repair`, `coding_tool`을 각각 한 번씩 넣는다.
-- `skill_quality`이면 `baseline`에 `prompt_only`, `core_skills`, `design_skills`, `specialist_skills` 중 하나 이상을 중복 없이 더한다. 이 비교만 `repetitions`를 받는다. 기본 1회, 최대 10회이고 지시문 수 × 조건 수 × 반복 수는 500 이하다.
-- 모델, 권한, 도구와 실행 한도를 고정한다. 파일 변경을 비교한다면 미리 연결하고 신뢰한 프로젝트의 `projectId`와 로컬에 있는 전체 커밋 해시 `baseCommit`을 최상위 `workspace`에 넣는다. 각 실행은 지정한 커밋에서 새 세션과 워크트리로 시작한다. 미커밋 변경은 들어가지 않고 지정 커밋이 없으면 실패한다. 보고서의 실제 기준 커밋과 결과를 확인한 뒤 Studio에서 작업 사본을 정리한다.
+- `skill_quality`이면 `baseline`에 `prompt_only`, `core_skills`, `design_skills`, `specialist_skills` 중 하나 이상을 중복 없이 더한다.
+- `tool_access`이면 [도구 비교 네 조건](#파일-읽기-도구-비교하기)을 각각 한 번씩 넣는다.
+- `skill_quality`와 `tool_access`에서만 `repetitions`를 지정할 수 있다. 기본 1회, 최대 10회이고 지시문 수 × 조건 수 × 반복 수는 500 이하다.
+- 비교할 항목 외에는 모델, 권한, 도구와 실행 한도를 고정한다. 파일 변경을 비교한다면 미리 연결하고 신뢰한 프로젝트의 `projectId`와 로컬에 있는 전체 커밋 해시 `baseCommit`을 최상위 `workspace`에 넣는다. 각 실행은 지정한 커밋에서 새 대화와 워크트리로 시작한다. 미커밋 변경은 들어가지 않고 지정 커밋이 없으면 실패한다. 보고서의 실제 기준 커밋과 결과를 확인한 뒤 Studio에서 작업 사본을 정리한다.
 
 아래 `core`는 예시다. 저장해 둔 프로필과 리비전으로 바꿔 쓴다.
 
@@ -59,6 +61,50 @@ pnpm corral eval examples/eval/suite.json --demo --out report.json
 }
 ```
 
+### 파일 읽기 도구 비교하기
+
+`tool_access`는 편집 가능한 작업 사본에서 Corral이 관리하는 주 에이전트의 도구만 바꾼다. `workspace`를 반드시 지정하고, 네 조건의 `choice`는 추론 설정까지 같게 맞춘다. 외부 에이전트는 쓸 수 없다. `harness`는 전부 생략하거나 같은 프로필과 리비전으로 고정한다. 하네스의 허용 목록과 파일별 권한은 그대로 적용되므로 비교할 도구를 사용할 수 있는지, 필요한 파일을 읽을 수 있는지 미리 확인한다.
+
+| `variant.group` | 기본 파일 도구에 추가하는 도구 |
+| --- | --- |
+| `baseline` | 없음 |
+| `read_batch` | 여러 파일 읽기와 목록 조회를 묶는 `read_batch` |
+| `code_graph` | 소스 구조를 조회하는 `code_graph` |
+| `both` | `read_batch`, `code_graph` |
+
+`id`는 보고서에 표시할 이름이다. 각 지시문에서 첫 회는 입력 순서로 실행하고, 다음 회마다 맨 앞 조건을 맨 뒤로 옮긴다. 아래 예시의 프로젝트, 커밋, 모델과 정답은 평가 대상에 맞게 바꾼다.
+
+```json
+{
+  "schemaVersion": "0.1",
+  "comparison": "tool_access",
+  "workspace": { "projectId": "default", "baseCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  "repetitions": 4,
+  "briefs": [
+    {
+      "id": "entry",
+      "brief": "src/main.ts에서 호출하는 초기화 함수 이름만 답하세요.",
+      "phase": "holdout",
+      "expected": { "kind": "exact", "text": "initialize" }
+    }
+  ],
+  "variants": [
+    { "id": "base", "group": "baseline", "choice": { "modelProfile": "model-a" } },
+    { "id": "batch", "group": "read_batch", "choice": { "modelProfile": "model-a" } },
+    { "id": "graph", "group": "code_graph", "choice": { "modelProfile": "model-a" } },
+    { "id": "combined", "group": "both", "choice": { "modelProfile": "model-a" } }
+  ]
+}
+```
+
+보고서의 각 `results` 행은 보완 회차를 합산한다. `toolsExecuted`는 시작한 도구 이름을 한 번씩만 담는다. 횟수는 다음 항목에서 확인한다.
+
+- `toolStarts`는 `tool.requested`와 `tool.started`를 연결해 실행 ID와 호출 ID가 같은 이벤트를 한 번만 센다. 요청 단계에서 차단된 호출은 0회다.
+- `toolDispatches`는 `tool.authorized`가 기록된 호출을 센다. 준비 중 실패하면 시작만 기록될 수 있다. `read_batch`와 각 항목의 `read_file`, `list_files`를 따로 센다. `load_tools`로 도구를 불러와도 해당 도구의 호출 횟수는 늘지 않는다.
+- `serverMissingFallbacks`는 언어 서버 실행 파일이 없어 구조 조회로 대체한 `lsp_query`가 성공하고 `tool.finished`에 `fallback: "server_missing"`이 기록된 횟수다. 이 호출은 `lsp_query`에만 포함한다. 명시적으로 호출한 `code_graph`는 별도로 센다.
+
+계측이 완전할 때 횟수 목록에 없는 도구는 0회다. 이벤트가 누락되면 세 항목 모두 `null`이다. 모의 실행은 도구 제공과 계측 경로만 확인한다. **일반 요청의 기본 도구를 바꾸려면 사전 승인을 받은 실제 모델을 사용해 별도의 평가용 데이터셋(holdout)에서 개선을 확인해야 한다.** 같은 과제의 정답률과 잘못된 통과, 토큰 사용량과 누락, 소요 시간, 재시도, 보완, 사용자 개입을 함께 비교한다.
+
 ## 결과 읽기
 
 조정에 쓴 `calibration` 과제는 최종 평가용 `holdout`에 재사용하지 않는다. `phase`를 생략하면 `holdout`이다. 두 단계의 결과는 분리한다.
@@ -69,6 +115,8 @@ pnpm corral eval examples/eval/suite.json --demo --out report.json
 - 그룹 이름만으로 스킬 사용을 판단할 수 없다. 하네스 해시와 실행한 도구를 확인한다. `brief.skillExpectation`에 `required`와 `forbidden` 목록을 넣으면 모델에 전달된 스킬에서 누락과 금지 항목을 집계한다. 전달 여부만으로 지시를 따랐는지 알 수 없다.
 
 ## 로컬 하네스 평가
+
+검증 스킬을 평가할 때 [사례 다섯 건](../../tools/evaluation/verification-cases.json)을 평가 요청의 `fixtures`에 넣을 수 있다. 필요한 호출과 불필요한 호출은 calibration에서, 일부 검사 누락·이전 버전의 통과·근거 없는 완료 보고는 holdout에서 확인한다. [고정 응답 테스트](../../apps/server/test/skill-quality.test.ts)는 스킬 전달 여부와 답변의 정확성을 따로 집계하는지 확인한다. 실제 모델이 스킬을 적절히 선택하고 따르는지는 별도로 평가한다.
 
 저장소 루트에서 실행한다. 두 실험 모두 유료 모델을 호출하지 않는다. 모델의 실제 품질을 판단할 때는 [비교 조건](#비교-조건-고정하기)을 고정한다.
 
@@ -140,7 +188,7 @@ node tools/local-intelligence/gold/extract.ts --workspace "$PWD" --out "$gold"
 
 - [추출기](../../tools/local-intelligence/gold/extract.ts)는 작업공간의 `.corral-state/corral.db`를 읽기 전용으로 열고 통계만 출력한다. 같은 입력과 `--seed`에서 같은 표본을 만든다.
 - 매번 `items.jsonl`을 덮어쓴다. 다른 표본을 만들 때는 라벨이 섞이지 않게 새 디렉터리를 쓴다.
-- 도구는 Git 작업 트리 안의 경로를 거부하고 디렉터리 권한을 `0700`, 작성한 파일 권한을 `0600`으로 설정한다. 알려진 키·토큰·이메일과 홈 경로를 가려도 대화 내용은 남는다.
+- 출력 디렉터리나 `items.jsonl`이 Git 작업 트리 안에 있으면 추출을 거부한다. 심볼릭 링크가 있으면 실제 저장 위치도 확인한다. 디렉터리 권한은 `0700`, 작성한 파일 권한은 `0600`으로 설정한다. 알려진 키·토큰·이메일과 홈 경로를 가려도 대화 내용은 남는다.
 
 ### 판정과 재개
 

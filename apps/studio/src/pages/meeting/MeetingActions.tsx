@@ -9,7 +9,7 @@ import {
 } from '@corral/react/components';
 import { Ellipsis } from '@corral/react/icons';
 import { useRouter } from '@tanstack/react-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands, useRegisteredCommands } from '../../commandRegistry.ts';
 import { projectsChanged } from '../../projects.ts';
@@ -20,6 +20,7 @@ import { RenameSessionDialog } from '../../workbench/RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { useSessionArchive } from '../../workbench/sessionArchive.ts';
 import { TopbarActions } from '../../workbench/TopbarSlot.tsx';
+import { MeetingGitDialog } from './MeetingGit.tsx';
 
 export function MeetingActions({
   session,
@@ -34,7 +35,7 @@ export function MeetingActions({
   onDecisions?: (() => void) | undefined;
   onParticipants(): void;
 }) {
-  const { repository, sessionDeletion } = useServices();
+  const { repository, sessionDeletion, mode, workspaceId, workspaces } = useServices();
   const router = useRouter();
   const t = useTranslations('Sessions');
   const tm = useTranslations('Meetings');
@@ -53,6 +54,10 @@ export function MeetingActions({
   const toggleArchive = () => setArchived(session.sessionId, !session.archivedAt);
   const [renaming, setRenaming] = useState<WorkSession | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const actions = useRef<HTMLButtonElement>(null);
+  const [gitOpen, setGitOpen] = useState(false);
+  const canReadGit = mode === 'server' && Boolean(workspaceId && workspaces);
+  const openGit = () => setGitOpen(true);
   const togglePin = async () => {
     if (busy) return false;
     setBusy(true);
@@ -92,6 +97,7 @@ export function MeetingActions({
     ...(onDecisions
       ? [{ id: 'session:decisions', title: tb('title'), group, run: onDecisions }]
       : []),
+    ...(canReadGit ? [{ id: 'session:git', title: tm('gitHistory'), group, run: openGit }] : []),
     {
       id: 'session:rename',
       title: command('rename'),
@@ -134,7 +140,7 @@ export function MeetingActions({
   return (
     <TopbarActions>
       {error ? (
-        <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
+        <p role="alert" className="max-w-64 truncate text-caption text-destructive" title={error}>
           {error}
         </p>
       ) : null}
@@ -143,6 +149,7 @@ export function MeetingActions({
         <MenuTrigger
           render={
             <Button
+              ref={actions}
               variant="ghost"
               size="icon-compact"
               aria-label={td('sessionActions', { title: session.title })}
@@ -156,6 +163,7 @@ export function MeetingActions({
           {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
           {onDecisions ? <MenuItem onClick={onDecisions}>{tb('title')}</MenuItem> : null}
           <MenuItem onClick={onParticipants}>{tm('participants')}</MenuItem>
+          {canReadGit ? <MenuItem onClick={openGit}>{tm('gitHistory')}</MenuItem> : null}
           <MenuSeparator />
           <MenuItem disabled={busy} onClick={() => setRenaming(session)}>
             {td('rename')}
@@ -173,6 +181,15 @@ export function MeetingActions({
           ) : null}
         </MenuPopup>
       </Menu>
+      {canReadGit ? (
+        <MeetingGitDialog
+          sessionId={session.sessionId}
+          projectId={session.projectId}
+          open={gitOpen}
+          onOpenChange={setGitOpen}
+          finalFocus={actions}
+        />
+      ) : null}
       <RenameSessionDialog session={renaming} onClose={() => setRenaming(null)} />
       <SessionDeletionDialog
         open={deleting}

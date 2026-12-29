@@ -1,13 +1,6 @@
 import { ASSISTANT_PROJECT_ID, type WorkspaceStatus } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import {
-  BotFigure,
-  Button,
-  cn,
-  focusRingInset,
-  fontWeights,
-  useSize,
-} from '@corral/react/components';
+import { BotFigure, Button, cn, fontWeights, rowClass, useSize } from '@corral/react/components';
 import { MessageCircle } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
@@ -55,7 +48,7 @@ export function AssistantPage() {
     <main
       id="studio-main"
       tabIndex={-1}
-      className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-10 focus-visible:-outline-offset-2 sm:px-6"
+      className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-10 sm:px-6"
     >
       {first && usable && !navigation.overlay ? <AssistantSetup /> : null}
       <div
@@ -85,10 +78,9 @@ export function AssistantPage() {
           </div>
           <FirstRequest
             projectId={ASSISTANT_PROJECT_ID}
-            profiles={profiles}
             binding={null}
             focus={!navigation.overlay}
-            assistant={{ first, model: profile?.model }}
+            assistant={{ first }}
           />
         </section>
         {statusShown ? (
@@ -160,8 +152,8 @@ function Talks({ talks }: { talks: readonly WorkSession[] }) {
               to="/sessions/$sessionId"
               params={{ sessionId: talk.sessionId }}
               className={cn(
-                'flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-body transition-colors hover:bg-hover motion-reduce:transition-none',
-                focusRingInset,
+                rowClass,
+                'flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-body',
               )}
             >
               <MessageCircle aria-hidden className="size-4 shrink-0 text-muted-foreground" />

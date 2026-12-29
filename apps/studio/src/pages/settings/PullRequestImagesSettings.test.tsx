@@ -108,7 +108,7 @@ async function mount(
   const status = () =>
     [...container.querySelectorAll('[role="status"] p')].map((line) => ({
       text: line.textContent,
-      refusal: line.classList.contains('text-danger'),
+      refusal: line.classList.contains('text-destructive'),
     }));
   const alert = () => container.querySelector('[role="alert"]')?.textContent ?? '';
   const choose = async (mode: string) => {

@@ -71,6 +71,7 @@ const lookupCheck = ({ db, sessionId, runId }: ClaimInputs, id: string) =>
   db
     .prepare<[string, string, string], CheckEvidence>(
       `SELECT ${checkFields} FROM verifications v WHERE v.id=? AND v.session_id=? AND json_extract(v.report_json,'$.owner.base') IS NOT 1
+        AND json_extract(v.report_json,'$.owner.kind') IS NOT 'direct_snapshot'
         AND (json_extract(v.report_json,'$.owner.kind')='manual' OR
           json_extract(v.report_json,'$.owner.runId')=?)`,
     )
@@ -89,6 +90,7 @@ function replacementCheck({ db, sessionId, runId, endTree }: ClaimInputs, origin
       CheckEvidence
     >(
       `SELECT ${checkFields} FROM verifications v WHERE v.session_id=@sessionId AND v.tree=@endTree
+        AND json_extract(v.report_json,'$.owner.kind') IS NOT 'direct_snapshot'
         AND v.command_id=@commandId AND json_extract(v.report_json,'$.configRevision')=@revision
         AND json_extract(v.report_json,'$.state')='completed'
         AND json_extract(v.report_json,'$.verdict') IN ('pass','fail')

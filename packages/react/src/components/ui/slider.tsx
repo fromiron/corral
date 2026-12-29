@@ -25,7 +25,7 @@ import {
 import { usePositionTransition } from '../../hooks/use-position-transition.ts';
 import { fontWeights } from '../../lib/font-weight';
 import { omit } from '../../lib/omit';
-import { useShape } from '../../lib/shape-context';
+import { shape } from '../../lib/shape.ts';
 import { fieldTouchClass, type SizeVariant, useSizeVariant } from '../../lib/size-context';
 import { spring, tween } from '../../lib/springs';
 import { cn } from '../../lib/utils';
@@ -172,7 +172,6 @@ function ValueDisplay({
   isRange,
   isInteracting,
 }: ValueDisplayProps) {
-  const shape = useShape();
   const [inputValue, setInputValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -208,7 +207,7 @@ function ValueDisplay({
   const renderValue = (index: number) => {
     if (editingIndex === index) {
       return (
-        <span className="inline-grid text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)]">
+        <span className="inline-grid text-body">
           {/* Ghost for layout stability — widest possible value */}
           <span
             className="col-start-1 row-start-1 invisible"
@@ -269,7 +268,7 @@ function ValueDisplay({
   return (
     <span
       className={cn(
-        'inline-grid shrink-0 text-[length:var(--fs-body,13px)] leading-none text-muted-foreground transition-[font-variation-settings] duration-80',
+        'inline-grid shrink-0 text-body leading-none text-muted-foreground transition-[font-variation-settings] duration-(--duration-fast)',
         'tabular-nums',
       )}
       style={{
@@ -311,7 +310,6 @@ interface TooltipValueProps {
 
 // Bubble for valuePosition="tooltip", following the thumb's motion value.
 function TooltipValue({ value, formatValue, motionX }: TooltipValueProps) {
-  const shape = useShape();
   const tooltipX = useTransform(motionX, (x) => x + THUMB_SIZE / 2);
   return (
     <motion.div
@@ -327,7 +325,7 @@ function TooltipValue({ value, formatValue, motionX }: TooltipValueProps) {
     >
       <span
         className={cn(
-          'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
+          'text-caption text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
           shape.bg,
         )}
         style={{ fontVariationSettings: fontWeights.normal }}
@@ -372,7 +370,6 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
     const { move: moveThumb } = usePositionTransition(spring.moderate);
     const isRange = Array.isArray(value);
     const values = toPrimitiveValues(value);
-    const shape = useShape();
 
     // Keyed on the joined string so inline array literals don't recompute.
     const stepsKey = steps ? steps.join(',') : '';
@@ -812,7 +809,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
           />
           {/* Focus ring, only on :focus-visible so a pointer press never shows it. */}
           <motion.span
-            className="absolute rounded-full border-2 border-[color:var(--focus-ring)] pointer-events-none"
+            className="absolute rounded-full border-2 border-focus-ring pointer-events-none"
             initial={false}
             animate={{
               opacity: focusedThumb === index ? 1 : 0,
@@ -974,7 +971,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
                 >
                   <span
                     className={cn(
-                      'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
+                      'text-caption text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
                       shape.bg,
                     )}
                     style={{ fontVariationSettings: fontWeights.normal }}
@@ -1019,7 +1016,7 @@ const CompactSlider = forwardRef<HTMLDivElement, SliderEngineProps>(
 
               {/* Hover preview, in pill px (track px minus TRACK_INSET). */}
               <motion.div
-                className="absolute h-full pointer-events-none z-[2]"
+                className="absolute h-full pointer-events-none z-2"
                 initial={false}
                 animate={{
                   opacity: hoverPreview && !isPressed ? 1 : 0,
@@ -1157,7 +1154,6 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
     } | null>(null);
     // Only the tooltip waits 100ms into a hover (see CompactSlider).
     const [hoverDelayDone, setHoverDelayDone] = useState(false);
-    const shape = useShape();
 
     if (!isHovered && hoverDelayDone) setHoverDelayDone(false);
     useEffect(() => {
@@ -1440,7 +1436,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             >
               <span
                 className={cn(
-                  'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
+                  'text-caption text-background tabular-nums whitespace-nowrap bg-foreground px-2 py-1',
                   shape.bg,
                 )}
                 style={{ fontVariationSettings: fontWeights.normal }}
@@ -1451,11 +1447,10 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
           )}
         </AnimatePresence>
 
-        {/* Focus ring is an outline, which the row's overflow-hidden can't clip. */}
         <motion.div
           ref={mergedRef}
           className={cn(
-            'relative w-full h-8 select-none touch-none border border-border overflow-hidden outline-offset-2',
+            'relative w-full h-8 select-none touch-none border border-border overflow-hidden -outline-offset-2',
             variant === 'scrubber'
               ? 'flex items-center gap-3 px-4 cursor-ew-resize'
               : 'cursor-ew-resize',
@@ -1504,7 +1499,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
 
           {/* Hover preview, from the fill edge to the snapped hover value. */}
           <motion.div
-            className="absolute inset-y-0 pointer-events-none z-[3]"
+            className="absolute inset-y-0 pointer-events-none z-3"
             initial={false}
             animate={{
               opacity: hoverPreview && !isPressed ? 1 : 0,
@@ -1517,10 +1512,10 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             }}
           />
 
-          {/* Pips: dots layer — z-[1] */}
+          {/* Pips: dots layer — z-1 */}
           {variant === 'pips' && (
             <motion.div
-              className="absolute inset-0 flex justify-between items-center px-3 pointer-events-none z-[1]"
+              className="absolute inset-0 flex justify-between items-center px-3 pointer-events-none z-1"
               style={{ WebkitMaskImage: pipsMaskStyle, maskImage: pipsMaskStyle }}
             >
               {pipSteps.map((pipValue) => {
@@ -1551,20 +1546,20 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             </motion.div>
           )}
 
-          {/* Pips: label + value BG layer — z-[2]; transparent-text copies on
+          {/* Pips: label + value BG layer — z-2; transparent-text copies on
             bg-background so pips never cross the words. */}
           {variant === 'pips' && (
             <div
-              className="absolute inset-0 flex items-center px-2 z-[2] pointer-events-none"
+              className="absolute inset-0 flex items-center px-2 z-2 pointer-events-none"
               aria-hidden
             >
               {label && (
-                <span className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] px-2 bg-background text-transparent select-none">
+                <span className="text-body px-2 bg-background text-transparent select-none">
                   {label}
                 </span>
               )}
               <span
-                className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] tabular-nums ml-auto px-2 bg-background text-transparent select-none"
+                className="text-body tabular-nums ml-auto px-2 bg-background text-transparent select-none"
                 style={{ minWidth: `${String(formatValue(max)).length}ch` }}
               >
                 {formatValue(value)}
@@ -1572,10 +1567,10 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             </div>
           )}
 
-          {/* Pips: fill — z-[3] */}
+          {/* Pips: fill — z-3 */}
           {variant === 'pips' && (
             <motion.div
-              className="absolute left-0 top-0 bottom-0 pointer-events-none z-[3]"
+              className="absolute left-0 top-0 bottom-0 pointer-events-none z-3"
               style={{
                 width: pipsFillWidthStyle,
                 backgroundColor: 'var(--active)',
@@ -1583,10 +1578,10 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             />
           )}
 
-          {/* Pips: handle line — z-[3] */}
+          {/* Pips: handle line — z-3 */}
           {variant === 'pips' && (
             <motion.div
-              className="absolute rounded-full pointer-events-none z-[3]"
+              className="absolute rounded-full pointer-events-none z-3"
               initial={false}
               animate={{
                 top: isActive ? 7 : 8,
@@ -1605,12 +1600,12 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             />
           )}
 
-          {/* Pips: label + value text layer — z-[4] */}
+          {/* Pips: label + value text layer — z-4 */}
           {variant === 'pips' && (
-            <div className="absolute inset-0 flex items-center px-2 z-[4] pointer-events-none">
+            <div className="absolute inset-0 flex items-center px-2 z-4 pointer-events-none">
               {label && (
                 <motion.span
-                  className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] px-2"
+                  className="text-body px-2"
                   initial={false}
                   animate={{ color: isActive ? 'var(--foreground)' : 'var(--muted-foreground)' }}
                   transition={spring.fast}
@@ -1620,7 +1615,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
               )}
               {/* minWidth reserves formatValue(max)'s width. */}
               <motion.span
-                className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] tabular-nums ml-auto px-2"
+                className="text-body tabular-nums ml-auto px-2"
                 initial={false}
                 animate={{ color: isActive ? 'var(--foreground)' : 'var(--muted-foreground)' }}
                 transition={spring.fast}
@@ -1667,7 +1662,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
           {/* Scrubber: label */}
           {variant === 'scrubber' && label && (
             <motion.span
-              className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] shrink-0 z-10"
+              className="text-body shrink-0 z-10"
               initial={false}
               animate={{ color: isActive ? 'var(--foreground)' : 'var(--muted-foreground)' }}
               transition={spring.fast}
@@ -1681,7 +1676,7 @@ const ComfortableSlider = forwardRef<HTMLDivElement, SliderComfortableProps>(
             <>
               <div className="flex-1" />
               <motion.span
-                className="text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] shrink-0 tabular-nums text-right z-10"
+                className="text-body shrink-0 tabular-nums text-right z-10"
                 initial={false}
                 animate={{ color: isActive ? 'var(--foreground)' : 'var(--muted-foreground)' }}
                 transition={spring.fast}

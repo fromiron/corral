@@ -10,7 +10,7 @@ import {
   type WorktreeCleanupRules,
   type WorktreeCleanupSettings,
 } from '@corral/contracts';
-import type { Db } from '@corral/storage-sqlite';
+import { type Db, previewSessionDeletion } from '@corral/storage-sqlite';
 import { GitError, git, gitText } from './files/git.ts';
 import { WorkspaceError, type WorkspaceService } from './files/service.ts';
 import { lastPrReviewObservation } from './pull-requests/review-sessions.ts';
@@ -345,17 +345,6 @@ export class WorktreeCleanup {
         const { rules } = this.settings();
         selected = rules;
         if (input === 'conversation_deleted') {
-          if (
-            db
-              .prepare<[string], { revision: number }>(
-                'SELECT revision FROM work_sessions WHERE id=?',
-              )
-              .get(copy.sessionId)?.revision !== expectedRevision
-          )
-            throw new WorkspaceError(
-              'REVISION_CONFLICT',
-              'The conversation changed since deletion was confirmed',
-            );
           return rules.worktreeOnDelete ? [] : [{ kind: 'rule_disabled' }];
         }
         const decision = await this.decision(copy, path, original, rules);
@@ -363,6 +352,14 @@ export class WorktreeCleanup {
         return decision.reason ? [decision.reason] : [];
       },
       confirm: () => {
+        if (
+          input === 'conversation_deleted' &&
+          previewSessionDeletion(db, copy.sessionId)?.revision !== expectedRevision
+        )
+          throw new WorkspaceError(
+            'REVISION_CONFLICT',
+            'The conversation changed since deletion was confirmed',
+          );
         if (!selected || !rule || rule === 'candidate') return null;
         const key = settingFor[rule];
         const current = this.settings().rules[key];

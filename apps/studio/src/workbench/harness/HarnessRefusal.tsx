@@ -34,7 +34,7 @@ export function HarnessRefusal({
   const navigation = useSettingsNavigation();
   return (
     <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 text-body">
-      <p className="m-0 min-w-0 flex-1 basis-64 text-danger wrap-anywhere">{refusal.text}</p>
+      <p className="m-0 min-w-0 flex-1 basis-64 text-destructive wrap-anywhere">{refusal.text}</p>
       {refusal.recovery === 'review_repository_trust' ? (
         <Button
           variant="tertiary"

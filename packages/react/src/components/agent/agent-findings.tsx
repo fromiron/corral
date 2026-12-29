@@ -12,10 +12,10 @@ import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-
 import { useNow } from '../../hooks/use-now.ts';
 import { formatRelative } from '../../lib/agent-format.ts';
 import { agentLogos } from '../../lib/agent-logos.tsx';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { assignRef, cn } from '../../lib/utils.ts';
@@ -214,7 +214,6 @@ const AgentFindingsInner = forwardRef<HTMLDivElement, Omit<AgentFindingsProps, '
     ref,
   ) => {
     const sizeClasses = useSize();
-    const shape = useShape();
     const icons = useIcons();
     const CloseIcon = icons.x;
     const liveNow = useNow(5000, nowProp === undefined);
@@ -411,7 +410,6 @@ function AgentRow({
   const ref = useRef<HTMLLIElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   const sizeClasses = useSize();
-  const shape = useShape();
   const reduce = useReducedMotion() ?? false;
   const progress = agent.total > 0 ? agent.done / agent.total : 0;
   const fill =
@@ -432,7 +430,7 @@ function AgentRow({
           shape.bg,
           'grid h-12 w-full grid-cols-[24px_minmax(0,1fr)_128px_40px_60px] items-center gap-3 px-2.5 text-left',
           '@max-[480px]:grid-cols-[24px_minmax(0,1fr)_52px_60px] @max-[480px]:gap-2.5',
-          focusRingInset,
+          focusRing,
           pressed && 'bg-selected',
         )}
       >
@@ -513,7 +511,6 @@ const FindingRow = forwardRef<HTMLLIElement, FindingRowProps>(
     const ref = useRef<HTMLLIElement>(null);
     useRegisterFluidHoverItem(register, index, ref);
     const sizeClasses = useSize();
-    const shape = useShape();
     const reduce = useReducedMotion() ?? false;
     const setRef = (el: HTMLLIElement | null) => {
       ref.current = el;
@@ -522,7 +519,7 @@ const FindingRow = forwardRef<HTMLLIElement, FindingRowProps>(
     const rowClass = cn(
       shape.bg,
       'flex size-full min-w-0 items-center gap-2.5 px-2.5 text-left',
-      focusRingInset,
+      focusRing,
     );
     const content = (
       <>

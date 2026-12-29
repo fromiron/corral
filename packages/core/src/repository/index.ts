@@ -4,7 +4,6 @@ import {
   type ComparisonOrigin,
   type DelegationOrigin,
   HarnessBindingRef,
-  Identifier,
   type ImageAttachment,
   ImageAttachments,
   MeetingConfig,
@@ -184,8 +183,8 @@ export interface WorkSession {
   meeting?: MeetingState;
 }
 
-/** The session's advisor setting (features/advisor.md, 계약): its model profile. */
-export const SessionAdvisor = z.strictObject({ modelProfile: Identifier });
+/** Advisors run on managed models only, independently of the main agent's reasoning. */
+export const SessionAdvisor = ModelChoice.pick({ modelProfile: true, reasoning: true });
 export type SessionAdvisor = z.infer<typeof SessionAdvisor>;
 
 /** 0 to 20 lines of 1 to 200 characters each, trimmed; a blank line is refused, not stored. */
@@ -410,7 +409,7 @@ export function planSessionUpdate(
     change.advisor !== null &&
     !SessionAdvisor.safeParse(change.advisor).success
   )
-    return { ok: false, error: 'invalid', message: 'The advisor names one model profile.' };
+    return { ok: false, error: 'invalid', message: 'Invalid advisor model or reasoning setting.' };
   const defaults = SessionDefaults.safeParse(change);
   if (!defaults.success) return invalidDefaults;
   if (
@@ -629,7 +628,12 @@ export function planSessionEntry(
   if (entry.commandId) {
     const previous = current.entries.find((value) => value.commandId === entry.commandId);
     if (previous) {
-      return entryIdentity(previous) === entryIdentity(entry)
+      const same =
+        entry.intent === 'queue' && entry.state === 'queued' && !entry.runId && !entry.executionId
+          ? queueSubmissionRevision(sessionId, previous) ===
+            queueSubmissionRevision(sessionId, entry)
+          : entryIdentity(previous) === entryIdentity(entry);
+      return same
         ? { ok: true, session: current }
         : {
             ok: false,

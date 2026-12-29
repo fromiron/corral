@@ -6,7 +6,7 @@ import {
 import type { Db } from '@corral/storage-sqlite';
 import { gitText } from '../files/git.ts';
 import { type GhResult, type GhRunner, ghReadFailure } from './gh.ts';
-import { type RawPr, summarizeChecks, summarizeReview } from './service.ts';
+import { prTitle, type RawPr, summarizeChecks, summarizeReview } from './service.ts';
 import { headInRepository } from './stack.ts';
 
 const FIELDS =
@@ -27,19 +27,26 @@ type Candidate = {
   reviewNumber: number | null;
 };
 type Link = NonNullable<ProjectPullRequestItem['linkedSession']>;
-type Dependencies = { db: Db; gh: GhRunner; now(): string };
+type Dependencies = {
+  db: Db;
+  gh: GhRunner;
+  now(): string;
+  project(
+    projectId: string,
+  ): Promise<{ bindingId: string; root: string; originRepository: string | null } | null>;
+};
 
-function projectItem(row: RawPr & { author?: { login: string } | null }, repository: string) {
+function projectItem(row: RawPr & { author?: { login: string } | null }, project: Project) {
   return ProjectPullRequestItem.parse({
     number: row.number,
-    title: row.title,
+    title: prTitle(row.title, [project.root]),
     url: row.url,
     isDraft: row.isDraft,
     author: row.author?.login ?? null,
     headRefName: row.headRefName,
     headRefOid: row.headRefOid,
     baseRefName: row.baseRefName,
-    isFork: !headInRepository(row, repository),
+    isFork: !headInRepository(row, project.repository),
     checks: summarizeChecks(row.statusCheckRollup ?? []),
     reviewDecision: summarizeReview(row.reviewDecision),
     updatedAt: row.updatedAt,
@@ -80,7 +87,13 @@ export class ProjectPullRequests {
     if (!viewer.account)
       return { kind: viewer.failure, repository: project.repository, filter, lastObserved: null };
     const { account } = viewer;
-    const key = JSON.stringify([project.projectId, project.repository.toLowerCase(), filter]);
+    const key = JSON.stringify([
+      project.projectId,
+      project.bindingId,
+      project.root,
+      project.repository.toLowerCase(),
+      filter,
+    ]);
     const pending = account.pending.get(key);
     if (pending) return pending;
     const request = this.read(project, filter, key, account).finally(() =>
@@ -90,7 +103,8 @@ export class ProjectPullRequests {
     return request;
   }
 
-  private async observe(repository: string, filter: ProjectPullRequestFilter) {
+  private async observe(project: Project, filter: ProjectPullRequestFilter) {
+    const { repository } = project;
     const list = (args: string[], limit: string) =>
       this.deps.gh([
         'pr',
@@ -120,7 +134,7 @@ export class ProjectPullRequests {
       filter,
       observedAt: this.deps.now(),
       truncated: rows.length > 50,
-      items: rows.slice(0, 50).map((row) => projectItem(row, repository)),
+      items: rows.slice(0, 50).map((row) => projectItem(row, project)),
     } satisfies Observation;
   }
 
@@ -131,7 +145,7 @@ export class ProjectPullRequests {
     account: AccountScope,
   ): Promise<ProjectPullRequestList> {
     const { repository } = project;
-    const result = await this.observe(repository, filter).catch(() => 'read_failed' as const);
+    const result = await this.observe(project, filter).catch(() => 'read_failed' as const);
     if (result === 'gh_missing' || result === 'gh_signed_out') {
       if (this.account === account) this.account = undefined;
       return { kind: result, repository, filter, lastObserved: null };
@@ -143,8 +157,17 @@ export class ProjectPullRequests {
     if (!observation) return { kind: 'read_failed', repository, filter, lastObserved: null };
     const linked = await this.withSessions(project, observation);
     const rechecked = await this.viewer();
-    if (rechecked.account !== account)
+    const binding = await this.deps.project(project.projectId);
+    if (
+      rechecked.account !== account ||
+      this.account !== account ||
+      binding?.bindingId !== project.bindingId ||
+      binding.root !== project.root ||
+      binding.originRepository?.toLowerCase() !== repository.toLowerCase()
+    ) {
+      account.observations.delete(key);
       return { kind: rechecked.failure ?? 'read_failed', repository, filter, lastObserved: null };
+    }
     if (result === 'read_failed') return { kind: result, repository, filter, lastObserved: linked };
     account.observations.set(key, result);
     return linked;

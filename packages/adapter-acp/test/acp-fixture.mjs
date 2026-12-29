@@ -48,6 +48,7 @@ const settings = () =>
     currentValue: selected[id] ?? 'default',
     options: [
       { value: 'default', name: 'Default' },
+      ...(id === 'thinking' ? [{ value: 'medium', name: 'Medium' }] : []),
       { value: 'high', name: 'High' },
     ],
   }));
@@ -728,6 +729,21 @@ const handlers = {
         30,
       );
       return { configOptions: settings().filter((option) => option.id === 'model') };
+    }
+    if (params.configId === 'effort' && caps.includes('model-replaced')) {
+      selected.model = 'other';
+      return {
+        configOptions: settings().map((option) =>
+          option.id === 'model' ? { ...option, id: 'replacement' } : option,
+        ),
+      };
+    }
+    if (params.configId === 'effort' && caps.includes('model-retyped')) {
+      return {
+        configOptions: settings().map((option) =>
+          option.id === 'model' ? { ...option, category: 'mode' } : option,
+        ),
+      };
     }
     if (caps.includes('model-reset') && params.configId === 'effort') selected.model = 'default';
     return { configOptions: settings() };

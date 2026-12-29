@@ -106,7 +106,7 @@ export function FilePreview({ sessionId, path }: { sessionId: string; path: stri
         </Button>
       </div>
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : lease ? (
@@ -124,7 +124,7 @@ export function FilePreview({ sessionId, path }: { sessionId: string; path: stri
           {t('loading')}
         </p>
       )}
-      <p className="text-2xs text-muted-foreground">{t('staticOnly')}</p>
+      <p className="text-micro text-muted-foreground">{t('staticOnly')}</p>
     </section>
   );
 }

@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -31,6 +31,13 @@ import { newCommandId } from '../../../sessionActions.ts';
 import { AutoModelMenu } from '../../../workbench/AutoModelMenu.tsx';
 import { firstLine } from '../../../workbench/conversationOutline.ts';
 import { useReason } from '../../../workbench/handoffOutcome.tsx';
+import {
+  choiceUnread,
+  modelReadProblem,
+  NO_MODEL,
+  useImplicitChoice,
+} from '../../../workbench/implicitChoice.ts';
+import { ModelReadNotice } from '../../../workbench/ModelReadNotice.tsx';
 import { hasUnsentInput, refreshHandoffs } from '../../../workbench/meetingHandoffs.ts';
 import { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
 import {
@@ -115,11 +122,14 @@ export function HandoffSheet({
   const td = useTranslations('MeetingsDecisions');
   const tc = useTranslations('Composer');
   const tp = useTranslations('PlanPanel');
+  const ts = useTranslations('Sessions');
   const failureText = useFailureText();
   const format = useFormatter();
   const { meetings, meetingHandoffs: api, repository, harnesses } = useServices();
   const { nameOf } = useMeetingPeople(view.config);
-  const profiles = useModelProfiles();
+  const profileRead = useModelProfiles(true);
+  const profiles = profileRead === 'failed' ? null : profileRead;
+  const implicit = useImplicitChoice(false);
   const { sessionId, projectId } = session;
   const [pending, setPending] = useState(() => loadPending(sessionId));
   const [chosenBase, setChosenBase] = useState<string | null>(null);
@@ -132,7 +142,7 @@ export function HandoffSheet({
   const [scenarioEdit, setScenario] = useState<string | null>(null);
   const [savedChoice, setChoice] = useState<ModelChoice | null>(null);
   const [modelMenu, setModelMenu] = useState(false);
-  const [advisorEdit, setAdvisor] = useState<{ modelProfile: string } | null>(null);
+  const [advisorEdit, setAdvisor] = useState<SessionAdvisor | null>(null);
   const [advisorMenu, setAdvisorMenu] = useState(false);
   const [permissionEdit, setPermissionMode] = useState<MeetingHandoffRequest['permissionMode']>();
   const [busy, setBusy] = useState<'send' | 'retry' | null>(null);
@@ -181,12 +191,22 @@ export function HandoffSheet({
     const card = view.board?.cards.find((item) => item.cardId === cardId);
     return card ? cardName(card) : '';
   };
-  const choice = pending?.execution.choice ?? modelChoiceFor(savedChoice, profiles);
+  const reads = {
+    live: mode === 'live',
+    explicit: pending?.execution.choice ?? savedChoice,
+    implicit,
+    profileRead,
+  };
+  const unread = choiceUnread(reads);
+  const readProblem = modelReadProblem(reads);
+  const choice = modelChoiceFor(reads.explicit ?? implicit.choice, profiles);
   const menuProfiles = mode === 'mock' ? SIMULATED : (profiles ?? []);
   const modelBlocked =
+    unread ||
     modelNotReady(choice, profiles, mode) ||
     reasoningUnsupported(choice, profiles, mode) ||
-    (advisor !== null && modelNotReady(advisor, profiles, mode));
+    (advisor !== null &&
+      (modelNotReady(advisor, profiles, mode) || reasoningUnsupported(advisor, profiles, mode)));
   const unsure = pending !== null && busy !== 'send';
   const locked = busy !== null || pending !== null;
   const blocked = locked || !goal.trim() || modelBlocked;
@@ -482,12 +502,12 @@ export function HandoffSheet({
                     <AutoModelMenu
                       value={advisor}
                       profiles={menuProfiles}
-                      showReasoning={false}
+                      showReasoning
                       missingName={tc('advisor.unavailable')}
                       disabled={locked}
                       open={advisorMenu}
                       onOpenChange={setAdvisorMenu}
-                      onChange={(next) => setAdvisor({ modelProfile: next.modelProfile })}
+                      onChange={setAdvisor}
                     />
                   ) : null}
                 </div>
@@ -524,13 +544,20 @@ export function HandoffSheet({
               </div>
             </details>
           </fieldset>
-          {modelBlocked ? (
+          {readProblem ? (
+            <ModelReadNotice
+              problem={readProblem}
+              implicit={implicit}
+              settings={false}
+              onRead={() => mainButton.current?.focus()}
+            />
+          ) : modelBlocked && !unread ? (
             <p role="status" className="text-warning">
               {t('modelUnavailable')}
             </p>
           ) : null}
           {error || why ? (
-            <p role="alert" className="text-danger wrap-anywhere">
+            <p role="alert" className="text-destructive wrap-anywhere">
               {error || why}
             </p>
           ) : null}
@@ -538,9 +565,10 @@ export function HandoffSheet({
         <DialogFooter className="mt-4 flex-wrap items-center">
           <div className="me-auto min-w-0 whitespace-nowrap">
             <AutoModelMenu
-              value={choice}
+              value={unread ? NO_MODEL : choice}
+              {...(unread ? { missingName: ts('autoModel') } : {})}
               profiles={menuProfiles}
-              showReasoning
+              showReasoning={!unread}
               disabled={locked}
               open={modelMenu}
               onOpenChange={setModelMenu}
@@ -581,7 +609,7 @@ const criteriaOf = (edit: CriteriaEdit | null, base: HandoffBase, view: MeetingV
   edit ? editedCriteria(edit, view) : base.criteria.join('\n');
 
 const inPlace =
-  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
+  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
 
 const dot = (
   <span className="mt-1.5 ms-1.5 me-1 block size-1.5 rounded-full bg-muted-foreground/60" />

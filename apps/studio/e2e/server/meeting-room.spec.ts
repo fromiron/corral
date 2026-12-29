@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
+import { fauxAssistantMessage } from '@corral/server/testing';
 import { Gate, simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { waitForStill } from '../flow/probe.ts';
@@ -15,7 +16,13 @@ import {
   recipients,
   takeNotes,
 } from '../meetings.ts';
-import { chooseModel, newConversation, requestBox } from '../workbench.ts';
+import {
+  chooseModel,
+  closeSettings,
+  newConversation,
+  openSettings,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 // only model replies are simulated. Creation, conversation, decisions and handoffs
@@ -101,6 +108,24 @@ async function session(page: Page, id: string): Promise<WorkSession> {
   const response = await page.request.get(new URL(`/api/v1/sessions/${id}`, page.url()).href);
   expect(response.ok()).toBeTruthy();
   return response.json();
+}
+
+async function listHandoffs(page: Page, id: string): Promise<MeetingHandoffReceipt[]> {
+  const response = await page.request.get(
+    new URL(`/api/v1/sessions/${id}/meeting-handoffs`, page.url()).href,
+  );
+  expect(response.ok()).toBeTruthy();
+  return (await response.json()).handoffs;
+}
+
+function commitProject(source: string) {
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.test', ...args], {
+      cwd: source,
+    });
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'base');
 }
 
 async function send(page: Page, text: string) {
@@ -742,13 +767,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
   await requestBox(page).fill('Keep my unsent request');
   const id = await createMeeting(page, corral);
   await writeMinutes(page, id);
-  const handoffs = async (): Promise<MeetingHandoffReceipt[]> => {
-    const response = await page.request.get(
-      new URL(`/api/v1/sessions/${id}/meeting-handoffs`, page.url()).href,
-    );
-    expect(response.ok()).toBeTruthy();
-    return (await response.json()).handoffs;
-  };
+  const handoffs = () => listHandoffs(page, id);
   const sheet = await openHandoff(page);
   const goal = sheet.getByRole('textbox', { name: 'What to do', exact: true });
   const start = sheet.getByRole('button', { name: 'Start work', exact: true });
@@ -788,11 +807,6 @@ test('handoffs preserve existing input and start work only when requested', asyn
 
   const source = join(corral.workspace, 'handoff-source');
   mkdirSync(source);
-  const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.test', ...args], {
-      cwd: source,
-    });
-  git('init', '-q');
   writeFileSync(
     join(source, 'setup.cjs'),
     [
@@ -801,8 +815,7 @@ test('handoffs preserve existing input and start work only when requested', asyn
       "setInterval(() => { if (fs.existsSync('ready')) process.exit(0); }, 50);",
     ].join('\n'),
   );
-  git('add', 'setup.cjs');
-  git('commit', '-qm', 'base');
+  commitProject(source);
   const bindingId = await page.evaluate(async (path) => {
     const { csrfToken } = await (await fetch('/api/v1/session')).json();
     const configure = async (method: string, body: object) => {
@@ -894,6 +907,269 @@ test('handoffs preserve existing input and start work only when requested', asyn
   expect(corral.errors).toEqual([]);
 });
 
+async function checkedProject(page: Page, corral: Harness) {
+  const source = join(corral.workspace, 'api');
+  mkdirSync(join(source, '.corral'), { recursive: true });
+  mkdirSync(join(source, 'notes'));
+  // The simulated worker writes its answer through the file broker to notes/main.md.
+  writeFileSync(join(source, 'notes/main.md'), 'GET /v1/items\n');
+  writeFileSync(
+    join(source, 'unit.cjs'),
+    `const api = require('node:fs').readFileSync('notes/main.md', 'utf8');
+     require('node:assert').ok(api.includes('GET /v1/items'), 'Missing v1 list endpoint');`,
+  );
+  writeFileSync(
+    join(source, 'lint.cjs'),
+    "console.error('Existing lint error'); process.exitCode = 1;",
+  );
+  const checks = ['unit', 'lint'].map((id) => ({
+    id,
+    name: id,
+    argv: ['node', `${id}.cjs`],
+    timeoutMs: 5000,
+  }));
+  writeFileSync(join(source, '.corral/checks.json'), JSON.stringify(checks));
+  commitProject(source);
+
+  const api = `${corral.server.url}/api/v1`;
+  const { csrfToken } = await (await page.request.get(`${api}/session`)).json();
+  const headers = { origin: corral.server.url, 'x-corral-csrf': csrfToken };
+  const binding = await page.request.put(`${api}/projects/default/workspace`, {
+    headers,
+    data: { path: source },
+  });
+  await expect(binding).toBeOK();
+  const config = `${api}/projects/default/shared-config`;
+  const { diskHash } = await (await page.request.get(config)).json();
+  await expect(
+    await page.request.post(`${config}/trust`, { headers, data: { expectedHash: diskHash } }),
+  ).toBeOK();
+  return { source, bindingId: (await binding.json()).binding.bindingId as string };
+}
+
+test.describe('asking the original speaker after automatic checks', () => {
+  const criterion = '기존 API를 유지한다';
+  const agreement = '동의합니다. 기존 클라이언트도 계속 지원해야 합니다.';
+  const goal = 'Update the list endpoint';
+  const initial = 'Only GET /v2/items is available.';
+  const repaired = 'GET /v1/items is still supported.';
+  const confirmed = '기존 API가 유지됐습니다.';
+  const prompts = new Map<string, string>();
+  test.use({
+    agentReply: {
+      reply: (_turn, input) => {
+        if (input.agent.name === 'Builder') return agreement;
+        if (input.agent.name === 'Architect') {
+          const brief = input.inputs.map((item) => item.text).join('\n');
+          prompts.set(input.runId, brief);
+          return brief.includes('Work result for discussion') ? confirmed : criterion;
+        }
+        const revision = input.inputs.find((item) => item.name === 'Revision request');
+        if (!revision) return initial;
+        prompts.set(input.runId, revision.text);
+        return repaired;
+      },
+    },
+  });
+
+  test('asks only Architect about the repaired result and keeps the original handoff', async ({
+    page,
+    corral,
+  }) => {
+    test.setTimeout(60_000);
+    await corral.open('/');
+    const { source, bindingId } = await checkedProject(page, corral);
+    const id = await createMeeting(page, corral);
+    const timeline = page.getByTestId('chat-timeline');
+    await send(page, '@Architect 목록 API의 완료 기준을 제안해 주세요.');
+    await finishReplies(page, id, 0);
+    await send(page, '@Builder 이 기준에 동의하나요?');
+    await finishReplies(page, id, 1);
+    await expect(timeline.getByRole('article', { name: 'Builder' })).toContainText(agreement);
+    const proposal = timeline.getByRole('article', { name: 'Architect' });
+    await proposal.getByText(criterion, { exact: true }).click({ clickCount: 3 });
+    await proposal.getByRole('button', { name: 'Pin passage' }).click();
+    const panel = decisionPanel(page);
+    await panel.getByText(/^Full minutes/).click();
+    await panel.getByRole('listitem').filter({ hasText: criterion }).hover();
+    await panel.getByRole('button', { name: `Actions for “${criterion}”` }).click();
+    await page.getByRole('menuitem', { name: 'Adopt as…' }).press('ArrowRight');
+    await page.getByRole('menuitem', { name: 'Completion criteria' }).click();
+    await expect(lane(page, 'settled')).toContainText(criterion);
+
+    const sheet = await openHandoff(page);
+    await expect(sheet.locator('[data-handoff-lines="criteria"]')).toContainText(criterion);
+    await sheet.getByRole('textbox', { name: 'What to do', exact: true }).fill(goal);
+    await sheet.getByRole('button', { name: 'Start work', exact: true }).click();
+    await expect(sheet).toBeHidden();
+    const before = await meeting(page, id);
+    const architect = before.config.participants.find((person) => person.name === 'Architect');
+    const decisionVersionId = before.decisions?.[0]?.versionId;
+    const adopted = before.board?.cardDispositions[0];
+    if (!architect || !decisionVersionId || !adopted)
+      throw new Error('Missing Architect or the adopted decision.');
+    const sourceRefs = [
+      { roundId: before.rounds[0]?.roundId, participantId: architect.participantId },
+    ];
+    const { cardId, itemId } = adopted;
+    expect(before.board?.cardDispositions).toMatchObject([
+      { disposition: 'adopted', field: 'acceptanceCriteria' },
+    ]);
+    expect(before.decisions).toMatchObject([
+      {
+        content: { goal, acceptanceCriteria: [criterion] },
+        itemMetadata: [
+          { itemId, boardCardId: cardId, field: 'acceptanceCriteria', index: 0, sourceRefs },
+        ],
+      },
+    ]);
+
+    const row = lane(page, 'work').locator('[data-handoff]');
+    await expect(row.getByText('Request completed', { exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
+    const receipts = await listHandoffs(page, id);
+    expect(receipts).toHaveLength(1);
+    const [receipt] = receipts;
+    if (!receipt?.requestId) throw new Error('The handoff did not start a work request.');
+    const { targetSessionId, requestId } = receipt;
+    const { coordinator } = corral.server;
+    const work = coordinator.getWorkRequest(requestId);
+    if (!work) throw new Error('Missing work request.');
+    const [runA, runB] = work.runIds;
+    if (!runA || !runB) throw new Error('Expected one work run and one repair.');
+    const artifactA = coordinator.getSnapshot(runA).projection.output?.artifactVersionIds[0];
+    const artifactB = coordinator.getSnapshot(runB).projection.output?.artifactVersionIds[0];
+    if (!artifactA || !artifactB) throw new Error('Both runs must have a result.');
+    expect(artifactB).not.toBe(artifactA);
+    expect(coordinator.getArtifactText(runA, artifactA)).toBe(initial);
+    expect(coordinator.getArtifactText(runB, artifactB)).toBe(repaired);
+    const origin = {
+      sourceSessionId: id,
+      decisionVersionId,
+      automaticChecks: true,
+      criteriaItemMap: [{ position: 1, itemId, cardId, sourceRefs }],
+    };
+    expect(receipt).toMatchObject({
+      ...origin,
+      state: 'started',
+      criteria: [criterion],
+      runId: runA,
+      result: {
+        runId: runB,
+        repairCount: 1,
+        artifactVersionId: artifactB,
+        phase: 'completed',
+        status: 'succeeded',
+      },
+    });
+    expect(coordinator.getRunSnapshot(runA)).toMatchObject({
+      requestId,
+      input: { brief: receipt.brief, criteria: [criterion] },
+      meetingHandoff: { ...origin, targetSessionId, commandId: receipt.commandId },
+    });
+    expect(receipt.brief).toContain(goal);
+    expect(receipt.brief).toContain(criterion);
+    expect(work).toMatchObject({
+      sessionId: targetSessionId,
+      phase: 'completed',
+      round: 2,
+      maxContinuations: 1,
+      failures: [{ runId: runA, condition: 'checks', summary: 'Failed checks: unit' }],
+    });
+    expect(work.checks?.filter((check) => check.commandId === 'unit')).toMatchObject([
+      { runId: runA, verdict: 'fail' },
+      { runId: runB, verdict: 'pass' },
+    ]);
+    expect(work.checks?.filter((check) => check.commandId === 'lint')).toMatchObject([
+      { runId: runA, verdict: 'fail', advisory: 'already_failing' },
+      { runId: runB, verdict: 'fail', advisory: 'already_failing' },
+    ]);
+    expect(prompts.get(runB)).toContain('Missing v1 list endpoint');
+    expect(prompts.get(runB)).not.toContain('lint');
+    const copy = join(`${corral.workspace}-worktrees`, bindingId, targetSessionId);
+    expect(readFileSync(join(copy, 'notes/main.md'), 'utf8').trim()).toBe(repaired);
+    expect(readFileSync(join(source, 'notes/main.md'), 'utf8')).toBe('GET /v1/items\n');
+
+    const target = await session(page, targetSessionId);
+    expect(target.entries).toMatchObject([{ runId: runA, state: 'started' }]);
+    expect(coordinator.listRuns({ sessionId: targetSessionId })).toHaveLength(2);
+    const runs = coordinator.listRuns().map((run) => run.runId);
+    const outcome = ['1 check passed', 'Already failing before the work: lint', '1 automatic fix'];
+    await page.reload();
+    for (const text of outcome) await expect(row.getByText(text, { exact: true })).toBeVisible();
+    expect(await listHandoffs(page, id)).toEqual(receipts);
+    expect(coordinator.listRuns().map((run) => run.runId)).toEqual(runs);
+    await row.getByRole('button', { name: 'Ask Architect again', exact: true }).click();
+    await finishReplies(page, id, before.rounds.length);
+    const after = await meeting(page, id);
+    expect(after.rounds).toHaveLength(before.rounds.length + 1);
+    const asked = after.rounds.at(-1);
+    const replyId = asked?.answers[0]?.runId;
+    if (!asked || !replyId) throw new Error('Expected a reply to the work result.');
+    const question = 'Does this result address the points you raised? What remains open?';
+    expect(asked).toMatchObject({
+      kind: 'mention',
+      message: question,
+      participantIds: [architect.participantId],
+      answers: [{ participantId: architect.participantId, status: 'answered', text: confirmed }],
+      workResult: {
+        diagnostics: {
+          decisionVersionId,
+          targetSessionId,
+          runId: runB,
+          artifactVersionId: artifactB,
+        },
+        phase: 'completed',
+        round: 2,
+        text: repaired,
+        points: [criterion],
+        checks: expect.arrayContaining([
+          expect.objectContaining({ name: 'unit', verdict: 'pass' }),
+          expect.objectContaining({ name: 'lint', verdict: 'fail', reason: 'already_failing' }),
+        ]),
+      },
+    });
+    expect(asked.workResult?.checks).toHaveLength(2);
+    expect(asked.workResult?.adoption).toBe(work.approval?.decision);
+    const material = prompts.get(replyId);
+    expect(material).toContain(`"points":["${criterion}"]`);
+    expect(material).toContain(repaired);
+    expect(material).not.toContain(initial);
+
+    const message = timeline.locator(`[data-chat-item="${asked.roundId}:message"]`);
+    const card = message.getByRole('region', { name: 'Work result' });
+    const excerpt = card.locator('[data-result-excerpt]');
+    await expect(excerpt).toBeVisible();
+    await expect(excerpt).toHaveText(repaired);
+    await expect(card.getByRole('link', { name: goal })).toHaveAttribute(
+      'href',
+      `/sessions/${targetSessionId}`,
+    );
+    for (const text of outcome) await expect(card.getByText(text, { exact: true })).toBeVisible();
+    await expect(message.getByTestId('round-status')).toHaveText('To: Architect');
+    const bubble = message.getByText(question, { exact: true });
+    await expect(bubble).toBeVisible();
+    await expect(timeline.getByRole('article', { name: 'Architect' }).last()).toContainText(
+      confirmed,
+    );
+    const [bounds, below] = await Promise.all([card.boundingBox(), bubble.boundingBox()]);
+    if (!bounds || !below) throw new Error('Missing the result card or question.');
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(below.y);
+
+    expect(after.decisions).toEqual(before.decisions);
+    expect(after.decisionWithdrawals).toEqual(before.decisionWithdrawals);
+    expect(after.board?.cardDispositions).toEqual(before.board?.cardDispositions);
+    expect(await listHandoffs(page, id)).toEqual(receipts);
+    expect((await session(page, targetSessionId)).entries).toEqual(target.entries);
+    expect(coordinator.getWorkRequest(requestId)).toEqual(work);
+    expect(coordinator.listRuns().filter((run) => !runs.includes(run.runId))).toMatchObject([
+      { runId: replyId },
+    ]);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
 test('unsent meeting drafts survive navigation, reload and closing their tab', async ({
   page,
   corral,
@@ -944,7 +1220,7 @@ test.describe('default simulation', () => {
     const id = await createMeeting(page, corral, false);
     await send(page, 'Try a meeting handoff');
     await finishReplies(page, id, 0);
-    await expect(page.getByTestId('chat-timeline')).toContainText('Simulated response');
+    await expect(page.getByTestId('chat-timeline')).toContainText('Simulated reply');
     await expect(page.getByTestId('chat-timeline')).not.toContainText('brief@run_input');
     await takeNotes(page);
     await finishReplies(page, id, 1);
@@ -1007,6 +1283,112 @@ test.describe('secretary failure', () => {
     await page.screenshot({ path: test.info().outputPath('meeting-minutes-failure.png') });
     expect(corral.errors).toEqual([]);
   });
+});
+
+test.describe('meeting images', () => {
+  test.use({ live: true, codexLogin: true, imageInput: true, meetingScores: [0.1, 0.9, 0.1] });
+
+  test('pastes a clipboard image and shows the message before the meeting acknowledges it', async ({
+    page,
+    context,
+    corral,
+  }) => {
+    await corral.open('/');
+    const settings = await openSettings(page);
+    await settings.getByRole('switch', { name: 'AI message suggestions' }).click();
+    await closeSettings(page);
+    const id = await createMeeting(page, corral, false);
+    const prediction = 'Which labels in the diagram need a closer look?';
+    let sawImage = false;
+    corral.fake?.setResponses([
+      (input) => {
+        sawImage = input.messages.some(
+          (message) =>
+            Array.isArray(message.content) && message.content.some((part) => part.type === 'image'),
+        );
+        return fauxAssistantMessage('I can see the diagram.');
+      },
+      fauxAssistantMessage(
+        '{"decisionPoints":[],"agreements":[],"remainingDissent":[],"unverifiedFacts":[]}',
+      ),
+      fauxAssistantMessage(prediction),
+    ]);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: corral.server.url,
+    });
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 16;
+      canvas.getContext('2d')?.fillRect(0, 0, 8, 8);
+      const png = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('No PNG')))),
+      );
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    });
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const prompt = 'Describe this diagram';
+    await box.fill(prompt);
+    await box.press('ControlOrMeta+v');
+    await expect(page.getByRole('button', { name: 'Remove image pasted-image.png' })).toBeVisible();
+    await expect(box).toHaveValue(prompt);
+    const sendRound = new Gate();
+    await page.route('**/meeting/rounds', async (route) => {
+      await sendRound.wait();
+      await route.continue();
+    });
+    await box.press('Enter');
+    const timeline = page.getByTestId('chat-timeline');
+    try {
+      await expect.poll(() => sendRound.waiting).toBe(1);
+      await expect(timeline.getByText(prompt, { exact: true })).toBeVisible();
+      await expect(timeline).toContainText('pasted-image.png');
+      await expect(box).toHaveValue('');
+    } finally {
+      sendRound.open();
+    }
+    await finishReplies(page, id, 0);
+    expect(sawImage).toBe(true);
+    expect((await meeting(page, id)).rounds[0]?.images).toMatchObject([
+      { name: 'pasted-image.png', width: 32, height: 16 },
+    ]);
+    await expect(timeline.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Insert suggestion' })).toBeVisible();
+    await box.press('Tab');
+    await expect(box).toHaveValue(prediction);
+    expect((await meeting(page, id)).rounds).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test('reads working and committed changes from a meeting without leaving its draft', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const { source } = await checkedProject(page, corral);
+  writeFileSync(join(source, 'notes/main.md'), 'GET /v1/items\nGET /v2/items\n');
+  await createMeeting(page, corral, false);
+  const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+  await box.fill('Compare the two APIs');
+  const actions = page
+    .getByRole('banner')
+    .getByRole('button', { name: 'Actions for Dinner chat', exact: true });
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Git history and changes' }).click();
+  const git = page.getByRole('dialog', { name: 'Git history and changes' });
+  await git.getByRole('button', { name: /notes\/main.md/ }).click();
+  await expect(git).toContainText('GET /v2/items');
+  await expect(git.getByRole('button', { name: /Stage|Commit|Push|Pull/ })).toHaveCount(0);
+  await git.getByRole('tab', { name: 'Commits' }).click();
+  await git.getByRole('button', { name: /base/ }).click();
+  await git.getByRole('button', { name: /notes\/main.md/ }).click();
+  await expect(git).toContainText('GET /v1/items');
+  await page.keyboard.press('Escape');
+  await expect(git).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(box).toHaveValue('Compare the two APIs');
+  expect(corral.errors).toEqual([]);
 });
 
 test.describe('meeting judge in a connected workspace', () => {

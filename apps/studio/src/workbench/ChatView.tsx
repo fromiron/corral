@@ -1,7 +1,7 @@
 import {
   Button,
   cn,
-  focusRingInset,
+  focusRing,
   LiveDot,
   MenuRadioGroup,
   MenuRadioItem,
@@ -153,6 +153,16 @@ function readPlace(box: HTMLElement, below = 0) {
 
 const READ_PAST = 56;
 
+const disclosureOf = (target: EventTarget | null) =>
+  target instanceof Element
+    ? target.closest<HTMLElement>('summary, [aria-expanded]:not([aria-haspopup])')
+    : null;
+const disclosed = (control: HTMLElement) =>
+  control.isConnected &&
+  (control.parentElement instanceof HTMLDetailsElement
+    ? control.parentElement.open
+    : control.getAttribute('aria-expanded') === 'true');
+
 type Departure = 'end' | { id: string; offset: number };
 
 /** A row's height until it is measured. */
@@ -303,6 +313,7 @@ export function ChatView({
       window.removeEventListener('pointerdown', pointed, true);
     };
   }, []);
+  const openedAtEnd = useRef<{ control: HTMLElement; opened: boolean } | null>(null);
   const touchY = useRef<number | null>(null);
   const sentSeen = useRef<number | undefined>(undefined);
   const [atEnd, setAtEnd] = useState(true);
@@ -429,6 +440,15 @@ export function ChatView({
         [...body.querySelectorAll<HTMLElement>('[data-chat-item]')].find(
           (row) => row.dataset.chatItem === id,
         );
+      const disclosure = openedAtEnd.current;
+      if (disclosure && !follow.current) {
+        if (disclosed(disclosure.control)) disclosure.opened = true;
+        else if (disclosure.opened && box.scrollHeight - box.scrollTop - box.clientHeight < 1) {
+          openedAtEnd.current = null;
+          readingAnchor.current = null;
+          follow.current = true;
+        }
+      }
       const reading = readingAnchor.current;
       // While reading, the offset moving since the place was read is either a scroll or the
       // content above the reader changing. A scroll (a key or a wheel animating over frames, a
@@ -769,6 +789,14 @@ export function ChatView({
     readingAnchor.current = null;
     follow.current = false;
   };
+  const holdDisclosure = (target: EventTarget | null) => {
+    const box = timeline.current;
+    const control = disclosureOf(target);
+    if (!box || !control || !box.contains(control)) return;
+    if (follow.current) openedAtEnd.current = { control, opened: disclosed(control) };
+    stopRestoring();
+    readingAnchor.current = readPlace(box);
+  };
   const rememberPlace = (box: HTMLElement) => {
     readingAnchor.current = follow.current ? null : readPlace(box);
     if (follow.current) {
@@ -847,7 +875,7 @@ export function ChatView({
         tabIndex={0}
         aria-label={t('conversation')}
         // A focused row scrolls into view above the composer, not behind it.
-        className={`chat-timeline min-h-0 overscroll-contain transition-none scroll-pb-(--composer-h) ${focusRingInset} ${centered ? 'mt-auto flex-none' : 'flex-1 overflow-y-auto'}`}
+        className={`chat-timeline min-h-0 overscroll-contain transition-none scroll-pb-(--composer-h) ${focusRing} ${centered ? 'mt-auto flex-none' : 'flex-1 overflow-y-auto'}`}
         onWheel={(event) => {
           const box = timeline.current;
           if (!box || scrollingNested(event.target, box)) return;
@@ -870,6 +898,7 @@ export function ChatView({
           // Read that position before focus renders can move the target under the pointer.
           lockReadingPosition();
         }}
+        onClickCapture={(event) => holdDisclosure(event.target)}
         onFocus={(event) => {
           const box = timeline.current;
           if (!box || contentPointer.current || event.target === event.currentTarget) return;
@@ -1053,7 +1082,7 @@ export function ChatView({
               <Button
                 variant="tertiary"
                 leadingIcon={Undo2}
-                className="pointer-events-auto rounded-full bg-(--chat-floor) shadow-sm"
+                className="pointer-events-auto rounded-full bg-(--chat-floor) shadow-surface-2"
                 onClick={() => {
                   place.current(back.id, back.offset);
                   timeline.current?.focus({ preventScroll: true });
@@ -1068,7 +1097,7 @@ export function ChatView({
                   aria-label={t(newBelow ? 'toLatestNew' : 'toLatest')}
                   size="icon"
                   variant="tertiary"
-                  className="pointer-events-auto relative rounded-full bg-(--chat-floor) shadow-sm"
+                  className="pointer-events-auto relative rounded-full bg-(--chat-floor) shadow-surface-2"
                   onClick={followEnd}
                 >
                   <ArrowDown />

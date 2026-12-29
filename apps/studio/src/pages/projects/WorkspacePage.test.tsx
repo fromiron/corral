@@ -20,7 +20,9 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
+import { firstChoiceKey } from '../../workbench/firstRequest.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
+import { changePreferences } from '../../workbench/preferences.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
@@ -54,6 +56,7 @@ const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
   vi.unstubAllGlobals();
+  changePreferences({ newAdvisor: null });
   localStorage.clear();
   // Run ids repeat across cases; the views' shared memory of ended runs must not.
   forgetSharedPresenceHolds();
@@ -96,6 +99,7 @@ const binding: WorkspaceBindingView = {
   path: '/work/alpha',
   isGit: true,
   verifyCommands: [],
+  checksRevision: 0,
   setupCommand: null,
   setupRevision: 0,
   lastSetupMs: null,
@@ -387,7 +391,7 @@ it('shows one empty state holding the start when the project has no sessions', a
   };
   const { container, router } = await render();
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
-  expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
+  expect(panel.querySelectorAll('[data-slot="empty-state"]')).toHaveLength(1);
   const box = emptyBox(container) as HTMLElement;
   expect(box.textContent).toContain(messages.Sessions.emptyTitle);
   // The old getting-started card and its separate sentence are gone.
@@ -426,7 +430,11 @@ it('keeps New conversation out of the header on every tab while nothing is liste
 
 it('offers setup only in a working project', async () => {
   fixture.data = { ...fixture.data, sessions: [] };
-  fixture.services = { ...fixture.services, live: true, models: {} };
+  fixture.services = {
+    ...fixture.services,
+    live: true,
+    models: { newConversationModel: async () => ({ choice: null, revision: '1' }) },
+  };
   const first = await render();
   const box = emptyBox(first.container) as HTMLElement;
   const names = [...box.querySelectorAll('button, a')].map(
@@ -516,6 +524,79 @@ it('creates a conversation if the reusable-looking one holds an attachment-only 
   expect(router.state.location.pathname).toBe('/sessions/session_9');
   expect(readComposerDraft(prior.sessionId).attachments).toEqual([attachment]);
   expect(readComposerDraft(prior.sessionId).text).toBe('');
+});
+
+it('applies the default advisor effort when opening a new conversation without a first draft', async () => {
+  const advisor = { modelProfile: 'beta', reasoning: { mode: 'fixed', level: 'high' } } as const;
+  changePreferences({ newAdvisor: advisor });
+  const made = { ...session('session_9', 'New'), autoTitle: true };
+  const listSessions = vi.fn(async (): Promise<WorkSession[]> => []);
+  const createSession = vi.fn(async (_: { operationId?: string }) => ({ ok: true, session: made }));
+  const updateSession = vi.fn(async () => ({
+    ok: true,
+    session: { ...made, advisor, revision: 2 },
+  }));
+  fixture.services = {
+    ...fixture.services,
+    live: true,
+    repository: { listSessions, createSession, updateSession },
+  };
+  const { container, router } = await render();
+  const start = async () => {
+    await act(async () => named(container, 'New conversation')[0]?.click());
+    await settle();
+  };
+  updateSession.mockResolvedValueOnce({ ok: false } as never);
+  await start();
+  expect(container.textContent).toContain(messages.FirstRequest.failed);
+  listSessions.mockResolvedValue([made]);
+  await start();
+  expect(updateSession).toHaveBeenLastCalledWith(made.sessionId, { advisor, expectedRevision: 1 });
+  expect(updateSession).toHaveBeenCalledTimes(2);
+  expect(createSession.mock.calls[1]?.[0]?.operationId).toEqual(
+    createSession.mock.calls[0]?.[0]?.operationId,
+  );
+  expect(router.state.location.pathname).toBe('/sessions/session_9');
+});
+
+it('gives the model picked for the first request to the conversation New conversation opens', async () => {
+  const choice = { modelProfile: 'beta', reasoning: { mode: 'fixed', level: 'high' } };
+  const made = session('session_9', 'New');
+  const listSessions = vi.fn(async () => [
+    { ...session('session_empty', 'New conversation'), autoTitle: true },
+  ]);
+  const createSession = vi.fn(async (_: { operationId?: string }) => ({ ok: true, session: made }));
+  const updateSession = vi.fn(async (_id: string, patch: object) => ({
+    ok: true,
+    session: { ...made, ...patch, revision: made.revision + 1 },
+  }));
+  const setNewConversationModel = vi.fn();
+  fixture.services = {
+    ...fixture.services,
+    models: {
+      newConversationModel: async () => ({ choice: null, revision: '1' }),
+      setNewConversationModel,
+    },
+    repository: { listSessions, createSession, updateSession },
+  };
+  const key = firstChoiceKey(fixture.services as never, 'alpha');
+  localStorage.setItem(key, JSON.stringify(choice));
+  const { container, router } = await render();
+  const start = async () => {
+    await act(async () => named(container, 'New conversation')[0]?.click());
+    await settle();
+  };
+  updateSession.mockResolvedValueOnce({ ok: false } as never);
+  await start();
+  expect(router.state.location.pathname).toBe('/projects/alpha');
+  expect(container.textContent).toContain(messages.FirstRequest.failed);
+  expect(JSON.parse(localStorage.getItem(key) ?? 'null')).toEqual(choice);
+  await start();
+  expect(updateSession).toHaveBeenLastCalledWith('session_9', { choice, expectedRevision: 1 });
+  expect(createSession.mock.calls[1]?.[0]).toEqual(createSession.mock.calls[0]?.[0]);
+  expect(router.state.location.pathname).toBe('/sessions/session_9');
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(setNewConversationModel).not.toHaveBeenCalled();
 });
 
 it('lets the group name a session without a run; its row says neither that nor "no runs"', async () => {

@@ -775,12 +775,16 @@ it('accepts a start snapshot on a new request, and saving a non-queued entry sta
     intent: 'next',
     text: 'Started by the screen.',
     state: 'started',
-    runId: 'run_screen',
+    runId: null,
     commandId: 'cmd_screen',
     start: START,
   });
   expect(sent.status).toBe(201);
-  expect(sent.body.session.entries.at(-1)).toMatchObject({ intent: 'next', start: START });
+  expect(sent.body.session.entries.at(-1)).toMatchObject({
+    intent: 'next',
+    runId: null,
+    start: START,
+  });
   const refused = await s.send('POST', `/sessions/${session.sessionId}/entries`, {
     intent: 'next',
     text: 'Refused by the server.',
@@ -1779,3 +1783,57 @@ it.each([true, false])(
     }
   },
 );
+
+it('replays the original queue submission after its automatic start without starting again', async () => {
+  const s = await setup();
+  const { sessionId } = await s.session();
+  const submission = {
+    intent: 'queue',
+    state: 'queued',
+    text: 'Queued request',
+    start: START,
+    commandId: 'cmd_queued',
+  };
+  const post = (body: unknown) => s.send('POST', `/sessions/${sessionId}/entries`, body);
+  const first = await post(submission);
+  expect(first.status).toBe(201);
+  const entry = await s.settledEntry(sessionId, first.body.session.entries[0].entryId);
+  expect(entry?.state).toBe('started');
+  await s.ended(entry?.runId ?? null);
+  const retry = await post(submission);
+  expect(retry.status).toBe(201);
+  expect(retry.body.session.entries).toEqual([entry]);
+  expect((await post({ ...submission, text: 'Different' })).status).toBe(400);
+  expect(s.runsOf(sessionId)).toHaveLength(1);
+});
+
+it('rejects foreign or missing runs and executions on entry creation and updates', async () => {
+  const s = await setup();
+  const a = await s.session();
+  const b = await s.session();
+  const { runId } = await s.ask(b.sessionId, 'cmd_owned');
+  const projection = await s.ended(runId);
+  const executionId = projection.executionOrder[0];
+  expect(executionId).toBeTruthy();
+  const entry = await s.queue(a.sessionId, 'Waiting');
+  const url = `/sessions/${a.sessionId}/entries`;
+  const input = { intent: 'next', text: 'Request', state: 'started' };
+  for (const target of ['missing', runId]) {
+    expect.soft((await s.send('POST', url, { ...input, runId: target })).status).toBe(404);
+    expect
+      .soft(
+        (await s.send('PATCH', url + '/' + entry.entryId, { state: 'started', runId: target }))
+          .status,
+      )
+      .toBe(404);
+  }
+  expect((await s.repository.getSession(a.sessionId))?.entries).toEqual([entry]);
+  const owned = `/sessions/${b.sessionId}/entries`;
+  for (const ref of [
+    { runId, executionId: 'missing' },
+    { executionId, runId: null },
+  ]) {
+    expect((await s.send('POST', owned, { ...input, ...ref })).status).toBe(404);
+  }
+  expect((await s.send('POST', owned, { ...input, runId, executionId })).status).toBe(201);
+});

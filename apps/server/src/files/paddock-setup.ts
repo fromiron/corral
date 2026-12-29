@@ -353,25 +353,6 @@ export class PaddockSetups {
       throw new ToolRefusal('REVISION_CONFLICT', 'the working copy changed');
     if (!copy.command)
       throw new ToolRefusal('TARGET_NOT_FOUND', 'the project has no setup command');
-    const current = this.receipts(sessionId, target.copyGeneration)
-      .map((item) => this.settleGone(item))
-      .find((item) => item.state === 'running' || item.state === 'uncertain');
-    if (current) {
-      const access = this.access.get({ kind: 'user', id: current.operationId });
-      throw new ToolRefusal(
-        'RUN_ALREADY_ACTIVE',
-        'this copy is being set up',
-        access
-          ? this.access.holder(access)
-          : {
-              kind: 'operation',
-              id: current.operationId,
-              sessionId,
-              state: current.state === 'uncertain' ? 'uncertain' : 'active',
-              operationKind: 'setup',
-            },
-      );
-    }
     const command = copy.command;
     const content = await this.content(sessionId, copy, input.operationId, automatic);
     const stored: Stored = {
@@ -381,20 +362,55 @@ export class PaddockSetups {
       exitCode: null,
       cleanupConfirmed: false,
     };
-    const admitted = this.operations.admit(
-      { operationId: input.operationId, target: input.target, kind: 'setup', requestHash },
-      copy.path,
-      stored,
-    );
+    const admitted = this.db
+      .transaction(() => {
+        if (canonicalJson(this.copy(sessionId)?.target ?? null) !== canonicalJson(target))
+          throw new ToolRefusal('REVISION_CONFLICT', 'The working copy changed');
+        const current = this.receipts(sessionId, target.copyGeneration)
+          .map((item) => this.settleGone(item))
+          .find((item) => item.state === 'running' || item.state === 'uncertain');
+        if (current && current.operationId !== input.operationId) {
+          const access = this.access.get({ kind: 'user', id: current.operationId });
+          throw new ToolRefusal(
+            'RUN_ALREADY_ACTIVE',
+            'this copy is being set up',
+            access
+              ? this.access.holder(access)
+              : {
+                  kind: 'operation',
+                  id: current.operationId,
+                  sessionId,
+                  state: current.state === 'uncertain' ? 'uncertain' : 'active',
+                  operationKind: 'setup',
+                },
+          );
+        }
+        return this.operations.admit(
+          { operationId: input.operationId, target: input.target, kind: 'setup', requestHash },
+          copy.path,
+          stored,
+        );
+      })
+      .immediate();
     if (!admitted.admitted) return this.summary(admitted.receipt);
+    const reservation = this.operations.reserveLaunch(input.operationId);
     try {
-      await this.launch(sessionId, input.operationId, stored, copy, command, content.dispatch);
+      const shell = await resolveShellCommand(command);
+      if (reservation.cancelled)
+        this.end(sessionId, input.operationId, 'cancelled', {
+          ...stored,
+          reason: 'stopped',
+          cleanupConfirmed: true,
+        });
+      else await this.launch(sessionId, input.operationId, stored, copy, shell, content.dispatch);
     } catch {
-      this.end(sessionId, input.operationId, 'failed', {
+      this.end(sessionId, input.operationId, reservation.cancelled ? 'cancelled' : 'failed', {
         ...stored,
-        reason: 'launch_failed',
+        reason: reservation.cancelled ? 'stopped' : 'launch_failed',
         cleanupConfirmed: true,
       });
+    } finally {
+      reservation.finish();
     }
     return this.summary(this.receipt(sessionId, input.operationId));
   }
@@ -404,10 +420,9 @@ export class PaddockSetups {
     operationId: string,
     stored: Stored,
     copy: SetupCopy,
-    command: string,
+    shell: Awaited<ReturnType<typeof resolveShellCommand>>,
     dispatch: () => Promise<() => void>,
   ) {
-    const shell = await resolveShellCommand(command);
     const environment = setupEnvironment(
       this.options.environment?.() ?? process.env,
       copy.sourceDir,
@@ -436,10 +451,16 @@ export class PaddockSetups {
       dispatch,
     );
     void launched.completion.then(
-      (report) => this.completed(sessionId, operationId, report),
-      () => this.end(sessionId, operationId, 'uncertain', { ...this.stored(operationId) }),
+      (report) => {
+        if (this.db.open) this.completed(sessionId, operationId, report);
+      },
+      () => {
+        if (this.db.open)
+          this.end(sessionId, operationId, 'uncertain', { ...this.stored(operationId) });
+      },
     );
     await launched.started;
+    if (!this.db.open) return;
     const pid = this.runtime.pid(operationId);
     if (!pid) return;
     const running: Stored = {
@@ -461,7 +482,7 @@ export class PaddockSetups {
         : process.platform === 'linux'
           ? await waitForPtySession(observePtyLaunch(pid, operationId, linuxBootId() ?? ''))
           : undefined;
-      if (processIdentity)
+      if (processIdentity && this.db.open)
         this.operations.updateRunning(operationId, {
           ...this.stored(operationId),
           processIdentity,
@@ -541,9 +562,10 @@ export class PaddockSetups {
     const stored = receipt.result as Stored;
     if (receipt.state === 'running')
       this.operations.updateRunning(receipt.operationId, { ...stored, stopReason: why });
+    const starting = this.operations.cancelLaunch(receipt.operationId);
     const live = this.runtime.stop(receipt.operationId);
-    if (live) {
-      await live;
+    if (live || starting) {
+      await Promise.all([starting, live]);
       return this.summary(this.receipt(sessionId, receipt.operationId));
     }
     if (stored.processIdentity && (await cleanupPtySession(stored.processIdentity))) {

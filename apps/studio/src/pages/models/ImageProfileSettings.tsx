@@ -111,7 +111,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
       }
     >
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -252,7 +252,7 @@ export function ImageProfileSettings({ modelProfiles }: { modelProfiles: ModelPr
               {/* Image generation is authorized by an API key only, never a subscription. */}
               {modelProfiles.find((profile) => profile.profileId === draft.modelProfileId)
                 ?.method === 'oauth' ? (
-                <p className="text-danger">{t('needsApiKey')}</p>
+                <p className="text-destructive">{t('needsApiKey')}</p>
               ) : null}
             </div>
             <div className="flex flex-col gap-1 text-caption">

@@ -27,6 +27,7 @@ import { startCorralServer } from '../src/app.ts';
 import type { GhResult } from '../src/pull-requests/gh.ts';
 import { systemTimers } from '../src/runtime.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage } from '../src/testing.ts';
+import { checkVersion } from './fixtures/workspace-checks.ts';
 
 vi.setConfig({ testTimeout: 45_000, hookTimeout: 45_000 });
 
@@ -499,6 +500,33 @@ it('stopping live notes cancels the ACP secretary and leaves the posted Pi reply
   }, wait);
 });
 
+it('keeps disabled ACP model IDs scoped to their registration and blocks saved choices before launch', async () => {
+  const first = await f.registerFixture();
+  const second = await f.registerFixture();
+  const configure = (modelId: string, enabled: boolean) =>
+    f.api().configureExternalAgent(first.agentId, { modelAvailability: { modelId, enabled } });
+  await f.api().configureExternalAgent(first.agentId, { customModels: ['gemini-pro', 'other'] });
+  await configure('gemini-pro', false);
+  await configure('other', false);
+  await f.restart();
+  const agents = (await f.api().externalAgents()).agents;
+  expect(agents.find((a) => a.agentId === first.agentId)).toMatchObject({
+    customModels: ['gemini-pro', 'other'],
+    disabledModels: ['gemini-pro', 'other'],
+  });
+  expect(agents.find((a) => a.agentId === second.agentId)?.disabledModels ?? []).toEqual([]);
+  const saved = f.external(first.agentId, '@say configured', true, {
+    model: { configId: 'model', value: 'gemini-pro' },
+  });
+  expect(await f.start(saved)).toMatchObject({
+    runId: null,
+    receipt: { error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/off/i) } },
+  });
+  expect(f.log()).toEqual([]);
+  expect((await configure('gemini-pro', true)).disabledModels).toEqual(['other']);
+  expect((await f.finish(f.start(saved))).status).toBe('succeeded');
+});
+
 it('applies an edited ACP environment to a fresh process on the next request', async () => {
   const agent = await f.registerScript(`
     import { appendFileSync } from 'node:fs';
@@ -842,6 +870,38 @@ it('recovers the same single-writer copy after a deaf ACP worker is confirmed st
     }),
   );
 });
+
+it.each([
+  { limit: 'UTF-8', text: '가'.repeat(6000) },
+  { limit: 'UTF-16', text: 'a'.repeat(8110) },
+])(
+  'omits whole oversized turns at the $limit limit when an ACP session cannot be restored',
+  async ({ text }) => {
+    const agent = await f.registerV1Fixture();
+    let throughRunId: string | undefined;
+    const run = async (brief: string) => {
+      const request = {
+        ...f.external(agent.agentId, brief),
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      };
+      const result = await f.finish(f.start(request));
+      expect(result.status).toBe('succeeded');
+      throughRunId = result.runId;
+    };
+    await run(text + '\n@say ok');
+    await run('@say recent');
+    await f.restart();
+    await run('@say next');
+    const prompt = String(
+      f
+        .log()
+        .filter((entry) => entry.event === 'prompt')
+        .at(-1)?.text,
+    );
+    expect(prompt).toContain('recent');
+    expect(prompt).not.toContain(text);
+  },
+);
 
 it('retires only idle ACP groups, ignores stale timers and loads the stored session afterwards', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
@@ -1467,6 +1527,7 @@ it('shows the exact ACP and Pi attempts when drafting a PR from the ACP comparis
   expect((await f.finish({ ...b, receipt: {} })).status).toBe('succeeded');
   const tree = await commitPrHead(b.sessionId, b.runId, copy);
   await f.files().configure('default', {
+    ...checkVersion(await f.files().binding('default')),
     verifyCommands: [
       {
         id: 'pr-evidence-check',
