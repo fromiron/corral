@@ -50,9 +50,11 @@ it('observes the selected element and clips its bounds to the visible viewport',
 });
 
 it('refuses screenshots of fields inside nested open shadow roots', () => {
-  document.body.innerHTML = '<section>Caption<x-panel></x-panel></section>';
-  const section = document.querySelector('section')!;
-  const panel = section.querySelector('x-panel')!.attachShadow({ mode: 'open' });
+  const section = document.body.appendChild(document.createElement('section'));
+  section.append('Caption');
+  const panel = section
+    .appendChild(document.createElement('x-panel'))
+    .attachShadow({ mode: 'open' });
   const host = panel.appendChild(document.createElement('x-field'));
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = '<input value="private">';
@@ -66,11 +68,11 @@ it('refuses screenshots of fields inside nested open shadow roots', () => {
 });
 
 it('refuses a screenshot only while an unrelated shadow editor overlaps the selection', () => {
-  document.body.innerHTML = '<button>Save</button><x-panel></x-panel>';
-  select(document.querySelector('button')!);
-  const root = document.querySelector('x-panel')!.attachShadow({ mode: 'open' });
-  root.innerHTML = '<div contenteditable>Private</div>';
-  const box = vi.spyOn(root.firstElementChild!, 'getBoundingClientRect');
+  select(document.body.appendChild(document.createElement('button')));
+  const host = document.body.appendChild(document.createElement('x-panel'));
+  const editor = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('div'));
+  editor.setAttribute('contenteditable', '');
+  const box = vi.spyOn(editor, 'getBoundingClientRect');
   box.mockReturnValue(new DOMRect(112, 18, 40, 20));
   expect(observe(20, 30, false).screenshotSafe).toBe(true);
   box.mockReturnValue(new DOMRect(111, 18, 40, 20));
