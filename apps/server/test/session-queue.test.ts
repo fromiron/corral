@@ -775,12 +775,16 @@ it('accepts a start snapshot on a new request, and saving a non-queued entry sta
     intent: 'next',
     text: 'Started by the screen.',
     state: 'started',
-    runId: 'run_screen',
+    runId: null,
     commandId: 'cmd_screen',
     start: START,
   });
   expect(sent.status).toBe(201);
-  expect(sent.body.session.entries.at(-1)).toMatchObject({ intent: 'next', start: START });
+  expect(sent.body.session.entries.at(-1)).toMatchObject({
+    intent: 'next',
+    runId: null,
+    start: START,
+  });
   const refused = await s.send('POST', `/sessions/${session.sessionId}/entries`, {
     intent: 'next',
     text: 'Refused by the server.',

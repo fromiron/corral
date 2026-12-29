@@ -63,7 +63,20 @@ function repository(db: Database.Database, clock = new FakeClock()) {
 describeRunStoreContract('sqlite', () => new SqliteRunStore(openDatabase(':memory:')), {
   recordsProject: true,
 });
-describeCorralRepositoryContract('sqlite', () => repository(openDatabase(':memory:')));
+describeCorralRepositoryContract('sqlite', () => {
+  const db = openDatabase(':memory:');
+  const runs = new SqliteRunStore(db);
+  return Object.assign(repository(db), {
+    seedRun(sessionId: string, runId: string) {
+      runs.insertRun({
+        sessionId,
+        runId,
+        snapshot: runSnapshot({ requestId: 'request_' + runId }),
+        projection: { ...emptyProjection(runId), status: 'succeeded' },
+      });
+    },
+  });
+});
 describeTransportContract(
   'in-process over SQLite',
   (agents) =>
@@ -144,7 +157,7 @@ describe('SQLite schema upgrades', () => {
       db.close();
 
       const upgraded = openDatabase(file);
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(2);
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
       expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
       expect(await repository(upgraded).getSession(created.session.sessionId)).toEqual(session);
       expect(new SqliteRunStore(upgraded).readEvents(runId, 0)).toEqual(events);
@@ -153,6 +166,21 @@ describe('SQLite schema upgrades', () => {
       );
     },
   );
+
+  it('upgrades a v2 workspace without discarding existing orphaned drafts', () => {
+    const file = tempFile();
+    const db = legacyDatabase(file, 'all');
+    db.pragma('user_version = 2');
+    db.prepare(
+      `INSERT INTO review_comments VALUES ('draft','deleted','a','b','path','after',1,1,'quote','body','draft',NULL,'t','t')`,
+    ).run();
+    db.close();
+    expect(() => openReadOnlyDatabase(file)).toThrow(/writable.*upgrade/i);
+    const upgraded = openDatabase(file);
+    expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
+    expect(upgraded.prepare('SELECT id FROM review_comments').pluck().all()).toEqual(['draft']);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+  });
 
   it('drops the retired work_sessions.playbook_json column when migrating v1 to v2', async () => {
     const file = tempFile();
@@ -175,7 +203,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(2);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
       sessionId: created.session.sessionId,
@@ -196,7 +224,7 @@ describe('SQLite schema upgrades', () => {
     );
   });
 
-  it('requires a writable upgrade before reading history and never repairs v2 on reopen', () => {
+  it('requires a writable upgrade before reading history and never repairs the current version on reopen', () => {
     const file = tempFile();
     legacyDatabase(file).close();
     expect(() => trackDatabase(openReadOnlyDatabase(file))).toThrow(/writable.*upgrade/i);
@@ -412,7 +440,7 @@ describe('SQLite database', () => {
   it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
     expect(db.pragma('application_id', { simple: true })).toBe(0x43524c50);
-    expect(db.pragma('user_version', { simple: true })).toBe(2);
+    expect(db.pragma('user_version', { simple: true })).toBe(3);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
@@ -472,7 +500,7 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it.each(['application_id = 123', 'user_version = 0', 'user_version = 3', 'user_version = 999'])(
+  it.each(['application_id = 123', 'user_version = 0', 'user_version = 4', 'user_version = 999'])(
     'refuses %s for writing and read-only history without changes',
     (pragma) => {
       const file = tempFile();

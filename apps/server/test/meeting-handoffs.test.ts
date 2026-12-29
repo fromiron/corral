@@ -2,10 +2,15 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { MeetingHandoffRequest, Receipt } from '@corral/contracts';
-import { openDatabase, SqliteCorralRepository } from '@corral/storage-sqlite';
-import { FakeClock } from '@corral/testkit';
+import { emptyProjection } from '@corral/core';
+import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, runSnapshot } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
-import { type MeetingHandoffDeps, MeetingHandoffService } from '../src/meeting-handoffs.ts';
+import {
+  type MeetingHandoffDeps,
+  MeetingHandoffService,
+  type MeetingHandoffStart,
+} from '../src/meeting-handoffs.ts';
 
 const databases: ReturnType<typeof openDatabase>[] = [];
 const directories: string[] = [];
@@ -69,11 +74,21 @@ async function setup(path = ':memory:') {
     source.session.sessionId,
   );
   const starts = new Map<string, { runId: string | null; receipt: Receipt }>();
-  const start = vi.fn<MeetingHandoffDeps['start']>(async (input) => {
-    const result = { runId: 'run_1', receipt: accepted(input.commandId) };
+  const recordStart = (
+    input: MeetingHandoffStart,
+    result = { runId: 'run_1', receipt: accepted(input.commandId) },
+    database = db,
+  ) => {
+    new SqliteRunStore(database).insertRun({
+      runId: result.runId,
+      sessionId: input.sessionId,
+      snapshot: runSnapshot(),
+      projection: { ...emptyProjection(result.runId), status: 'succeeded' },
+    });
     starts.set(input.commandId, result);
     return result;
-  });
+  };
+  const start = vi.fn<MeetingHandoffDeps['start']>(async (input) => recordStart(input));
   const activeRun = vi.fn(() => false);
   let cancelled = false;
   const cancelStart = vi.fn(async () => {
@@ -123,6 +138,7 @@ async function setup(path = ':memory:') {
     activeRun,
     cancelStart,
     starts,
+    recordStart,
     discuss,
   };
 }
@@ -259,7 +275,7 @@ it('repeats a new-session command without another session, entry or run, includi
 it('reconciles a lost start response from its receipt without dispatching again', async () => {
   const f = await setup();
   f.start.mockImplementationOnce(async (input) => {
-    f.starts.set(input.commandId, { runId: 'run_1', receipt: accepted(input.commandId) });
+    f.recordStart(input);
     throw new Error('connection dropped');
   });
   expect(await f.service.send(f.source.sessionId, f.request)).toMatchObject({
@@ -280,7 +296,7 @@ it('cancellation wins a start race and later resends never restart it', async ()
     (input) =>
       new Promise((resolve) => {
         finish = (result) => {
-          f.starts.set(input.commandId, result);
+          f.recordStart(input, result);
           resolve(result);
         };
       }),
@@ -655,7 +671,7 @@ it('a cancelled start whose response is lost still cancels the committed run', a
     await new Promise<void>((resolve) => {
       finish = resolve;
     });
-    f.starts.set(input.commandId, { runId: 'run_1', receipt: accepted(input.commandId) });
+    f.recordStart(input);
     throw new Error('lost response');
   });
   const sending = f.service.send(f.source.sessionId, f.request);
@@ -682,6 +698,7 @@ it('reopens a persisted draft receipt and starts the original target and entry',
   const repository = new SqliteCorralRepository(reopened, {
     clock: f.deps.clock,
   });
+  f.start.mockImplementationOnce(async (input) => f.recordStart(input, undefined, reopened));
   const service = new MeetingHandoffService(reopened, repository, f.deps);
   expect(service.receipt(f.source.sessionId, f.request.commandId)).toEqual(draft);
   expect(

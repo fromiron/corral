@@ -33,7 +33,9 @@
 | `GET /projects/:projectId/workspace/check-candidates` | 세션 없이 [연결된 원본의 검사 후보](workbench.md#저장소가-제공하는-실행-내용)를 읽는다. 응답은 `bindingId`, `checksRevision`, `packageManager`, `candidates`다. 원본이 연결되지 않았으면 404다. 파일을 읽지 못하거나 패키지 관리자를 확인할 수 없으면 `packageManager`는 `null`이고 `candidates`는 빈 배열이다. `reason`은 각각 `manifest_unavailable`, `manager_ambiguous`다. |
 | `PATCH /projects/:projectId/workspace` | `verifyCommands`로 [로컬 검사](../../packages/contracts/src/project-tools.ts) 목록 전체를 교체할 때는 빈 목록이라도 `expectedBindingId`와 `expectedChecksRevision`을 함께 보낸다. 누락하면 400, 폴더 연결이나 등록 설정 버전이 달라지면 어떤 설정도 쓰기 전에 `409 REVISION_CONFLICT`로 거절한다. 목록을 생략하면 기존 검사를 유지한다. 준비 명령의 `setupRevision`과 검토한 내용의 `expectedHash`는 별도로 검사한다. |
 | `GET /sessions/:sessionId/runs/:runId/result-bundle` | [관측한 명령](features/proof-brief.md#실행-중-관측한-명령)은 로컬 Studio에서 사용자가 선택한 실행을 조회할 때만 제공한다. |
-| `POST /sessions/:sessionId/feedback` | 검토 의견의 전송 결과를 기록한다. 실행 중 지시나 다음 실행에 쓴 `commandId`를 함께 보내면 같은 요청을 재시도할 때 최초의 `201 { batchId }`를 돌려준다. 의견 ID의 순서와 중복은 무시한다. 새 배치의 세션이 없거나 의견 하나라도 그 세션에 없으면 `404 TARGET_NOT_FOUND`로 거절하고 명령 ID를 사용하지 않는다. 같은 작업 공간에서 같은 명령 ID로 세션, 의견 ID 집합, `intent`, `runId`, `executionId`, `text`, `sent`, `detail` 중 하나라도 바꾸면 `409 IDEMPOTENCY_CONFLICT`다. `commandId`를 생략하면 호출마다 새 배치를 만든다. |
+| `POST /sessions/:sessionId/comments` | 저장 시점에 공개된 대화에만 검토 의견을 추가한다. 삭제됐거나 아직 공개되지 않은 대화에는 `404 TARGET_NOT_FOUND`를 반환한다. |
+| `POST /sessions/:sessionId/entries`, `PATCH /sessions/:sessionId/entries/:entryId` | 실행 연결은 생략할 수 있다. 지정한 실행이 그 대화에 없거나 실행 단위가 해당 실행에 없으면 `404 TARGET_NOT_FOUND`로 거절한다. 대기 요청은 자동 시작 후에도 같은 명령 ID와 원래 입력으로 재시도하면 기존 항목을 반환한다. |
+| `POST /sessions/:sessionId/feedback` | 검토 의견의 전송 결과를 기록한다. 실행 중 지시나 다음 실행에 쓴 `commandId`를 함께 보내면 같은 요청을 재시도할 때 최초의 `201 { batchId }`를 돌려준다. 의견 ID의 순서와 중복은 무시한다. 새 배치에서 대화나 의견을 찾을 수 없거나, 지정한 실행이 그 대화에 속하지 않거나 실행 단위가 해당 실행에 속하지 않으면 `404 TARGET_NOT_FOUND`로 거절하고 명령 ID를 사용하지 않는다. 같은 작업 공간에서 같은 명령 ID로 세션, 의견 ID 집합, `intent`, `runId`, `executionId`, `text`, `sent`, `detail` 중 하나라도 바꾸면 `409 IDEMPOTENCY_CONFLICT`다. `commandId`를 생략하면 호출마다 새 배치를 만든다. |
 | `GET /runs/:runId/evidence` | 명령의 `changedFiles`는 확인한 변경 파일 수다. 변경이 없으면 0이고 실행 후 기록이 없거나 저장소나 비교 결과를 확인하지 못하면 `null`이다. |
 | `GET /sessions/:sessionId/snapshot-verifications` | [직접 모드 검사](../../packages/contracts/src/verification.ts)의 `{ target, records }`를 반환한다. 직접 모드로 확인한 경우에만 `target`에 `bindingId`, `identity`, `checksRevision`이 있고 그 밖에는 `null`이다. 폴더를 캡처하지 않는다. 최근 50건을 최신순으로 돌려주며 각 기록에 당시 명령, `tree`, `capturedAt`, `report`, `output`과 해당 명령의 등록 변경 여부 `configChanged`를 담는다. |
 | `POST /sessions/:sessionId/snapshot-verifications` | `operationId`, `commandId`와 조회한 대상의 `expectedBindingId`, `expectedIdentity`, `expectedChecksRevision`을 보낸다. 접수하면 `202 { verificationId }`다. 응답을 잃으면 같은 세션에서 같은 본문을 재전송한다. 이미 접수한 작업은 기존 ID를 돌려주고 입력을 바꾸면 `409 IDEMPOTENCY_CONFLICT`다. 새 요청에서 대상이나 등록 설정 버전이 바뀌면 `409 REVISION_CONFLICT`다. [캡처 조건](workbench.md#직접-모드의-스냅숏-검사)을 충족해야 한다. |
@@ -42,6 +44,7 @@
 | `POST /sessions/:sessionId/verifications` | 의존성 준비를 거절할 때는 `CAPABILITY_DENIED`와 [사유](../../packages/contracts/src/verification.ts)를 돌려준다. 지원하지 않거나 Git이 추적하지 않는 입력은 `preparation_inputs_unsupported`, 격리 설정과 충돌하면 `preparation_isolation_unsupported`, 필요한 pnpm을 확인하지 못하면 `runtime_unavailable`이다. 등록한 명령의 실행 파일을 찾지 못하면 `404 CHECK_COMMAND_NOT_FOUND`와 명령 이름을 돌려준다. 실행 경로와 인자는 오류에 넣지 않는다. [자동 검사 기록](harness-contract.md#등록-검사와-회귀-근거)은 결과 묶음에서 읽는다. |
 | `GET /sessions/:id/permission-grants` | 실제 대화의 허용만 조회한다. [개별 철회](../../apps/server/src/permission-settings.ts)는 `DELETE /sessions/:id/permission-grants/:originRunId/:approvalId`이며 반복해도 204다. |
 | `POST /runs/:runId/secret-responses` | 전용 요청의 슬롯과 일치해야 한다. 최초 영수증은 값 접수, 이후 실행 기록은 실제 주입을 증명한다. |
+| `POST /documents/import` | 텍스트 문서의 제목이나 본문에 짝이 맞지 않는 UTF-16 서로게이트가 있으면 문서 ID를 만들기 전에 `400 SCHEMA_INVALID`로 거절한다. |
 | `GET /documents/:documentId/source` | 등록된 웹 자료의 원문과 출처를 인증된 JSON으로 제공한다. HTML을 실행하지 않는다. 동일 주소에서 다시 수집해도 과거 자료를 덮지 않는다. |
 
 [준비 진단](../../apps/server/src/files/check-output.ts)은 설치 출력에서 비밀과 사본·원본·도구·전용 경로를 가리고 검사 출력과 같은 크기 제한을 적용한다. 서버 메모리에 최근 사용한 64건만 남긴다. 세션 삭제 시 해당 세션의 진단을, 서버 종료 시 전부 지운다. DB·검사 보고서·도구 결과·실행 근거·이벤트·첨부·수정 요청·PR·내보내기에 포함하지 않는다.
@@ -64,13 +67,13 @@
 [본문을 읽을 권리](../../packages/core/src/artifact-retention.ts)와 파일이 저장돼 있다는 사실은 다르다. 취소 접수나 Run 종료만으로 승인·작업 정리에 필요한 자료를 지우지 않는다. 실행과 효과 정리, 필요한 복구 결정이 끝난 뒤 해당 Run의 본문을 정리한다.
 
 - 최종 결과, 완료된 모델 답변, 검사 출력과 결과 근거는 보존한다. 후속 대화는 원래 요청과 대표 답변으로 이어 간다. 모든 중간 출력을 대화 본문으로 복제하지 않는다.
-- 도구 결과, 외부 자식의 비공개 보고와 조립한 맥락은 [공유 보존 예산](../../apps/server/src/evidence/recorder.ts)을 쓴다. 세션 전체에 기본 2GiB이며 동일 Run을 중복 계산하지 않는다. 세션이 없거나 예산이 부족하면 해당 자료를 보존하지 못할 수 있다. 실행 중이거나 복구 결정을 기다리는 세션, 최근 30일 안에 활동한 세션은 오래된 기록 정리에서 보호한다.
-- 회의 참가자의 최근 성공 답변을 잇는 데 필요한 맥락은 운영용이다. 이를 내보내거나 임의 산출물로 제공하지 않는다. 보존된 체크포인트 기록만으로 재개할 수 있다고 판정하지 않는다.
+- 도구 결과, 외부 자식의 비공개 보고와 조립한 맥락은 [공유 보존 예산](../../apps/server/src/evidence/recorder.ts)을 쓴다. 세션 전체에 기본 2GiB이며 동일 Run을 중복 계산하지 않는다. 세션을 삭제하면 다른 실행의 예약량을 유지하면서 삭제한 세션의 사용량을 돌려준다. 세션이 없거나 예산이 부족하면 해당 자료를 보존하지 못할 수 있다. 실행 중이거나 복구 결정을 기다리는 세션, 최근 30일 안에 활동한 세션은 오래된 기록 정리에서 보호한다.
+- 회의 참가자의 최근 성공 답변을 잇는 데 필요한 맥락은 운영용이다. 같은 참가자의 뒤이은 답변이 블라인드가 아니고 성공했으며 이어서 쓸 수 있는 체크포인트가 있을 때만 이전 맥락을 정리한다. 이를 내보내거나 임의 산출물로 제공하지 않는다. 보존된 체크포인트 기록만으로 재개할 수 있다고 판정하지 않는다.
 - 본문이 해제돼도 버전과 관계를 유지한다. 이미 알려진 버전의 `bodyAvailable: false`를 빈 문자열이나 새 출력으로 대체하지 않는다. [검색](../../apps/server/src/session-search.ts)도 같은 열람 범위를 지킨다. 도구 결과, 내부 호출 내용과 해제된 발췌를 별도로 보관해 검색으로 되살리지 않는다.
 
 ## 공개 실행 기록
 
-[공개 형식](../../packages/core/src/public-history.ts)은 `corral-history`, `formatVersion: 1`이다. 공개 실행 기록은 순번에 따른 재열람용이다. 입력을 되살려 도구를 실행하지 않는다. 지원하지 않는 버전은 거부하며 메타데이터만 있는 이전 기록은 전체 재생으로 취급하지 않는다.
+[공개 형식](../../packages/core/src/public-history.ts)은 `corral-history`, `formatVersion: 1`이다. 공개 실행 기록은 순번에 따른 재열람용이다. 입력을 되살려 도구를 실행하지 않는다. `POST /history/import`는 지원하지 않는 버전, 빈 이벤트 목록과 중복 이벤트 ID를 거절한다. 전체 공개 기록은 재생 결과가 선언한 상태와 실행 단위·산출물·모델 호출 수에 모두 일치해야 한다. 순번·종류·시각만 담은 이전 이벤트 목록은 메타데이터로만 읽는다.
 
 [내보내기](../../packages/core/src/history.ts)는 사용자 메시지, 로컬 경로, 자격 증명, 원문 바이트와 도구 인자를 공개하지 않는다. 가린 본문과 이미 해제한 본문을 구분한다. 회의 결정은 버전 해시와 연결·제외한 기준 수만 싣는다. 비공개 기록은 같은 공개 범위를 보장하지 않으므로 공유용으로 사용하지 않는다.
 

@@ -112,7 +112,8 @@ async function pinThread(
   if (target.projectId !== requester.projectId)
     return refuse('CAPABILITY_DENIED', 'the conversation belongs to another project');
   const { roots } = await deps.folders(target.sessionId, target.projectId);
-  const clean = (text: string) => redactCredentialsAndPaths(text, roots);
+  const clean = (text: string) =>
+    redactCredentialsAndPaths(text, roots).replace(/[\p{Cs}\0]/gu, '�');
   const ended = deps
     .runs(target.sessionId)
     .filter((run) => run.sessionId === target.sessionId && TERMINAL_RUN_STATUSES.has(run.status))

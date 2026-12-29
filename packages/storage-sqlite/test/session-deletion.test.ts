@@ -277,6 +277,15 @@ async function seed() {
   return { ...opened, alpha, beta, media };
 }
 
+function deleteConfirmed(
+  db: ReturnType<typeof database>['db'],
+  sessionId: string,
+  copiesRoot: string,
+) {
+  const preview = previewSessionDeletion(db, sessionId)!;
+  return deleteSessionRecords(db, sessionId, preview.revision, copiesRoot);
+}
+
 const count = (db: ReturnType<typeof database>['db'], sql: string, ...args: unknown[]) =>
   (db.prepare(sql).get(...args) as { n: number }).n;
 
@@ -293,7 +302,7 @@ it('removes one session’s rows and leaves the other session, its runs and the 
     receipt.run(id, tree, now);
     reviewCommand.run(id, id);
   }
-  const removed = deleteSessionRecords(db, alpha.sessionId, 1, dir);
+  const removed = deleteConfirmed(db, alpha.sessionId, dir);
   expect(removed).toEqual({ ok: true });
   expect(db.prepare('SELECT session_id FROM pr_review_session_commands').all()).toEqual([
     { session_id: beta.sessionId },
@@ -391,7 +400,7 @@ it('refuses while a run is unfinished and does not remove the other session', as
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', alpha.sessionId)).toBe(1);
   expect(count(db, 'SELECT COUNT(*) AS n FROM runs WHERE id=?', 'run_beta')).toBe(1);
   db.prepare("UPDATE runs SET status='succeeded' WHERE id='run_open'").run();
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, alpha.sessionId, dir)).toEqual({ ok: true });
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', beta.sessionId)).toBe(1);
   db.close();
 });
@@ -429,7 +438,7 @@ it('keeps a conversation while a finished run still awaits request approval', as
   });
   expect(runs.getWorkRequest(request.requestId)).toEqual(request);
   runs.putWorkRequest({ ...request, phase: 'completed', revision: 2 });
-  expect(deleteSessionRecords(db, sessionId, revision, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, sessionId, dir)).toEqual({ ok: true });
   expect(runs.getWorkRequest(request.requestId)).toBeNull();
   db.close();
 });
@@ -442,7 +451,7 @@ it('a stale revision is a conflict and a repeated delete is not found', async ()
     error: 'conflict',
   });
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', alpha.sessionId)).toBe(1);
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, alpha.sessionId, dir)).toEqual({ ok: true });
   expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({
     ok: false,
     error: 'not_found',
@@ -464,7 +473,7 @@ it('deletes the session another session branched from and keeps the branch', asy
     branch.sessionId,
     now,
   );
-  expect(deleteSessionRecords(db, source.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, source.sessionId, dir)).toEqual({ ok: true });
   expect(count(db, 'SELECT COUNT(*) AS n FROM runs WHERE id=?', 'run_source')).toBe(0);
   expect(count(db, 'SELECT COUNT(*) AS n FROM message_branches')).toBe(0);
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', branch.sessionId)).toBe(1);
@@ -474,7 +483,7 @@ it('deletes the session another session branched from and keeps the branch', asy
 
 it('keeps a meeting handoff for the session that remains and names the deleted side', async () => {
   const { db, dir, alpha, beta } = await seed();
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, alpha.sessionId, dir)).toEqual({ ok: true });
   const row = db
     .prepare('SELECT payload_json FROM meeting_handoffs WHERE command_id=?')
     .get('handoff_1') as { payload_json: string };
@@ -485,7 +494,7 @@ it('keeps a meeting handoff for the session that remains and names the deleted s
   expect(payload.receipt.sourceTitle).toBe('Alpha');
   expect(payload.receipt.targetSessionId).toBe(beta.sessionId);
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', beta.sessionId)).toBe(1);
-  expect(deleteSessionRecords(db, beta.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, beta.sessionId, dir)).toEqual({ ok: true });
   expect(count(db, 'SELECT COUNT(*) AS n FROM meeting_handoffs')).toBe(0);
   db.close();
 });
@@ -499,7 +508,7 @@ it('removes that session’s generated media bytes and its file in a temp direct
     generatedMedia: 1,
     unfinishedRunIds: [],
   });
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, alpha.sessionId, dir)).toEqual({ ok: true });
   expect(existsSync(media.alpha)).toBe(false);
   expect(existsSync(media.beta)).toBe(true);
   expect(count(db, 'SELECT COUNT(*) AS n FROM generated_media WHERE run_id=?', 'run_alpha')).toBe(
@@ -512,7 +521,7 @@ it('removes that session’s generated media bytes and its file in a temp direct
 it('leaves a recorded copy path outside the copies folder on disk', async () => {
   const { db, dir, alpha, media } = await seed();
   const copies = join(dir, 'copies');
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, copies)).toEqual({ ok: true });
+  expect(deleteConfirmed(db, alpha.sessionId, copies)).toEqual({ ok: true });
   expect(existsSync(media.alpha)).toBe(true);
   expect(count(db, 'SELECT COUNT(*) AS n FROM work_sessions WHERE id=?', alpha.sessionId)).toBe(0);
   db.close();
@@ -556,7 +565,8 @@ it('names the checkpoints, reviews and source folder changes the session would l
   integration.run('integ_stuck', alpha.sessionId, tree, tree, 'partial', now, now);
   written.run('integ_stuck', 'a.txt', 'reverted');
   written.run('integ_stuck', 'b.txt', 'revert_conflict');
-  expect(previewSessionDeletion(db, alpha.sessionId)).toMatchObject({
+  const preview = previewSessionDeletion(db, alpha.sessionId)!;
+  expect(preview).toMatchObject({
     checkpoints: 2,
     sourceCheckpoints: 1,
     revertibleIntegrations: 2,
@@ -570,7 +580,14 @@ it('names the checkpoints, reviews and source folder changes the session would l
     revertibleIntegrations: 1,
     reviewComments: 0,
   });
-  expect(deleteSessionRecords(db, alpha.sessionId, 1, dir)).toEqual({ ok: true });
+  db.prepare(
+    "UPDATE integration_files SET outcome='reverted' WHERE integration_id='integ_stuck'",
+  ).run();
+  expect(deleteSessionRecords(db, alpha.sessionId, preview.revision, dir)).toEqual({
+    ok: false,
+    error: 'conflict',
+  });
+  expect(deleteConfirmed(db, alpha.sessionId, dir)).toEqual({ ok: true });
   expect(
     count(db, 'SELECT COUNT(*) AS n FROM file_checkpoints WHERE session_id=?', alpha.sessionId),
   ).toBe(0);

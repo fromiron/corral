@@ -50,6 +50,7 @@ export interface EvidenceRecorderOptions {
   dataDir: string;
   liveRuns: () => boolean;
   budgetBytes?: number;
+  canContinueMeeting?: (runId: string) => boolean;
   onFinished?: (runId: string, sessionId: string) => void;
 }
 
@@ -94,7 +95,7 @@ export class EvidenceRecorder implements EvidenceSink {
   private pendingEnds = 0;
   private readonly reserved = new Map<string, { sessionId: string; bytes: number }>();
   private readonly refused = new Map<string, { sessionId: string; bytes: number }>();
-  private readonly decided = new Map<string, boolean>();
+  private readonly canContinueMeeting: EvidenceRecorderOptions['canContinueMeeting'];
   private total = 0;
   private demand = 0;
   private disk: { at: number; low: boolean } | null = null;
@@ -110,11 +111,21 @@ export class EvidenceRecorder implements EvidenceSink {
     this.liveRuns = options.liveRuns;
     this.budget = options.budgetBytes ?? EVIDENCE_BUDGET_BYTES;
     this.onFinished = options.onFinished;
+    this.canContinueMeeting = options.canContinueMeeting;
   }
 
   start() {
-    this.total = this.store.tierBTotal();
+    this.reconcileBudget();
     this.checkBudget();
+  }
+
+  private reconcileBudget() {
+    this.total = this.store.tierBTotal();
+    for (const [runId, reservation] of this.reserved) {
+      if (this.store.facts(runId)?.sessionId === reservation.sessionId)
+        this.total += reservation.bytes;
+      else this.reserved.delete(runId);
+    }
   }
 
   push(ref: EvidenceRef) {
@@ -137,8 +148,9 @@ export class EvidenceRecorder implements EvidenceSink {
       ? true
       : this.refused.has(runId)
         ? false
-        : (this.decided.get(runId) ?? this.store.tierBDecision(runId));
+        : this.store.tierBDecision(runId);
     if (earlier !== undefined) return earlier;
+    if (this.total + bytes > this.budget) this.reconcileBudget();
     if (this.total + bytes > this.budget) {
       this.refused.set(runId, { sessionId, bytes });
       this.demand = Math.max(this.demand, bytes);
@@ -419,8 +431,8 @@ export class EvidenceRecorder implements EvidenceSink {
           refusedBytes: this.refused.get(runId)?.bytes ?? null,
         });
       this.runs.delete(runId);
-      if (this.reserved.delete(runId) || recovery?.previousBytes) this.decided.set(runId, true);
-      if (this.refused.delete(runId)) this.decided.set(runId, false);
+      this.reserved.delete(runId);
+      this.refused.delete(runId);
     } catch {
       if (recovery) return;
       finishedFor = null;
@@ -475,16 +487,19 @@ export class EvidenceRecorder implements EvidenceSink {
   private pruneOne() {
     try {
       if (this.closed || this.liveRuns()) return this.pruned();
+      this.reconcileBudget();
       const now = this.clock.nowIso();
       const target =
         this.total + this.demand > this.budget &&
-        this.store.nextRelease(new Date(Date.parse(now) - QUIET_MS).toISOString());
+        this.store.nextRelease(
+          new Date(Date.parse(now) - QUIET_MS).toISOString(),
+          this.canContinueMeeting,
+        );
       if (!target) {
         this.demand = 0;
         return this.pruned();
       }
       this.store.release(target, now);
-      this.decided.set(target.runId, false);
       this.total = Math.max(0, this.total - target.bytes);
       setImmediate(() => this.pruneOne());
     } catch {

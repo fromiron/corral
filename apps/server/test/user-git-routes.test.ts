@@ -2251,13 +2251,13 @@ it('worktree cleanup on deletion keeps a dirty conversation, then removes its cl
   const s = await fixture({ clock: new FakeClock() });
   const [copy] = s.copies;
   assert(copy);
-  const del = async () => {
-    const session = await s.repository.getSession(copy.sessionId);
-    assert(session);
+  const del = async (expectedRevision?: number) => {
+    const revision =
+      expectedRevision ?? (await s.repository.deletionPreview(copy.sessionId)).revision;
     return cleanupHttp(
       s,
       '/api/v1/sessions/' + copy.sessionId,
-      { expectedRevision: session.revision },
+      { expectedRevision: revision },
       'DELETE',
     );
   };
@@ -2272,6 +2272,18 @@ it('worktree cleanup on deletion keeps a dirty conversation, then removes its cl
   });
   expect(existsSync(copy.path)).toBe(true);
   unlinkSync(join(copy.path, 'mine'));
+  const before = await s.repository.deletionPreview(copy.sessionId);
+  const recorded = await s.repository.addSessionEntry(copy.sessionId, {
+    intent: 'next',
+    state: 'refused',
+    text: 'Preserve this entry',
+  });
+  assert(recorded.ok);
+  expect((await del(before.revision)).status).toBe(409);
+  expect(existsSync(copy.path)).toBe(true);
+  expect((await s.repository.getSession(copy.sessionId))?.entries).toEqual(
+    recorded.session.entries,
+  );
   expect((await del()).status).toBe(204);
   await cleanupReceipt(s, copy.sessionId, { outcome: 'removed', rule: 'conversation_deleted' });
   expect(existsSync(copy.path)).toBe(false);

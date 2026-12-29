@@ -350,28 +350,45 @@ it.each(['running', 'awaiting_user'])(
   },
 );
 
-it('retries checkpoint cleanup after the session deletion has committed', async () => {
-  const { root, server, call, repository } = await signedIn('corral-pending-delete-');
-  const created = await repository.createSession({ projectId: 'default', title: 'Checkpoints' });
-  assert(created.ok);
-  const { sessionId } = created.session;
-  const preview = await repository.deletionPreview(sessionId);
-  const directory = directCheckpointDirectory(join(root, 'copies'), sessionId);
-  mkdirSync(directory, { recursive: true });
-  const body = join(directory, 'snapshot');
-  writeFileSync(body, 'pending');
-  const remove = () =>
-    call(server.url + '/api/v1/sessions/' + sessionId, {
-      method: 'DELETE',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ expectedRevision: preview.revision }),
-    });
-  storage.blockedPath = directory;
-  expect((await remove()).status).toBe(503);
-  expect(await repository.getSession(sessionId)).toBeNull();
-  expect(existsSync(body)).toBe(true);
-  storage.blockedPath = '';
-  expect((await remove()).status).toBe(204);
-  expect(existsSync(body)).toBe(false);
-  expect((await remove()).status).toBe(404);
-});
+it.each(['retry', 'restart'])(
+  'finishes pending checkpoint cleanup on %s after committing deletion',
+  async (recovery) => {
+    const { root, server, call, repository } = await signedIn('corral-pending-delete-');
+    const created = await repository.createSession({ projectId: 'default', title: 'Checkpoints' });
+    assert(created.ok);
+    const { sessionId } = created.session;
+    const preview = await repository.deletionPreview(sessionId);
+    const directory = directCheckpointDirectory(join(root, 'copies'), sessionId);
+    mkdirSync(directory, { recursive: true });
+    const body = join(directory, 'snapshot');
+    writeFileSync(body, 'pending');
+    const remove = (expectedRevision = preview.revision) =>
+      call(server.url + '/api/v1/sessions/' + sessionId, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expectedRevision }),
+      });
+    storage.blockedPath = directory;
+    expect((await remove()).status).toBe(503);
+    expect(await repository.getSession(sessionId)).toBeNull();
+    expect(existsSync(body)).toBe(true);
+    storage.blockedPath = '';
+    if (recovery === 'retry') {
+      expect((await remove(preview.revision + 1)).status).toBe(409);
+      expect(existsSync(body)).toBe(true);
+      expect((await remove()).status).toBe(204);
+      expect((await remove()).status).toBe(404);
+    } else {
+      await server.close();
+      const reopened = await startCorralServer({
+        workspace: join(root, 'workspace'),
+        worktreeRoot: join(root, 'copies'),
+        bootstrapToken: 'reopen-checkpoint-0123456789abcdef',
+        agents: new ScriptedAgentAdapter({ turns: 1 }),
+        port: 0,
+      });
+      await reopened.close();
+    }
+    expect(existsSync(body)).toBe(false);
+  },
+);

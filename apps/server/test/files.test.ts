@@ -3363,7 +3363,7 @@ describe('review, applying and reverting', () => {
     review.recordBatch('session_1', {
       commentIds: [comment.commentId],
       intent: 'next',
-      runId: 'run_2',
+      runId: 'run_1',
       executionId: null,
       text: 'x',
       sent: true,

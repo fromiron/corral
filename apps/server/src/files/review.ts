@@ -6,7 +6,7 @@ import {
   type ReviewDecisionRequest,
   TEXT_ATTACHMENT_MAX_BYTES,
 } from '@corral/contracts';
-import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { type Db, ownsSessionRun, publishedWorkSessions } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { effectiveReviewDecisions } from './effective-review-decisions.ts';
 import { digest, observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
@@ -215,15 +215,15 @@ export class ReviewService {
     const path = safeRelative(input.path);
     if (!input.body.trim()) throw new WorkspaceError('SCHEMA_INVALID', 'a comment needs text');
     const id = `comment_${randomUUID().slice(0, 8)}`;
-    this.db
+    const inserted = this.db
       .prepare(
         `INSERT INTO review_comments (id, session_id, from_tree, to_tree, path, side, start_line,
            end_line, quote, body, state, batch_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?)`,
+         SELECT ?, id, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?
+         FROM ${publishedWorkSessions} WHERE id=?`,
       )
       .run(
         id,
-        sessionId,
         input.from,
         input.to,
         path,
@@ -234,7 +234,9 @@ export class ReviewService {
         input.body.trim().slice(0, 10_000),
         now(this.clock),
         now(this.clock),
+        sessionId,
       );
+    if (!inserted.changes) throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session.');
     return this.comments(sessionId).find((c) => c.commentId === id) as CommentView;
   }
 
@@ -338,6 +340,8 @@ export class ReviewService {
           .get(sessionId, JSON.stringify(commentIds), commentIds.length);
         if (!owned)
           throw new WorkspaceError('TARGET_NOT_FOUND', 'No such session or review comment.');
+        if (!ownsSessionRun(this.db, sessionId, input.runId, input.executionId))
+          throw new WorkspaceError('TARGET_NOT_FOUND', 'No such run or execution in this session.');
         this.db
           .prepare(
             `INSERT INTO feedback_batches (id, session_id, intent, run_id, execution_id, text, state,

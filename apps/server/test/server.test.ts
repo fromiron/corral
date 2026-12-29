@@ -12,10 +12,10 @@ import {
   DEFAULT_LIMITS,
   type RunEvent,
 } from '@corral/contracts';
-import { buildRunRequest, SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
+import { buildRunRequest, emptyProjection, SPEC_HARD_CAPS, waitForProjection } from '@corral/core';
 import { describeTransportContract } from '@corral/core/testing';
-import { openDatabase } from '@corral/storage-sqlite';
-import { FakeClock, Gate, ScriptedAgentAdapter } from '@corral/testkit';
+import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { FakeClock, Gate, runSnapshot, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { InputRegistry } from '../src/inputs.ts';
@@ -1601,6 +1601,12 @@ describe('review feedback', () => {
       detail: null,
     };
     db = openDatabase(join(workspace, '.corral-state/corral.db'));
+    new SqliteRunStore(db).insertRun({
+      sessionId,
+      runId: batch.runId,
+      snapshot: runSnapshot(),
+      projection: { ...emptyProjection(batch.runId), status: 'succeeded' },
+    });
     const ids = db.prepare('SELECT id FROM feedback_batches').pluck();
     return { ws, sessionId, commentId, batch, draft, db, ids, server, call, options };
   }
@@ -1631,7 +1637,12 @@ describe('review feedback', () => {
     if (!runId) throw new Error('expected run');
     await waitForProjection(transport, runId, (p) => p.status === 'succeeded');
     const commandId = 'cmd_review';
-    for (const refs of [{ runId }, { runId: 'missing' }, { runId: null, executionId: 'missing' }]) {
+    for (const refs of [
+      { runId },
+      { runId: 'missing' },
+      { executionId: 'missing' },
+      { runId: null, executionId: 'missing' },
+    ]) {
       await expect(
         ws.recordFeedback(sessionId, { ...batch, commandId, ...refs }),
       ).rejects.toMatchObject({ status: 404, code: 'TARGET_NOT_FOUND' });
