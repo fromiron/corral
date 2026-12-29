@@ -2359,6 +2359,7 @@
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
+    "sidebarArea": "Sidebar",
     "collapseSidebar": "Hide the sidebar",
     "expandSidebar": "Show the sidebar",
     "skipToMain": "Skip to main content",
@@ -2484,6 +2485,7 @@
     "tabNavigation": "Switch tabs",
     "localFirst": "Local projects. Your models. Your work.",
     "releases": "Check releases",
+    "releasesOnGitHub": "GitHub releases",
     "activity": "Work log",
     "result": "Result",
     "sessionDetails": "Conversation details",

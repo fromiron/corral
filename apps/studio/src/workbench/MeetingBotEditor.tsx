@@ -524,9 +524,11 @@ export function FaceField({
                 key={face}
                 title={label}
                 className={cn(
-                  'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
+                  'pet-greets relative size-fit cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
                   'has-focus-visible:focus-ring-outside',
-                  face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
+                  face === value
+                    ? 'before:pointer-events-none before:absolute before:-inset-[2px] before:rounded-full before:border-2 before:border-foreground'
+                    : 'opacity-70 hover:opacity-100',
                 )}
               >
                 <input

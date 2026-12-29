@@ -321,6 +321,27 @@ test('the waiting question stays beside the draft while scrolling through an ear
   expect(corral.errors).toEqual([]);
 });
 
+test('the first draft grows upward, so Send stays under the pointer', async ({ page, corral }) => {
+  await startChat(page, corral);
+  await expect(page.locator('[data-empty-centered]')).toBeVisible();
+  const send = page.getByRole('button', { name: 'Send', exact: true });
+  const bottom = () => send.evaluate((button) => button.getBoundingClientRect().bottom);
+  const box = requestBox(page);
+  await box.fill('1');
+  const [resting, line] = [await bottom(), (await box.boundingBox())?.height ?? 0];
+  await box.fill('1\n2\n3\n4\n5');
+  await expect.poll(async () => (await box.boundingBox())?.height).toBeGreaterThan(line * 2);
+  expect(await bottom()).toBe(resting);
+  await page
+    .getByTestId('chat-composer')
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') });
+  await expect(page.getByTestId('chat-composer').getByText('note.txt')).toBeVisible();
+  expect(await bottom()).toBe(resting);
+  expect(corral.errors).toEqual([]);
+});
+
 // features/composer-flow.md "화면 틀": beside an open panel the conversation is 560px, and there
 // what was not chosen gives its name up for a mark so the model's name shows whole.
 test('on a narrow composer the default policy leaves its mark, and a chosen policy keeps its name', async ({

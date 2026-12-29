@@ -115,14 +115,14 @@ function About() {
           <DesktopAbout serverVersion={serverVersion} />
           <section {...target('releases')} className="settings-row">
             <div>
-              <h3>{t('releases')}</h3>
+              <h2>{t('releases')}</h2>
             </div>
             <Button
               variant="tertiary"
               size="compact"
               render={
                 <a
-                  aria-label={t('releases')}
+                  aria-label={t('releasesOnGitHub')}
                   href="https://github.com/fromiron/corral/releases"
                   target="_blank"
                   rel="noopener noreferrer"

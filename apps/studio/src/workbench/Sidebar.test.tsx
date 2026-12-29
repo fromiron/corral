@@ -457,6 +457,15 @@ it.each(['/inbox', '/library/skills', '/projects', '/compare', '/runs/one'])(
   },
 );
 
+it.each([true, false])('keeps all its controls in one named region, open %s', async (open) => {
+  const container = await mount({}, 'default', open);
+  const areas = [...container.querySelectorAll('aside')];
+  expect(areas.map((area) => area.getAttribute('aria-label'))).toEqual(['Sidebar']);
+  const controls = [...container.querySelectorAll('button, input, a')];
+  expect(controls.length).toBeGreaterThan(0);
+  expect(controls.every((control) => areas[0]?.contains(control))).toBe(true);
+});
+
 it('folds to a strip of the same entries as icons, and leaves the hidden list out of reach', async () => {
   fixture.pathname = '/library/skills';
   const container = await mount({ inbox: 3, recent: 'session_7' }, 'default', false);
@@ -1775,6 +1784,8 @@ it('names the narrow drawer as the navigation region, not as the command that op
     ),
   );
   const drawer = document.querySelector('[role="dialog"]');
+  // The dialog names it; a region inside would say it twice.
+  expect(drawer?.querySelector('aside')).toBeNull();
   const title = document.getElementById(drawer?.getAttribute('aria-labelledby') ?? '');
   expect(title?.textContent).toBe(messages.Shell.title);
   const header = drawer?.querySelector('[data-sidebar="header"]');

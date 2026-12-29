@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import { newConversation } from '../workbench.ts';
 import { expect, test } from './harness.ts';
@@ -415,6 +416,54 @@ test('every page keeps the same sidebar, its preference and its search', async (
   await expect.poll(() => new URL(page.url()).pathname).toBe(session);
   expect(corral.errors).toEqual([]);
 });
+
+for (const [locale, release] of [
+  ['en-US', 'GitHub releases'],
+  ['ko-KR', 'GitHub 릴리스 확인'],
+] as const) {
+  test.describe(`structure in ${locale}`, () => {
+    test.use({ locale });
+    test('pages keep their content in regions, headings in order and visible words in names', async ({
+      page,
+      corral,
+    }) => {
+      const violations = async () =>
+        (
+          await new AxeBuilder({ page })
+            .withRules([
+              'region',
+              'heading-order',
+              'label-content-name-mismatch',
+              'landmark-unique',
+              'landmark-complementary-is-top-level',
+            ])
+            .analyze()
+        ).violations.map(({ id, nodes }) => `${id}: ${nodes.map((node) => node.target)}`);
+      await corral.open('/projects/default');
+      for (const path of [
+        '/inbox',
+        '/issues',
+        '/pulls',
+        '/library/skills',
+        '/projects',
+        '/projects/default',
+      ]) {
+        await page.goto(corral.server.url + path);
+        await expect(page.getByTestId('app-sidebar').locator('[data-app-search]')).toBeVisible();
+        await expect(page.getByRole('main')).toBeVisible();
+        expect(await violations(), path).toEqual([]);
+      }
+      const settings = page.locator('[data-settings-screen]');
+      for (const section of ['shortcuts', 'about']) {
+        await page.goto(`${corral.server.url}/projects/default?settings=${section}`);
+        await expect(settings.getByRole('heading', { level: 2 }).first()).toBeVisible();
+        expect(await violations(), section).toEqual([]);
+      }
+      await expect(settings.getByRole('link', { name: release, exact: true })).toHaveText('GitHub');
+      expect(corral.errors).toEqual([]);
+    });
+  });
+}
 
 test('drawer controls and Escape preserve both desktop preferences', async ({ page, corral }) => {
   await corral.open('/projects/default');

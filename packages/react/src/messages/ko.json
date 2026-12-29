@@ -2359,6 +2359,7 @@
   },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
+    "sidebarArea": "사이드바",
     "collapseSidebar": "사이드바 숨기기",
     "expandSidebar": "사이드바 보이기",
     "skipToMain": "본문으로 건너뛰기",
@@ -2484,6 +2485,7 @@
     "tabNavigation": "탭 이동",
     "localFirst": "로컬 프로젝트. 내가 고른 모델. 내 작업.",
     "releases": "릴리스 확인",
+    "releasesOnGitHub": "GitHub 릴리스 확인",
     "activity": "작업 기록",
     "result": "결과",
     "sessionDetails": "대화 정보",
