@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
-import type { HarnessApi } from '@corral/client';
+import { ApiError, type HarnessApi } from '@corral/client';
 import type { ProjectToolConfig, ProjectToolConfigRevision } from '@corral/contracts';
-import { act } from 'react';
+import { act, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
-import { ProjectToolSettings } from './ProjectToolSettings.tsx';
+import { afterEach, assert, expect, it, vi } from 'vitest';
+import { WorkFolderSection } from '../FilesViews.tsx';
+import { ProjectToolSettings, WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 
 // What the screen tells the unsaved-changes guard: the guard itself needs the settings frame.
 const forms = vi.hoisted(() => ({ dirty: [] as boolean[] }));
 vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+  useTranslations: (namespace: string) =>
+    useCallback((key: string) => `${namespace}.${key}`, [namespace]),
 }));
-vi.mock('../../services.tsx', () => ({ useServices: () => ({}) }));
-vi.mock('../FilesViews.tsx', () => ({ WORKSPACE_CHANGED: 'corral:workspace-changed' }));
+const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsForm: (form: { dirty: boolean }) => {
     forms.dirty.push(form.dirty);
@@ -138,9 +140,10 @@ const toolConfig = (lspServers: (typeof languageServer)[]) => ({
 const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const unmount of unmounts.splice(0)) await unmount();
+  services.current = {};
   vi.unstubAllGlobals();
 });
-async function show(config: ProjectToolConfigRevision, api: Partial<HarnessApi>) {
+function mount() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -154,6 +157,10 @@ async function show(config: ProjectToolConfigRevision, api: Partial<HarnessApi>)
     await act(async () => root.unmount());
     container.remove();
   });
+  return { container, root };
+}
+async function show(config: ProjectToolConfigRevision, api: Partial<HarnessApi>) {
+  const { container, root } = mount();
   const render = (next: ProjectToolConfigRevision) =>
     act(async () =>
       root.render(
@@ -172,15 +179,22 @@ const buttonNamed = (within: ParentNode, name: string) =>
   [...within.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === name,
   );
+const clickNamed = (within: ParentNode, name: string) => {
+  const button = buttonNamed(within, name);
+  assert(button, name);
+  return act(async () => button.click());
+};
 /** The controls a person can reach in a row as it stands: nothing inside a closed fold. */
 const reachable = (row: Element) =>
   [...row.querySelectorAll<HTMLButtonElement>('button')]
     .filter((button) => !button.closest('[inert]') && !button.hasAttribute('aria-expanded'))
     .map((button) => button.textContent);
 async function fill(within: ParentNode, label: string, value: string) {
-  const field = [...within.querySelectorAll('label')]
-    .find((candidate) => candidate.textContent?.startsWith(label))
-    ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+  const field =
+    within.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`) ??
+    [...within.querySelectorAll('label')]
+      .find((candidate) => candidate.textContent?.startsWith(label))
+      ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
   if (!field) throw new Error(`No field ${label}`);
   const prototype =
     field instanceof HTMLTextAreaElement
@@ -219,6 +233,116 @@ it('opens no empty language server form, and adds a server from the dialog the l
     expect.objectContaining({ lspServers: [languageServer] }),
   );
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+async function registeredCheck() {
+  const { container, root } = mount();
+  let revision = 7;
+  let check = { id: 'check_1', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 42000 };
+  const replace = () => {
+    revision++;
+    check = { ...check, argv: ['pnpm', 'lint'] };
+  };
+  const inspect = vi.fn(async () => ({
+    command: check,
+    configRevision: revision,
+    fingerprint: String(revision).repeat(64),
+    trustedAt: null,
+  }));
+  const configure = vi.fn(async () => replace());
+  const waitForBinding = vi.fn<() => Promise<void>>();
+  const binding = async () => {
+    await waitForBinding();
+    return {
+      bindingId: 'binding_1',
+      projectId: 'project',
+      path: '/folder',
+      isGit: true,
+      checksRevision: revision,
+      verifyCommands: [check],
+    };
+  };
+  services.current = {
+    mode: 'server',
+    workspaces: { binding, configure },
+    harnesses: {
+      projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
+      inspectProjectTool: inspect,
+    },
+  };
+  await act(async () =>
+    root.render(
+      <>
+        <WorkFolderSection projectId="project" />
+        <WorkspaceToolSettings projectId="project" />
+      </>,
+    ),
+  );
+  const row = container.querySelector<HTMLElement>('ul[aria-label="Harness.projectChecks"] li');
+  const control = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  const field = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Files.checksHeading"]',
+  );
+  assert(row && control && field);
+  const toggle = () => act(async () => control.click());
+  const edit = (value: string) => fill(container, 'Files.checksHeading', value);
+  const save = () => clickNamed(container, 'Files.saveChecks');
+  const discard = () => clickNamed(container, 'Files.checkConflict.discard');
+  return { field, edit, save, discard, row, toggle, replace, configure, waitForBinding, inspect };
+}
+
+it('hides the previous fingerprint while the saved binding is still loading', async () => {
+  const { field, edit, save, row, toggle, waitForBinding } = await registeredCheck();
+  await toggle();
+  expect(row.textContent).toContain('7'.repeat(64));
+  await edit('Unit = pnpm lint');
+  const held = Promise.withResolvers<void>();
+  waitForBinding.mockReturnValueOnce(held.promise);
+  try {
+    await save();
+    expect(field.matches(':disabled')).toBe(true);
+    expect(row.textContent).not.toContain('7'.repeat(64));
+    expect(row.textContent).not.toContain('pnpm test');
+  } finally {
+    await act(async () => held.resolve());
+  }
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.textContent).toContain('pnpm lint');
+});
+
+it('refreshes an expanded command and fingerprint when discarding a conflicting draft', async () => {
+  const { field, edit, save, discard, row, toggle, replace, configure } = await registeredCheck();
+  await toggle();
+  expect(row.textContent).toContain('7'.repeat(64));
+  await edit('Unit = pnpm build');
+  replace();
+  configure.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'changed'));
+  await save();
+  await discard();
+  expect(field.value).toBe('Unit = pnpm lint');
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.textContent).not.toContain('7'.repeat(64));
+});
+
+it('refreshes the parent when inspection finds a newer tool revision', async () => {
+  const { row, toggle, replace } = await registeredCheck();
+  replace();
+  await toggle();
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('recovers when Read again finds a newer revision after an inspection failure', async () => {
+  const { row, toggle, replace, inspect } = await registeredCheck();
+  inspect.mockRejectedValueOnce(new Error('offline'));
+  await toggle();
+  expect(row.querySelector('[role="alert"]')?.textContent).toBe('Harness.launchUnread');
+  replace();
+  await clickNamed(row, 'Harness.readLaunchAgain');
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
 });
 
 it('ignores a late inspection after the same check changes and never reuses it across projects', async () => {

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fauxAssistantMessage } from '@corral/server/testing';
+import type { Page } from '@playwright/test';
 import {
   closePanel,
   closeSettings,
@@ -16,7 +17,7 @@ import {
   selectPanelTab,
   showTree,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, type Harness, test } from './harness.ts';
 
 // Work folder → working copy → a run that writes through the broker → review and a check
 
@@ -44,6 +45,8 @@ test('saving a registered check refreshes the open command and fingerprint witho
     const save = async (command: string) => {
       await checks.fill(`Unit = ${command}`);
       await page.getByRole('button', { name: 'Save checks' }).click();
+    };
+    const fingerprint = async (command: string) => {
       await expect(checks).toBeEnabled();
       const response = await page.request.get(
         `${corral.server.url}/api/v1/harness/projects/default/checks/check_1/launch`,
@@ -52,11 +55,21 @@ test('saving a registered check refreshes the open command and fingerprint witho
       expect(launch.command.argv.join(' ')).toBe(command);
       return launch.fingerprint;
     };
-    const previous = await save('node --version');
+    await save('node --version');
+    const previous = await fingerprint('node --version');
     const row = page.getByRole('button', { name: 'Unit check_1', exact: true });
     await row.click();
     await expect(page.getByText(`SHA-256 ${previous}`)).toBeVisible();
     const details = page.getByRole('list', { name: 'Registered checks' });
+    const binding = Promise.withResolvers<void>();
+    let readingBinding = false;
+    await page.route('**/api/v1/projects/default/workspace', async (route) => {
+      if (route.request().method() === 'GET') {
+        readingBinding = true;
+        await binding.promise;
+      }
+      await route.continue();
+    });
     const refresh = Promise.withResolvers<void>();
     await page.route('**/api/v1/harness/projects/default/tools', async (route) => {
       await refresh.promise;
@@ -64,10 +77,16 @@ test('saving a registered check refreshes the open command and fingerprint witho
     });
     let current: string;
     try {
-      current = await save('node --help');
+      await save('node --help');
+      await expect.poll(() => readingBinding).toBe(true);
+      await expect(details).not.toContainText(previous);
+      await expect(details).not.toContainText('node --version');
+      binding.resolve();
+      current = await fingerprint('node --help');
       expect(current).not.toBe(previous);
       await expect(details).not.toContainText(previous);
     } finally {
+      binding.resolve();
       refresh.resolve();
     }
     await expect(details).toContainText('node --help');
@@ -77,6 +96,100 @@ test('saving a registered check refreshes the open command and fingerprint witho
     await row.click();
     await expect(page.getByText(`SHA-256 ${current}`)).toBeVisible();
     await expect(details).not.toContainText(previous);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+async function openRegisteredCheck(page: Page, corral: Harness, original: string) {
+  await corral.open('/projects/default');
+  const url = corral.server.url;
+  const workspace = `${url}/api/v1/projects/default/workspace`;
+  const tools = `${url}/api/v1/harness/projects/default`;
+  const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+  const headers = { origin: url, 'x-corral-csrf': csrfToken };
+  const linked = await page.request.put(workspace, { headers, data: { path: original } });
+  expect(linked.status()).toBe(201);
+  const saveElsewhere = async (flag: string) => {
+    const { binding } = await (await page.request.get(workspace)).json();
+    const saved = await page.request.patch(workspace, {
+      headers,
+      data: {
+        expectedChecksRevision: binding.checksRevision,
+        expectedBindingId: binding.bindingId,
+        verifyCommands: [{ id: 'check_1', name: 'Unit', argv: ['node', flag], timeoutMs: 30000 }],
+      },
+    });
+    expect(saved.status()).toBe(200);
+    const launch = await (await page.request.get(`${tools}/checks/check_1/launch`)).json();
+    expect(launch.command.argv).toEqual(['node', flag]);
+    return launch.fingerprint as string;
+  };
+  const previous = await saveElsewhere('--version');
+  await page.goto(`${url}/projects/default?settings=project&settingsProject=default`);
+  const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+  await expect(checks).toHaveValue('Unit = node --version');
+  const row = page.getByRole('button', { name: 'Unit check_1', exact: true });
+  const details = page.getByRole('list', { name: 'Registered checks' });
+  await expect(row).toBeVisible();
+  return { checks, row, details, saveElsewhere, previous, tools };
+}
+
+test('discarding a conflicting check draft refreshes the open command and fingerprint', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    const { checks, row, details, saveElsewhere, previous } = await openRegisteredCheck(
+      page,
+      corral,
+      original,
+    );
+    await row.click();
+    await expect(details).toContainText(previous);
+    await checks.fill('Unit = node --check');
+    const current = await saveElsewhere('--help');
+    await page.getByRole('button', { name: 'Save checks' }).click();
+    await page.getByRole('button', { name: 'Discard draft and use saved checks' }).click();
+    await expect(checks).toHaveValue('Unit = node --help');
+    await expect(details).toContainText('node --help');
+    await expect(details).toContainText(current);
+    await expect(details).not.toContainText(previous);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await row.click();
+    await expect(page.getByText(`SHA-256 ${current}`)).toBeVisible();
+    expect(corral.errors).toEqual([
+      'Failed to load resource: the server responded with a status of 409 (Conflict)',
+    ]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+test('Read again recovers when the inspected check is ahead of the project settings', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    const { row, details, saveElsewhere, previous, tools } = await openRegisteredCheck(
+      page,
+      corral,
+      original,
+    );
+    const stale = await (await page.request.get(`${tools}/tools`)).json();
+    const current = await saveElsewhere('--help');
+    await page.route(`${tools}/tools`, (route) => route.fulfill({ json: stale }), { times: 1 });
+    await row.click();
+    await expect(details.getByRole('alert')).toContainText('The command could not be read.');
+    await details.getByRole('button', { name: 'Read again' }).click();
+    await expect(details).toContainText('node --help');
+    await expect(details).toContainText(current);
+    await expect(details).not.toContainText(previous);
+    await expect(details.getByRole('alert')).toBeHidden();
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });
