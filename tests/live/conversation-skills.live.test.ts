@@ -5,6 +5,7 @@ import {
   type HarnessResourceView,
   type ModelAttemptPage,
   type PackageReview,
+  type ProviderPayloadRecord,
   ROLE_SKILLS_MINIMAL_BINDING,
   type SkillRef,
   TERMINAL_RUN_STATUSES,
@@ -50,7 +51,12 @@ async function installSkill(
   const [entry] = installed.skills;
   if (!entry) throw new Error('No skill in installed document');
   expect(entry.name).toBe(name);
-  return { resourceHash: installed.hash, entry: entry.entry } satisfies SkillRef;
+  const file = installed.files.find((file) => file.path === entry.entry);
+  if (!file) throw new Error('Missing installed skill file');
+  return {
+    ref: { resourceHash: installed.hash, entry: entry.entry } satisfies SkillRef,
+    payload: { name, resourceHash: installed.hash, bodyHash: file.hash, bytes: file.bytes },
+  };
 }
 
 // Body delivery and listing are different facts. Observe only the advertised names on the real
@@ -97,13 +103,13 @@ it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
       profileId,
       300_000,
       async ({ server, api }) => {
-        const selected = await installSkill(
+        const { ref: selected, payload: selectedBody } = await installSkill(
           api,
           selectedName,
           'Writing a brief picnic invitation.',
           'Name the activity and invite the reader to join.',
         );
-        const other = await installSkill(
+        const { ref: other } = await installSkill(
           api,
           otherName,
           'Preparing an alphabetical index.',
@@ -153,16 +159,16 @@ it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
           const bodies = new Set<string>();
           // Which skills the agent chose to read is its own call; the names are kept as a fact.
           const readNames = new Set<string>();
-          const payloads: string[] = [];
+          const payloads: ProviderPayloadRecord[] = [];
           const stop = transport.subscribe(runId, 0, {
             onEvent(event) {
               if (event.type === 'skill.read') {
-                const { skillName, bodyHash } = event.payload;
+                const { skillName, bodyHash, path } = event.payload;
                 readNames.add(skillName);
-                reads.add(bodyHash);
+                if (path === `skills/${skillName}/SKILL.md`) reads.add(bodyHash);
               }
               if (event.type !== 'model.payload_recorded') return;
-              payloads.push(event.payload.payloadHash);
+              payloads.push(event.payload);
               for (const skill of event.payload.skills ?? []) bodies.add(skill.bodyHash);
             },
           });
@@ -179,7 +185,7 @@ it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
               return artifact && final.executions[artifact.authorExecutionId]?.purpose;
             });
             // Inspect the first provider call: its catalog cannot be confused with a read result.
-            const first = listings.get(payloads[0] ?? '');
+            const first = listings.get(payloads[0]?.payloadHash ?? '');
             const report = {
               variant,
               profileId,
@@ -210,7 +216,7 @@ it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
               contextListing: first?.context ?? null,
               payloadListing: first?.wire ?? null,
               payloadRecords: payloads.length,
-              read: reads.size > 0,
+              read: readNames.size > 0,
               readNames: [...readNames].sort(),
               bodySent: bodies.size > 0,
             };
@@ -227,7 +233,11 @@ it.skipIf(process.env.CORRAL_CONVERSATION_SKILLS_LIVE !== '1')(
               expect(listing?.other).toBe(offered);
               if (!offered) expect(listing?.names).toBe(0);
             }
-            expect(reads).toEqual(bodies);
+            // The SDK injects the invoked skill before the model can issue a read.
+            expect(payloads[0]?.skills ?? []).toEqual(offered ? [selectedBody] : []);
+            const expectedBodies = new Set(reads);
+            if (offered) expectedBodies.add(selectedBody.bodyHash);
+            expect(bodies).toEqual(expectedBodies);
             if (variant === 'selected') {
               expect(harness?.binding).toEqual(ROLE_SKILLS_MINIMAL_BINDING);
               expect(harness?.policy).toBe('strict');
