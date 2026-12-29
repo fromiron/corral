@@ -553,7 +553,7 @@ it('reconciles a queued proposal after a lost acknowledgement without another co
   expect((await s.call('/sessions?projectId=default')).body).toMatchObject([
     { sessionId: target.sessionId },
   ]);
-  expect((await s.call('/sessions/' + target.sessionId)).body).toMatchObject({
+  expect((await s.call(`/sessions/${target.sessionId}`)).body).toMatchObject({
     entries: [{ text: 'wait for person first' }],
   });
 });

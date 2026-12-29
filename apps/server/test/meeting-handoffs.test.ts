@@ -574,7 +574,9 @@ it('updates the handoff and its entry when a draft replaces pending work as the 
   if (!saved.ok) throw new Error(saved.message);
   const held = await f.service.send(f.source.sessionId, f.request);
   expect(held.reason).toBe('pending_requests');
-  await f.repository.updateSessionEntry(target, saved.session.entries[0]!.entryId, {
+  const pending = saved.session.entries[0];
+  if (!pending) throw new Error('Missing pending request');
+  await f.repository.updateSessionEntry(target, pending.entryId, {
     state: 'dismissed',
   });
   const retry = await f.service.startDraft(f.source.sessionId, held.commandId, {

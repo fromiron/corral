@@ -18,7 +18,11 @@ function serve() {
   const path = join(directory, 'meeting-bots.json');
   const open = () => {
     const app = Fastify();
-    registerMeetingBotRoutes(app, new MeetingBots(meetingBotFile(path), new FakeClock()));
+    registerMeetingBotRoutes(
+      app,
+      new MeetingBots(meetingBotFile(path), new FakeClock()),
+      () => undefined,
+    );
     return app;
   };
   return { path, open };

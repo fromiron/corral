@@ -387,8 +387,8 @@ it('keeps redacted check labels and visible criteria when publishing consented i
   const { checksCompare } = await import('../src/proof-brief/assemble.ts');
   const { proofBriefFact } = await import('../src/pull-requests/block-inputs.ts');
   const f = await sessionFixture();
-  const token = 'ghp_' + 'a'.repeat(36);
-  const name = 'Local test /home/fixture/private/hidden ' + token;
+  const token = `ghp_${'a'.repeat(36)}`;
+  const name = `Local test /home/fixture/private/hidden ${token}`;
   f.proof.checksCompare = checksCompare(
     f.proof.baseTree,
     f.proof.headTree,

@@ -225,6 +225,39 @@ export class PullRequestWatcher {
     });
   }
 
+  archive(sessionId: string): Promise<void> {
+    return this.inTurn(sessionId, async () => {
+      const row = this.row(sessionId);
+      if (row && !row.ended_at) await this.end(row, 'session_archived');
+    });
+  }
+
+  canStart(sessionId: string, entryId: string, wake: { number: number; headSha: string }) {
+    return this.inTurn(sessionId, async () => {
+      if (this.closed) return false;
+      const row = this.row(sessionId);
+      if (row && !row.ended_at && row.number === wake.number && row.head_sha === wake.headSha) {
+        if (row.branch === (await this.deps.branch(sessionId))) return !this.closed;
+        await this.end(row, 'branch_changed');
+      }
+      const entry = (await this.deps.getSession(sessionId))?.entries.find(
+        (e) => e.entryId === entryId,
+      );
+      if (
+        entry?.state === 'queued' &&
+        (await this.deps.dismissEntry(
+          sessionId,
+          entryId,
+          row && !row.ended_at && row.number === wake.number && row.head_sha !== wake.headSha
+            ? 'newer_push'
+            : 'watch_ended',
+        ))
+      )
+        this.deps.queued(sessionId);
+      return false;
+    });
+  }
+
   private inTurn<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
     const turn = (this.turns.get(sessionId) ?? Promise.resolve()).then(work);
     const settled = turn.then(
@@ -246,10 +279,15 @@ export class PullRequestWatcher {
     chosen?: WatchedPr | null,
     comments?: CommentRead,
   ): Promise<{ source: string; at: string } | undefined> {
-    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
-    if ((await this.deps.branch(sessionId)) !== context.branch || this.closed) return;
+    if (this.closed || (await this.deps.branch(sessionId)) !== context.branch) return;
+    const session = await this.deps.getSession(sessionId);
+    if (this.closed || session?.reviewPrOrigin) return;
     const found = this.row(sessionId);
     const row = found && !found.ended_at ? found : null;
+    if (!session || session.archivedAt) {
+      if (row) await this.end(row, 'session_archived');
+      return;
+    }
     const open = chosen === undefined ? (prs.find((pr) => pr.state === 'OPEN') ?? null) : chosen;
     if (!open) {
       const watched =
@@ -302,17 +340,34 @@ export class PullRequestWatcher {
     const current = base !== row.base ? await this.retarget(row, open, base) : row;
     const associatedHead =
       open.headRefOid === context.head ? context.head : current.associated_head_sha;
+    const pending = await this.currentPending(current, session, open);
     if (source === 'screen') {
+      if (open.headRefOid !== current.head_sha) {
+        this.comments.headChanged(current);
+        this.deps.db
+          .prepare(
+            "UPDATE pull_request_watches SET head_sha=?, failed_checks_json='[]', conflicting=0 WHERE session_id=?",
+          )
+          .run(open.headRefOid, sessionId);
+      }
       this.deps.db
         .prepare(
-          `UPDATE pull_request_watches SET url=?, associated_head_sha=?, remarks_seen=?, remarks_now=?, review=?,
+          `UPDATE pull_request_watches SET url=?, associated_head_sha=?, remarks_seen=?, remarks_now=?, review=?, pending_entry=?,
              needs=CASE WHEN needs IN ('review','remarks') THEN NULL ELSE needs END
            WHERE session_id=?`,
         )
-        .run(open.url, associatedHead, remarksOf(open), remarksOf(open), reviewOf(open), sessionId);
+        .run(
+          open.url,
+          associatedHead,
+          remarksOf(open),
+          remarksOf(open),
+          reviewOf(open),
+          pending?.entryId ?? null,
+          sessionId,
+        );
       return;
     }
-    await this.evaluate(current, context, open, comments);
+    await this.evaluate(current, context, open, session, pending, comments);
   }
 
   private async retarget(row: Row, pr: WatchedPr, base: string): Promise<Row> {
@@ -340,13 +395,15 @@ export class PullRequestWatcher {
     };
   }
 
-  async onRunEnded(sessionId: string): Promise<void> {
-    if (this.closed || (await this.deps.getSession(sessionId))?.reviewPrOrigin) return;
+  onRunEnded(sessionId: string): Promise<void> {
     return this.refresh(sessionId);
   }
 
   private async refresh(sessionId: string) {
     if (this.closed) return;
+    const session = await this.deps.getSession(sessionId);
+    if (this.closed || session?.reviewPrOrigin) return;
+    if (!session || session.archivedAt) return this.archive(sessionId);
     const before = this.row(sessionId);
     const startedAt = this.comments.startedAt(before);
     const read = await this.deps.read(sessionId).catch(() => false);
@@ -521,18 +578,7 @@ export class PullRequestWatcher {
       .run(row.session_id);
   }
 
-  private async evaluate(
-    row: Row,
-    context: PullRequestWatchContext,
-    pr: WatchedPr,
-    comments?: CommentRead,
-  ) {
-    const session = await this.deps.getSession(row.session_id);
-    if (session?.reviewPrOrigin) return;
-    if (!session || session.archivedAt) {
-      await this.end(row, 'session_archived');
-      return;
-    }
+  private async currentPending(row: Row, session: WorkSession, pr: WatchedPr) {
     if (pr.headRefOid !== row.head_sha)
       await this.comments.dismiss(row, session, 'newer_push', row.pending_entry);
     let pending = row.pending_entry
@@ -550,6 +596,17 @@ export class PullRequestWatcher {
         });
       pending = null;
     }
+    return pending;
+  }
+
+  private async evaluate(
+    row: Row,
+    context: PullRequestWatchContext,
+    pr: WatchedPr,
+    session: WorkSession,
+    pending: WorkSession['entries'][number] | null,
+    comments?: CommentRead,
+  ) {
     const observation = {
       headSha: pr.headRefOid,
       checks: watchedChecks(pr),

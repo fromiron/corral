@@ -214,7 +214,10 @@ export class ProofBriefService {
           pair.provenance =
             pair.base.provenance.kind === 'stale' ? pair.base.provenance : pair.head.provenance;
         }
-        block.provenance = block.pairs[0]?.provenance ?? block.provenance;
+        block.provenance =
+          block.pairs.find((pair) => pair.provenance.kind === 'stale')?.provenance ??
+          block.pairs[0]?.provenance ??
+          block.provenance;
       }
       return { scenario, block };
     });
@@ -231,7 +234,9 @@ export class ProofBriefService {
         pairs: blocks.flatMap(({ block }) => block.pairs),
         scenarioStatuses: statuses,
         provenance:
-          statuses.find((s) => s.provenance.kind !== 'observed')?.provenance ?? visual.provenance,
+          statuses.find((s) => s.provenance.kind === 'stale')?.provenance ??
+          statuses.find((s) => s.provenance.kind !== 'observed')?.provenance ??
+          visual.provenance,
       };
     }
     const sources = [criteria.provenance, checks.provenance, visual.provenance];

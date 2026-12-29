@@ -44,6 +44,11 @@ const git = (cwd: string, ...args: string[]) =>
 
 type Call = { args: string[]; body?: string };
 
+const missingHead = {
+  code: 1,
+  stdout: '',
+  stderr: 'gh: No commit found for SHA: topic (HTTP 422)',
+};
 const OBSERVED_AT = '2026-12-07T09:30:00.000Z';
 
 /** A repository whose origin is GitHub, a session copy on its own branch, and a fake gh. */
@@ -95,7 +100,10 @@ function fixture(
       const listed = (state === 'open' ? prs.filter((pr) => pr.state === 'OPEN') : prs).filter(
         (pr) => head === null || pr.headRefName === undefined || pr.headRefName === head,
       );
-      return { code: 0, stdout: JSON.stringify(listed) };
+      return {
+        code: 0,
+        stdout: JSON.stringify(listed.map((pr) => ({ headRefName: head, ...pr }))),
+      };
     }
     if (args[0] === 'pr' && args[1] === 'create') {
       const pr = {
@@ -121,6 +129,18 @@ function fixture(
       return { code: 0, stdout: JSON.stringify({ defaultBranchRef: { name: 'main' } }) };
     if (options.remoteHead && args[0] === 'api' && args.at(-1) === '.sha')
       return { code: 0, stdout: `${git(copy, 'rev-parse', 'HEAD')}\n` };
+    if (args[1]?.includes('/commits/')) return missingHead;
+    if (args[1]?.includes('/compare/')) {
+      const branch = args[1].split('/compare/')[1]?.split('...')[0];
+      if (!branch) throw new Error('Missing comparison base');
+      const base = git(
+        copy,
+        'merge-base',
+        `refs/remotes/origin/${decodeURIComponent(branch)}`,
+        'HEAD',
+      );
+      return { code: 0, stdout: `${base} ${git(copy, 'rev-parse', `${base}^{tree}`)}` };
+    }
     return { code: 1, stdout: '' };
   };
   const dataDir = temp();
@@ -150,7 +170,8 @@ function fixture(
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
       calls.push({ args, ...(bodyFile ? { body: readFileSync(bodyFile, 'utf8') } : {}) });
-      if (args[1] === 'user' && options.viewer) return options.viewer();
+      if (args[1] === 'user' && args.at(-1) === '.node_id')
+        return options.viewer?.() ?? { code: 0, stdout: '101' };
       return gh(args);
     },
     draft: drafter,
@@ -318,7 +339,7 @@ describe('the PR row', () => {
     const headRefOid = f.commit('a', 'Change');
     const show = (title: string) =>
       f.setPrs([pr('OPEN', 7, { title, headRefOid, headRefName: BRANCH })]);
-    show('Private /home/fixture/file ghp_' + 'a'.repeat(36));
+    show(`Private /home/fixture/file ghp_${'a'.repeat(36)}`);
     const first = await f.service.view('s1', true);
     expect(first.kind).toBe('open');
     if (first.kind !== 'open') throw new Error('Missing PR');
@@ -586,7 +607,13 @@ describe('the PR row', () => {
       const f = fixture();
       const commit = f.commit('change', 'new commit');
       const auth = { code: 1, stdout: '', stderr: 'HTTP 401: Requires authentication' };
-      f.setGh((args) => (args[1] === command ? auth : { code: 0, stdout: '[]' }));
+      f.setGh((args) =>
+        args[1] === command
+          ? auth
+          : args[1]?.includes('/commits/')
+            ? missingHead
+            : { code: 0, stdout: '[]' },
+      );
       if (command === 'list') {
         expect(await f.service.view('s1', true)).toEqual({ kind: 'gh_signed_out', branch: BRANCH });
         return;
@@ -1116,8 +1143,8 @@ describe('the base of a sub-session PR', () => {
 describe('the draft', () => {
   it('redacts credentials and machine paths from fallback titles before submission', async () => {
     const f = fixture();
-    const secret = 'ghp_' + 'a'.repeat(36);
-    f.commit('a', 'Fix ' + f.copy + '/file.txt ' + secret + ' /home/fixture/private');
+    const secret = `ghp_${'a'.repeat(36)}`;
+    f.commit('a', `Fix ${f.copy}/file.txt ${secret} /home/fixture/private`);
     const draft = await f.service.draft('s1', {
       operationId: 'fallback',
       signal: new AbortController().signal,
@@ -1611,7 +1638,9 @@ describe('opening', () => {
     f.setGh((args) =>
       args[1] === 'create'
         ? { code: 0, stdout: 'https://github.com/acme/widgets/pull/31\n' }
-        : { code: 0, stdout: '[]' },
+        : args[1]?.includes('/commits/')
+          ? missingHead
+          : { code: 0, stdout: '[]' },
     );
     expect(
       await f.service.open('s1', opening(f, head, { operationId: 'op_open_url' })),
@@ -1622,7 +1651,11 @@ describe('opening', () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');
     f.setGh((args) =>
-      args[1] === 'create' ? { code: 'timeout', stdout: '' } : { code: 0, stdout: '[]' },
+      args[1] === 'create'
+        ? { code: 'timeout', stdout: '' }
+        : args[1]?.includes('/commits/')
+          ? missingHead
+          : { code: 0, stdout: '[]' },
     );
     expect(
       await f.service.open('s1', opening(f, head, { operationId: 'op_open_4' })),

@@ -402,7 +402,7 @@ export class MeetingHandoffService {
     const pending = this.pending.get(stored.start.commandId);
     if (pending) return pending.background ? this.view(stored) : pending.work;
     if (parsed.data.targetHasDraft) {
-      if (stored.receipt.state === 'drafted' && !stored.receipt.reason) {
+      if (stored.receipt.state === 'drafted' && stored.receipt.reason !== 'draft_open') {
         explain(stored, HELD.draft_open, 'draft_open');
         this.save(stored);
         this.updateEntry(stored);
@@ -447,6 +447,7 @@ export class MeetingHandoffService {
       !target ||
       target.archivedAt ||
       target.meeting ||
+      target.reviewPrOrigin ||
       !this.db
         .prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND deleted_at IS NULL')
         .get(target.projectId) ||
@@ -726,7 +727,13 @@ export class MeetingHandoffService {
                   { now, sessionId: `session_handoff_${key}` },
                 ),
               );
-        if (!target || target.meeting || target.archivedAt || target.projectId !== source.projectId)
+        if (
+          !target ||
+          target.meeting ||
+          target.reviewPrOrigin ||
+          target.archivedAt ||
+          target.projectId !== source.projectId
+        )
           throw new MeetingHandoffError(
             'The target must be an unarchived work session in this project.',
           );

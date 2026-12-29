@@ -2082,7 +2082,7 @@ async function createCorralServer(
     };
   };
   const prImages = new PullRequestImages({ db, gh, now, project: githubProject });
-  const projectPullRequests = new ProjectPullRequests({ db, gh, now });
+  const projectPullRequests = new ProjectPullRequests({ db, gh, now, project: githubProject });
   const prReviews = new PrReviewSessions({
     db,
     sessions: corrals,
@@ -3035,7 +3035,7 @@ async function createCorralServer(
       meetings.send(sessionId, request, { quotedText: true, workResult }),
   });
   registerMeetingHandoffRoutes(app, meetingHandoffs);
-  registerMeetingBotRoutes(app, bots);
+  registerMeetingBotRoutes(app, bots, () => assistant.read()?.name);
   registerAssistantRoutes(app, {
     profiles: assistant,
     bots: () => bots.list(),
@@ -3048,6 +3048,7 @@ async function createCorralServer(
     bots,
     meetings,
     profile: () => assistant.known(),
+    canJudge: async (judge) => (await registry?.canJudge(judge)) ?? false,
     lastChoice: (projectId, mode) => lastChoice(db, 'project_id', projectId, mode),
     run: (runId) => {
       const run = store.getRun(runId);
@@ -3121,7 +3122,20 @@ async function createCorralServer(
     let sessionCriteria: string[] | undefined;
     let sessionAdvisor: WorkSession['advisor'];
     if (!resend) {
-      const session = corrals.session(body.sessionId);
+      const candidate = corrals.session(body.sessionId);
+      const wake =
+        queued && candidate?.entries.find((e) => e.entryId === queued.entryId)?.pullRequest;
+      if (
+        queued &&
+        wake &&
+        !(await pullRequestWatch?.canStart(body.sessionId, queued.entryId, wake))
+      )
+        return {
+          ok: false,
+          code: 'REVISION_CONFLICT',
+          message: 'The PR wake is no longer current.',
+        };
+      const session = wake ? corrals.session(body.sessionId) : candidate;
       if (!session) return { ok: false, code: 'TARGET_NOT_FOUND', message: 'no such session' };
       if (queued && session.archivedAt)
         return { ok: false, code: 'TARGET_TERMINAL', message: 'The conversation was archived.' };
@@ -5269,6 +5283,14 @@ async function createCorralServer(
           [...pendingStarts.values()].some((request) => request.sessionId === sessionId) ||
           [...handoffStarts.values()].some((request) => request.sessionId === sessionId),
       );
+      if (saved.ok && body.archived === true) {
+        await pullRequestWatch?.archive(sessionId);
+        return sessionReply(
+          reply,
+          { ok: true, session: corrals.session(sessionId) ?? saved.session },
+          false,
+        );
+      }
       if (saved.ok && body.archived === false) void sessionQueue?.onEntryQueued(sessionId);
       else if (saved.ok && body.autoStart === true) void sessionQueue?.onAutoStartOn(sessionId);
       return sessionReply(reply, saved, false);
@@ -5719,17 +5741,26 @@ async function createCorralServer(
     if (session.reviewPrOrigin)
       return fail(reply, 'CAPABILITY_DENIED', 'This PR review is observation only');
     try {
-      const result = await prOperations.run(session.sessionId, 'pr.open', body, async () => {
-        const opened = await pullRequests.open(session.sessionId, body);
-        if (opened.ok) {
-          void pullRequests.view(session.sessionId, true, 'server').catch(() => {});
-          return { ok: true, value: { pr: opened.pr } };
-        }
-        const reason =
-          opened.reason ??
-          (opened.code === 'REQUEST_OUTCOME_UNKNOWN' ? 'outcome_unknown' : 'pr_create_failed');
-        return { ...opened, reason, message: opened.reason ? opened.message : reason };
-      });
+      const result = await prOperations.run(
+        session.sessionId,
+        'pr.open',
+        body,
+        async (recovery) => {
+          const opened =
+            recovery?.kind === 'pr.open'
+              ? await pullRequests.reconcileOpen(session.sessionId, body)
+              : await pullRequests.open(session.sessionId, body);
+          if (opened.ok) {
+            if (!recovery)
+              void pullRequests.view(session.sessionId, true, 'server').catch(() => {});
+            return { ok: true, value: { pr: opened.pr } };
+          }
+          const reason =
+            opened.reason ??
+            (opened.code === 'REQUEST_OUTCOME_UNKNOWN' ? 'outcome_unknown' : 'pr_create_failed');
+          return { ...opened, reason, message: opened.reason ? opened.message : reason };
+        },
+      );
       return result.ok
         ? result.value
         : fail(reply, result.code, result.message, undefined, result.reason);

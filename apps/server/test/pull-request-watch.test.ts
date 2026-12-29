@@ -745,7 +745,8 @@ it('ends archived watches even if the remote is unreachable and the screen reads
   const options: { read?: () => Promise<boolean> } = {};
   const f = await setup(options);
   await queuedWake(f);
-  const session = f.repository.session(f.sessionId)!;
+  const session = f.repository.session(f.sessionId);
+  if (!session) throw new Error('Missing session to archive');
   await f.repository.updateSession(f.sessionId, {
     expectedRevision: session.revision,
     archived: true,
@@ -755,6 +756,24 @@ it('ends archived watches even if the remote is unreachable and the screen reads
   expect(await settled(f)).toEqual([['dismissed', 'watch_ended']]);
   await f.screen(pr());
   expect(f.watcher.watched(f.sessionId)).toBeNull();
+});
+
+it('checks the watched head again before dispatching an old queued entry', async () => {
+  const f = await setup();
+  await f.screen(pr({ headRefOid: HEAD_B }));
+  const wake = { number: 12, headSha: HEAD_A };
+  const saved = await f.repository.addSessionEntry(f.sessionId, {
+    intent: 'queue',
+    state: 'queued',
+    text: 'Check the previous failure',
+    pullRequest: wake,
+    start: START,
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const entry = saved.session.entries.at(-1);
+  if (!entry) throw new Error('Missing queued wake');
+  expect(await f.watcher.canStart(f.sessionId, entry.entryId, wake)).toBe(false);
+  expect(await settled(f)).toEqual([['dismissed', 'newer_push']]);
 });
 
 it('drops the old PR’s waiting wake before it watches the PR of the branch it moved to', async () => {

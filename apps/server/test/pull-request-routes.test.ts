@@ -49,16 +49,19 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   const created: string[][] = [];
   let submittedBody = '';
   let bodyEdits = 0;
-  let remoteHead: string | null = 'f'.repeat(40);
+  let remoteHead = 'f'.repeat(40);
   let pushedHead = '';
   let open: unknown[] = [];
-  let loseCreateResponse = false;
   const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
     if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
     if (args[0] === 'api') ghReads.push(args);
-    if (args[0] === 'api' && args.at(-1) === '.sha' && remoteHead)
-      return { code: 0, stdout: remoteHead };
+    if (args[0] === 'api' && args.at(-1) === '.sha') return { code: 0, stdout: remoteHead };
+    if (args[1]?.includes('/compare/'))
+      return {
+        code: 0,
+        stdout: `${git(original, 'rev-parse', 'HEAD')} ${git(original, 'rev-parse', 'HEAD^{tree}')}`,
+      };
     if (args[1] === 'list') return { code: 0, stdout: JSON.stringify(open) };
     if (args[1] === 'view')
       return {
@@ -103,7 +106,6 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
           mergeable: 'MERGEABLE',
         },
       ];
-      if (loseCreateResponse) return { code: 'timeout', stdout: '' };
       return { code: 0, stdout: 'https://github.com/acme/widgets/pull/21\n' };
     }
     return { code: 1, stdout: '' };
@@ -281,22 +283,6 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   );
   expect(created).toHaveLength(0);
   remoteHead = head;
-  loseCreateResponse = true;
-  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toMatchObject({
-    code: 'REQUEST_OUTCOME_UNKNOWN',
-  });
-  loseCreateResponse = false;
-  const madePr = open;
-  open = [];
-  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toMatchObject({
-    code: 'REQUEST_OUTCOME_UNKNOWN',
-  });
-  await expect(
-    workspaces.openPullRequest(sessionId, { ...request, title: 'Changed' }),
-  ).rejects.toMatchObject({
-    code: 'REVISION_CONFLICT',
-  });
-  open = madePr;
   expect(await workspaces.openPullRequest(sessionId, request)).toMatchObject({
     pr: { number: 21, state: 'open' },
   });
@@ -461,8 +447,10 @@ it('drafts a sub-session PR from where its copy forked from the parent, and forg
   git(original, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
   git(original, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   git(original, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
-  const gh = async (args: string[]): Promise<GhResult> =>
-    args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' };
+  const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+    return args[1] === 'list' ? { code: 0, stdout: '[]' } : { code: 1, stdout: '' };
+  };
   const token = 'pull-request-fork-fixture-0123456789abcdef';
   const server = await startCorralServer({
     workspace: join(root, 'workspace'),

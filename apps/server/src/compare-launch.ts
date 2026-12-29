@@ -59,23 +59,14 @@ function sideRequest(
   body: CompareLaunchRequest,
   { commandId, sessionId, choice }: SideInput,
 ): SessionRun {
+  const { choices: _choices, prompt, ...options } = body;
   return {
+    ...options,
     schemaVersion: SCHEMA_VERSION,
     commandId,
     sessionId,
-    brief: body.prompt,
-    mode: body.mode,
+    brief: prompt,
     choice,
-    ...(body.permissionMode ? { permissionMode: body.permissionMode } : {}),
-    ...(body.checkIds ? { checkIds: body.checkIds } : {}),
-    ...(body.userApproval !== undefined ? { userApproval: body.userApproval } : {}),
-    ...(body.maxContinuations !== undefined ? { maxContinuations: body.maxContinuations } : {}),
-    ...(body.reviewer ? { reviewer: body.reviewer } : {}),
-    ...(body.harness ? { harness: body.harness } : {}),
-    ...(body.invokedSkill ? { invokedSkill: body.invokedSkill } : {}),
-    ...(body.taskScope ? { taskScope: body.taskScope } : {}),
-    ...(body.verificationScope ? { verificationScope: body.verificationScope } : {}),
-    ...(body.references?.length ? { references: body.references } : {}),
   };
 }
 

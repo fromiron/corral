@@ -55,6 +55,7 @@ import {
   ghReadFailure,
   isGhSignedOut,
   parseGitHubRemote,
+  prViewer,
   repositoryReadFailure,
 } from './gh.ts';
 import {
@@ -224,11 +225,14 @@ export function summarizeReview(decision: string | undefined) {
     : null;
 }
 
-export function summarize(raw: RawPr, branch: string): PullRequestSummary {
+export const prTitle = (text: string, roots: string[] = []) =>
+  redactCredentialsAndPaths(text, roots).replace(/\s+/g, ' ').trim();
+
+export function summarize(raw: RawPr, branch: string, roots?: string[]): PullRequestSummary {
   return {
     number: raw.number,
     url: raw.url,
-    title: raw.title,
+    title: prTitle(raw.title ?? '', roots),
     state: raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open',
     isDraft: raw.isDraft,
     checks: summarizeChecks(raw.statusCheckRollup ?? []),
@@ -315,6 +319,7 @@ const movedBase = (base: string) =>
 
 export class PullRequestService {
   private readonly deps: PullRequestDeps;
+  private viewerId: string | undefined;
   private readonly remote = new Map<string, { local: Local; prs: RawPr[]; observedAt: string }>();
   private readonly defaults = new Map<string, string>();
   private readonly opened = new Map<string, OpenResult>();
@@ -327,6 +332,13 @@ export class PullRequestService {
 
   constructor(deps: PullRequestDeps) {
     this.deps = deps;
+  }
+
+  private setViewer(id: string | undefined) {
+    if (id !== undefined && this.viewerId === id) return;
+    this.viewerId = id;
+    this.remote.clear();
+    this.stacks.clear();
   }
 
   async view(
@@ -355,6 +367,12 @@ export class PullRequestService {
         : local.baseRef
           ? count(local.worktree, `${local.baseRef}..${local.head}`)
           : 1;
+    const viewer = await prViewer(this.deps.gh);
+    this.setViewer(viewer.id);
+    if (viewer.kind)
+      return (await ahead()) > 0
+        ? { kind: viewer.kind, branch: local.branch }
+        : { kind: 'hidden', reason: 'nothing_to_open', branch: local.branch };
     let kept = readRemote ? undefined : this.remote.get(sessionId);
     if (
       !(
@@ -364,12 +382,17 @@ export class PullRequestService {
       )
     ) {
       const listed = await this.list(local, 'all');
-      if (!('prs' in listed))
+      if (!('prs' in listed)) {
+        if (listed.kind !== 'read_failed') this.setViewer(undefined);
         return (await ahead()) > 0
           ? { ...listed, branch: local.branch }
           : { kind: 'hidden', reason: 'nothing_to_open', branch: local.branch };
+      }
       const branchPrs = await this.includeKnownBranchPrs(sessionId, local, listed);
-      if (!('prs' in branchPrs)) return { ...branchPrs, branch: local.branch };
+      if (!('prs' in branchPrs)) {
+        if (branchPrs.kind !== 'read_failed') this.setViewer(undefined);
+        return { ...branchPrs, branch: local.branch };
+      }
       const { prs } = branchPrs;
       const open = this.chosen(sessionId, local.branch, prs);
       const startedAt =
@@ -385,9 +408,20 @@ export class PullRequestService {
               ),
             }
           : undefined;
+      const stack = source === 'screen' ? await this.readStack(local) : null;
+      if (stack && 'kind' in stack) {
+        this.setViewer(undefined);
+        return { ...stack, branch: local.branch };
+      }
+      const verified = await prViewer(this.deps.gh);
+      if (verified.id !== viewer.id) {
+        this.setViewer(verified.id);
+        return { kind: verified.kind ?? 'read_failed', branch: local.branch };
+      }
       const current = await this.local(sessionId);
       if ('kind' in current) return current;
       if (
+        this.viewerId !== viewer.id ||
         current.branch !== local.branch ||
         current.repo !== local.repo ||
         current.copyGeneration !== local.copyGeneration
@@ -396,6 +430,10 @@ export class PullRequestService {
       local = current;
       kept = { local, prs, observedAt: this.deps.now() };
       this.remote.set(sessionId, kept);
+      if (source === 'screen') {
+        if (stack) this.stacks.set(sessionId, stack);
+        else this.stacks.delete(sessionId);
+      }
       if (source !== 'passive') {
         const selected = this.chosen(sessionId, local.branch, prs);
         await this.deps.observe?.(
@@ -407,7 +445,6 @@ export class PullRequestService {
           selected?.number === open?.number ? comments : undefined,
         );
       }
-      if (source === 'screen') await this.readStack(sessionId, local);
     }
     const branch = local.branch;
     const { prs, observedAt } = kept;
@@ -437,7 +474,7 @@ export class PullRequestService {
         kind: 'open',
         branch,
         base: local.base,
-        pr: summarize(open, branch),
+        pr: summarize(open, branch, [local.root, local.worktree]),
         ...(mergeTarget && (await this.deps.canSettle?.(sessionId, mergeTarget, false))
           ? { mergeTarget }
           : {}),
@@ -449,7 +486,7 @@ export class PullRequestService {
       };
     }
     const latest = latestOf(prs);
-    const previous = latest ? summarize(latest, branch) : null;
+    const previous = latest ? summarize(latest, branch, [local.root, local.worktree]) : null;
     const { deleteTarget } = latest
       ? this.deleteOffer(sessionId, local, latest)
       : { deleteTarget: undefined };
@@ -737,7 +774,7 @@ export class PullRequestService {
     return open.find((pr) => pr.number === named?.number) ?? latestOf(open) ?? null;
   }
 
-  private async readStack(sessionId: string, local: Local) {
+  private async readStack(local: Local): Promise<KeptStack | Failure | null> {
     const listed = await this.deps.gh([
       'pr',
       'list',
@@ -750,21 +787,19 @@ export class PullRequestService {
       '--json',
       STACK_FIELDS,
     ]);
+    if (listed.code === 'missing' || isGhSignedOut(listed)) return { kind: ghReadFailure(listed) };
     let raw: unknown = null;
     try {
       raw = listed.code === 0 ? JSON.parse(listed.stdout) : null;
     } catch {}
     const prs = sameRepositoryOpen(raw, local.repo);
-    if (!prs || !Array.isArray(raw)) {
-      this.stacks.delete(sessionId);
-      return;
-    }
-    this.stacks.set(sessionId, {
+    if (!prs || !Array.isArray(raw)) return null;
+    return {
       branch: local.branch,
       prs,
       complete: raw.length < STACK_LIMIT,
       observedAt: this.deps.now(),
-    });
+    };
   }
 
   private keptStack(sessionId: string, local: Local) {
@@ -1043,7 +1078,7 @@ export class PullRequestService {
     const title = written?.title.split('\n')[0]?.trim();
     if (written && title && asked)
       return {
-        title: redactCredentials(relative(title)),
+        title: prTitle(relative(title)),
         ...(await withRecords(withoutRecordedSections(written.body), {
           source: 'model',
           model: written.model?.trim().slice(0, 500) || null,
@@ -1053,7 +1088,7 @@ export class PullRequestService {
         source: 'model',
       };
     return {
-      title: commits[0]?.subject ?? local.branch,
+      title: prTitle(relative(commits[0]?.subject || local.branch)),
       ...(await withRecords(
         mergeBase
           ? `## Summary\n\n${commits.map((commit) => `- ${commit.subject}`).join('\n')}`
@@ -1141,6 +1176,39 @@ export class PullRequestService {
         ? await count(local.worktree, `${pinned.base}..${parent.forkCommit}`).catch(() => null)
         : null;
     return { inheritedFromParent: { ...parent, commits } };
+  }
+
+  private settledOpen(sessionId: string, key: string, pr: PullRequestSummary): OpenResult {
+    const result: OpenResult = { ok: true, pr };
+    this.opened.set(key, result);
+    this.remote.delete(sessionId);
+    this.identified.set(sessionId, { branch: pr.headRefName, number: pr.number });
+    return result;
+  }
+
+  async reconcileOpen(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
+    const unknown = prFailure('REQUEST_OUTCOME_UNKNOWN', 'outcome_unknown');
+    const copy = this.deps.copyOf(sessionId);
+    if (!copy) return unknown;
+    const url = await gitText(copy.root, ['config', '--get', 'remote.origin.url']).catch(() => '');
+    const remote = parseGitHubRemote(url);
+    if (
+      !remote ||
+      `${remote.owner}/${remote.name}`.toLowerCase() !== request.repository.toLowerCase()
+    )
+      return unknown;
+    const { branch, commit } = request.head;
+    const listed = await this.list({ repo: request.repository, branch }, 'open', request.base);
+    if (!('prs' in listed)) return unknown;
+    const made = listed.prs.find(
+      (pr) => pr.state === 'OPEN' && pr.baseRefName === request.base && pr.headRefOid === commit,
+    );
+    if (!made) return unknown;
+    return this.settledOpen(
+      sessionId,
+      JSON.stringify([sessionId, request.operationId]),
+      summarize(made, branch, [copy.root, copy.worktree]),
+    );
   }
 
   async open(sessionId: string, request: OpenPullRequest): Promise<OpenResult> {
@@ -1279,19 +1347,13 @@ export class PullRequestService {
     if ('kind' in found) return NO_BRANCH;
     if (elsewhere(found, request.repository)) return MOVED_REPOSITORY;
     const base = request.base;
-    const settle = (pr: PullRequestSummary) => {
-      const result: OpenResult = { ok: true, pr };
-      this.opened.set(key, result);
-      this.remote.delete(sessionId);
-      this.identified.set(sessionId, { branch: pr.headRefName, number: pr.number });
-      return result;
-    };
+    const settle = (pr: PullRequestSummary) => this.settledOpen(sessionId, key, pr);
     if (found.branch === request.head.branch) {
       const into = await this.list(found, 'open', base);
       if (!('prs' in into)) return refused(into);
       const same = into.prs.filter((pr) => pr.state === 'OPEN' && pr.baseRefName === base);
       const made = same.find((pr) => pr.headRefOid === request.head.commit);
-      if (made) return settle(summarize(made, found.branch));
+      if (made) return settle(summarize(made, found.branch, [found.root, found.worktree]));
       if (same.length) return MOVED_BRANCH;
       if (into.complete) {
         const any = await this.list(found, 'open');
@@ -1303,22 +1365,27 @@ export class PullRequestService {
     }
     const local = await this.compared(sessionId, found, request);
     if ('ok' in local) return local;
-    const remote = async (path: string, field: string) => {
-      const response = await this.deps.gh(['api', `repos/${local.repo}/${path}`, '--jq', field]);
-      return response.code === 0 ? response.stdout.trim().split(' ') : [];
-    };
-    const [remoteHead = null] = (
-      await remote('commits/' + encodeURIComponent(local.branch), '.sha')
-    ).filter((value) => SHA.test(value));
+    const remote = (path: string, field: string) =>
+      this.deps.gh(['api', `repos/${local.repo}/${path}`, '--jq', field]);
+    const headRead = await remote(`commits/${encodeURIComponent(local.branch)}`, '.sha');
+    const absent =
+      headRead.code === 1 &&
+      /\bHTTP 404\b|No commit found for SHA.*\bHTTP 422\b/i.test(headRead.stderr ?? '');
+    const remoteHead = absent ? null : headRead.stdout.trim();
+    if (remoteHead !== null && (headRead.code !== 0 || !SHA.test(remoteHead)))
+      return refused({ kind: ghReadFailure(headRead) });
     if (remoteHead && remoteHead !== local.head)
       return conflict('head_moved', 'the remote PR head moved since the dialog opened');
-    const [remoteMergeBase, remoteBaseTree] = remoteHead
+    const compared = remoteHead
       ? await remote(
           `compare/${encodeURIComponent(local.base)}...${local.head}`,
           '.merge_base_commit | .sha + " " + .commit.tree.sha',
         )
-      : [];
+      : null;
+    if (compared && compared.code !== 0) return refused({ kind: ghReadFailure(compared) });
+    const [remoteMergeBase, remoteBaseTree] = compared?.stdout.trim().split(' ') ?? [];
     const verified = remoteMergeBase && SHA.test(remoteMergeBase) ? remoteMergeBase : null;
+    if (compared && !verified) return refused({ kind: 'read_failed' });
     if (verified && request.mergeBase !== null && verified !== request.mergeBase)
       return movedBase(base);
 
@@ -1546,11 +1613,11 @@ export class PullRequestService {
     };
     if (made) {
       record(made.number);
-      return settle(summarize(made, local.branch));
+      return settle(summarize(made, local.branch, [local.root, local.worktree]));
     }
     const url = created.stdout.trim().split('\n').at(-1) ?? '';
     const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
-    if (!number)
+    if (!number || !('prs' in after) || after.prs.length)
       return {
         ok: false,
         code: 'REQUEST_OUTCOME_UNKNOWN',
@@ -1563,7 +1630,7 @@ export class PullRequestService {
     return settle({
       number,
       url,
-      title: request.title,
+      title: prTitle(request.title, [local.root, local.worktree]),
       state: 'open',
       isDraft: false,
       checks: null,
@@ -1585,7 +1652,7 @@ export class PullRequestService {
   }
 
   private async list(
-    local: Local,
+    local: Pick<Local, 'repo' | 'branch'>,
     state: 'all' | 'open',
     base?: string,
   ): Promise<{ prs: RawPr[]; complete: boolean } | Failure> {
@@ -1608,12 +1675,11 @@ export class PullRequestService {
     if (listed.code !== 0) return { kind: await repositoryReadFailure(this.deps.gh, listed) };
     try {
       const value = JSON.parse(listed.stdout) as unknown;
-      return Array.isArray(value)
-        ? {
-            prs: (value as RawPr[]).filter((pr) => headInRepository(pr, local.repo)),
-            complete: value.length < limit,
-          }
-        : { kind: 'read_failed' };
+      if (!Array.isArray(value)) return { kind: 'read_failed' };
+      const prs = (value as RawPr[]).filter((pr) => headInRepository(pr, local.repo));
+      if (prs.some((pr) => (state === 'open' || pr.headRefName) && pr.headRefName !== local.branch))
+        return { kind: 'read_failed' };
+      return { prs, complete: value.length < limit };
     } catch {
       return { kind: 'read_failed' };
     }

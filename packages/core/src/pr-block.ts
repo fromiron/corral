@@ -195,7 +195,7 @@ function proofStatus(status: ProofStatus, headTree: string): string {
   }
 }
 
-function proofSection(slot: PrBlockInput['proofBrief']): string {
+export function renderPrProofSection(slot: PrBlockInput['proofBrief']): string {
   if (slot.state !== 'ready') return `## Proof Brief\n\n${capital(absent(slot))}`;
   const { brief, comparison, criteria, checks, visual, captures } = slot.value;
   const lines = ['## Proof Brief', ''];
@@ -514,7 +514,7 @@ function draw(
   const paths = [...new Set(prPaths)].filter((path) => ResourcePath.safeParse(path).success);
   const sections: string[] = [];
   if (settings.testing) sections.push(testingSection(input.testing, head));
-  if (settings.proofBrief) sections.push(proofSection(input.proofBrief));
+  if (settings.proofBrief) sections.push(renderPrProofSection(input.proofBrief));
   if (settings.evidence) {
     const parts = [`## Corral evidence · head ${head}`, headLine(input, new Set(paths))];
     if (settings.attempts) parts.push(...attemptLines(input.attempt, fold === 'attempts_folded'));

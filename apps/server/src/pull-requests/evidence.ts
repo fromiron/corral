@@ -1,19 +1,21 @@
 import {
   type CheckQueueEntry,
+  type Fact,
   hasProofBriefHeading,
   type ProofBriefView,
   type ProofProvenance,
-  type PrProofBrief,
+  PrProofBrief,
   type PrTesting,
   type PullRequestDraft,
   pullRequestSections,
+  shownCriteria,
   type VerificationReport,
   type VisualCapturePair,
 } from '@corral/contracts';
 import {
   locatePrBlock,
   neutralizePrMarkers,
-  prProofCheckCells,
+  renderPrProofSection,
   shareableVisuals,
   verificationReason,
 } from '@corral/core';
@@ -263,18 +265,65 @@ export function proofCheck(
     ...(headVerificationId ? { headVerificationId } : {}),
   };
 }
-function evidenceStatus(provenance: ProofProvenance, tree: string) {
-  switch (provenance.kind) {
-    case 'observed':
-      return provenance.tree === tree ? 'Observed · ' + tree.slice(0, 8) : 'Stale';
-    case 'stale':
-      return 'Stale';
-    case 'agent_summary':
-      return 'Agent summary';
-    case 'unavailable':
-      return 'Comparison unavailable: ' + provenance.reason;
-  }
+
+export const CHECKS_KEPT = 200;
+
+const status = (provenance: ProofProvenance, tree: string) =>
+  provenance.kind === 'unavailable'
+    ? { kind: provenance.kind, reason: provenance.reason }
+    : provenance.kind === 'observed' && provenance.tree !== tree
+      ? { kind: 'stale' as const }
+      : { kind: provenance.kind };
+
+export function proofBriefFact(view: Proof | null): Fact<PrProofBrief> {
+  if (!view) return { state: 'missing', reason: 'not_recorded' };
+  const { baseTree, headTree, criteriaMatrix, checksCompare } = view;
+  const visualCompare = shareableVisuals(view.visualCompare);
+  const count = (key: 'reviewFindings' | 'counterFindings') =>
+    criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
+  const parsed = PrProofBrief.safeParse({
+    brief: { baseTree, headTree },
+    comparison: { baseTree, headTree },
+    criteria: {
+      count: shownCriteria(criteriaMatrix.rows).length,
+      reviewFindings: count('reviewFindings'),
+      counterFindings: count('counterFindings'),
+      status: status(criteriaMatrix.provenance, headTree),
+    },
+    checks: proofRows(checksCompare.rows, baseTree, headTree),
+    visual: {
+      status: status(visualCompare.provenance, headTree),
+      scenarios: (visualCompare.scenarioStatuses ?? []).map((scenario) => ({
+        scenarioId: scenario.scenarioId,
+        status: status(scenario.provenance, headTree),
+      })),
+      pairs: visualCompare.pairs.map((pair) => ({
+        scenarioId: pair.scenarioId,
+        scenarioRevision: pair.scenarioRevision,
+        width: pair.viewport.width,
+        height: pair.viewport.height,
+        theme: pair.theme,
+        observed: observedPair(pair, baseTree, headTree),
+      })),
+    },
+    captures: null,
+  });
+  return parsed.success
+    ? { state: 'ready', value: parsed.data }
+    : { state: 'missing', reason: 'unavailable' };
 }
+
+export function proofRows(
+  rows: ProofBriefView['checksCompare']['rows'],
+  baseTree: string,
+  headTree: string,
+) {
+  return rows
+    .slice(0, CHECKS_KEPT)
+    .map((row) => proofCheck(row, baseTree, headTree))
+    .filter((row) => row.label);
+}
+
 export function proofSection(
   brief: Proof,
   { base, baseTree, headTree }: { base: string; baseTree: string | null; headTree: string },
@@ -286,36 +335,5 @@ export function proofSection(
       ...lines,
       `Stale — the Session Brief compares ${short(brief.baseTree)} → ${short(brief.headTree)}; this PR compares ${base} ${short(baseTree)} → ${short(headTree)}.`,
     ].join('\n');
-  lines.push(`Base ${baseTree} · Head ${headTree}`, '');
-  const { criteriaMatrix, checksCompare } = brief;
-  const visualCompare = shareableVisuals(brief.visualCompare);
-  const count = (key: 'reviewFindings' | 'counterFindings') =>
-    criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
-  lines.push(
-    `Criteria: ${criteriaMatrix.rows.length}, review findings: ${count('reviewFindings')}, counter-findings: ${count('counterFindings')} (${evidenceStatus(criteriaMatrix.provenance, headTree)})`,
-    '',
-  );
-  if (checksCompare.rows.length)
-    lines.push('| Check | Base | Head | Change |', '| --- | --- | --- | --- |');
-  for (const row of checksCompare.rows) {
-    const { base, head, change } = prProofCheckCells(proofCheck(row, baseTree, headTree));
-    const name = row.name.replace(/[\r\n]/g, ' ').replaceAll('|', '\\|');
-    lines.push(`| ${name} | ${base} | ${head} | ${change} |`);
-  }
-  if (!checksCompare.rows.length) lines.push('Checks: Not run');
-  lines.push('');
-  if (!visualCompare.pairs.length) lines.push(evidenceStatus(visualCompare.provenance, headTree));
-  for (const status of visualCompare.scenarioStatuses ?? []) {
-    if (status.provenance.kind === 'unavailable')
-      lines.push(status.scenarioId + ' — ' + evidenceStatus(status.provenance, headTree));
-  }
-  for (const p of visualCompare.pairs) {
-    const matches = observedPair(p, baseTree, headTree);
-    lines.push(
-      matches
-        ? `Visual comparison: ${p.scenarioId} r${p.scenarioRevision} (${p.viewport.width}×${p.viewport.height}, ${p.theme}), Observed · ${baseTree.slice(0, 8)} → ${headTree.slice(0, 8)}`
-        : 'Visual comparison: Stale',
-    );
-  }
-  return lines.join('\n');
+  return renderPrProofSection(proofBriefFact(brief));
 }

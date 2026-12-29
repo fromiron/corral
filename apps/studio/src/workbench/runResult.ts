@@ -1,7 +1,6 @@
 import { ApiError } from '@corral/client';
 import type {
   ChangeOrigin,
-  CriteriaMatrixBlock,
   RunIntegrationReceipt,
   RunIntegrationRevert,
   RunResultBundle,
@@ -10,6 +9,7 @@ import type {
   WholeCopyPlanFile,
   WorkCheck,
 } from '@corral/contracts';
+import { shownCriteria } from '@corral/contracts';
 import { summarizeChecks } from '@corral/core';
 
 export type BundleCheck = RunResultBundle['checks'][number];
@@ -115,16 +115,7 @@ export function reviewNeeds(review: RunResultBundle['sessionReview']): ReviewNee
   };
 }
 
-export const shownCriteria = <Row extends CriteriaMatrixBlock['rows'][number]>(
-  rows: readonly Row[],
-): Row[] =>
-  rows.filter(
-    (row) =>
-      !row.isDefault ||
-      row.reviewFindings.length ||
-      row.counterFindings.length ||
-      row.linkedChecks.length,
-  );
+export { shownCriteria };
 
 export interface ResultSummary {
   files: { count: number; additions: number; deletions: number; counted: boolean } | null;

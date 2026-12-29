@@ -1379,7 +1379,12 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
   expect(await read()).toMatchObject({ reviewObservation: { stale: true } });
   expect(f.db.prepare('SELECT count(*) FROM pull_request_watches').pluck().get()).toBe(0);
   expect(f.db.prepare('SELECT count(*) FROM pull_request_wake_events').pluck().get()).toBe(0);
-  expect(f.calls.every((args) => args.slice(0, 3).join(' ') === 'pr view 7')).toBe(true);
+  expect(
+    f.calls.every(
+      (args) =>
+        args.join(' ') === 'api user --jq .node_id' || args.slice(0, 3).join(' ') === 'pr view 7',
+    ),
+  ).toBe(true);
 }, 60_000);
 
 it('recovers the reserved detached copy after publication fails without running checkout filters', async () => {
@@ -1999,7 +2004,7 @@ it('denies the project PR list without a GitHub origin and rejects unknown filte
 
 it('redacts project titles and discards late observations after origin changes', async () => {
   let move = () => {};
-  const row = { ...listRow(7), title: 'Private /home/fixture/file ghp_' + 'a'.repeat(36) };
+  const row = { ...listRow(7), title: `Private /home/fixture/file ghp_${'a'.repeat(36)}` };
   const f = await fixture(false, async () => {
     move();
     return { code: 0, stdout: JSON.stringify([row]) };
@@ -2115,6 +2120,7 @@ it('only reports an empty personal filter when the repository PRs are readable',
     stderr: 'GraphQL: Could not resolve to a Repository',
   };
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2155,6 +2161,7 @@ it('merges concurrent project PR list reads and retains only the matching last o
   });
   let calls = 0;
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2206,6 +2213,7 @@ it('isolates pending and cached PRs across account switches and failed authentic
   let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(2)]) };
   let calls = 0;
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2265,6 +2273,7 @@ it.each([
     let viewer: GhResult = { code: 0, stdout: '101' };
     let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(7)]) };
     const service = new ProjectPullRequests({
+      project: async () => ({ ...project, originRepository: project.repository }),
       db: f.db,
       now: () => '2026-12-02T00:00:00Z',
       gh: async (args) => (args[0] === 'api' ? viewer : listing),

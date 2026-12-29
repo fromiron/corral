@@ -111,6 +111,7 @@ async function fixture(script?: (input: AgentStartInput, host: AgentHost) => Pro
       },
       gh: async (args) => {
         calls.push(args);
+        if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
         if (args[0] === 'api' && args[1] === 'graphql') {
           const override = await onActivity?.(args);
           if (override) return override;
