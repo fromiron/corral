@@ -31,6 +31,58 @@ function gitRepo() {
   return dir;
 }
 
+test('saving a registered check refreshes the open command and fingerprint without reloading', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/projects/default?settings=project&settingsProject=default');
+    await page.getByLabel('Path on this computer').fill(original);
+    await page.getByRole('button', { name: 'Link folder' }).click();
+    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const save = async (command: string) => {
+      await checks.fill(`Unit = ${command}`);
+      await page.getByRole('button', { name: 'Save checks' }).click();
+      await expect(checks).toBeEnabled();
+      const response = await page.request.get(
+        `${corral.server.url}/api/v1/harness/projects/default/checks/check_1/launch`,
+      );
+      const launch = await response.json();
+      expect(launch.command.argv.join(' ')).toBe(command);
+      return launch.fingerprint;
+    };
+    const previous = await save('node --version');
+    const row = page.getByRole('button', { name: 'Unit check_1', exact: true });
+    await row.click();
+    await expect(page.getByText(`SHA-256 ${previous}`)).toBeVisible();
+    const details = page.getByRole('list', { name: 'Registered checks' });
+    const refresh = Promise.withResolvers<void>();
+    await page.route('**/api/v1/harness/projects/default/tools', async (route) => {
+      await refresh.promise;
+      await route.continue();
+    });
+    let current: string;
+    try {
+      current = await save('node --help');
+      expect(current).not.toBe(previous);
+      await expect(details).not.toContainText(previous);
+    } finally {
+      refresh.resolve();
+    }
+    await expect(details).toContainText('node --help');
+    await expect(details).toContainText(current);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-expanded', 'false');
+    await row.click();
+    await expect(page.getByText(`SHA-256 ${current}`)).toBeVisible();
+    await expect(details).not.toContainText(previous);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('malformed checks keep the draft and saved commands until the list is explicitly cleared', async ({
   page,
   corral,

@@ -25,6 +25,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { checkpointReferences } from '../../../packages/core/src/context-checkpoint.ts';
 import { createRunSession } from '../../../packages/react/src/run/session.ts';
 import { EvidenceRecorder } from '../src/evidence/recorder.ts';
+import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
@@ -864,11 +865,46 @@ it('leaves an older pending interruption without an eligibility decision availab
   await decision(next, sourceId, { status: 'continued', successorRunId: explicit.body.runId });
 });
 
+it('leaves a recovery for the next boot when shutdown starts during the end capture', async () => {
+  const { before, sessionId, sourceId, original } = await source();
+  const capture = new Gate();
+  const pending = vi
+    .spyOn(WorkspaceService.prototype, 'captureRunEnd')
+    .mockImplementationOnce(() => capture.wait().then(() => null));
+  try {
+    original.settle({
+      outcome: 'failed',
+      error: 'transport ended',
+      terminationMode: 'normal',
+      interruption: { kind: 'adapter_worker_lost' },
+    });
+    await vi.waitFor(() => expect(capture.waiting).toBe(1), wait);
+    const closing = before.close();
+    capture.open();
+    await closing;
+  } finally {
+    capture.open();
+    pending.mockRestore();
+  }
+  expect(before.jobs).toHaveLength(0);
+  const next = await boot(before.machine);
+  await next.drain();
+  expect(next.attempts).toHaveLength(1);
+  expect(next.runs(sessionId)).toHaveLength(2);
+  await decision(next, sourceId, {
+    trigger: 'adapter_worker_lost',
+    status: 'continued',
+    successorRunId: next.attempts[0]!.input.runId,
+  });
+});
+
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();
   const first = await reboot(before);
   const firstView = await first.send('GET', `/runs/${sourceId}/recovery`);
   const second = await reboot(first);
+  expect(first.jobs).toHaveLength(1);
+  await first.jobs[0]!.run();
   const secondView = await second.send('GET', `/runs/${sourceId}/recovery`);
   const deliveries = [...second.jobs];
   await second.drain();

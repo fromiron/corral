@@ -39,7 +39,7 @@ import { RenameSessionDialog } from '../RenameSessionDialog.tsx';
 import { SessionDeletionDialog } from '../SessionDeletionDialog.tsx';
 import { useSessionArchive } from '../sessionArchive.ts';
 import { TopbarActions, TopbarTitle } from '../TopbarSlot.tsx';
-import { SessionListUpdates } from '../useConversationSignals.ts';
+import { SessionListUpdates, useSessionSettle } from '../useConversationSignals.ts';
 import { useModelProfiles } from '../useModels.ts';
 import { type CriteriaSave, SessionCriteriaDialog } from './SessionCriteriaDialog.tsx';
 import { DETAILS_COMMAND } from './SessionDetailsCard.tsx';
@@ -245,17 +245,23 @@ export function SessionActions({
   const tcmd = useTranslations('Commands');
   const tdock = useTranslations('Docking');
   const { workspaces, browser, mode } = useServices();
+  const triage = useSessionSettle(
+    workspaces,
+    session.sessionId,
+    session.revision,
+    session.pinned,
+    'title',
+  );
+  const settled = triage.settled ?? session.triage?.settled;
   const [settling, setSettling] = useState(false);
   const toggleSettled = async () => {
     if (!workspaces || settling) return;
     setSettling(true);
     try {
-      await workspaces.settleSession(session.sessionId, {
-        settled: !session.triage?.settled,
-        expectedRevision: session.revision,
-      });
+      if (triage.undoRevision !== null) await triage.undo();
+      else if (settled) await triage.activate();
+      else await triage.settle();
       setError(null);
-      projectsChanged();
       await router.invalidate();
     } catch {
       setError(tTriage('failed'));
@@ -510,7 +516,7 @@ export function SessionActions({
       <MenuItem onClick={() => void togglePin()}>{session.pinned ? t('unpin') : t('pin')}</MenuItem>
       {mode === 'server' && workspaces?.settleSession && !session.archivedAt ? (
         <MenuItem disabled={settling} onClick={() => void toggleSettled()}>
-          {tTriage(session.triage?.settled ? 'unsettle' : 'settle')}
+          {tTriage(settled ? 'unsettle' : 'settle')}
         </MenuItem>
       ) : null}
       <MenuItem disabled={archiving !== null} onClick={() => void toggleArchive()}>

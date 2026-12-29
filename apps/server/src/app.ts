@@ -6472,6 +6472,11 @@ async function createCorralServer(
     resources.defer(studioRuntime.close);
   }
 
+  const close = async () => {
+    continuations.close();
+    for (const endStream of [...streams]) endStream();
+    await closeResources();
+  };
   return {
     url,
     bootstrapUrl: `${url}/#bootstrap=${token}`,
@@ -6534,8 +6539,7 @@ async function createCorralServer(
           throw error;
         }
       }
-      for (const close of [...streams]) close();
-      await closeResources();
+      await close();
       return true;
     },
     async prepareEvaluation(target) {
@@ -6551,10 +6555,7 @@ async function createCorralServer(
       );
       return { sessionId: created.session.sessionId, baseCommit: copy.baseCommit };
     },
-    async close() {
-      for (const close of [...streams]) close();
-      await closeResources();
-    },
+    close,
   };
 }
 

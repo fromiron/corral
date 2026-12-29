@@ -8,9 +8,11 @@ import {
 } from '@corral/react/components';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectName } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { documentStore } from './documents/store.ts';
-import { readComposerDraft } from './sessionDraft.ts';
+import { useSettingsNavigation } from './navigation.ts';
+import { hasDraftContent, readComposerDraft } from './sessionDraft.ts';
 import { clearDeletedSessionLocal, sessionHandoffDraftCount } from './sessionLocal.ts';
 
 type Seen = {
@@ -18,6 +20,7 @@ type Seen = {
   unsaved: string[];
   recoveries: string[];
   composerDraft: boolean;
+  attachments: number;
   handoffDrafts: number;
 };
 
@@ -42,8 +45,11 @@ export function SessionDeletionDialog({
 }) {
   const t = useTranslations('Sessions');
   const files = useTranslations('Files');
+  const projects = useTranslations('Projects');
+  const project = useSettingsNavigation().projects.find((row) => row.projectId === projectId);
   const { sessionDeletion, workspaces, workspaceId, transport, promptStash } = useServices();
-  const [seen, setSeen] = useState<Seen | null>(null);
+  const [preview, setSeen] = useState<Seen | null>(null);
+  const seen = preview?.summary.sessionId === sessionId ? preview : null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -130,7 +136,16 @@ export function SessionDeletionDialog({
       }}
     >
       <DialogContent showCloseButton={false} className="flex flex-col gap-4 p-6">
-        <DialogTitle>{t('deleteTitle')}</DialogTitle>
+        <DialogTitle>
+          {t('deleteTitle')}
+          {summary ? (
+            <span className="mt-1 block text-body wrap-anywhere">
+              <bdi>{projectName(project ?? { projectId, name: '' }, projects('defaultName'))}</bdi>
+              {' · '}
+              <bdi>{summary.title || t('new')}</bdi>
+            </span>
+          ) : null}
+        </DialogTitle>
         <DialogDescription>{t('deleteExplain')}</DialogDescription>
         {!seen && !error ? <p role="status">{t('deleteLoading')}</p> : null}
         {seen && summary ? (
@@ -179,7 +194,14 @@ export function SessionDeletionDialog({
                 <span className="block font-mono text-caption">{seen.recoveries.join(', ')}</span>
               </li>
             ) : null}
-            {seen.composerDraft ? <li className="text-warning">{t('deleteDraft')}</li> : null}
+            {seen.composerDraft ? (
+              <li className="text-warning">
+                {t('deleteDraft')}
+                {seen.attachments
+                  ? ` · ${t('queueAttachments', { count: seen.attachments })}`
+                  : null}
+              </li>
+            ) : null}
             {seen.handoffDrafts ? (
               <li className="text-warning">
                 {t('deleteHandoffDraft', { count: seen.handoffDrafts })}
@@ -286,11 +308,13 @@ async function load(
           (draft) => draft.path,
         )
       : [];
+  const draft = readComposerDraft(sessionId);
   return {
     summary,
     unsaved,
     recoveries,
-    composerDraft: readComposerDraft(sessionId).text.trim().length > 0,
+    composerDraft: hasDraftContent(draft),
+    attachments: (draft.attachments?.length ?? 0) + (draft.images?.length ?? 0),
     handoffDrafts: sessionHandoffDraftCount(sessionId),
   };
 }
