@@ -383,6 +383,35 @@ async function sessionFixture(extra: (root: string) => Partial<PullRequestDeps> 
   };
   return { ...g, ...f, root, git, start, githubState: g.state, state, draft, proof, pair, request };
 }
+it('keeps redacted check labels and visible criteria when publishing consented images', async () => {
+  const { checksCompare } = await import('../src/proof-brief/assemble.ts');
+  const { proofBriefFact } = await import('../src/pull-requests/block-inputs.ts');
+  const f = await sessionFixture();
+  const token = 'ghp_' + 'a'.repeat(36);
+  const name = 'Local test /home/fixture/private/hidden ' + token;
+  f.proof.checksCompare = checksCompare(
+    f.proof.baseTree,
+    f.proof.headTree,
+    [{ id: 'test', name }],
+    [],
+  );
+  const row = {
+    index: 1,
+    text: 'Explicit',
+    reviewFindings: [],
+    counterFindings: [],
+    linkedChecks: [],
+  };
+  f.proof.criteriaMatrix.rows = [row, { ...row, index: 2, text: 'Default', isDefault: true }];
+  expect(await f.service.open('s', f.request)).toMatchObject({ ok: true });
+  expect(f.state.body).toContain('Local test');
+  expect(f.state.body).toContain('?raw=true');
+  expect(f.state.body).not.toContain(token);
+  expect(f.state.body).not.toContain('/home/fixture');
+  expect(f.state.body).toContain('Criteria: 1,');
+  expect(proofBriefFact(f.proof)).toMatchObject({ value: { criteria: { count: 1 } } });
+});
+
 it.each(['visibility', 'capture', 'ids', 'destination', 'disabled'] as const)(
   'requires renewed consent after %s drift',
   async (drift) => {

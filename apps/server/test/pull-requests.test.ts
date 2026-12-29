@@ -64,6 +64,7 @@ function fixture(
     recordOpened?: PullRequestDeps['recordOpened'];
     projectOf?: PullRequestDeps['projectOf'];
     remoteHead?: boolean;
+    viewer?: () => GhResult;
     start?: { createdBranch: string; baseCommit: string };
   } = {},
 ) {
@@ -149,6 +150,7 @@ function fixture(
     gh: async (args) => {
       const bodyFile = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : null;
       calls.push({ args, ...(bodyFile ? { body: readFileSync(bodyFile, 'utf8') } : {}) });
+      if (args[1] === 'user' && options.viewer) return options.viewer();
       return gh(args);
     },
     draft: drafter,
@@ -310,6 +312,29 @@ describe('GitHub remotes', () => {
 });
 
 describe('the PR row', () => {
+  it('redacts author titles and never shares cached observations across sign-ins', async () => {
+    let viewer: GhResult = { code: 0, stdout: '101' };
+    const f = fixture({ viewer: () => viewer });
+    const headRefOid = f.commit('a', 'Change');
+    const show = (title: string) =>
+      f.setPrs([pr('OPEN', 7, { title, headRefOid, headRefName: BRANCH })]);
+    show('Private /home/fixture/file ghp_' + 'a'.repeat(36));
+    const first = await f.service.view('s1', true);
+    expect(first.kind).toBe('open');
+    if (first.kind !== 'open') throw new Error('Missing PR');
+    expect(first.pr.title).toContain('Private');
+    expect(first.pr.title).not.toMatch(/ghp_|\/home\/fixture/);
+    viewer = { code: 0, stdout: '202' };
+    show('New account');
+    expect(await f.service.view('s1', false)).toMatchObject({ pr: { title: 'New account' } });
+    viewer = { code: 4, stdout: '' };
+    expect(await f.service.view('s1', true)).toMatchObject({ kind: 'gh_signed_out' });
+    expect(await f.service.view('s1', false)).toMatchObject({ kind: 'gh_signed_out' });
+    viewer = { code: 0, stdout: '202' };
+    show('Signed back in');
+    expect(await f.service.view('s1', false)).toMatchObject({ pr: { title: 'Signed back in' } });
+  });
+
   it('does not publish inherited develop commits before the first session commit and respects a chosen remote base', async () => {
     const start = { createdBranch: BRANCH, baseCommit: '' };
     const f = fixture({ start, remoteHead: true });
@@ -1089,6 +1114,19 @@ describe('the base of a sub-session PR', () => {
 });
 
 describe('the draft', () => {
+  it('redacts credentials and machine paths from fallback titles before submission', async () => {
+    const f = fixture();
+    const secret = 'ghp_' + 'a'.repeat(36);
+    f.commit('a', 'Fix ' + f.copy + '/file.txt ' + secret + ' /home/fixture/private');
+    const draft = await f.service.draft('s1', {
+      operationId: 'fallback',
+      signal: new AbortController().signal,
+    });
+    expect(draft.title).toContain('Fix file.txt');
+    expect(draft.title).not.toContain(secret);
+    expect(draft.title).not.toContain('/home/fixture');
+  });
+
   it('falls back to the commit list without a model', async () => {
     const f = fixture();
     f.commit('b.txt', 'Add the check');
@@ -1422,6 +1460,33 @@ describe('the draft', () => {
 });
 
 describe('opening', () => {
+  it('refuses a different branch at the requested head without opening another PR', async () => {
+    const f = fixture();
+    const head = f.commit('change', 'Change');
+    f.setGh(() => ({
+      code: 0,
+      stdout: JSON.stringify([pr('OPEN', 44, { headRefName: 'other', headRefOid: head })]),
+    }));
+    expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'wrong_branch' })),
+    ).toMatchObject({ ok: false });
+    expect(created(f)).toHaveLength(0);
+  });
+
+  it.each([
+    { code: 'timeout', stdout: '' },
+    { code: 1, stdout: '', stderr: 'HTTP 403' },
+    { code: 0, stdout: 'bad' },
+  ] as const)('refuses an unverifiable remote head (%s) before creating a PR', async (result) => {
+    const f = fixture();
+    const head = f.commit('change', 'Change');
+    f.setGh((args) => (args[1]?.includes('/commits/') ? result : { code: 0, stdout: '[]' }));
+    expect(
+      await f.service.open('s1', opening(f, head, { operationId: 'unverified' })),
+    ).toMatchObject({ ok: false, reason: 'read_failed' });
+    expect(created(f)).toHaveLength(0);
+  });
+
   it('opens with the reviewed title and body, from a body file it removes', async () => {
     const f = fixture();
     const head = f.commit('b.txt', 'one');

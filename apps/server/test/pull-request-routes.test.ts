@@ -52,6 +52,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
   let remoteHead: string | null = 'f'.repeat(40);
   let pushedHead = '';
   let open: unknown[] = [];
+  let loseCreateResponse = false;
   const ghReads: string[][] = [];
   const gh = async (args: string[]): Promise<GhResult> => {
     if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
@@ -102,6 +103,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
           mergeable: 'MERGEABLE',
         },
       ];
+      if (loseCreateResponse) return { code: 'timeout', stdout: '' };
       return { code: 0, stdout: 'https://github.com/acme/widgets/pull/21\n' };
     }
     return { code: 1, stdout: '' };
@@ -278,7 +280,23 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     /remote PR head moved/,
   );
   expect(created).toHaveLength(0);
-  remoteHead = null;
+  remoteHead = head;
+  loseCreateResponse = true;
+  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toMatchObject({
+    code: 'REQUEST_OUTCOME_UNKNOWN',
+  });
+  loseCreateResponse = false;
+  const madePr = open;
+  open = [];
+  await expect(workspaces.openPullRequest(sessionId, request)).rejects.toMatchObject({
+    code: 'REQUEST_OUTCOME_UNKNOWN',
+  });
+  await expect(
+    workspaces.openPullRequest(sessionId, { ...request, title: 'Changed' }),
+  ).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  open = madePr;
   expect(await workspaces.openPullRequest(sessionId, request)).toMatchObject({
     pr: { number: 21, state: 'open' },
   });

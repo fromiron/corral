@@ -7,6 +7,7 @@ import {
   SCHEMA_VERSION,
   type WorkspaceStatus,
 } from '@corral/contracts';
+import { SqliteCorralRepository } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
@@ -180,6 +181,36 @@ it('keeps one profile across a restart and tells an unread one from one never se
   expect((await s.call('/assistant')).status).toBe(503);
   expect((await s.call('/assistant', 'PUT', { expectedRevision: 0, draft })).status).toBe(503);
   expect(readFileSync(path, 'utf8')).toBe('{broken');
+});
+
+it('reserves the assistant name for direct bot saves and team batches', async () => {
+  const s = await fixture();
+  const profile = { ...draft, name: 'Lumi' };
+  expect((await s.call('/assistant', 'PUT', { expectedRevision: 0, draft: profile })).status).toBe(
+    200,
+  );
+  const bot = { name: 'Scout', aliases: ['LUMI'], prompt: 'Review', face: 'cat' };
+  expect(
+    (await s.call('/meeting-bots/scout', 'PUT', { expectedRevision: 0, draft: bot })).status,
+  ).toBe(400);
+  const batch = {
+    expectedRevision: 0,
+    draft: { name: 'Team', botIds: ['one', 'two'] },
+    newBots: [
+      { botId: 'one', draft: { ...bot, aliases: [] } },
+      { botId: 'two', draft: { ...bot, name: 'lumi', aliases: [] } },
+    ],
+  };
+  expect((await s.call('/meeting-teams/team', 'PUT', batch)).status).toBe(400);
+  expect((await s.call('/meeting-bots')).body).toEqual({ bots: [], teams: [] });
+  expect(
+    (
+      await s.call('/assistant', 'PUT', {
+        expectedRevision: 1,
+        draft: { ...profile, instructions: 'Review' },
+      })
+    ).status,
+  ).toBe(200);
 });
 
 it('refuses a saved bot’s name', async () => {
@@ -466,6 +497,65 @@ it('opens one meeting with the bot a card made and asks its first question once,
   expect(asked.map((round) => round.message)).toEqual(['먼저 @scope/package를 올릴까?']);
   expect(asked[0]?.answers).toHaveLength(2);
   expect((await card.view()).target).toMatchObject({ kind: 'conversation', sessionId });
+});
+
+it('refuses a disconnected meeting judge before accepting the card', async () => {
+  const s = await fixture();
+  const card = await s.propose({
+    meeting: {
+      projectId: 'default',
+      title: 'Meeting',
+      question: 'Review',
+      participants: [
+        { name: 'One', instructions: 'Read' },
+        { name: 'Two', instructions: 'Check' },
+      ],
+    },
+  });
+  const judge = {
+    kind: 'chat' as const,
+    provider: 'invalid',
+    profileId: 'no-such-profile',
+    modelId: 'missing',
+  };
+  const response = await card.accept((p) =>
+    p.kind === 'meeting' ? { ...p, meeting: { ...p.meeting, judge } } : p,
+  );
+  expect(response).toMatchObject({ status: 400, body: { error: { code: 'SCHEMA_INVALID' } } });
+  expect(await card.view()).toMatchObject({ state: 'open', target: null });
+  expect((await s.call('/sessions?projectId=default')).body).toEqual([]);
+});
+
+it('reconciles a queued proposal after a lost acknowledgement without another conversation', async () => {
+  const s = await fixture();
+  const card = await s.propose({
+    work: { projectId: 'default', title: 'Only once', request: 'wait for person first' },
+  });
+  const repository = SqliteCorralRepository.prototype;
+  const add = repository.addSessionEntry;
+  const lost = vi.spyOn(repository, 'addSessionEntry').mockImplementationOnce(async function (
+    this: SqliteCorralRepository,
+    ...args
+  ) {
+    const saved = await add.apply(this, args);
+    if (!saved.ok) throw new Error(saved.message);
+    throw new Error('Lost queue acknowledgement');
+  });
+  try {
+    expect((await card.accept()).status).toBe(500);
+  } finally {
+    lost.mockRestore();
+  }
+  expect((await card.view()).state).toBe('unfinished');
+  expect((await card.accept()).status).toBe(200);
+  const { target } = await card.view();
+  if (target?.kind !== 'conversation') throw new Error('Missing accepted conversation');
+  expect((await s.call('/sessions?projectId=default')).body).toMatchObject([
+    { sessionId: target.sessionId },
+  ]);
+  expect((await s.call('/sessions/' + target.sessionId)).body).toMatchObject({
+    entries: [{ text: 'wait for person first' }],
+  });
 });
 
 it('starts proposed work once and follows it to its end', async () => {

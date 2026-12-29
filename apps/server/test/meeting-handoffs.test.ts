@@ -536,6 +536,59 @@ it.each(['queued', 'uncertain', 'missing receipt'] as const)(
   },
 );
 
+it('excludes pinned PR reviews when selecting a target and launching a saved draft', async () => {
+  const f = await setup();
+  const id = f.source.sessionId;
+  const draft = await f.service.send(id, { ...f.request, action: 'draft' });
+  f.db.prepare('UPDATE work_sessions SET review_pr_origin_json=? WHERE id=?').run(
+    JSON.stringify({
+      repository: 'acme/widgets',
+      number: 12,
+      baseRefName: 'main',
+      headRefName: 'topic',
+      baseSha: 'a'.repeat(40),
+      headSha: 'b'.repeat(40),
+      mergeBase: 'a'.repeat(40),
+      observedAt: decision.createdAt,
+    }),
+    f.target.sessionId,
+  );
+  await expect(f.service.send(id, { ...f.request, commandId: 'other' })).rejects.toMatchObject({
+    status: 400,
+  });
+  expect(
+    await f.service.startDraft(id, draft.commandId, { commandId: 'launch', targetHasDraft: false }),
+  ).toMatchObject({ state: 'drafted', runId: null });
+  expect(f.start).not.toHaveBeenCalled();
+  expect(f.repository.session(f.target.sessionId)?.entries).toHaveLength(1);
+});
+
+it('updates the handoff and its entry when a draft replaces pending work as the blocker', async () => {
+  const f = await setup();
+  const target = f.target.sessionId;
+  const saved = await f.repository.addSessionEntry(target, {
+    intent: 'next',
+    state: 'undelivered',
+    text: 'First',
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const held = await f.service.send(f.source.sessionId, f.request);
+  expect(held.reason).toBe('pending_requests');
+  await f.repository.updateSessionEntry(target, saved.session.entries[0]!.entryId, {
+    state: 'dismissed',
+  });
+  const retry = await f.service.startDraft(f.source.sessionId, held.commandId, {
+    commandId: 'launch',
+    targetHasDraft: true,
+  });
+  expect(retry).toMatchObject({ state: 'drafted', reason: 'draft_open' });
+  expect(f.repository.session(target)?.entries.at(-1)).toMatchObject({
+    entryId: held.entryId,
+    detail: retry.detail,
+  });
+  expect(f.start).not.toHaveBeenCalled();
+});
+
 it('explicitly launches a draft once using its pinned request and original entry', async () => {
   const f = await setup();
   const drafted = await f.service.send(f.source.sessionId, { ...f.request, action: 'draft' });
