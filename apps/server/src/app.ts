@@ -5831,7 +5831,10 @@ async function createCorralServer(
     if (!preview) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
     if (preview.copyGeneration === null) return { ...preview, workingCopy: null };
     try {
-      return { ...preview, workingCopy: await files.removalPlan(request.params.sessionId) };
+      const workingCopy = await files.removalPlan(request.params.sessionId);
+      const latest = previewSessionDeletion(db, request.params.sessionId);
+      if (!latest) return fail(reply, 'TARGET_NOT_FOUND', 'no such session');
+      return { ...latest, workingCopy: latest.copyGeneration === null ? null : workingCopy };
     } catch (error) {
       if (error instanceof WorkspaceError && error.code === 'TARGET_NOT_FOUND')
         return { ...preview, copyGeneration: null, workingCopy: null };

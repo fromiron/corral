@@ -1406,7 +1406,7 @@ CREATE INDEX IF NOT EXISTS review_approvals_by_session ON review_decisions(sessi
 `;
 
 export const V3_ADDITIONS = `
-CREATE TABLE pending_session_cleanup (
+CREATE TABLE IF NOT EXISTS pending_session_cleanup (
   session_id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL,
   revision INTEGER NOT NULL,

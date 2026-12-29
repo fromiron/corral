@@ -451,10 +451,16 @@ export class PaddockSetups {
       dispatch,
     );
     void launched.completion.then(
-      (report) => this.completed(sessionId, operationId, report),
-      () => this.end(sessionId, operationId, 'uncertain', { ...this.stored(operationId) }),
+      (report) => {
+        if (this.db.open) this.completed(sessionId, operationId, report);
+      },
+      () => {
+        if (this.db.open)
+          this.end(sessionId, operationId, 'uncertain', { ...this.stored(operationId) });
+      },
     );
     await launched.started;
+    if (!this.db.open) return;
     const pid = this.runtime.pid(operationId);
     if (!pid) return;
     const running: Stored = {
@@ -476,7 +482,7 @@ export class PaddockSetups {
         : process.platform === 'linux'
           ? await waitForPtySession(observePtyLaunch(pid, operationId, linuxBootId() ?? ''))
           : undefined;
-      if (processIdentity)
+      if (processIdentity && this.db.open)
         this.operations.updateRunning(operationId, {
           ...this.stored(operationId),
           processIdentity,
