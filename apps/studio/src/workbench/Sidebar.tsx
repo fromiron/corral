@@ -648,13 +648,23 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
+function focusOnceVisible(target: HTMLElement, from: Element, frames = 10) {
+  const active = document.activeElement;
+  if (active !== from && active !== document.body) return;
+  target.focus();
+  if (document.activeElement !== target && frames > 0)
+    requestAnimationFrame(() => focusOnceVisible(target, from, frames - 1));
+}
+
 export function setSidebarOpen(sidebarOpen: boolean) {
   const from = document.activeElement;
   flushSync(() => changePreferences({ sidebarOpen }));
-  if (sidebarOpen ? from?.matches('[data-sidebar-show]') : from?.closest('[inert]'))
-    document
-      .querySelector<HTMLElement>(sidebarOpen ? '[data-sidebar-hide]' : '[data-sidebar-show]')
-      ?.focus();
+  if (!from || !(sidebarOpen ? from.matches('[data-sidebar-show]') : from.closest('[inert]')))
+    return;
+  const target = document.querySelector<HTMLElement>(
+    sidebarOpen ? '[data-sidebar-hide]' : '[data-sidebar-show]',
+  );
+  if (target) focusOnceVisible(target, from);
 }
 
 type SidebarRow =
