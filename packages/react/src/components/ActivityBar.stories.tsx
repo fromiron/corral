@@ -28,9 +28,9 @@ function Card(props: ActivityBarProps) {
   const [open, setOpen] = useState(props.defaultOpen ?? false);
   return (
     <div className="mx-auto w-full max-w-[720px]">
-      <Elevated offset={2} className="rounded-[var(--shape-panel-radius)] p-1">
+      <Elevated offset={2} className="rounded-xl p-1">
         <ActivityBar {...props} open={open} onOpenChange={setOpen} />
-        <div className="px-2.5 py-2 text-ui text-muted-foreground">Ask for the next change…</div>
+        <div className="px-2.5 py-2 text-body text-muted-foreground">Ask for the next change…</div>
       </Elevated>
     </div>
   );

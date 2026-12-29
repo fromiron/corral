@@ -167,7 +167,7 @@ function Host({
           idPrefix={prefix}
           tabId={tab.id}
           selected={tab.id === selected}
-          className="border-t border-border px-3 py-4 text-ui text-muted-foreground"
+          className="border-t border-border px-3 py-4 text-body text-muted-foreground"
         >
           {tab.label}
         </TabsClosablePanel>
@@ -890,7 +890,7 @@ function MoveHost() {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Native text drop target in the drag interaction test. */}
       <div
         data-testid="canvas"
-        className="flex h-40 items-center justify-center rounded-xl border border-border border-dashed text-ui text-muted-foreground"
+        className="flex h-40 items-center justify-center rounded-xl border border-border border-dashed text-body text-muted-foreground"
         onDragEnter={(event) => {
           if (event.dataTransfer.types.includes('text/plain'))
             setCanvas((value) => ({ ...value, entered: value.entered + 1 }));
@@ -911,7 +911,7 @@ function MoveHost() {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Native text drag source in the drag interaction test. */}
       <span
         draggable
-        className="self-start rounded-lg border border-border px-2 py-1 text-ui"
+        className="self-start rounded-lg border border-border px-2 py-1 text-body"
         onDragStart={(event) => event.dataTransfer.setData('text/plain', 'Note')}
       >
         메모

@@ -145,11 +145,11 @@ export function GitAuthorField({
         )}
       </div>
       {model.invalid ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {t('invalid')}
         </p>
       ) : model.asked && model.blocked ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {t('required')}
         </p>
       ) : null}

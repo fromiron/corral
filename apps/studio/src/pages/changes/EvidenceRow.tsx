@@ -1,4 +1,4 @@
-import { cn, DisclosureChevron, focusRingInset } from '@corral/react/components';
+import { cn, DisclosureChevron, rowClass } from '@corral/react/components';
 import { createContext, type ReactNode, useContext, useId, useState } from 'react';
 
 const InEvidenceRow = createContext(false);
@@ -49,8 +49,8 @@ export function EvidenceRow({
           aria-controls={id}
           onClick={() => setOpen(!open)}
           className={cn(
-            'flex min-h-9 w-full cursor-pointer items-center gap-2.5 px-3 py-1.5 text-left hover:bg-hover pointer-coarse:min-h-11',
-            focusRingInset,
+            rowClass,
+            'flex min-h-9 w-full items-center gap-2.5 px-3 py-1.5 pointer-coarse:min-h-11',
           )}
         >
           <span aria-hidden className={cn('shrink-0 [&_svg]:size-3.5', TONES[tone])}>

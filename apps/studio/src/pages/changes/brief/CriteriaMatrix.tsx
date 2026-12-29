@@ -160,7 +160,7 @@ export function CriteriaMatrix({
                     data-criterion={row.index}
                     {...anchored(row)}
                     className={cn(
-                      'flex min-w-0 flex-wrap items-start gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0',
+                      'flex min-w-0 flex-wrap items-start gap-2 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 last:pb-0',
                       anchor?.criterion === row.index && 'bg-selected',
                     )}
                   >

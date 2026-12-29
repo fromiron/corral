@@ -85,7 +85,7 @@ export function ModelCatalogDialog({
           </p>
         ) : null}
         {error || metadata?.error ? (
-          <p role="alert" className="m-0 text-caption text-danger">
+          <p role="alert" className="m-0 text-caption text-destructive">
             {error ?? metadata?.error}
           </p>
         ) : null}

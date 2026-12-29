@@ -132,7 +132,7 @@ function Role({
       <div className="shrink-0">
         <h3>{name}</h3>
         {problem ? (
-          <div role="alert" className="text-danger">
+          <div role="alert" className="text-destructive">
             {problem}
           </div>
         ) : null}

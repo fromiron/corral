@@ -5,6 +5,7 @@ import { useAgentName } from '../run/advisor.ts';
 import { useRunDisplay } from '../run/display.tsx';
 import type { RunSessionStore } from '../run/session.ts';
 import { Button, fontWeights } from './index.ts';
+import { linkClass } from './interactive.ts';
 import { SafeMarkdown } from './SafeMarkdown.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
@@ -66,7 +67,7 @@ export function QuestionsPanel({
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={`#execution-${question.senderExecutionId}`}
-                  className="underline"
+                  className={linkClass}
                   style={{ fontVariationSettings: fontWeights.semibold }}
                 >
                   {asker ? labelOf(asker.purpose, asker.name) : question.senderExecutionId}
@@ -75,7 +76,7 @@ export function QuestionsPanel({
                 {responderId ? (
                   <a
                     href={`#execution-${responderId}`}
-                    className="underline"
+                    className={linkClass}
                     style={{ fontVariationSettings: fontWeights.semibold }}
                   >
                     {target}

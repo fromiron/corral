@@ -205,7 +205,7 @@ export function ProjectToolSettings({
         ),
       )}
       {error && !dialogOpen ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -315,7 +315,7 @@ function ToolRow({
       {launch ? (
         <>
           <code className="break-all text-caption">{launch.command.argv.join(' ')}</code>
-          <p className="break-all font-mono text-2xs text-muted-foreground">
+          <p className="break-all font-mono text-micro text-muted-foreground">
             SHA-256 {launch.fingerprint}
           </p>
         </>

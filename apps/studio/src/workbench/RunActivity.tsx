@@ -6,6 +6,7 @@ import {
   AgentSteeringPlan,
   cn,
   presenceTextClass,
+  rowClass,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { type ReactNode, useState } from 'react';
@@ -102,7 +103,10 @@ export function RunPlanStrip({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-caption text-muted-foreground hover:bg-hover"
+        className={cn(
+          rowClass,
+          'flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-caption text-muted-foreground',
+        )}
       >
         <ChevronRight
           aria-hidden

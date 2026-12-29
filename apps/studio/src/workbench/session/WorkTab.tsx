@@ -513,7 +513,7 @@ export function WorkTab({
                   </h2>
                   {/* The purpose given when the session was made, not an explanation. */}
                   {session.objective ? (
-                    <p className="m-0 max-w-md text-ui text-muted-foreground">
+                    <p className="m-0 max-w-md text-body text-muted-foreground">
                       {session.objective}
                     </p>
                   ) : null}

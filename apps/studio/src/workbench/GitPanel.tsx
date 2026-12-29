@@ -841,7 +841,7 @@ export function GitPanel({
     return (
       <div
         role={cancelled ? 'status' : 'alert'}
-        className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-danger'}`}
+        className={`flex min-w-0 flex-col gap-1 text-caption ${cancelled ? 'text-muted-foreground' : 'text-destructive'}`}
       >
         <span>{t(said.failed)}</span>
         {said.rebase &&
@@ -1095,7 +1095,7 @@ export function GitPanel({
                     }}
                   />
                   {proposalState === 'failed' ? (
-                    <p role="alert" className="text-caption text-danger">
+                    <p role="alert" className="text-caption text-destructive">
                       {t('proposal.failed')}
                     </p>
                   ) : null}

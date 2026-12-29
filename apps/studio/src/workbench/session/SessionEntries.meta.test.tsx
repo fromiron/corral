@@ -638,7 +638,7 @@ it('a refused request says why in one line; the reason opens the runtime’s wor
   expect(status?.textContent?.startsWith(messages.Refusal.profile)).toBe(true);
   const reason = f.button(messages.Refusal.profile);
   expect(reason).toBeDefined();
-  expect(reason?.className).toContain('text-danger');
+  expect(reason?.className).toContain('text-destructive');
   expect(reason?.title).toBe(messages.Refusal.profile);
   // No alert box under the message.
   expect(f.container.querySelector('[data-testid="refusal"]')).toBeNull();
@@ -727,7 +727,7 @@ it('a refused instruction, or a carried request that did not start, offers the e
 
 it('a detail without a refusal is said on the line too', async () => {
   const f = await show(request({ state: 'undelivered', runId: null, detail: 'Handoff closed' }));
-  const detail = f.status()?.querySelector('.text-danger');
+  const detail = f.status()?.querySelector('.text-destructive');
   expect(detail?.textContent).toBe('Handoff closed');
   expect(f.container.querySelector('p[role="note"]')).toBeNull();
 });

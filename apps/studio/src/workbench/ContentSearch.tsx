@@ -357,7 +357,7 @@ export function ContentSearch({
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : null}

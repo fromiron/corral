@@ -1,6 +1,13 @@
 import { type FileDocument, type PullRequestDetail, ResourcePath } from '@corral/contracts';
 import { locatePrBlock, type WorkSession } from '@corral/core';
-import { Badge, Button, fontWeights, SafeMarkdown, TextAction } from '@corral/react/components';
+import {
+  Badge,
+  Button,
+  fontWeights,
+  linkClass,
+  SafeMarkdown,
+  TextAction,
+} from '@corral/react/components';
 import { type ReactNode, useCallback, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -69,7 +76,7 @@ export function PullRequestProse({
       return (
         <TextAction
           size="inline"
-          className="text-emphasis underline hover:text-emphasis"
+          className={linkClass}
           onClick={(event) => void open(event.currentTarget)}
         >
           {children}

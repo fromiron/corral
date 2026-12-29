@@ -13,10 +13,9 @@ export const EDITOR_COLOR_TOKENS = [
   'background',
   'foreground',
   'muted-foreground',
-  'primary',
   'card',
   'border',
-  'danger',
+  'destructive',
   'warning',
   'focus-ring',
 ] as const;
@@ -103,10 +102,10 @@ export function editorThemeData(
       'editor.foreground': colors.foreground,
       'editorLineNumber.foreground': colors['muted-foreground'],
       'editorLineNumber.activeForeground': colors.foreground,
-      'editorCursor.foreground': colors.primary,
+      'editorCursor.foreground': colors.foreground,
       'editorWidget.background': colors.card,
       'editorWidget.border': colors.border,
-      'editorError.foreground': colors.danger,
+      'editorError.foreground': colors.destructive,
       'editorWarning.foreground': colors.warning,
       focusBorder: colors['focus-ring'],
     },
@@ -123,8 +122,8 @@ export function editorThemeData(
   };
 }
 
-/** The CSS tokens the terminal resolves for its own four colors. */
-export const TERMINAL_COLOR_TOKENS = ['background', 'foreground', 'primary'] as const;
+/** The CSS tokens the terminal resolves for its own colors. */
+export const TERMINAL_COLOR_TOKENS = ['background', 'foreground'] as const;
 export type TerminalColors = Record<(typeof TERMINAL_COLOR_TOKENS)[number], string>;
 
 const ANSI = [
@@ -151,7 +150,7 @@ export function terminalTheme(colors: TerminalColors, palette: Palette | null): 
   const theme: ITheme = {
     background: colors.background,
     foreground: colors.foreground,
-    cursor: colors.primary,
+    cursor: colors.foreground,
     cursorAccent: colors.background,
   };
   if (!palette) return theme;

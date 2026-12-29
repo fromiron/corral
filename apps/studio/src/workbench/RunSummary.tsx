@@ -133,8 +133,8 @@ export function RunSummary({
         />
         {recovered ? (
           <span data-recovered-command="" className="min-w-0 truncate">
-            <code>{recovered}</code> <span className="text-danger">{t('commandFailed')}</span> →{' '}
-            <span className="text-success">{t('commandPassed')}</span>
+            <code>{recovered}</code> <span className="text-destructive">{t('commandFailed')}</span>{' '}
+            → <span className="text-success">{t('commandPassed')}</span>
           </span>
         ) : null}
       </span>

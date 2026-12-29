@@ -4,6 +4,8 @@ import {
   Badge,
   Button,
   CopyTextButton,
+  cn,
+  linkClass,
   Popover,
   PopoverPopup,
   PopoverTrigger,
@@ -42,7 +44,7 @@ export function PullRequestPanelHeader({
     p = useTranslations('PullRequests');
   const format = useFormatter();
   const state = pr.isDraft && pr.state === 'open' ? 'draft' : pr.state;
-  const stateColors = { draft: 'gray', open: 'green', merged: 'violet', closed: 'red' } as const;
+  const stateColors = { draft: 'gray', open: 'green', merged: 'purple', closed: 'red' } as const;
   const base = {
     branch: pr.headRefName,
     base: pr.baseRefName,
@@ -64,7 +66,7 @@ export function PullRequestPanelHeader({
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="focus-ring min-w-0 rounded-lg text-emphasis hover:underline"
+          className={cn(linkClass, 'min-w-0')}
         >
           {repository} #{number}
         </a>

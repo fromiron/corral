@@ -352,7 +352,7 @@ export function AgentCatalog({ agent, work }: { agent: ExternalAgentView; work?:
       ) : catalog.failure ? (
         <p
           role="alert"
-          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-danger' : 'text-warning'}`}
+          className={`m-0 text-caption ${agent.observed.runnable === 'blocked' ? 'text-destructive' : 'text-warning'}`}
         >
           {t(`failure.${catalog.failure.reason}`)}
         </p>
@@ -620,7 +620,7 @@ function AgentDetails({
         </Accordion>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-caption text-danger">
+        <p role="alert" className="m-0 text-caption text-destructive">
           {error}
         </p>
       ) : null}
@@ -756,7 +756,7 @@ export function AgentRegisterFace({
         </code>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -812,7 +812,7 @@ export function AgentFoundFace({
         </p>
       )}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}

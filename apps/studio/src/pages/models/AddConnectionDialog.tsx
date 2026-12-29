@@ -679,7 +679,7 @@ function FoundFace({
   return (
     <div className="grid gap-4">
       {stopped ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {cause ? t('listFailedBecause', { message: cause }) : t('listFailed')}
         </p>
       ) : (
@@ -884,11 +884,11 @@ function SignInFace({
   return (
     <div className="grid gap-4">
       {failed ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {t('signInFailed', { message: view.error ?? '' })}
         </p>
       ) : ended ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {tc('cause.signInFailed')}
         </p>
       ) : (
@@ -901,7 +901,7 @@ function SignInFace({
         </p>
       )}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -1035,7 +1035,7 @@ function KeyFace({
     <form onSubmit={(event) => void submit(event)} className="grid gap-4">
       <ApiKeyInput kitLabel value={key} disabled={busy} onChange={setKey} />
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -1254,7 +1254,7 @@ function AddressFace({
         />
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}

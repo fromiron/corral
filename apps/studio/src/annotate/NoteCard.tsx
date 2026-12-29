@@ -9,11 +9,12 @@ import {
   PopoverPopup,
   PopoverTrigger,
   SizeScope,
+  Spinner,
   Switch,
   Textarea,
   Tooltip,
 } from '@corral/react/components';
-import { ImageIcon, LoaderCircle, Terminal } from '@corral/react/icons';
+import { ImageIcon, Terminal } from '@corral/react/icons';
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -149,11 +150,9 @@ export function NoteCard({
               aria-controls={view.style.open ? view.style.id : undefined}
               aria-busy={view.style.reading || undefined}
               onClick={actions.onStyle}
-              className="ml-auto shrink-0 aria-expanded:bg-[var(--tint)] aria-expanded:text-foreground text-muted-foreground"
+              className="ml-auto shrink-0 aria-expanded:bg-tint aria-expanded:text-foreground text-muted-foreground"
             >
-              {view.style.reading && (
-                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-              )}
+              {view.style.reading && <Spinner />}
               {t('style')}
             </Button>
           </div>
@@ -214,7 +213,7 @@ export function NoteCard({
                 aria-busy={view.busy || undefined}
                 onClick={actions.onSubmit}
               >
-                {view.busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" />}
+                {view.busy && <Spinner />}
                 {view.intent === 'add' ? t('add') : t('send')}
               </Button>
             </div>

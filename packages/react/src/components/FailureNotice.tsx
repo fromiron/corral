@@ -78,14 +78,14 @@ export function FailureNotice({
   if (open && !known)
     return (
       <div className="w-full text-caption">
-        <p className="text-danger">{t('recorded')}</p>
+        <p className="text-destructive">{t('recorded')}</p>
         <p className="mt-1 select-text text-foreground wrap-anywhere">{diagnostic}</p>
       </div>
     );
   return (
     <div className="w-full text-caption">
       {known ? (
-        <p className={cancelled ? 'text-muted-foreground' : 'text-danger'}>{t(known)}</p>
+        <p className={cancelled ? 'text-muted-foreground' : 'text-destructive'}>{t(known)}</p>
       ) : null}
       {recovery ? <p className="mt-1 text-muted-foreground">{t(`recovery.${recovery}`)}</p> : null}
       <details open={open || undefined} className={`text-muted-foreground ${known ? 'mt-1' : ''}`}>

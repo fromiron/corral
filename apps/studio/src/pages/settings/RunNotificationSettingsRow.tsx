@@ -59,7 +59,7 @@ export function RunNotificationSettingsRow({
       <div>
         <h3>{t('title')}</h3>
         {message ? (
-          <p id={errorId} role="alert" className="text-danger">
+          <p id={errorId} role="alert" className="text-destructive">
             {message}
           </p>
         ) : null}

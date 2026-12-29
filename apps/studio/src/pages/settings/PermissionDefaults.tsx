@@ -174,7 +174,7 @@ function Defaults({ projectId }: { projectId?: string }) {
         </>
       )}
       {failed ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {t('saveFailed')}
         </p>
       ) : null}

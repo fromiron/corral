@@ -69,7 +69,7 @@ export function SidebarWorkspaceHeader({
   const tileSlot = tile ? (
     <span
       aria-hidden
-      className={`pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 transition-opacity duration-80 ${
+      className={`pointer-events-none absolute left-1.5 top-1/2 -translate-y-1/2 transition-opacity duration-(--duration-fast) ${
         isPeeking ? 'opacity-0' : 'opacity-100'
       }`}
     >
@@ -78,12 +78,12 @@ export function SidebarWorkspaceHeader({
   ) : null;
   // Hide the Button's bg layer (first child): its box is off-axis from the
   // tile slot. [&_svg]:size-4 matches the topbar trigger's 16px glyph.
-  const triggerFade = `[&>span:first-child]:hidden [&_svg]:size-4 transition-opacity duration-80 ${
+  const triggerFade = `[&>span:first-child]:hidden [&_svg]:size-4 transition-opacity duration-(--duration-fast) ${
     isPeeking ? 'opacity-100' : 'pointer-events-none opacity-0'
   }`;
   const nameSpan = (
     <span
-      className="min-w-0 truncate text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)] text-foreground"
+      className="min-w-0 truncate text-body text-foreground"
       style={{ fontVariationSettings: fontWeights.semibold }}
     >
       {name}

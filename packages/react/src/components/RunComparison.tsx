@@ -767,7 +767,7 @@ function RunPair({
                       <TableRow
                         key={row.key}
                         index={index}
-                        className={differs ? 'bg-primary/10' : undefined}
+                        className={differs ? 'bg-foreground/10' : undefined}
                         data-differs={differs}
                       >
                         <TableHead scope="row" className="break-keep align-top">

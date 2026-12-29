@@ -179,7 +179,7 @@ export function AnswerCard({
                   ? tp('state.stopping')
                   : t(`status.${answer.status}`)
               }
-              className={failed ? 'text-danger' : undefined}
+              className={failed ? 'text-destructive' : undefined}
             />
           ) : null}
           {answer.status === 'running' ? <Elapsed since={answer.startedAt} /> : null}
@@ -272,7 +272,7 @@ export function AnswerCard({
             <FailureNotice message={answer.detail} />
           ) : (
             <div className="text-caption">
-              <p className="text-danger">
+              <p className="text-destructive">
                 {t(httpStatus ? 'requestFailed' : 'answerFailedHint', { status: httpStatus ?? '' })}
               </p>
               <MeetingDiagnostics text={answer.detail} />

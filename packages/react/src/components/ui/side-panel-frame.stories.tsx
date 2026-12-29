@@ -49,10 +49,10 @@ function Host({
   const bottom = dock
     ? {
         bottom: (
-          <div className="flex min-h-0 flex-1 flex-col p-3 text-ui text-muted-foreground">
+          <div className="flex min-h-0 flex-1 flex-col p-3 text-body text-muted-foreground">
             <input
               aria-label="터미널 입력"
-              className="h-9 w-full rounded-lg border border-border bg-transparent px-3 text-ui"
+              className="h-9 w-full rounded-lg border border-border bg-transparent px-3 text-body"
             />
           </div>
         ),
@@ -88,7 +88,7 @@ function Host({
           </Button>
         ))}
         {dock ? (
-          <output aria-label="보이는 도크 높이" className="ms-auto text-ui text-muted-foreground">
+          <output aria-label="보이는 도크 높이" className="ms-auto text-body text-muted-foreground">
             {dockWithdrawn ? 'withdrawn' : shownDockHeight}
           </output>
         ) : null}
@@ -118,7 +118,7 @@ function Host({
               data-testid="conversation"
               // biome-ignore lint/a11y/noNoninteractiveTabindex: A scrolling log takes the focus so the keyboard can scroll it.
               tabIndex={0}
-              className="min-h-0 flex-1 overflow-y-auto p-4 text-ui"
+              className="min-h-0 flex-1 overflow-y-auto p-4 text-body"
             >
               {Array.from({ length: 40 }, (_, index) => (
                 <p key={String(index)} className="py-1 text-muted-foreground">
@@ -129,7 +129,7 @@ function Host({
             <div className="border-t border-border p-3">
               <input
                 aria-label="메시지"
-                className="h-9 w-full rounded-lg border border-border bg-transparent px-3 text-ui"
+                className="h-9 w-full rounded-lg border border-border bg-transparent px-3 text-body"
               />
             </div>
           </div>
@@ -172,7 +172,7 @@ function Host({
                 idPrefix="frame"
                 tabId={tab.id}
                 selected={tab.id === selected}
-                className="min-h-0 flex-1 p-4 text-ui text-muted-foreground"
+                className="min-h-0 flex-1 p-4 text-body text-muted-foreground"
               >
                 <label className="flex flex-col gap-1">
                   {tab.label}

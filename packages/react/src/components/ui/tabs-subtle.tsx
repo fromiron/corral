@@ -16,7 +16,7 @@ import {
 import { useFluidHover } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -59,7 +59,6 @@ const TabsSubtle = forwardRef<HTMLDivElement, TabsSubtleProps>(
     // drives the hover pill's exit. Both flip together.
     const isMouseInside = useRef(false);
     const [mouseInside, setMouseInside] = useState(false);
-    const shape = useShape();
 
     const {
       activeIndex: hoveredIndex,
@@ -230,7 +229,7 @@ const TabsSubtle = forwardRef<HTMLDivElement, TabsSubtleProps>(
                 {focusRect && (
                   <motion.div
                     className={cn(
-                      'absolute pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]',
+                      'absolute pointer-events-none z-20 border-2 border-focus-ring',
                       shape.focusRing,
                     )}
                     initial={false}
@@ -285,7 +284,6 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
       labelRoRef.current = new ResizeObserver(update);
       labelRoRef.current.observe(el);
     }, []);
-    const shape = useShape();
     const sizeClasses = useSize();
     const { registerTab, hoveredIndex, selectedIndex, idPrefix, activeLabel } = useTabsSubtle();
 
@@ -312,7 +310,7 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
         </span>
         <span
           className={cn(
-            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80 trim-label',
+            'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast) trim-label',
             isActive ? 'text-foreground' : 'text-muted-foreground',
           )}
           style={{
@@ -355,7 +353,7 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
             size={sizeClasses.icon}
             strokeWidth={isActive ? 2 : 1.5}
             className={cn(
-              'shrink-0 transition-[color,stroke-width] duration-80',
+              'shrink-0 transition-[color,stroke-width] duration-(--duration-fast)',
               isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
           />

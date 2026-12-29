@@ -4,7 +4,16 @@ import type {
   ProjectPullRequestList,
 } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
-import { Badge, Button, cn, EmptyState, Select, Tooltip, useSize } from '@corral/react/components';
+import {
+  Badge,
+  Button,
+  cn,
+  EmptyView,
+  rowClass,
+  Select,
+  Tooltip,
+  useSize,
+} from '@corral/react/components';
 import { ExternalLink } from '@corral/react/icons';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useId, useState } from 'react';
@@ -19,8 +28,7 @@ const FILTERS: ProjectPullRequestFilter[] = ['all', 'review_requested', 'mine'];
 const TODAY_TIME = { timeStyle: 'short' } as const;
 const OUTLINE = { className: 'border border-border', style: { backgroundColor: 'transparent' } };
 const rowInline = (variant: string) => (variant === 'compact' ? 'px-1.5' : 'px-2');
-const INTERACTIVE_ROW =
-  'rounded-lg text-left transition-colors hover:bg-hover focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-[color:var(--focus-ring)] disabled:opacity-50';
+const INTERACTIVE_ROW = cn(rowClass, 'rounded-lg disabled:opacity-50');
 const ACTION_CHIP =
   'inline-flex h-7 items-center rounded-lg border border-border bg-background px-2 text-caption text-foreground';
 
@@ -96,7 +104,7 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
           {tw('loading')}
         </p>
       ) : noticeText && !observation ? (
-        <EmptyState title={noticeText} />
+        <EmptyView title={noticeText} />
       ) : (
         <>
           {noticeText ? (
@@ -112,7 +120,7 @@ export function ProjectPullRequests({ projectId }: { projectId: string }) {
             </p>
           ) : null}
           {observation && observation.items.length === 0 ? (
-            <EmptyState title={t(`empty.${filter}`)} />
+            <EmptyView title={t(`empty.${filter}`)} />
           ) : observation ? (
             <ul className="flex flex-col sm:grid sm:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] sm:gap-x-3">
               {observation.items.map((item) => (

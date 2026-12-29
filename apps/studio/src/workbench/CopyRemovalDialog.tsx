@@ -106,7 +106,7 @@ export function CopyRemovalDialog({
         {seen && plan ? (
           <ul className="flex flex-col gap-1.5 text-body" data-testid="removal-plan">
             {held ? (
-              <li className="text-danger">
+              <li className="text-destructive">
                 {t('removalHeld', { what: [...new Set(plan.owners.map(owner))].join(', ') })}
               </li>
             ) : null}
@@ -152,7 +152,7 @@ export function CopyRemovalDialog({
           </ul>
         ) : null}
         {error ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {error}
           </p>
         ) : null}

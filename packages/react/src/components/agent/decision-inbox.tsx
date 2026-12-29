@@ -10,7 +10,7 @@ import { forwardRef, type HTMLAttributes, type ReactNode, useState } from 'react
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -209,7 +209,6 @@ interface DecisionRowProps {
 
 function DecisionRow({ decision, resolution, folded, onUnfold, onDecide }: DecisionRowProps) {
   const sizeClasses = useSize();
-  const shape = useShape();
   const icons = useIcons();
   const reduce = useReducedMotion() ?? false;
   const Check = icons.check;
@@ -223,7 +222,7 @@ function DecisionRow({ decision, resolution, folded, onUnfold, onDecide }: Decis
         onClick={onUnfold}
         className={cn(
           sizeClasses.type.body,
-          'block w-full truncate px-4 py-3.5 text-start text-muted-foreground transition-colors duration-160 hover:bg-hover hover:text-foreground',
+          'block w-full truncate px-4 py-3.5 text-start text-muted-foreground transition-colors duration-(--duration-moderate) hover:bg-hover hover:text-foreground',
           focusRingInset,
         )}
       >

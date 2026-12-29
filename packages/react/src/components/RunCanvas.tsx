@@ -15,7 +15,7 @@ import {
 import { useTranslations } from 'use-intl';
 import { useStore } from 'zustand';
 import { ArrowDown, ArrowRight, ArrowUp, GitBranch, Repeat2, X } from '../icons.ts';
-import { useShape } from '../lib/shape-context.tsx';
+import { shape } from '../lib/shape.ts';
 import { spring } from '../lib/springs.ts';
 import { cn } from '../lib/utils.ts';
 import {
@@ -288,7 +288,6 @@ function ReportedRelations({
   nameOf: (id: string) => string;
 }) {
   const t = useTranslations('RunCanvas');
-  const shape = useShape();
   const lineage = [];
   const peers = new Map<string, { sent?: number; received?: number }>();
   for (const edge of edges) {
@@ -468,7 +467,6 @@ export function RunCanvas({
   const modelName = useModelDisplayName();
   const statusText = useTranslations('Canvas.nodeStatus');
   const reduce = useReducedMotion() ?? false;
-  const shape = useShape();
   const hasPreview = renderNodePreview !== undefined;
   const past = useRunDisplayPast();
   const runId = useStore(session, (state) => state.runId);
@@ -772,7 +770,7 @@ export function RunCanvas({
       >
         {adviceText('count', { count: relation.count })}
         {relation.failedCount ? (
-          <span className="text-danger">
+          <span className="text-destructive">
             {adviceText('failed', { count: relation.failedCount })}
           </span>
         ) : null}

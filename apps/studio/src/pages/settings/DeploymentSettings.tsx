@@ -161,7 +161,7 @@ export function DeploymentSettings({
         <SettingsEmpty>{t('noDeployments')}</SettingsEmpty>
       )}
       {error && !dialogOpen ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

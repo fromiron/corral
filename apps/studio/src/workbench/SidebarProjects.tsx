@@ -147,7 +147,7 @@ export function useSidebarProjects(
           <DialogTitle>{t('removeNamed', { name: removal.name })}</DialogTitle>
           <DialogDescription>{t('removeKeeps')}</DialogDescription>
           {error ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {error}
             </p>
           ) : null}

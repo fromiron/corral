@@ -5,7 +5,7 @@ import { type MouseEventHandler, type ReactElement, type ReactNode, useId } from
 import { ChevronDown, Diamond, ExternalLink, Repeat2 } from '../../icons.ts';
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { loop, spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import {
@@ -58,7 +58,6 @@ export function AgentGraphNode({
   renderTrigger,
 }: AgentGraphNodeProps) {
   const reduce = useReducedMotion() ?? false;
-  const shape = useShape();
   const descriptionId = useId();
   const Mark = resolveMark(logo);
   const port = cn(

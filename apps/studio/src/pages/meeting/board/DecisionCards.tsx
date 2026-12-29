@@ -57,7 +57,7 @@ export interface PanelTools {
 const frame = 'group/entry relative min-w-0 rounded-xl';
 const quiet =
   'opacity-0 transition-opacity duration-(--duration-fast) group-focus-within/entry:opacity-100 group-hover/entry:opacity-100 has-[[data-popup-open]]:opacity-100 pointer-coarse:opacity-100';
-const linkedClass = 'outline-2 outline-offset-1 outline-(--focus-ring)';
+const linkedClass = 'outline-2 outline-offset-1 outline-focus-ring';
 
 const backersOf = (card: BoardCard) => [
   ...new Set(card.sourceRefs.map((ref) => ref.participantId)),
@@ -245,7 +245,8 @@ function Contests({ tools, card }: { tools: PanelTools; card: BoardCard }) {
   ) : null;
 }
 
-const acts = 'flex min-w-0 flex-wrap items-center gap-0.5 border-t border-border/60 px-1.5 py-1';
+const acts =
+  'flex min-w-0 flex-wrap items-center gap-0.5 border-t border-border-subtle px-1.5 py-1';
 
 function Act({ label, disabled, onAct }: { label: string; disabled: boolean; onAct(): void }) {
   return (
@@ -306,7 +307,7 @@ export function PointCard({ point, tools }: { point: PointEntry; tools: PanelToo
             disabled={passed}
             aria-disabled={!idle || undefined}
             className={cn(
-              'group/option grid w-full min-w-0 grid-cols-[1.125rem_minmax(0,1fr)_auto] items-start gap-x-2 border-t border-border/60 px-3.5 py-2 text-start transition-colors duration-(--duration-fast) enabled:hover:bg-hover disabled:text-muted-foreground',
+              'group/option grid w-full min-w-0 grid-cols-[1.125rem_minmax(0,1fr)_auto] items-start gap-x-2 border-t border-border-subtle px-3.5 py-2 text-start transition-colors duration-(--duration-fast) enabled:hover:bg-hover disabled:text-muted-foreground',
               linked === card.cardId && 'bg-active',
               focusRingInset,
             )}
@@ -325,7 +326,7 @@ export function PointCard({ point, tools }: { point: PointEntry; tools: PanelToo
           >
             <span
               aria-hidden="true"
-              className="mt-px grid size-4.5 place-items-center rounded-sm bg-active text-[length:var(--fs-micro,11px)] text-muted-foreground transition-colors duration-(--duration-fast) group-enabled/option:group-hover/option:bg-foreground group-enabled/option:group-hover/option:text-background"
+              className="mt-px grid size-4.5 place-items-center rounded-sm bg-active text-micro text-muted-foreground transition-colors duration-(--duration-fast) group-enabled/option:group-hover/option:bg-foreground group-enabled/option:group-hover/option:text-background"
             >
               {letter(index)}
             </span>
@@ -344,7 +345,7 @@ export function PointCard({ point, tools }: { point: PointEntry; tools: PanelToo
       })}
       {own === undefined ? null : (
         <form
-          className="flex min-w-0 gap-1.5 border-t border-border/60 p-2"
+          className="flex min-w-0 gap-1.5 border-t border-border-subtle p-2"
           onSubmit={(event) => {
             event.preventDefault();
             const text = own.trim();
@@ -594,7 +595,7 @@ export function AgreedList({
   const { idle, send, linked, cardRef } = tools;
   return (
     <Elevated offset={1} className="min-w-0 rounded-xl">
-      <ul className="m-0 list-none divide-y divide-border/60 p-0">
+      <ul className="m-0 list-none divide-y divide-border-subtle p-0">
         {entries.map(({ card, contested }) => (
           <li
             key={card.cardId}
@@ -653,7 +654,7 @@ export function RecordCards({ cards, tools }: { cards: readonly BoardCard[]; too
   const { linked, cardRef } = tools;
   return (
     <Elevated offset={1} className="min-w-0 rounded-xl">
-      <ul className="m-0 list-none divide-y divide-border/60 p-0">
+      <ul className="m-0 list-none divide-y divide-border-subtle p-0">
         {cards.map((card) => (
           <li
             key={card.cardId}

@@ -2,6 +2,7 @@ import type { Observation, ObservationReason, RunEvidence } from '@corral/contra
 import type { ComponentPropsWithoutRef } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { cn, focusRing } from './index.ts';
+import { linkClass } from './interactive.ts';
 import { TextAction } from './TextAction.tsx';
 
 export type ObservationSection = 'reads' | 'commands' | 'usage';
@@ -321,7 +322,7 @@ export function ObservedCommands({
                       aria-label={`${command.program} · ${changed}`}
                       onClick={() => onOpenCall(toolCallId)}
                       size="inline"
-                      className="underline underline-offset-2"
+                      className={linkClass}
                     >
                       {changed}
                     </TextAction>

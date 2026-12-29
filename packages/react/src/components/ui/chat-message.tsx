@@ -3,7 +3,7 @@
 import { type HTMLMotionProps, motion } from 'motion/react';
 import { forwardRef, type HTMLAttributes, type ReactNode } from 'react';
 import { useTouchPrimary } from '../../hooks/use-touch-primary.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -36,7 +36,6 @@ interface ChatMessageProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
 // up when a new one is appended.
 const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
   ({ from, time, actions, status, metaProps, children, size, className, ...props }, ref) => {
-    const shape = useShape();
     const compact = useSize(size).variant === 'compact';
     const isUser = from === 'user';
     // Hover-reveal is unreachable on touch — keep the meta row visible there.
@@ -98,7 +97,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
                 className={cn(
                   'flex shrink-0 items-center gap-2 select-none',
                   !isTouch && [
-                    'opacity-0 pointer-events-none transition-opacity duration-160',
+                    'opacity-0 pointer-events-none transition-opacity duration-(--duration-moderate)',
                     'group-hover/message:opacity-100 group-hover/message:pointer-events-auto',
                     'group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto',
                     'in-focus-visible:opacity-100 in-focus-visible:pointer-events-auto',

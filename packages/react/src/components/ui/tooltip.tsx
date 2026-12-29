@@ -15,7 +15,7 @@ import {
 import { flushSync } from 'react-dom';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import { Kbd } from './kbd.tsx';
@@ -49,7 +49,7 @@ const DEFAULT_DELAY = 200;
  * should read as a tooltip take the same surface from here, with the shape's background radius.
  */
 const TOOLTIP_SURFACE = cn(
-  'bg-foreground text-background text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] px-2 py-1',
+  'bg-foreground text-background text-caption px-2 py-1',
   'trim-label supports-[text-box:trim-both]:py-2',
 );
 
@@ -184,7 +184,6 @@ function TooltipBase({
     const id = setTimeout(() => actionsRef.current?.unmount(), exitFallbackMs(spring.fast));
     return () => clearTimeout(id);
   }, [open, actionsRef]);
-  const shape = useShape();
   const portalContainer = useContext(TooltipPortalContainerContext);
   const hasAmbientProvider = useContext(TooltipGroupContext);
 

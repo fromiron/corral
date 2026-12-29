@@ -25,6 +25,7 @@ import {
   fontWeights,
   formatClock,
 } from './index.ts';
+import { linkClass } from './interactive.ts';
 import { PresenceBadge, usePresenceWord } from './PresenceBadge.tsx';
 import { QuestionsPanel } from './QuestionsPanel.tsx';
 import { ReasoningSummary } from './ReasoningSummary.tsx';
@@ -67,7 +68,7 @@ export function RunView({
   return (
     <div className="flex flex-col gap-3">
       {startError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('rejected', { message: startError.message })}
         </p>
       ) : null}
@@ -87,7 +88,7 @@ export function RunView({
         </p>
       ) : null}
       {streamError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('streamError', { message: streamError })}
         </p>
       ) : null}
@@ -539,7 +540,7 @@ function ExecutionDetail({
                   {
                     target,
                     name: (
-                      <a href={`#execution-${target}`} title={target} className="underline">
+                      <a href={`#execution-${target}`} title={target} className={linkClass}>
                         {projection.tasks[awaited.taskId]?.label ??
                           nameOf(awaited.purpose, awaited.name)}
                       </a>

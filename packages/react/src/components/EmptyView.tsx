@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactElement, ReactNode, Ref } from 'react';
-import { Button, cn, EmptyState } from './index.ts';
+import { EmptyState } from './blocks/page-chrome.tsx';
+import { Button, cn } from './index.ts';
 
 /** The one next step an empty view offers. */
 export interface EmptyViewAction {

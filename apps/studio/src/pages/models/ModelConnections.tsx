@@ -655,7 +655,7 @@ function ConnectionDetails({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-caption text-danger">
+        <p role="alert" className="m-0 text-caption text-destructive">
           {error}
         </p>
       ) : null}

@@ -189,7 +189,7 @@ const SETTLED_TEXT: Record<PresenceTone, string> = {
   active: 'text-muted-foreground',
   success: 'text-success',
   warning: 'text-warning',
-  danger: 'text-danger',
+  danger: 'text-destructive',
 };
 
 type ActivityState = { status: 'waiting' | 'stopped'; label: string };

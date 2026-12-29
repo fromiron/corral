@@ -262,7 +262,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           className={cn(
             'relative shrink-0 rounded-full cursor-pointer',
             'forced-colors:before:absolute forced-colors:before:inset-0 forced-colors:before:rounded-full forced-colors:before:border forced-colors:before:border-[ButtonText]',
-            'transition-colors duration-80',
+            'transition-colors duration-(--duration-fast)',
             focusRing,
           )}
           style={{
@@ -300,7 +300,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
                 <motion.span
                   {...rest}
                   // Placed only by the x/y transforms.
-                  className="absolute top-0 left-0 block rounded-full bg-white shadow-sm forced-colors:bg-[ButtonText]"
+                  className="absolute top-0 left-0 block rounded-full bg-white shadow-surface-2 forced-colors:bg-[ButtonText]"
                   initial={false}
                   style={{
                     ...(baseStyle as React.CSSProperties | undefined),
@@ -324,7 +324,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           id={labelId}
           className={cn(
             // text-box trim recenters the letterforms against the track.
-            'trim-label transition-[color] duration-80',
+            'trim-label transition-[color] duration-(--duration-fast)',
             sizeClasses.text,
             checked ? 'text-foreground' : 'text-muted-foreground',
           )}

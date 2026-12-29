@@ -1,78 +1,23 @@
-/* Copy-in kit values stay in tokens.css; Corral roles live here. */
+/* The one stylesheet an app imports after Tailwind: the tokens, then the roles only Corral has. */
 @import "./tokens.css";
+@import "./typeset.css";
+@import "./effects.css";
 
-:root {
-  --fs-display: 1.75rem;
-  --lh-display: 2.125rem;
-  --fs-display-compact: 1.5rem;
-  --lh-display-compact: 1.875rem;
-  --fs-title: 1rem;
-  --lh-title: 1.375rem;
-  --fs-title-compact: 0.9375rem;
-  --lh-title-compact: 1.25rem;
-  --fs-subtitle: 0.875rem;
-  --lh-subtitle: 1.25rem;
-  --fs-subtitle-compact: 0.8125rem;
-  --lh-subtitle-compact: 1.125rem;
-  --fs-body: 0.8125rem;
-  --lh-body: 1.25rem;
-  --fs-body-compact: 0.75rem;
-  --lh-body-compact: 1.125rem;
-  --fs-caption: 0.75rem;
-  --lh-caption: 1rem;
-  --fs-caption-compact: 0.6875rem;
-  --lh-caption-compact: 0.875rem;
-  --fs-micro: 0.6875rem;
-  --lh-micro: 0.875rem;
-  --fs-micro-compact: 0.625rem;
-  --lh-micro-compact: 0.75rem;
-  --fs-field-touch: max(16px, 1rem);
-}
-
-/* Same selectors as the kit's theme blocks, so these roles win when the theme class is set. */
+/* Same selectors as the token block: a forced light or dark scope resolves these roles again. */
 :root,
 .light:not(.react-flow),
 .dark:not(.react-flow) {
-  /* Small secondary/status text and focus need stronger contrast on light surfaces. */
-  --destructive: light-dark(#b91c1c, #fca5a5);
-  --destructive-contrast: light-dark(#ffffff, #171717);
-  --success: light-dark(#166534, #86efac);
-  --warning: light-dark(#92400e, #fcd34d);
-  --warning-contrast: var(--destructive-contrast);
-  --info: light-dark(#1d4ed8, #93c5fd);
-  --focus-ring: light-dark(#2563eb, #6b97ff);
-  /* Light emphasis text must also pass 4.5:1 on its own 14% fill (the timeline "Now" chip). */
-  --emphasis: light-dark(#2f5fc4, #6b97ff);
-  --emphasis-hover: light-dark(#2954b3, #5c89f2);
-  --muted-foreground: light-dark(#666666, #b8b8b8);
-  /* The quiet fill sits a little under the floor in dark as it does in light, so a tab track or
-     a code block shows on every surface step. The kit's dark value is its surface 2, which is
-     the surface Corral's content rests on. */
-  --muted: light-dark(#f4f4f5, #121212);
-
-  --primary: var(--foreground);
-  --popover: var(--surface-3);
-  --sidebar: var(--surface-2);
-  --subtle: var(--hover);
-  --danger: var(--destructive);
-
-  --control-radius: 8px;
-  --panel-radius: 12px;
-  --shape-input-radius: var(--control-radius);
-  --shape-panel-radius: var(--panel-radius);
   --control-height: 2.25rem;
   --control-height-compact: 1.75rem;
   --chat-content-max-width: 46rem;
   --workspace-topbar-height: 44px;
-  --app-scrollbar-thumb: color-mix(in srgb, var(--foreground) 18%, transparent);
-  --app-scrollbar-thumb-hover: color-mix(in srgb, var(--foreground) 30%, transparent);
 
   /* Code syntax roles. The defaults are the chat code block's colors; a named theme sets all
      eight at the root (apps/studio/src/workbench/themes). */
   --syntax-comment: var(--muted-foreground);
   --syntax-string: var(--success);
   --syntax-number: var(--warning);
-  --syntax-keyword: var(--primary);
+  --syntax-keyword: var(--foreground);
   --syntax-function: var(--foreground);
   --syntax-type: var(--foreground);
   --syntax-variable: var(--foreground);
@@ -99,35 +44,10 @@
 }
 
 @theme inline {
-  --color-primary: var(--primary);
-  --color-popover: var(--popover);
-  --color-sidebar: var(--sidebar);
-  --color-subtle: var(--subtle);
-  --color-focus-ring: var(--focus-ring);
-  --color-danger: var(--destructive);
-  --color-destructive-foreground: var(--destructive);
-  --color-destructive-contrast: var(--destructive-contrast);
-  --color-success: var(--success);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning);
-  --color-info: var(--info);
   --color-syntax-comment: var(--syntax-comment);
   --color-syntax-string: var(--syntax-string);
   --color-syntax-number: var(--syntax-number);
   --color-syntax-keyword: var(--syntax-keyword);
-  --text-2xs: var(--fs-micro);
-  --text-2xs--line-height: var(--lh-micro);
-  --text-ui: var(--fs-body);
-  --text-ui--line-height: var(--lh-body);
-  --text-reader: 0.9375rem;
-  --text-reader--line-height: 1.75rem;
-  --text-chat: 0.875rem;
-  --text-chat--line-height: 1.375rem;
-  --shadow-sm: var(--shadow-2);
-  --shadow-md: var(--shadow-3);
-  --shadow-lg: var(--shadow-4);
-  --shadow-popup: var(--shadow-4);
-  --shadow-composer: var(--shadow-2);
 }
 
 /* A one-line label's box is its cap height, so equal padding looks equal. The truncating form
@@ -148,7 +68,7 @@
 @layer components {
   .fill-group {
     background: var(--surface-2);
-    border-radius: var(--panel-radius);
+    border-radius: var(--radius-xl);
   }
 
   .fill-group .fill-group {
@@ -157,7 +77,7 @@
 
   .fill-control {
     background: var(--surface-3);
-    border-radius: var(--control-radius);
+    border-radius: var(--radius-lg);
   }
 
   [data-slot="dialog-popup"] .fill-group {
@@ -179,7 +99,7 @@
     max-width: 100%;
     list-style: none;
     cursor: pointer;
-    border-radius: var(--control-radius);
+    border-radius: var(--radius-lg);
     color: var(--muted-foreground);
     transition: color var(--duration-fast) ease;
   }
@@ -310,47 +230,11 @@
   :focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
+    border-radius: var(--radius-lg);
   }
 
-  /* Match the ScrollArea thumb. Dialog viewports keep Base UI's hidden native bar. */
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--app-scrollbar-thumb) transparent;
-  }
-
-  *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  *::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-
-  *::-webkit-scrollbar-track,
-  *::-webkit-scrollbar-corner {
-    background: transparent;
-  }
-
-  *::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: var(--app-scrollbar-thumb);
-  }
-
-  *::-webkit-scrollbar-thumb:hover {
-    background: var(--app-scrollbar-thumb-hover);
-  }
-
-  @media (forced-colors: active) {
-    * {
-      scrollbar-color: auto;
-    }
-
-    *::-webkit-scrollbar-thumb {
-      background: CanvasText;
-    }
+  a:focus-visible {
+    border-radius: var(--radius-xs);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -376,5 +260,51 @@
   .advice-return {
     stroke-dasharray: 0.14 1.1;
     animation: advice-return 620ms ease-out both;
+  }
+}
+
+/* Scrollbars look like the ScrollArea thumb. Touch devices keep the system's overlay bars. */
+@media (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--overlay) / 0.08) transparent;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgb(var(--overlay) / 0.08);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:vertical {
+    border-left-width: 1px;
+    border-right-width: 5px;
+  }
+  ::-webkit-scrollbar-thumb:horizontal {
+    border-top-width: 1px;
+    border-bottom-width: 5px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(var(--overlay) / 0.12);
+  }
+  ::-webkit-scrollbar-thumb:active {
+    background-color: rgb(var(--overlay) / 0.16);
+  }
+}
+
+@media (forced-colors: active) {
+  * {
+    scrollbar-color: auto;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: CanvasText;
   }
 }

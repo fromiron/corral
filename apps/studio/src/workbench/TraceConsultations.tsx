@@ -5,7 +5,7 @@ import {
   type TraceStep,
   useRunDisplayPast,
 } from '@corral/react';
-import { Button, cn, focusRing, PresenceLabel } from '@corral/react/components';
+import { Button, cn, PresenceLabel, rowClass } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
 import { type ReactNode, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -66,7 +66,7 @@ export function TraceConsultations({
       >
         <ChevronRight aria-hidden className={cn(visible && 'rotate-90')} />
         {t('count', { count: steps.length })}
-        {failed ? <span className="text-danger">{t('failed', { count: failed })}</span> : null}
+        {failed ? <span className="text-destructive">{t('failed', { count: failed })}</span> : null}
       </Button>
       {visible ? (
         <ol>
@@ -122,8 +122,8 @@ export function ConsultationRow({
         data-snapshot-key={id}
         aria-pressed={selected === id}
         className={cn(
-          'grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-2 py-1.5 text-left hover:bg-hover aria-pressed:bg-active',
-          focusRing,
+          rowClass,
+          'grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 rounded-lg px-2 py-1.5',
         )}
         onClick={() => onChoose(id)}
       >
@@ -144,7 +144,7 @@ export function ConsultationRow({
         {link?.cancelled ? (
           <span className="col-span-2 text-muted-foreground">{reason('tool_cancelled')}</span>
         ) : link?.error && execution.status === 'succeeded' ? (
-          <span className="col-span-2 text-danger">{t('noResponse')}</span>
+          <span className="col-span-2 text-destructive">{t('noResponse')}</span>
         ) : (
           <PresenceLabel
             className="col-span-2"

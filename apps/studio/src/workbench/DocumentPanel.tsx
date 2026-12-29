@@ -9,6 +9,7 @@ import {
   DialogDescription,
   DialogTitle,
   fontWeights,
+  Kbd,
   Menu,
   MenuItem,
   MenuPopup,
@@ -364,9 +365,7 @@ export function DocumentPanel({
                 label={`${t('tabFocus')}, ${tabFocusChord()}`}
                 onClick={() => setTabFocusRequest((value) => value + 1)}
               >
-                <MenuRow trailing={<kbd className="font-sans text-micro">{tabFocusChord()}</kbd>}>
-                  {t('tabFocus')}
-                </MenuRow>
+                <MenuRow trailing={<Kbd>{tabFocusChord()}</Kbd>}>{t('tabFocus')}</MenuRow>
               </MenuItem>
             </>
           ) : null}
@@ -416,12 +415,12 @@ export function DocumentPanel({
           {entry.writerBusy ? (
             <WriterHeld key={documentKey} target={entry.target} owner={entry.writerOwner} />
           ) : entry.error || actionError ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {entry.error || actionError}
             </p>
           ) : null}
           {entry.recoveryError ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {t('recoveryUnavailable')}
             </p>
           ) : null}
@@ -514,7 +513,7 @@ export function DocumentPanel({
           {editorFailed || entry.modelError || entry.formatBlocked ? (
             <div className="flex flex-col gap-2 p-3">
               {editorFailed || entry.modelError ? (
-                <p role="alert" className="text-caption text-danger">
+                <p role="alert" className="text-caption text-destructive">
                   {t('editorFailed')}
                 </p>
               ) : null}
@@ -620,7 +619,7 @@ export function DocumentPanel({
               className="max-h-80 font-mono text-caption"
             />
             {captureError ? (
-              <p role="alert" className="text-caption text-danger">
+              <p role="alert" className="text-caption text-destructive">
                 {t('captureFailed')}
               </p>
             ) : null}

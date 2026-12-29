@@ -284,7 +284,7 @@ function ScheduleRow({
     .filter(Boolean)
     .join(' · ');
   const note = problem ? (
-    <p role="alert" id={errorId} className="text-caption text-danger">
+    <p role="alert" id={errorId} className="text-caption text-destructive">
       {t(`problem.${problem}`)}
     </p>
   ) : null;

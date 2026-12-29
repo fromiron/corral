@@ -28,6 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from './index.ts';
+import { linkClass } from './interactive.ts';
 
 // Model output as Markdown, never as HTML. Raw HTML in the text is
 // dropped within Markdown; complete HTML documents stay readable as escaped source. Links
@@ -48,7 +49,7 @@ function MessageLink({ href, children }: { href?: string | undefined; children?:
   const open = useContext(OpenMessageLinkContext);
   if (!href) return <span>{children}</span>;
   const anchor = (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="underline">
+    <a href={href} target="_blank" rel="noopener noreferrer" className={linkClass}>
       {children}
     </a>
   );

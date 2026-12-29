@@ -134,7 +134,7 @@ export function MeetingActions({
   return (
     <TopbarActions>
       {error ? (
-        <p role="alert" className="max-w-64 truncate text-caption text-danger" title={error}>
+        <p role="alert" className="max-w-64 truncate text-caption text-destructive" title={error}>
           {error}
         </p>
       ) : null}

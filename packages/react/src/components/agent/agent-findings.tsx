@@ -15,7 +15,7 @@ import { agentLogos } from '../../lib/agent-logos.tsx';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { assignRef, cn } from '../../lib/utils.ts';
@@ -214,7 +214,6 @@ const AgentFindingsInner = forwardRef<HTMLDivElement, Omit<AgentFindingsProps, '
     ref,
   ) => {
     const sizeClasses = useSize();
-    const shape = useShape();
     const icons = useIcons();
     const CloseIcon = icons.x;
     const liveNow = useNow(5000, nowProp === undefined);
@@ -411,7 +410,6 @@ function AgentRow({
   const ref = useRef<HTMLLIElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   const sizeClasses = useSize();
-  const shape = useShape();
   const reduce = useReducedMotion() ?? false;
   const progress = agent.total > 0 ? agent.done / agent.total : 0;
   const fill =
@@ -513,7 +511,6 @@ const FindingRow = forwardRef<HTMLLIElement, FindingRowProps>(
     const ref = useRef<HTMLLIElement>(null);
     useRegisterFluidHoverItem(register, index, ref);
     const sizeClasses = useSize();
-    const shape = useShape();
     const reduce = useReducedMotion() ?? false;
     const setRef = (el: HTMLLIElement | null) => {
       ref.current = el;

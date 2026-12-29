@@ -12,7 +12,7 @@ function Host({
 }) {
   const [width, setWidth] = useState(240);
   return (
-    <div className="flex h-48 w-[640px] max-w-full overflow-hidden rounded-xl border border-border bg-background text-ui">
+    <div className="flex h-48 w-[640px] max-w-full overflow-hidden rounded-xl border border-border bg-background text-body">
       <div className="min-w-0 flex-1 p-3 text-muted-foreground">대화</div>
       <Splitter
         aria-label="패널 폭"
@@ -117,7 +117,7 @@ export const Playground: Story = {};
 function Rows({ onReset }: { onReset?: () => void }) {
   const [height, setHeight] = useState(120);
   return (
-    <div className="flex h-72 w-[480px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-ui">
+    <div className="flex h-72 w-[480px] max-w-full flex-col overflow-hidden rounded-xl border border-border bg-background text-body">
       <div className="min-h-0 flex-1 p-3 text-muted-foreground">대화</div>
       <Splitter
         aria-label="도크 높이"

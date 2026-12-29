@@ -22,7 +22,7 @@ import { useTranslations } from 'use-intl';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { typeClass, useSize, useSizeVariant } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { surfaceClasses } from '../../lib/surface-classes.ts';
@@ -210,7 +210,6 @@ const DialogContent = forwardRef<HTMLDivElement, DialogContentProps>(
     const closeLabel = closeLabelProp ?? t('close');
     const icons = useIcons();
     const XIcon = icons.x;
-    const shape = useShape();
     const substrate = useSurface();
     const dialogLevel = Math.min(substrate + DIALOG_OFFSET, 8);
     // Compact regions narrow the dialog one notch; padding stays the same.

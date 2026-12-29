@@ -393,7 +393,7 @@ function ProposalDialog({
         </p>
         {applied ? <AppliedLine proposal={applied} name={choice?.name ?? label} /> : null}
         {error ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {error}
           </p>
         ) : null}

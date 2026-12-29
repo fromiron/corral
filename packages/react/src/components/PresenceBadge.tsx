@@ -3,47 +3,24 @@ import { useTranslations } from 'use-intl';
 import type { ExecutionAwaits, Presence, PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { AgentStatusIcon, Badge, cn, useSize } from './index.ts';
+import { toneBadgeColor, toneDotClass, toneTextClass } from './tone.ts';
 
 // The colour of a state comes from its tone alone, wherever it shows: dot, mark or badge
 // (docs/specs/features/presence.md). The kit glyph gives only the shape.
 
-const DOT: Record<PresenceTone, string> = {
-  neutral: 'bg-muted-foreground/60',
-  active: 'bg-primary animate-pulse',
-  success: 'bg-success',
-  warning: 'bg-warning',
-  danger: 'bg-danger',
-};
-
-const TEXT: Record<PresenceTone, string> = {
-  neutral: 'text-muted-foreground/60',
-  active: 'text-primary',
-  success: 'text-success',
-  warning: 'text-warning',
-  danger: 'text-danger',
-};
-
-const BADGE = {
-  neutral: 'gray',
-  active: 'gray',
-  success: 'green',
-  warning: 'amber',
-  danger: 'red',
-} as const satisfies Record<PresenceTone, string>;
-
 /** The dot's background class for a tone. */
 export function presenceDotClass(tone: PresenceTone) {
-  return DOT[tone];
+  return toneDotClass[tone];
 }
 
 /** The text colour a mark drawn in `currentColor` takes for a tone: the dot's colour. */
 export function presenceTextClass(tone: PresenceTone) {
-  return TEXT[tone];
+  return toneTextClass[tone];
 }
 
 /** A badge's tint for a tone. */
 export function presenceBadgeColor(tone: PresenceTone) {
-  return BADGE[tone];
+  return toneBadgeColor[tone];
 }
 
 /** What a state name says: a Run or an execution (`data-presence-label`). */

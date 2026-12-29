@@ -1,4 +1,4 @@
-import { Button, Elevated, InputMessage, Tooltip, useShape } from '@corral/react/components';
+import { Button, Elevated, InputMessage, shape, Tooltip } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import {
   cloneElement,
@@ -119,7 +119,6 @@ export function ComposerCard({
   const framed = above !== undefined;
   const hasText = !!text.trim();
   const settled = useSettledAppearance(stop ? `${stop.targetId}:${stop.sentRevision}` : false);
-  const shape = useShape();
   const input = (
     <InputMessage
       toolbar="single"
@@ -258,7 +257,6 @@ function ComposerFrame({
     'onDragOver' | 'onDragLeave' | 'onDrop' | 'onKeyDown'
   >;
 }) {
-  const shape = useShape();
   return (
     <Elevated
       offset={2}

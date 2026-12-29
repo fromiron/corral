@@ -32,7 +32,7 @@ import {
   popupScrollAreaClass,
   popupViewportClass,
 } from '../../lib/popup.ts';
-import { shapeMap, useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -77,7 +77,6 @@ const SelectContentContext = createContext<SelectContentContextValue | null>(nul
 
 // The popup always uses "rounded" radii: pill corners would break the
 // concentric fit of the rows' hover and selection backgrounds.
-const popupShape = shapeMap.rounded;
 
 interface SelectProps {
   children: ReactNode;
@@ -221,7 +220,7 @@ const triggerVariants = cva(
   [
     'group inline-flex items-center justify-between cursor-pointer',
     focusRing,
-    'transition-all duration-80',
+    'transition-all duration-(--duration-fast)',
     'disabled:opacity-50 disabled:pointer-events-none',
   ],
   {
@@ -263,7 +262,6 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
     },
     ref,
   ) => {
-    const shape = useShape();
     const sizeClasses = useSize(size);
     const compact = sizeClasses.variant === 'compact';
 
@@ -291,7 +289,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
               <Icon
                 size={sizeClasses.icon}
                 strokeWidth={1.5}
-                className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-hover:text-foreground group-hover:stroke-[2]"
+                className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-(--duration-fast) group-hover:text-foreground group-hover:stroke-[2]"
               />
             )}
             <SelectPrimitive.Value
@@ -312,16 +310,12 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
             strokeWidth={2}
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="shrink-0 text-muted-foreground transition-colors duration-80 group-hover:text-foreground"
+            className="shrink-0 text-muted-foreground transition-colors duration-(--duration-fast) group-hover:text-foreground"
           >
             <path d="M6 9l6 6 6-6" />
           </svg>
         </SelectPrimitive.Trigger>
-        {error && (
-          <span className="text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] text-destructive pl-3">
-            {error}
-          </span>
-        )}
+        {error && <span className="text-caption text-destructive pl-3">{error}</span>}
       </div>
     );
   },
@@ -346,7 +340,6 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
     ref,
   ) => {
     const { open, value, actionsRef } = useSelectContext();
-    const shape = popupShape;
     const containerRef = useRef<HTMLDivElement>(null);
 
     const hover = useFluidHover(containerRef, { isItemDisabled: isDisabledRow });
@@ -537,7 +530,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
                       <AnimatePresence>
                         {focusRect && (
                           <motion.div
-                            className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
+                            className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
                             initial={false}
                             animate={{
                               left: focusRect.left - 2,
@@ -583,7 +576,6 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
     const selectCtx = useSelectContext();
     const contentCtx = useContext(SelectContentContext);
     const internalRef = useRef<HTMLDivElement>(null);
-    const shape = popupShape;
     const sizeClasses = useSize();
     const compact = sizeClasses.variant === 'compact';
 
@@ -613,7 +605,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
               // Fixed height so the text-box trim doesn't shrink the row;
               // shrink-0 so a long list scrolls instead of compressing rows.
               `relative z-10 flex ${sizeClasses.control} shrink-0 items-center ${sizeClasses.gap} ${shape.item} ${sizeClasses.itemPx} ${sizeClasses.text} cursor-pointer outline-none select-none`,
-              'transition-[color] duration-80',
+              'transition-[color] duration-(--duration-fast)',
               isActive || isChecked ? 'text-foreground' : 'text-muted-foreground',
               disabled &&
                 'pointer-events-none [&:not(:has([data-select-label]))]:opacity-50 [&_[data-select-label]]:opacity-50',
@@ -627,7 +619,7 @@ const SelectItem = forwardRef<HTMLDivElement, SelectItemProps>(
           <Icon
             size={sizeClasses.icon}
             strokeWidth={isActive || isChecked ? 2 : 1.5}
-            className="shrink-0 transition-[color,stroke-width] duration-80"
+            className="shrink-0 transition-[color,stroke-width] duration-(--duration-fast)"
           />
         )}
 
@@ -720,7 +712,7 @@ const SelectSeparator = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement
     <div
       ref={ref}
       role="separator"
-      className={cn('mx-2 my-1 h-px shrink-0 bg-border/60', className)}
+      className={cn('mx-2 my-1 h-px shrink-0 bg-border-subtle', className)}
       {...props}
     />
   ),

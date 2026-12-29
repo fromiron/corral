@@ -227,7 +227,7 @@ export function DecisionPanel({
       className={cn(
         'min-h-0 min-w-0 flex-col bg-(--chat-floor) text-body',
         shown ? 'flex' : 'hidden',
-        layout === 'beside' && 'w-98 shrink-0 border-l border-border/60',
+        layout === 'beside' && 'w-98 shrink-0 border-l border-border-subtle',
         wide && 'order-first flex-1',
         layout === 'over' && 'absolute inset-0 z-30',
       )}
@@ -304,7 +304,7 @@ export function DecisionPanel({
           </span>
         </header>
         {command.error ? (
-          <p role="alert" className="px-4 pb-2 text-danger wrap-anywhere">
+          <p role="alert" className="px-4 pb-2 text-destructive wrap-anywhere">
             {command.error}
           </p>
         ) : null}
@@ -341,7 +341,7 @@ export function DecisionPanel({
         )}
       </SizeScope>
       {onHandOff && lanes.decided + lanes.agreed.length + lanes.open > 0 ? (
-        <footer className="flex shrink-0 items-center gap-2.5 border-t border-border/60 px-3 py-2.5">
+        <footer className="flex shrink-0 items-center gap-2.5 border-t border-border-subtle px-3 py-2.5">
           <p className="min-w-0 flex-1 tabular-nums">
             {lanes.open ? (
               <>
@@ -499,7 +499,7 @@ function MeetingRecord({
           </section>
         ) : null}
         {unread ? (
-          <div role="note" className="text-danger wrap-anywhere">
+          <div role="note" className="text-destructive wrap-anywhere">
             {t('record.invalidMinutes')}
             <MeetingDiagnostics text={unread} />
           </div>

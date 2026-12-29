@@ -1,5 +1,5 @@
 import type { PullRequestTimeline } from '@corral/contracts';
-import { Button } from '@corral/react/components';
+import { Button, linkClass } from '@corral/react/components';
 import { useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -74,7 +74,7 @@ export function PullRequestTimelineTab(props: ProseProps & { reload: () => void 
                   href={item.url.startsWith('https://') ? item.url : undefined}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="focus-ring text-emphasis hover:underline"
+                  className={linkClass}
                 >
                   {format.dateTime(new Date(item.createdAt), READ_TIME)}
                 </a>

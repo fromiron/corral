@@ -46,7 +46,7 @@ export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
         {t(summary.isDraft && summary.state === 'open' ? 'state.draft' : `state.${summary.state}`)}
       </span>
       {summary.state === 'open' && summary.checks ? (
-        <span className={summary.checks.failed ? 'text-danger' : undefined}>
+        <span className={summary.checks.failed ? 'text-destructive' : undefined}>
           {summary.checks.failed
             ? t('checksFailed', { count: summary.checks.failed })
             : summary.checks.pending
@@ -58,7 +58,7 @@ export function PullRequestFacts({ summary }: { summary: PullRequestSummary }) {
         <span>{t(`review.${summary.review}`)}</span>
       ) : null}
       {summary.state === 'open' && summary.conflicting ? (
-        <span className="text-danger">{t('conflicting')}</span>
+        <span className="text-destructive">{t('conflicting')}</span>
       ) : null}
     </>
   );

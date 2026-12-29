@@ -13,7 +13,7 @@ import {
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -98,7 +98,6 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
     const timeoutRef = useRef<ReturnType<typeof setTimeout>>(null);
     const tooltipVisibleRef = useRef(false);
     const tooltipWasVisibleRef = useRef(false);
-    const shape = useShape();
     const sizeClasses = useSize(size);
     // Row height comes from child padding: py-2 → 36px, py-1 → 28px.
     const rowPy = sizeClasses.variant === 'compact' ? 'py-1' : 'py-2';
@@ -187,7 +186,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.8 }}
             transition={spring.fast}
-            className="flex items-center justify-center text-destructive [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 group-hover:[&_svg]:stroke-[2]"
+            className="flex items-center justify-center text-destructive [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-(--duration-fast) group-hover:[&_svg]:stroke-[2]"
           >
             <svg
               aria-hidden="true"
@@ -216,7 +215,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.8 }}
             transition={spring.fast}
-            className="flex items-center justify-center [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-80 group-hover:[&_svg]:stroke-[2]"
+            className="flex items-center justify-center [&_svg]:stroke-[1.5] [&_svg]:transition-[stroke-width] [&_svg]:duration-(--duration-fast) group-hover:[&_svg]:stroke-[2]"
           >
             <svg
               aria-hidden="true"
@@ -250,7 +249,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
             <CopyIcon
               size={14}
               strokeWidth={1.5}
-              className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
+              className="transition-[stroke-width] duration-(--duration-fast) group-hover:stroke-[2]"
             />
           </motion.span>
         )}
@@ -261,7 +260,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
       variant === 'button' ? (
         <span
           className={cn(
-            'shrink-0 flex items-center gap-1.5 px-1.5 transition-colors duration-80',
+            'shrink-0 flex items-center gap-1.5 px-1.5 transition-colors duration-(--duration-fast)',
             rowPy,
             sizeClasses.text,
             'text-muted-foreground group-hover:text-foreground',
@@ -359,7 +358,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
                   <CopyIcon
                     size={14}
                     strokeWidth={1.5}
-                    className="transition-[stroke-width] duration-80 group-hover:stroke-[2]"
+                    className="transition-[stroke-width] duration-(--duration-fast) group-hover:stroke-[2]"
                   />
                 </span>
                 <span className="select-none inline-grid text-left">
@@ -375,7 +374,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
       ) : (
         <span
           className={cn(
-            'shrink-0 px-1.5 transition-colors duration-80',
+            'shrink-0 px-1.5 transition-colors duration-(--duration-fast)',
             rowPy,
             'text-muted-foreground group-hover:text-foreground',
           )}
@@ -395,7 +394,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
         )}
         style={{ fontVariationSettings: fontWeights.normal }}
       >
-        <mark className="bg-transparent text-foreground transition-colors duration-80 group-hover:bg-emphasis/20 group-hover:text-foreground">
+        <mark className="bg-transparent text-foreground transition-colors duration-(--duration-fast) group-hover:bg-emphasis/20 group-hover:text-foreground">
           {value}
         </mark>
       </span>
@@ -433,7 +432,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
         }
         aria-labelledby={label ? `${buttonId} ${labelId}` : undefined}
         className={cn(
-          'group flex items-center w-full cursor-pointer transition-all duration-80',
+          'group flex items-center w-full cursor-pointer transition-all duration-(--duration-fast)',
           focusRing,
           shape.input,
         )}

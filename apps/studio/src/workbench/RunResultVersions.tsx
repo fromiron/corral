@@ -8,7 +8,7 @@ import {
 } from '@corral/react';
 import {
   Button,
-  EmptyState,
+  EmptyView,
   SectionLabel,
   Table,
   TableBody,
@@ -143,7 +143,7 @@ export function RunResultVersions({
   if (!sections.length)
     return (
       <div role="status" className={frame}>
-        <EmptyState title={t(results.kind === 'pending' ? 'kind.pending' : 'kind.none')} />
+        <EmptyView title={t(results.kind === 'pending' ? 'kind.pending' : 'kind.none')} />
       </div>
     );
   // Rows are numbered across the groups so the table's one hover highlight follows them all.

@@ -12,6 +12,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
   SectionLabel,
+  Spinner,
   TabsClosable,
   type TabsClosableHandle,
   TabsClosablePanel,
@@ -29,7 +30,6 @@ import {
   Globe,
   History,
   ListChecks,
-  LoaderCircle,
   Maximize2,
   Monitor,
   Plus,
@@ -146,12 +146,7 @@ function useBrowserTabName() {
       ...(preview ? { nameSuffix: tb('previewSuffix') } : {}),
       ...(page?.loading
         ? {
-            mark: (
-              <LoaderCircle
-                aria-hidden
-                className="size-4 animate-spin motion-reduce:animate-none"
-              />
-            ),
+            mark: <Spinner className="size-4" />,
             description: tb('loading'),
           }
         : page?.page === 'failed'

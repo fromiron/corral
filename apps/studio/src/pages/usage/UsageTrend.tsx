@@ -142,7 +142,7 @@ export function UsageTrend({
         {shown && cursor !== null ? (
           <div
             className={cn(
-              'pointer-events-none absolute top-1 z-10 grid max-w-full gap-1 rounded-lg border border-border bg-background px-3 py-2 text-foreground shadow-sm',
+              'pointer-events-none absolute top-1 z-10 grid max-w-full gap-1 rounded-lg border border-border bg-background px-3 py-2 text-foreground shadow-surface-2',
               cursor >= buckets.length / 2 ? 'left-1' : 'right-1',
             )}
           >

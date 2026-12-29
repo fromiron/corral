@@ -25,10 +25,11 @@ import { agentLogos, isAgentLogoName } from '../../lib/agent-logos.tsx';
 import { focusRing, focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, type IconName, useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { rowClass } from '../interactive.ts';
 import { TextAction } from '../TextAction.tsx';
 import { Button } from '../ui/button.tsx';
 import {
@@ -250,7 +251,6 @@ function Chevron({ open }: { open: boolean }) {
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const icons = useIcons();
-  const shape = useShape();
   const labels = useContext(LabelsContext);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -270,7 +270,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
         );
       }}
       className={cn(
-        'relative grid size-6 place-items-center text-muted-foreground transition-colors duration-80 hover:bg-hover hover:text-foreground',
+        'relative grid size-6 place-items-center text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-hover hover:text-foreground',
         shape.bg,
         focusRing,
       )}
@@ -309,7 +309,6 @@ function SectionHead({ label, copyText }: { label: string; copyText?: string }) 
 }
 
 function CodeBlock({ text, cap }: { text: string; cap?: number }) {
-  const shape = useShape();
   const size = useSize();
   const labels = useContext(LabelsContext);
   const preRef = useRef<HTMLPreElement>(null);
@@ -399,7 +398,6 @@ const ToolCallCardBody = forwardRef<HTMLDivElement, Omit<ToolCallCardProps, 'siz
     ref,
   ) => {
     const size = useSize();
-    const shape = useShape();
     const icons = useIcons();
     const labels = useContext(LabelsContext);
     const resolveIcon = useResolveIcon();
@@ -527,9 +525,10 @@ const ToolCallCardBody = forwardRef<HTMLDivElement, Omit<ToolCallCardProps, 'siz
           aria-controls={bodyId}
           onClick={() => setOpen(!open)}
           className={cn(
-            'flex w-full min-w-0 items-center text-left transition-colors duration-80 hover:bg-hover',
+            rowClass,
+            'flex w-full min-w-0 items-center',
             row ? cn('gap-2 px-2 py-1', shape.bg) : 'gap-2.5 px-3.5 py-2.5',
-            focusRingInset,
+
             size.type.body,
           )}
         >
@@ -661,7 +660,6 @@ const ToolCallGroupBody = forwardRef<HTMLDivElement, Omit<ToolCallGroupProps, 's
     ref,
   ) => {
     const size = useSize();
-    const shape = useShape();
     const labels = useContext(LabelsContext);
     const resolveIcon = useResolveIcon();
     const listId = useId();
@@ -704,7 +702,7 @@ const ToolCallGroupBody = forwardRef<HTMLDivElement, Omit<ToolCallGroupProps, 's
           aria-controls={listId}
           onClick={() => setOpen(!open)}
           className={cn(
-            'flex min-w-0 items-center gap-2 justify-self-start px-1.5 py-1 text-left text-muted-foreground transition-colors duration-80 hover:bg-hover hover:text-foreground',
+            'flex min-w-0 items-center gap-2 justify-self-start px-1.5 py-1 text-left text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-hover hover:text-foreground',
             size.type.body,
             shape.bg,
             focusRing,

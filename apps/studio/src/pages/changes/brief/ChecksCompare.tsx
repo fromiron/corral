@@ -215,7 +215,7 @@ export function ChecksCompare({
                 <li
                   key={row.commandId}
                   data-check-row={row.commandId}
-                  className="flex min-w-0 flex-col gap-2 border-b border-border/60 py-3 first:pt-0 last:border-b-0 last:pb-0"
+                  className="flex min-w-0 flex-col gap-2 border-b border-border-subtle py-3 first:pt-0 last:border-b-0 last:pb-0"
                 >
                   <dl className="m-0 flex min-w-0 flex-col gap-2">
                     {columns.map((column) => (

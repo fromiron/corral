@@ -9,7 +9,7 @@ import {
   useContext,
 } from 'react';
 import { useTouchPrimary } from '../../hooks/use-touch-primary.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { cn } from '../../lib/utils.ts';
 
 // Touch-primary devices use native scrolling (momentum, rubber-banding);
@@ -152,7 +152,6 @@ const ScrollBar = forwardRef<
   ComponentPropsWithoutRef<typeof ScrollAreaPrimitive.Scrollbar>
 >(({ className, orientation = 'vertical', ...props }, ref) => {
   const isTouch = useContext(ScrollAreaContext);
-  const shape = useShape();
 
   if (isTouch) return null;
 
@@ -167,8 +166,8 @@ const ScrollBar = forwardRef<
         // A 10px track for hit area; the thumb inside widens on hover.
         'group/scrollbar absolute z-20 flex touch-none select-none',
         // On hide, wait out the 160ms thumb shrink before fading.
-        'opacity-0 transition-opacity duration-80 ease-out delay-160',
-        'data-[hovering]:duration-160 data-[scrolling]:duration-160',
+        'opacity-0 transition-opacity duration-(--duration-fast) ease-(--ease-out-soft) delay-160',
+        'data-[hovering]:duration-(--duration-moderate) data-[scrolling]:duration-(--duration-moderate)',
         'data-[hovering]:opacity-100 data-[scrolling]:opacity-100',
         'data-[hovering]:delay-0 data-[scrolling]:delay-0',
         orientation === 'vertical' && 'top-0 right-0 h-full w-2.5',
@@ -181,7 +180,7 @@ const ScrollBar = forwardRef<
         data-slot="scroll-area-thumb"
         className={cn(
           // Overlay ramp: 8% rest → 12% hover → 16% active.
-          'relative bg-[rgb(var(--overlay)/0.08)] transition-[background-color,width,height] duration-160 ease-in-out',
+          'relative bg-[rgb(var(--overlay)/0.08)] transition-[background-color,width,height] duration-(--duration-moderate) ease-(--ease-out-soft)',
           'group-hover/scrollbar:bg-[rgb(var(--overlay)/0.12)] active:!bg-[rgb(var(--overlay)/0.16)]',
           shape.bg,
           // Nudge the thumb 2px off the edge; the track stays flush so

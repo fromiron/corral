@@ -48,7 +48,7 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
     if (read.state !== 'failed') return null;
     return (
       <SettingsGroup title={t('title')} bare>
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {t('readFailed', { message: read.message })}
         </p>
         <Button variant="secondary" className="self-start" onClick={again}>
@@ -125,7 +125,7 @@ export function SharedConfigSettings({ projectId }: { projectId: string }) {
         {line}
       </p>
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -205,7 +205,7 @@ function KindRow({ kind, status }: { kind: SharedKind; status: SharedConfigStatu
           {invalid.map((entry) => (
             <li key={`invalid:${entry.path}`} className="flex min-w-0 flex-col gap-0.5">
               <span className="break-all font-mono text-caption">{entry.path}</span>
-              <span className="text-caption text-danger">
+              <span className="text-caption text-destructive">
                 {t('change.invalid', { reason: entry.reason })}
               </span>
             </li>

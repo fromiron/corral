@@ -372,7 +372,7 @@ const FoldingFile = memo(function FoldingFile({
   return (
     <li className="min-w-0">
       <div
-        className={cn('min-w-0 border-b border-border bg-background', open && 'sticky top-0 z-[5]')}
+        className={cn('min-w-0 border-b border-border bg-background', open && 'sticky top-0 z-5')}
       >
         {above}
         <div className="flex min-w-0 items-center pr-1.5 pointer-coarse:min-h-13">

@@ -216,7 +216,7 @@ export function SettingsFormDialog({
           </ScrollArea>
           <div>
             {error ? (
-              <p role="alert" className="mt-4 text-body text-danger">
+              <p role="alert" className="mt-4 text-body text-destructive">
                 {error}
               </p>
             ) : null}

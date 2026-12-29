@@ -1162,6 +1162,6 @@ describe('Mod+S in the composer', () => {
     const item = [...document.querySelectorAll('[role="menuitem"]')].find((node) =>
       node.textContent?.includes('Stash this draft'),
     );
-    expect(item?.querySelector('[data-slot="menu-shortcut"]')?.textContent).toBe('Ctrl+S');
+    expect(item?.querySelector('[data-slot="kbd"]')?.textContent).toBe('Ctrl+S');
   });
 });

@@ -5,7 +5,6 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  EmptyState,
   EmptyView,
   focusRing,
   fontWeights,
@@ -39,7 +38,7 @@ export function UsagePage() {
   ) : (
     <SettingsLayout active="usage">
       <main className="settings-content">
-        <EmptyState title={t('demo')} />
+        <EmptyView title={t('demo')} />
       </main>
     </SettingsLayout>
   );
@@ -83,7 +82,7 @@ function Usage({ models }: { models: ModelsApi }) {
   const loading = history.state === 'loading' || auth.state === 'loading';
   const failed = (
     <div role="alert" className="flex flex-wrap items-center gap-3 p-4 text-body">
-      <span className="text-danger">{t('failed')}</span>
+      <span className="text-destructive">{t('failed')}</span>
       <Button variant="tertiary" size="compact" onClick={retry}>
         {t('retry')}
       </Button>

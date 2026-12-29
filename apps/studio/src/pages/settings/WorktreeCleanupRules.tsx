@@ -110,7 +110,7 @@ function Duration({
               {t('apply')}
             </Button>
             {!valid ? (
-              <span role="status" className="text-caption text-danger">
+              <span role="status" className="text-caption text-destructive">
                 {t('range', { min, max: 3650 })}
               </span>
             ) : null}
@@ -239,7 +239,7 @@ export function WorktreeCleanupRules() {
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {t(error)}
         </p>
       ) : null}

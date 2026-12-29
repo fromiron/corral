@@ -158,24 +158,24 @@ export function LocalAiPanel({ pollMs = 1000 }: { pollMs?: number }) {
                 </p>
               ) : null}
               {view.error && view.state !== 'unsupported' ? (
-                <p role="alert" className="text-danger">
+                <p role="alert" className="text-destructive">
                   {view.error}
                 </p>
               ) : null}
             </>
           ) : null}
           {loadFailed ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {t('loadFailed')}
             </p>
           ) : null}
           {actionFailed ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {t('actionFailed')}
             </p>
           ) : null}
           {refusal ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {t(refusal)}
             </p>
           ) : null}

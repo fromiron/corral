@@ -143,7 +143,7 @@ export function ComposerQueue({
     >
       {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the toggle is the keyboard's way; a press on what lies above it opens the list too. */}
       <div
-        className="relative flex h-9 min-w-0 cursor-pointer items-center gap-2 px-3 text-ui"
+        className="relative flex h-9 min-w-0 cursor-pointer items-center gap-2 px-3 text-body"
         onClick={(event) => {
           if (event.target instanceof Element && !event.target.closest('button')) setOpen(!open);
         }}

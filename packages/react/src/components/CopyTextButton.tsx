@@ -40,7 +40,10 @@ export function CopyTextButton({
           {status === 'copied' ? <Check /> : <Copy />}
         </Button>
       </Tooltip>
-      <span role="status" className={status === 'failed' ? 'text-caption text-danger' : 'sr-only'}>
+      <span
+        role="status"
+        className={status === 'failed' ? 'text-caption text-destructive' : 'sr-only'}
+      >
         {status === 'failed' ? t('copyFailed') : status === 'copied' ? t('copied') : ''}
       </span>
     </span>

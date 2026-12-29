@@ -20,6 +20,7 @@ import {
   focusRing,
   fontWeights,
   PresenceLabel,
+  rowClass,
   useIcons,
   useNow,
 } from '@corral/react/components';
@@ -209,7 +210,7 @@ export function RunRecord({
         {step.error && step.status === 'failed' ? (
           <p
             id={`${id}-${step.executionId}`}
-            className="m-0 px-2 pb-1 text-caption text-danger wrap-anywhere"
+            className="m-0 px-2 pb-1 text-caption text-destructive wrap-anywhere"
           >
             {step.error}
           </p>
@@ -360,7 +361,7 @@ export function RunRecord({
               ) : null}
               <span className="flex items-center gap-1 tabular-nums">
                 {failed ? (
-                  <span className="text-danger">
+                  <span className="text-destructive">
                     <CircleAlert aria-hidden="true" className="inline size-3" />{' '}
                     {t('failedCalls', { count: failed })}
                   </span>
@@ -636,17 +637,12 @@ function RecordTurns({
           {...(callDetail === undefined ? { 'aria-pressed': chosen } : { 'aria-expanded': chosen })}
           disabled={!onSelectCall}
           onClick={() => onSelectCall?.(call)}
-          className={cn(
-            ROW,
-            'cursor-pointer transition-colors hover:bg-hover motion-reduce:transition-none',
-            focusRing,
-            chosen && 'bg-active',
-          )}
+          className={cn(ROW, rowClass, chosen && 'bg-active')}
         >
           <span
             className={cn(
               'inline-flex size-5 items-center justify-center self-start text-muted-foreground',
-              bad && 'text-danger',
+              bad && 'text-destructive',
             )}
           >
             {running ? (
@@ -663,7 +659,7 @@ function RecordTurns({
               <span
                 className={cn(
                   'shrink-0 text-caption',
-                  bad ? 'text-danger' : 'text-muted-foreground',
+                  bad ? 'text-destructive' : 'text-muted-foreground',
                 )}
               >
                 {state}

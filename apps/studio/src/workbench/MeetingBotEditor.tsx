@@ -233,7 +233,7 @@ export function Labelled({
         {children}
       </label>
       {problem ? (
-        <p role="alert" className="pl-2.5 text-caption text-danger">
+        <p role="alert" className="pl-2.5 text-caption text-destructive">
           {problem}
         </p>
       ) : null}
@@ -340,7 +340,7 @@ export function EditorDialog({
           <div>
             <div className="mt-4 flex flex-col gap-2 empty:hidden">
               {problem ? (
-                <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
                   <span>{t(problem)}</span>
                   {problem === 'conflict' ? (
                     <Button variant="tertiary" size="compact" onClick={onReload}>
@@ -569,7 +569,7 @@ export function FaceField({
             </>
           ) : null}
           {problem ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {t(problem)}
             </p>
           ) : null}

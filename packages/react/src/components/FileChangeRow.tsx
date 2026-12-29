@@ -24,7 +24,7 @@ export function ChangeOriginMark({
       size="compact"
       variant="dot"
       color={provenance === 'mixed' || provenance === 'unknown' ? 'amber' : 'gray'}
-      className="border-border/80 text-muted-foreground @max-[19rem]/file:h-auto @max-[19rem]/file:min-h-5 @max-[19rem]/file:whitespace-normal @max-[19rem]/file:py-0.5"
+      className="border-border text-muted-foreground @max-[19rem]/file:h-auto @max-[19rem]/file:min-h-5 @max-[19rem]/file:whitespace-normal @max-[19rem]/file:py-0.5"
       title={t(`provenance.${key}`)}
     >
       {t(`provenanceMark.${key}`)}

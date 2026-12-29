@@ -27,16 +27,17 @@ import { Elevated } from '../../lib/elevated.tsx';
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import { Button } from '../ui/button.tsx';
+import { Kbd } from '../ui/kbd.tsx';
 import { RadioGroup, RadioItem } from '../ui/radio-group.tsx';
 import { Switch } from '../ui/switch.tsx';
 import { TabItem, Tabs, TabsList } from '../ui/tabs.tsx';
 import { Tooltip } from '../ui/tooltip.tsx';
-import { type AgentMark, Keycap, resolveMark, SizeScope } from './agent-primitives.tsx';
+import { type AgentMark, resolveMark, SizeScope } from './agent-primitives.tsx';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -206,7 +207,6 @@ const EFFORTS: { value: ModelEffort; label: string }[] = [
 
 function Glyph({ model, small }: { model: ModelOption; small?: boolean }) {
   const icons = useIcons();
-  const shape = useShape();
   const Mark = model.auto
     ? (resolveMark(model.mark) ?? icons['sliders-horizontal'])
     : resolveMark(model.mark);
@@ -313,7 +313,7 @@ function HintMeter({ value, lit, column }: { value: number; lit: boolean; column
             // biome-ignore lint/suspicious/noArrayIndexKey: The five meter segments are fixed, never reordered.
             key={s}
             className={cn(
-              'relative overflow-hidden rounded-[1px]',
+              'relative overflow-hidden rounded-xs',
               on ? 'bg-muted-foreground' : 'bg-active',
             )}
           >
@@ -472,7 +472,7 @@ function ReasoningPanel({
     <div className="flex min-h-24 min-w-0 flex-col border-t border-border sm:w-[36%] sm:border-t-0 sm:border-l">
       <div
         className={cn(
-          'flex min-h-9 shrink-0 items-center gap-2 border-b border-border/60 px-3',
+          'flex min-h-9 shrink-0 items-center gap-2 border-b border-border-subtle px-3',
           size.type.caption,
         )}
       >
@@ -559,7 +559,6 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
     ref,
   ) => {
     const id = useId();
-    const shape = useShape();
     const size = useSize();
     const icons = useIcons();
     const Check = icons.check;
@@ -904,7 +903,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           onClick={() => pick(i)}
           className={cn(
             'absolute inset-x-0 z-10 flex cursor-pointer items-center gap-2.5 px-2 py-1.5',
-            keyboard && isActive && 'ring-2 ring-inset ring-[color:var(--focus-ring)]',
+            keyboard && isActive && 'ring-2 ring-inset ring-focus-ring',
             shape.item,
             (disabled || m.disabled) && 'cursor-not-allowed opacity-50',
           )}
@@ -1060,14 +1059,14 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
             className={cn(
               field
                 ? cn(
-                    'group flex w-full min-w-0 items-center border border-border bg-transparent text-left text-foreground transition-colors duration-80 hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                    'group flex w-full min-w-0 items-center border border-border bg-transparent text-left text-foreground transition-colors duration-(--duration-fast) hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
                     size.control,
                     size.px,
                     size.gap,
                     shape.input,
                   )
                 : cn(
-                    'inline-flex min-h-7 max-w-full pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-160 hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
+                    'inline-flex min-h-7 max-w-full pointer-coarse:min-h-11 pointer-coarse:min-w-11 items-center gap-1.5 px-1.5 py-1 text-left text-muted-foreground transition-colors duration-(--duration-moderate) hover:bg-hover hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed',
                     open && 'bg-hover text-foreground',
                     shape.button,
                   ),
@@ -1248,7 +1247,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                         {searching && search ? (
                           <div
                             className={cn(
-                              'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border/60',
+                              'group/search -mx-1 -mt-1 mb-0.5 flex shrink-0 items-center border-b border-border-subtle',
                               size.control,
                               size.gap,
                               size.variant === 'compact' ? 'px-2.5' : 'px-3',
@@ -1258,7 +1257,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                               size={size.icon}
                               strokeWidth={1.5}
                               aria-hidden
-                              className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
+                              className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-(--duration-fast) group-focus-within/search:text-foreground group-focus-within/search:stroke-[2]"
                             />
                             <input
                               ref={searchRef}
@@ -1479,8 +1478,8 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
                           </AnimatePresence>
                         </span>
                         <span className="flex shrink-0 items-center gap-1" aria-hidden>
-                          <Keycap>↑↓</Keycap>
-                          <Keycap>↵</Keycap>
+                          <Kbd look="cap">↑↓</Kbd>
+                          <Kbd look="cap">↵</Kbd>
                         </span>
                         <span className="sr-only" aria-live="polite">
                           {footerText ?? foot?.spoken}

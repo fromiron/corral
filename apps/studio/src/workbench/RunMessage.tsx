@@ -28,6 +28,7 @@ import {
   RunReason,
   SafeMarkdown,
   Skeleton,
+  Spinner,
   ThinkingIndicator,
   ThinkingStep,
   ThinkingStepDetails,
@@ -39,7 +40,7 @@ import {
   useSize,
   WorkPlanPanel,
 } from '@corral/react/components';
-import { ChevronRight, FileText, LoaderCircle, Pause } from '@corral/react/icons';
+import { ChevronRight, FileText, Pause } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import {
   type ReactNode,
@@ -388,7 +389,7 @@ export function RunMessage({
         tail={<RunTail />}
       >
         {state.streamError ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {state.streamError}
           </p>
         ) : (
@@ -402,11 +403,11 @@ export function RunMessage({
     return (
       <div className="flex min-w-0 flex-col gap-3">
         {state.streamError ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {state.streamError}
           </p>
         ) : (
-          <div className="h-4 w-24 animate-pulse rounded-sm bg-muted motion-reduce:animate-none" />
+          <Skeleton className="h-4 w-24" />
         )}
         {/* Recovery stays reachable even when the run's record cannot be read. */}
         {endActions ? <div className="flex flex-wrap gap-2">{endActions}</div> : null}
@@ -639,7 +640,7 @@ export function RunMessage({
         return (
           <li key={row.id} className="flex flex-wrap gap-x-2">
             <code>{row.name}</code>
-            <span className="text-danger">{t(`toolPhase.${row.tone}`)}</span>
+            <span className="text-destructive">{t(`toolPhase.${row.tone}`)}</span>
             {call?.reason ? (
               <FailureNotice
                 message={call.reason}
@@ -1004,7 +1005,7 @@ export function RunMessage({
             <p
               key="result-error"
               role="alert"
-              className="flex items-center gap-2 text-caption text-danger"
+              className="flex items-center gap-2 text-caption text-destructive"
             >
               {t('resultUnavailable')}
               <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
@@ -1049,7 +1050,7 @@ export function RunMessage({
           />
         ) : null}
         {state.streamError ? (
-          <p role="alert" className="text-caption text-danger">
+          <p role="alert" className="text-caption text-destructive">
             {state.streamError}
           </p>
         ) : null}
@@ -1097,7 +1098,7 @@ export function RunMessage({
             <details className="group/agents">
               <summary className="flex cursor-pointer list-none items-center gap-2 py-0.5 text-muted-foreground hover:text-foreground">
                 {summary.working > 0 && presence.kind === 'working' ? (
-                  <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />
+                  <Spinner />
                 ) : (
                   <Pause size={13} />
                 )}
@@ -1212,14 +1213,14 @@ export function RunMessage({
             {current ? (
               <span
                 aria-hidden="true"
-                className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-muted align-text-bottom motion-reduce:animate-none"
+                className="ml-0.5 inline-block h-4 w-1.5 pulse-soft bg-muted align-text-bottom"
               />
             ) : null}
           </StreamingReply>
         </div>
       ) : null}
       {resultError ? (
-        <p role="alert" className="flex items-center gap-2 text-caption text-danger">
+        <p role="alert" className="flex items-center gap-2 text-caption text-destructive">
           {t('resultUnavailable')}
           <Button variant="tertiary" onClick={() => setRetry((value) => value + 1)}>
             {t('retryResult')}
@@ -1241,7 +1242,7 @@ export function RunMessage({
         />
       ))}
       {state.streamError ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {state.streamError}
         </p>
       ) : null}

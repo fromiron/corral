@@ -225,7 +225,7 @@ export function MeetingEvidencePicker(props: {
       ) : null}
       {loading ? <p role="status">{t('evidenceLoading')}</p> : null}
       {error ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {t('evidenceFailed')}
         </p>
       ) : null}

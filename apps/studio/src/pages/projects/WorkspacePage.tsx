@@ -20,7 +20,7 @@ import {
   DialogHeader,
   DialogPanel,
   DialogTitle,
-  EmptyState,
+  EmptyView,
   fontWeights,
   InputField,
   InputGroup,
@@ -30,6 +30,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   Page,
+  rowClass,
   SectionLabel,
   TabItem,
   Table,
@@ -839,7 +840,7 @@ function EnvironmentPanel({
             {t('loading')}
           </p>
         ) : rows.length === 0 ? (
-          <EmptyState title={t('noCopies')} />
+          <EmptyView title={t('noCopies')} />
         ) : (
           <Table aria-label={t('copies')}>
             <TableHeader>
@@ -1103,27 +1104,19 @@ function SessionList({
         </p>
       ) : null}
       {!none ? starter : null}
-      {none ? (
-        <EmptyState
-          className={
-            canStart
-              ? 'min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center gap-4 border-0 px-0 py-6'
-              : undefined
-          }
-          title={canStart ? <span className="sr-only">{t('emptyTitle')}</span> : t('emptyTitle')}
-          action={
-            canStart ? (
-              <>
-                {starter}
-                <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
-                  {entryActions}
-                </div>
-              </>
-            ) : (
-              entryActions
-            )
-          }
-        />
+      {none && canStart ? (
+        <div
+          data-slot="empty-state"
+          className="grid min-h-[min(55dvh,520px)] grid-cols-[minmax(0,1fr)] content-center justify-items-center gap-4 py-6 text-center"
+        >
+          <b className="sr-only">{t('emptyTitle')}</b>
+          {starter}
+          <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
+            {entryActions}
+          </div>
+        </div>
+      ) : none ? (
+        <EmptyView title={t('emptyTitle')} />
       ) : groups.length === 0 ? (
         <p className="px-2 py-2 text-body text-muted-foreground">{t('noMatches')}</p>
       ) : (
@@ -1328,7 +1321,8 @@ function SessionRow({
           {...(terminal ? { search: { panel: 'terminal' as const, terminal } } : {})}
           data-session-kind={x.meeting ? 'meeting' : 'session'}
           className={cn(
-            'flex min-w-0 flex-1 items-center rounded-lg transition-colors hover:bg-hover',
+            rowClass,
+            'flex min-w-0 flex-1 items-center rounded-lg',
             // The row takes the density's control height, as sidebar and table rows do.
             size.variant === 'compact'
               ? 'min-h-7 gap-2 px-1.5 py-1'

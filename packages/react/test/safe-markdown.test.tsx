@@ -175,7 +175,7 @@ it('colors code through the syntax tokens, whose defaults are the code block’s
     ['comment', 'muted-foreground'],
     ['string', 'success'],
     ['number', 'warning'],
-    ['keyword', 'primary'],
+    ['keyword', 'foreground'],
   ])
     expect(theme).toContain(`--syntax-${role}: var(--${before});`);
   expect(theme).toMatch(/--color-syntax-keyword:\s*var\(--syntax-keyword\)/);

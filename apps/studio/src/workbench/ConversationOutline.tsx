@@ -242,7 +242,7 @@ export function ConversationOutline({
           finalFocus={() => (opener.current?.isConnected ? opener.current : false)}
         >
           {counts.length > 1 ? (
-            <fieldset className="flex flex-wrap gap-0.5 border-b border-border/60 p-1">
+            <fieldset className="flex flex-wrap gap-0.5 border-b border-border-subtle p-1">
               <legend className="sr-only">{t('filter')}</legend>
               {[{ kind: null, count: 0 }, ...counts].map(({ kind, count }) => (
                 <Button

@@ -208,7 +208,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
               <div className="min-w-0 wrap-anywhere">
                 <h3 title={binding.path}>{binding.path}</h3>
                 {binding.missing ? (
-                  <p role="alert" className="text-danger">
+                  <p role="alert" className="text-destructive">
                     {t('folderMissing', { path: binding.path })}
                   </p>
                 ) : null}
@@ -341,7 +341,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
         </>
       )}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -532,7 +532,7 @@ export function WorkingCopyPanel({
         <TermHint term="paddock" />
       </div>
       {worktree?.missing ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('copyMissing')}
         </p>
       ) : null}
@@ -561,7 +561,7 @@ export function WorkingCopyPanel({
         />
       </div>
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

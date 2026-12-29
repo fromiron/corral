@@ -3,6 +3,7 @@
 import type { ComponentProps } from 'react';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { useSize } from '../../lib/size-context.tsx';
+import { Kbd } from '../ui/kbd.tsx';
 import { SidebarInput } from '../ui/sidebar.tsx';
 
 // The header's search field, aligned to the menu rows' icon and text axes.
@@ -36,9 +37,9 @@ export function SidebarSearchField({
         {...props}
       />
       {shortcut && (
-        <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-sans text-[length:var(--fs-micro,11px)] leading-[var(--lh-micro,14px)] text-muted-foreground opacity-0 transition-opacity duration-80 group-hover/search:opacity-100 group-focus-within/search:opacity-100">
+        <Kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground opacity-0 transition-opacity duration-(--duration-fast) group-hover/search:opacity-100 group-focus-within/search:opacity-100">
           {shortcut}
-        </kbd>
+        </Kbd>
       )}
     </div>
   );

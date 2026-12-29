@@ -8,7 +8,7 @@ export function StartupFailure() {
       <h1 className="text-title" style={{ fontVariationSettings: fontWeights.semibold }}>
         {t('title')}
       </h1>
-      <p role="alert" className="max-w-lg text-body text-danger">
+      <p role="alert" className="max-w-lg text-body text-destructive">
         {t('connectionFailed')}
       </p>
       <Button onClick={() => window.location.reload()}>{t('retryConnection')}</Button>

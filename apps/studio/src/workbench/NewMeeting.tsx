@@ -236,7 +236,7 @@ export function NewMeetingDialog({
             <ScrollArea scrollFade className="-mx-4 -my-1 h-auto min-h-0 w-[calc(100%+2rem)]">
               <div className="flex flex-col gap-3 px-4 py-1">
                 {library.state === 'failed' ? (
-                  <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+                  <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
                     <span>{tb('loadFailed')}</span>
                     <Button size="compact" variant="tertiary" onClick={() => void library.reload()}>
                       {tb('retry')}
@@ -429,7 +429,7 @@ export function NewMeetingDialog({
                         ) : null}
                       </div>
                       {problem?.name ? (
-                        <p role="alert" className="ps-11 pt-1 text-caption text-danger">
+                        <p role="alert" className="ps-11 pt-1 text-caption text-destructive">
                           {t(problem.name)}
                         </p>
                       ) : null}
@@ -447,7 +447,7 @@ export function NewMeetingDialog({
                               onChange={(event) => write(item.key, { aliases: event.target.value })}
                             />
                             {problem?.aliases ? (
-                              <span role="alert" className="pl-2.5 text-caption text-danger">
+                              <span role="alert" className="pl-2.5 text-caption text-destructive">
                                 {t(problem.aliases, { calling: problem.clash ?? '' })}
                               </span>
                             ) : null}
@@ -557,7 +557,7 @@ export function NewMeetingDialog({
               ) : null}
               {models.none ? (
                 <div role="alert" className="flex flex-wrap items-center gap-2">
-                  <p className="text-danger">{t('noConnectedModels')}</p>
+                  <p className="text-destructive">{t('noConnectedModels')}</p>
                   <Button
                     type="button"
                     size="compact"
@@ -573,7 +573,7 @@ export function NewMeetingDialog({
               ) : null}
               {!models.loading && !models.none && unavailable.length ? (
                 <div role="alert" className="flex flex-col gap-2">
-                  <p className="text-danger">
+                  <p className="text-destructive">
                     {t('unavailableParticipants', {
                       names: unavailable.map((item) => item.name).join(', '),
                     })}
@@ -597,12 +597,12 @@ export function NewMeetingDialog({
                 </div>
               ) : null}
               {!models.loading && !models.none && !isAvailable(secretary) ? (
-                <p role="alert" className="text-danger">
+                <p role="alert" className="text-destructive">
                   {t('secretaryUnavailable')}
                 </p>
               ) : null}
               {error ? (
-                <p role="alert" className="text-danger wrap-anywhere">
+                <p role="alert" className="text-destructive wrap-anywhere">
                   {error}
                 </p>
               ) : null}

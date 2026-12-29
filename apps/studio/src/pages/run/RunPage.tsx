@@ -35,6 +35,7 @@ import {
   FailureNotice,
   fontWeights,
   formatClock,
+  linkClass,
   Menu,
   MenuItem,
   MenuPopup,
@@ -1801,7 +1802,7 @@ function RunFacts({
           to="/runs/$runId"
           params={{ runId: projection.startedFrom.runId }}
           search={{ artifact: projection.startedFrom.artifactVersionId }}
-          className="underline"
+          className={linkClass}
         >
           {t('startedFromLink', {
             name: projection.startedFrom.artifactVersionId,

@@ -203,7 +203,7 @@ function HunkSelection({
         </>
       ) : null}
       {failure ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {failure}
         </p>
       ) : null}

@@ -1,4 +1,4 @@
-import { Button, EmptyState } from '@corral/react/components';
+import { Button, EmptyView } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
@@ -32,7 +32,7 @@ export function ModelSettingsPage() {
       <SettingsLayout active="models">
         <main className="settings-content">
           {error ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {t('loadFailed')}{' '}
               <Button onClick={() => void refresh().catch(() => {})}>{t('tryAgain')}</Button>
             </p>
@@ -41,7 +41,7 @@ export function ModelSettingsPage() {
           {mode !== 'server' || !models ? (
             <p className="text-body text-muted-foreground">{t('browserOnly')}</p>
           ) : !live ? (
-            <EmptyState title={t('noLive')} />
+            <EmptyView title={t('noLive')} />
           ) : (
             <>
               {loaded ? <ModelRoles profiles={profiles} /> : null}

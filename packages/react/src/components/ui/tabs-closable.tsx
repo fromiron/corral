@@ -24,7 +24,7 @@ import { type ItemRect, useFluidHover } from '../../hooks/use-fluid-hover.ts';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcon } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { dropSlot, reorderIndex } from '../../lib/tab-drag.ts';
@@ -253,7 +253,6 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
     const endRef = useRef<HTMLDivElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
     const measurers = useRef(new Map<string, HTMLSpanElement>());
-    const shape = useShape();
     const size = useSize('compact');
     const reduce = useReducedMotion() ?? false;
     const CloseIcon = useIcon('x');
@@ -911,7 +910,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                           aria-hidden="true"
                           data-slot="tabs-closable-focus-ring"
                           className={cn(
-                            'pointer-events-none absolute z-20 border-2 border-[color:var(--focus-ring)]',
+                            'pointer-events-none absolute z-20 border-2 border-focus-ring',
                             shape.focusRing,
                           )}
                           initial={false}
@@ -1110,7 +1109,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                                 <span
                                   data-slot="tabs-closable-mark"
                                   className={cn(
-                                    'absolute inset-0 flex items-center justify-center transition-opacity duration-80',
+                                    'absolute inset-0 flex items-center justify-center transition-opacity duration-(--duration-fast)',
                                     closeInIconSlot && 'opacity-0',
                                   )}
                                 >
@@ -1121,7 +1120,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                                   size={ICON}
                                   strokeWidth={active ? 2 : 1.5}
                                   className={cn(
-                                    'shrink-0 transition-[color,stroke-width,opacity] duration-80',
+                                    'shrink-0 transition-[color,stroke-width,opacity] duration-(--duration-fast)',
                                     active ? 'text-foreground' : 'text-muted-foreground',
                                     closeInIconSlot && 'opacity-0',
                                   )}
@@ -1146,7 +1145,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                               <span
                                 data-slot="tabs-closable-label"
                                 className={cn(
-                                  'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-80',
+                                  'col-start-1 row-start-1 trim-truncate transition-[color,font-variation-settings] duration-(--duration-fast)',
                                   active ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                                 style={{
@@ -1162,7 +1161,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                               <span
                                 aria-hidden="true"
                                 className={cn(
-                                  'whitespace-nowrap tabular-nums transition-colors duration-80',
+                                  'whitespace-nowrap tabular-nums transition-colors duration-(--duration-fast)',
                                   active ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                                 style={{ marginLeft: GAP }}
@@ -1239,7 +1238,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                         // Focus moved here by assistive technology still shows.
                         focusRingInset,
                         'focus-visible:pointer-events-auto focus-visible:opacity-100',
-                        'transition-[color,background-color,opacity] duration-80 hover:bg-active hover:text-foreground',
+                        'transition-[color,background-color,opacity] duration-(--duration-fast) hover:bg-active hover:text-foreground',
                         shape.chip,
                         shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
                       )}

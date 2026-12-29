@@ -256,7 +256,7 @@ export function CommandReceipts({
   return (
     <div className="flex flex-col gap-1 text-caption" aria-live="polite">
       {errorLine ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {t('receiptUnconfirmed')}
         </p>
       ) : null}
@@ -383,7 +383,7 @@ function ReceiptLine({
                   part.tone === 'muted'
                     ? 'text-muted-foreground'
                     : part.tone === 'danger'
-                      ? 'text-danger'
+                      ? 'text-destructive'
                       : undefined
                 }
               >

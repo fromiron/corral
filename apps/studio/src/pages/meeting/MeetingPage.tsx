@@ -814,7 +814,7 @@ function MeetingRoom({
           inert={covered}
           className={
             wide
-              ? 'flex min-h-0 w-93 min-w-0 shrink-0 flex-col border-l border-border/60'
+              ? 'flex min-h-0 w-93 min-w-0 shrink-0 flex-col border-l border-border-subtle'
               : 'flex min-h-0 min-w-0 flex-1 flex-col'
           }
         >

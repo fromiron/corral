@@ -1390,7 +1390,7 @@ it('a watching advisor has no role row in the run row', async () => {
 });
 
 it.each([
-  ['failed', (p: RunProjection) => failed(p), 'text-danger'],
+  ['failed', (p: RunProjection) => failed(p), 'text-destructive'],
   ['paused', (p: RunProjection) => ({ ...p, status: 'paused' as const }), 'text-warning'],
   ['succeeded', (p: RunProjection) => answered(p), null],
 ] as const)('a %s head state takes its tone’s colour', async (_name, as, colour) => {
