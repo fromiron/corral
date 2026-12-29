@@ -446,6 +446,64 @@ test('expanding Replace all with many matches keeps controls visible above the b
   expect(corral.errors).toEqual([]);
 });
 
+test('collapsing Replace all and closing the dock keep the selected last match', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { active, query } = await searchFiles(page, corral, {
+    'a.txt': 24,
+    'b.txt': 1,
+  });
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await summary.click();
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await page.getByRole('button', { name: 'Bottom dock', exact: true }).click();
+  await expect(bottomDock(page)).toBeHidden();
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await query.focus();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('Replace all above the dock keeps wrapped and partially scrolled matches visible', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { active, list, query } = await searchFiles(page, corral, {
+    'a.txt': 1,
+    'b.txt': 24,
+  });
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:24:1');
+  const dock = await bottomDock(page).boundingBox();
+  assert(dock);
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  expect(await active.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    dock.y,
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await list.evaluate((node) => {
+    node.scrollTop = 30;
+  });
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await query.focus();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
 test('a focused content match follows the selection after a short scroll', async ({
   page,
   corral,

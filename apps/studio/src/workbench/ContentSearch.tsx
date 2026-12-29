@@ -108,6 +108,13 @@ export function ContentSearch({
     estimateSize: () => 52,
     overscan: 6,
     onChange: (list) => {
+      if (
+        scroll.current &&
+        list.scrollRect &&
+        scroll.current.clientHeight > 0 &&
+        Math.abs(scroll.current.clientHeight - list.scrollRect.height) > 1
+      )
+        return;
       const { visible } = virtualRows(list);
       const first = visible[0];
       if (first)
@@ -332,6 +339,7 @@ export function ContentSearch({
     event.preventDefault();
     const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
     setSelected(next);
+    scroll.current?.scrollIntoView?.({ block: 'nearest' });
     rows.scrollToIndex(next, { align: 'auto' });
   };
   return (
