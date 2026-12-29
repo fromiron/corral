@@ -151,7 +151,9 @@ export function providerFailure(
     Number.isFinite(afterMs) && afterMs >= 0 ? afterMs : null,
     retryAfterMs !== null && Number.isFinite(retryAfterMs) ? retryAfterMs : null,
     minutes !== undefined ? Number(minutes) * 60_000 : null,
-  ].filter((value) => value !== null);
+  ].filter(
+    (value): value is number => value !== null && Number.isFinite(new Date(now + value).getTime()),
+  );
   const resetMs = code === 'QUOTA' && stated.length ? Math.max(...stated) : null;
   const cause = code === 'UNKNOWN' && (status === null || status < 400) ? causeOf(text) : null;
   return {

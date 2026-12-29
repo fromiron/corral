@@ -123,6 +123,18 @@ export const WorkspaceConfig = z.strictObject({
         ...ProfileContextOverrides.shape,
       }),
     )
+    .superRefine((profiles, context) => {
+      const ids = new Set<string>();
+      profiles.forEach(({ id }, index) => {
+        if (ids.has(id))
+          context.addIssue({
+            code: 'custom',
+            path: [index, 'id'],
+            message: 'model profile ids must be unique',
+          });
+        ids.add(id);
+      });
+    })
     .optional(),
   /** OpenAI-compatible endpoints the profiles may name. Keys are not configuration. */
   modelProviders: z.array(ModelProviderConfig).max(10).optional(),

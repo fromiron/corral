@@ -19,7 +19,7 @@ export function registerExternalAgents(
   );
   app.delete<Params>(`${path}/:agentId`, (req, reply) =>
     respond(reply, async () => {
-      const result = registry.remove(req.params.agentId);
+      const result = await registry.remove(req.params.agentId);
       await retire?.(req.params.agentId);
       return result;
     }),

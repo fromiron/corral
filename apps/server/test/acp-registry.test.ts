@@ -131,7 +131,13 @@ test('uses stored environment overrides for agent operations without echoing val
     await registry.check(agent.agentId);
     await registry.discoverCatalog(agent.agentId);
     await registry.login(agent.agentId);
-    for (const operation of [probe, discover, login]) {
+    expect(login).toHaveBeenLastCalledWith(
+      agent.command,
+      [env[0]],
+      'auto',
+      expect.any(AbortSignal),
+    );
+    for (const operation of [probe, discover]) {
       expect(operation).toHaveBeenLastCalledWith(agent.command, [env[0]], 'auto');
     }
     expect(registry.get(agent.agentId).customModels).toEqual(['private-model']);
@@ -234,7 +240,8 @@ test('a managed npm adapter keeps the original catalog but uses the current Node
     });
     f.discover.mockResolvedValueOnce(reported);
     await registry.discoverCatalog(previous.agentId);
-    for (const op of [f.probe, f.discover, login])
+    expect(login).toHaveBeenCalledWith(current, undefined, 'auto', expect.any(AbortSignal));
+    for (const op of [f.probe, f.discover])
       expect(op).toHaveBeenCalledWith(current, undefined, 'auto');
     const explicit = await registry.register({ preset: 'custom', command });
     expect(explicit.observed.catalog.state).toBe('not_queried');

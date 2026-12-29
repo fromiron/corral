@@ -185,7 +185,13 @@ export class AcpRegistryInstaller implements RegistryInstaller {
         if (size > INDEX_LIMIT) throw unavailable();
         chunks.push(chunk);
       }
-      return readRegistryIndex(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const entries = readRegistryIndex(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const releases = new Map<string, RegistryEntry | null>();
+      for (const entry of entries) {
+        const key = `${entry.id}@${entry.version}`;
+        releases.set(key, releases.has(key) ? null : entry);
+      }
+      return releases;
     } catch {
       throw unavailable();
     }
@@ -236,7 +242,8 @@ export class AcpRegistryInstaller implements RegistryInstaller {
   async list(): Promise<AcpRegistryCatalog> {
     const [index, isAvailable] = await Promise.all([this.index(), this.available()]);
     return {
-      agents: index.flatMap((entry) => {
+      agents: [...index.values()].flatMap((entry) => {
+        if (!entry) return [];
         const candidate = this.candidate(entry, isAvailable);
         return candidate ? [AcpRegistryListing.parse(listed(entry, candidate))] : [];
       }),
@@ -245,9 +252,13 @@ export class AcpRegistryInstaller implements RegistryInstaller {
 
   async install(input: InstallAcpRegistryAgent): Promise<AcpRegistryInstallResult> {
     const [index, isAvailable] = await Promise.all([this.index(), this.available()]);
-    const entry = index.find((candidate) => candidate.id === input.id);
-    if (!entry) throw missing('No such ACP Registry agent');
-    if (entry.version !== input.version) throw conflict('The ACP Registry version changed');
+    const entry = index.get(`${input.id}@${input.version}`);
+    if (entry === null) throw conflict('The ACP Registry release is ambiguous');
+    if (!entry) {
+      if ([...index.values()].some((candidate) => candidate?.id === input.id))
+        throw conflict('The ACP Registry version changed');
+      throw missing('No such ACP Registry agent');
+    }
     const candidate = this.candidate(entry, isAvailable);
     if (!candidate)
       throw new FeatureError(

@@ -127,6 +127,7 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
     rankNotes: (message, examples, cancellation, context) =>
       selector().rankNotes(message, examples, cancellation, context),
   };
+  let removing = false;
   const installer = new BundleInstaller({
     root,
     bundle,
@@ -148,7 +149,7 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
   const status = (): LocalAiStatus => {
     const installing = installer.running();
     // An install from the CLI counts too.
-    if (!installing) engine.refreshInstall();
+    if (!installing && !removing) engine.refreshInstall();
     const current = engine.status();
     return {
       release: bundle.release,
@@ -168,7 +169,7 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
     meeting,
     status,
     install: () => {
-      if (status().state !== 'unsupported') installer.start();
+      if (!removing && status().state !== 'unsupported') installer.start();
       return status();
     },
     installing: () => installer.installing(),
@@ -178,13 +179,15 @@ export function createLocalIntelligence(options: LocalIntelligenceOptions = {}):
     },
     remove: async () => {
       if (!target) throw new Error('local AI has no runtime for this platform');
-      if (installer.running()) throw new BundleBusyError('installing');
+      if (removing || installer.running()) throw new BundleBusyError('installing');
       if (engine.busy()) throw new BundleBusyError('computing');
+      removing = true;
       installer.invalidate();
       try {
         await engine.stop();
         removeMeetingReleases(root, bundle);
       } finally {
+        removing = false;
         engine.refreshInstall();
       }
       return status();

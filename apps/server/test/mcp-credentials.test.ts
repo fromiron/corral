@@ -53,6 +53,7 @@ describe('MCP credentials', () => {
       await expect(credentials.authorization('p', currentServer, current)).rejects.toThrow(
         /cannot be read/,
       );
+      await expect(credentials.delete('p', currentServer, false)).rejects.toThrow(/cannot be read/);
       await expect(
         credentials.delete('p', { ...currentServer, url: server.url + '/old' }),
       ).rejects.toThrow(/cannot be read/);

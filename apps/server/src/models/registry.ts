@@ -495,7 +495,10 @@ export class ModelRegistry implements ModelResolver {
         this.credentialChanged(providerId);
       this.status.set(providerId, {
         method,
-        expires: stored?.type === 'oauth' ? stored.expires : null,
+        expires:
+          stored?.type === 'oauth' && Number.isFinite(new Date(stored.expires).getTime())
+            ? stored.expires
+            : null,
         stored: stored !== undefined,
         credentialFingerprint,
         endpointChanged: Boolean(
@@ -1513,7 +1516,11 @@ export class ModelRegistry implements ModelResolver {
    * Stores an API key entered under Settings → Models; it is never returned. An endpoint then
    * fetches its model list; a provider with a dynamic list refreshes it.
    */
-  async setApiKey(providerId: string, key: string): Promise<void> {
+  async setApiKey(
+    providerId: string,
+    key: string,
+    expectedEndpoint?: string | null,
+  ): Promise<void> {
     if (!this.knownProvider(providerId)) {
       throw new RegistryError('not_found', 'no such model provider');
     }
@@ -1521,6 +1528,15 @@ export class ModelRegistry implements ModelResolver {
       throw new RegistryError('unsupported', 'this provider does not take an API key');
     }
     const endpoint = this.options.endpoints?.get(providerId);
+    const checkEndpoint = () => {
+      const current = this.options.endpoints?.get(providerId);
+      if (
+        expectedEndpoint !== undefined &&
+        (expectedEndpoint !== (current?.spec.baseUrl ?? null) || current?.spec.keyless)
+      )
+        throw new RegistryError('conflict', 'The import endpoint changed.');
+    };
+    checkEndpoint();
     // A key Pi cannot sign in with on its own (an account ID is missing) is not stored: the page
     // could neither show it as a connection nor remove it.
     if (!endpoint && !(await this.models.getAuth(providerId, { apiKey: key }).catch(() => null))) {
@@ -1534,12 +1550,15 @@ export class ModelRegistry implements ModelResolver {
     }
     this.credentialChanged(providerId);
     this.cancelLogin(providerId);
-    await this.options.credentials.modify(providerId, async () => ({
-      type: 'api_key',
-      key,
-      // An endpoint key is bound to the address it was entered for.
-      ...(endpoint ? { env: { [ENDPOINT_ORIGIN]: endpoint.origin } } : {}),
-    }));
+    await this.options.credentials.modify(providerId, async () => {
+      checkEndpoint();
+      return {
+        type: 'api_key',
+        key,
+        // An endpoint key is bound to the address it was entered for.
+        ...(endpoint ? { env: { [ENDPOINT_ORIGIN]: endpoint.origin } } : {}),
+      };
+    });
     this.credentialChanged(providerId);
     await this.refreshStatus(providerId);
     if (endpoint) this.fetchInBackground(providerId);
@@ -1746,6 +1765,7 @@ export class ModelRegistry implements ModelResolver {
         { getDeviceId: () => this.options.getDeviceId(), agentName: 'Corral' },
       )
       .then(async () => {
+        if (this.logins.get(providerId) !== pending) return;
         this.logins.delete(providerId);
         this.credentialChanged(providerId);
         await this.refreshStatus(providerId);

@@ -232,29 +232,40 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
           resolved.options,
         );
         const coalescer = createStreamCoalescer((event) => send({ type: 'event', event }));
-        let terminal: AssistantMessageEvent | undefined;
+        let terminal: Extract<AssistantMessageEvent, { type: 'done' | 'error' }> | undefined;
         try {
           for await (const event of stream) {
             await transport.event(event);
-            if (event.type !== 'done' && event.type !== 'error') responseStarted = true;
-            // Provider exceptions can include authentication headers; never pass diagnostic bodies.
-            const safeEvent =
-              event.type === 'error'
-                ? {
-                    ...event,
-                    error: {
-                      ...event.error,
-                      errorMessage: JSON.stringify(
-                        providerFailure(event.error.errorMessage ?? '', response, {
-                          responseStarted,
-                        }),
-                      ),
-                    },
-                  }
-                : event;
-            if (safeEvent.type === 'done' || safeEvent.type === 'error') terminal = safeEvent;
-            else coalescer.push(safeEvent);
+            if (event.type === 'done' || event.type === 'error') terminal = event;
+            else {
+              responseStarted = true;
+              coalescer.push(event);
+            }
             await delivery;
+          }
+          if (!terminal) {
+            // Pi end(message) has already settled result(). An empty end() will never settle it.
+            const message = await Promise.race([stream.result(), undefined]);
+            if (!message || message.stopReason === 'pending')
+              throw new Error('missing final model result');
+            const reason = message.stopReason;
+            terminal =
+              reason === 'error' || reason === 'aborted'
+                ? { type: 'error', reason, error: message }
+                : { type: 'done', reason, message };
+            await transport.event(terminal);
+          }
+          // Provider exceptions can include authentication headers; never pass diagnostic bodies.
+          if (terminal.type === 'error') {
+            terminal = {
+              ...terminal,
+              error: {
+                ...terminal.error,
+                errorMessage: JSON.stringify(
+                  providerFailure(terminal.error.errorMessage ?? '', response, { responseStarted }),
+                ),
+              },
+            };
           }
         } finally {
           coalescer.dispose();
@@ -262,7 +273,7 @@ export function modelBridgeChannel(channel: Channel, options: ModelBroker): Chan
         }
         // Pi settles result() on the terminal event, so allow the next permit before delivery.
         active = null;
-        if (terminal) coalescer.push(terminal);
+        coalescer.push(terminal);
         send({ type: 'end' });
         await delivery;
       } catch (error) {
@@ -370,14 +381,14 @@ export function workerModelBridge(channel: Channel): {
     }
     if (raw.type === 'payload') {
       void (async () => {
-        let accepted = false;
+        let accepted: boolean;
         try {
           const before = canonicalJson(raw.payload);
           const returned = await entry.options?.onPayload?.(raw.payload, entry.model);
           accepted =
             !entry.options?.signal?.aborted && canonicalJson(returned ?? raw.payload) === before;
         } catch {
-          /* A failed mandatory hook refuses the request. */
+          accepted = false;
         }
         channel.send({ bridge: 'model', type: 'payload_ack', id: raw.id, accepted });
       })();

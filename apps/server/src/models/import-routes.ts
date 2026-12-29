@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import type { ModelProviderConfig } from '@corral/core';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { LiveModels } from '../app.ts';
@@ -46,6 +47,29 @@ const choiceId = (draft: ImportDraft, profiles: ReturnType<ModelRegistry['profil
     connectionProfileId(provider, draft.model)
   );
 };
+
+function importConflict(
+  draft: ImportDraft,
+  profiles: ReturnType<ModelRegistry['profileConfigs']>,
+  providers: readonly ModelProviderConfig[] = [],
+) {
+  const provider = providerId(draft);
+  if (
+    providers.some(
+      (item) =>
+        item.id === provider && (item.baseUrl !== draft.baseUrl || item.access !== 'api_key'),
+    )
+  )
+    return 'This connection has a different endpoint or authentication method.';
+  const id = choiceId(draft, profiles);
+  if (
+    profiles.some(
+      (item) => item.id === id && (item.provider !== provider || item.model !== draft.model),
+    )
+  )
+    return 'A named profile already uses this ID for a different model.';
+  return null;
+}
 
 export function registerModelImportRoutes(
   app: FastifyInstance,
@@ -128,6 +152,7 @@ export function registerModelImportRoutes(
         ?.models.some((model) => model.id === draft.model);
       const reason =
         draft.unsupported ??
+        importConflict(draft, profiles, snapshot.config.modelProviders) ??
         (!draft.baseUrl && !known
           ? 'Model is not available in the runtime provider catalog. Add a supported endpoint or choose an available model.'
           : null);
@@ -201,6 +226,9 @@ export function registerModelImportRoutes(
     for (const selection of body.data.selected) {
       const draft = preview.drafts[Number(selection.id)];
       if (!draft) throw new Error('Validated import candidate is missing.');
+      const conflict = importConflict(draft, profiles, providers);
+      if (conflict)
+        return reply.code(409).send({ error: { code: 'REVISION_CONFLICT', message: conflict } });
       if (draft.baseUrl) {
         const id = providerId(draft);
         let provider = providers.find((item) => item.id === id);
@@ -260,7 +288,7 @@ export function registerModelImportRoutes(
         continue;
       }
       try {
-        await registry.setApiKey(providerId(draft), draft.secret);
+        await registry.setApiKey(providerId(draft), draft.secret, draft.baseUrl ?? null);
       } catch {
         keyFailures.push(choiceId(draft, profiles));
       }
