@@ -134,21 +134,58 @@ describe('composer model picker', () => {
     });
   });
 
+  it('stars another row without changing the selection or search, and removes it from favorites', async () => {
+    const user = userEvent.setup();
+    const { onChange, onOpenChange } = show({ modelProfile: 'model-b' });
+    const search = screen.getByRole('combobox', { name: 'Search models' });
+    await user.type(search, 'Model A');
+    const add = screen.getByRole('button', { name: 'Add Provider A · Model A to favorites' });
+    expect(add.closest('[role="option"]')).toBeNull();
+    await user.click(add);
+    expect(search).toHaveValue('Model A');
+    expect(screen.getByRole('button', { name: 'All models' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await user.click(screen.getByRole('button', { name: 'Favorites' }));
+    expect(screen.getByRole('option', { name: /Model A/ })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
+    await user.tab();
+    expect(
+      screen.getByRole('button', { name: 'Remove Provider A · Model A from favorites' }),
+    ).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByText('Click the star beside a model to add it here.')).toBeVisible();
+    expect(search).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
   it('filters without changing the model and recalls a favorite after reopening', async () => {
     const user = userEvent.setup();
     const first = show();
-    await user.click(screen.getByRole('button', { name: /Favorite.*Model A/ }));
+    await user.click(screen.getByRole('button', { name: 'Add Provider A · Model A to favorites' }));
     await user.click(screen.getByRole('button', { name: 'Favorites' }));
     expect(screen.queryByRole('option', { name: /Model B/ })).toBeNull();
     expect(first.onChange).not.toHaveBeenCalled();
     first.unmount();
     const { onChange } = show({ modelProfile: 'model-b' });
     const search = screen.getByRole('combobox', { name: 'Search models' });
+    expect(screen.getByRole('button', { name: 'Favorites' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.queryByRole('option', { name: /Model B/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'openai' }));
     expect(screen.queryByRole('option', { name: /Model B/ })).toBeNull();
     expect(screen.getByRole('option', { name: /Model A/ })).toBeVisible();
     fireEvent.keyDown(search, { key: '1', ctrlKey: true });
     expect(onChange).toHaveBeenCalledWith({ modelProfile: 'model-a' });
+    await user.click(
+      screen.getByRole('button', { name: 'Remove Provider A · Model A from favorites' }),
+    );
   });
 
   it('omits reasoning controls for a context that does not use them', () => {

@@ -19,6 +19,7 @@ import type {
   PinItem,
 } from '../../composerMenu.ts';
 import type { Preferences } from '../../preferences.ts';
+import type { PromptSuggestion } from '../../promptSuggestion.ts';
 import { useSettledAppearance } from '../settle.ts';
 
 // Conversations and meetings share the input and its actions. The host supplies the targets and tools.
@@ -60,6 +61,7 @@ const same = (item: MentionItem) => item;
 export function ComposerCard({
   label,
   placeholder,
+  suggestion,
   describedBy,
   maxLength,
   inputRef,
@@ -85,6 +87,7 @@ export function ComposerCard({
   /** The region's and the box's name. */
   label: string;
   placeholder: string;
+  suggestion?: PromptSuggestion | null;
   describedBy?: string;
   maxLength?: number;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -118,6 +121,7 @@ export function ComposerCard({
 }) {
   const framed = above !== undefined;
   const hasText = !!text.trim();
+  const showSend = !target.hideSend && (!stop || hasText || pending);
   const settled = useSettledAppearance(stop ? `${stop.targetId}:${stop.sentRevision}` : false);
   const input = (
     <InputMessage
@@ -159,7 +163,7 @@ export function ComposerCard({
       }
       renderAction={(action) => (
         <>
-          {!target.hideSend && (!stop || hasText) ? (
+          {showSend ? (
             <Tooltip content={target.meaning} shortcut={sendKeyLabel(sendKey)}>
               {pending
                 ? cloneElement(action, { loading: true, 'aria-busy': true } as Record<
@@ -173,7 +177,7 @@ export function ComposerCard({
             <Tooltip content={stop.label}>
               <Button
                 type="button"
-                variant={hasText ? 'secondary' : 'primary'}
+                variant={showSend ? 'secondary' : 'primary'}
                 size="icon-compact"
                 aria-label={stop.label}
                 data-testid="composer-stop"
@@ -199,6 +203,7 @@ export function ComposerCard({
           textareaProps={inputProps}
           label={label}
           placeholder={placeholder}
+          suggestion={pending || dropping ? null : suggestion}
           value={text}
           onChange={onText}
           onKeyDown={onKeyDown ?? (() => {})}

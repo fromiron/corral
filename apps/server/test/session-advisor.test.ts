@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
-import { queuedSessionCommandId, type SessionEntryStart, waitForProjection } from '@corral/core';
+import {
+  queuedSessionCommandId,
+  type SessionAdvisor,
+  type SessionEntryStart,
+  waitForProjection,
+} from '@corral/core';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
@@ -73,7 +78,7 @@ async function setup() {
   if (!created.ok) throw new Error(created.message);
   const sessionId = created.session.sessionId;
   const revision = async () => (await repository.getSession(sessionId))?.revision ?? 0;
-  const advisor = async (value: { modelProfile: string } | null) => {
+  const advisor = async (value: SessionAdvisor | null) => {
     const result = await repository.updateSession(sessionId, {
       advisor: value,
       expectedRevision: await revision(),
@@ -124,6 +129,8 @@ it('saves the advisor with the session, off by default, under its revision', asy
   expect(stale.status).toBe(409);
   for (const advisor of [
     { modelProfile: '' },
+    { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'unlisted' } },
+    { modelProfile: 'model-b', externalAgent: { agentId: 'external' } },
     { modelProfile: 'model-b', review: { interval: 1 } },
     'model-b',
     true,
@@ -145,7 +152,9 @@ it('a change reaches the runs started after it, never the one already running', 
   const s = await setup();
   const gate = s.hold();
   const first = await s.ask('cmd_first');
-  await s.advisor({ modelProfile: 'model-b' });
+  const advisor = { modelProfile: 'model-b', reasoning: { mode: 'provider_default' } } as const;
+  await s.advisor(advisor);
+  expect((await s.repository.getSession(s.sessionId))?.advisor).toEqual(advisor);
   gate.open();
   await s.ended(first.runId);
   expect(await s.selectedAdvisor(first.runId)).toBeNull();
@@ -155,7 +164,7 @@ it('a change reaches the runs started after it, never the one already running', 
   const record = await s.transport.getRunSnapshot(second.runId!);
   expect(record?.advisor).toMatchObject({
     name: 'Advisor',
-    modelProfile: 'model-b',
+    ...advisor,
   });
   await s.advisor(null);
   const third = await s.ask('cmd_third');

@@ -223,7 +223,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  preferences.setState({ chatDensity: 'basic', sendKey: 'enter' });
+  preferences.setState({ chatDensity: 'basic', sendKey: 'enter', promptSuggestions: false });
   liveAnswer.current = {};
   search.current = {};
   chatRows.placed = [];
@@ -540,6 +540,37 @@ it('shows in-progress model text before the completed answer arrives', async () 
   expect(f.container.textContent).toContain('status.running');
 });
 
+it('keeps the speaker’s words between model completion and the next meeting refresh', async () => {
+  const refresh = () => act(async () => void window.dispatchEvent(new Event('focus')));
+  const words = 'Tuesday is the safest day.';
+  const live = { text: words, next: 1, broken: false };
+  liveAnswer.current = {
+    projection: { modelCalls: { call: { finished: false } } },
+    streams: { call: live },
+  };
+  const running = { ...firstRound(), active: true, answers: [answer('p1', 'running')] };
+  const f = await mount(view({ rounds: [running] }));
+  f.meetings.view.mockImplementation(async () => view({ rounds: [running] }));
+  const speaker = () => f.container.querySelector('article[aria-label="Architect"]');
+  expect(speaker()?.textContent).toContain(words);
+  const projection = { modelCalls: { call: { finished: true, responseRef: 'response_call' } } };
+  liveAnswer.current = { projection, streams: { call: live } };
+  await refresh();
+  expect(speaker()?.textContent).toContain(words);
+  liveAnswer.current = { projection, streams: { call: { ...live, completed: true } } };
+  await refresh();
+  expect(speaker()?.textContent).toContain(words);
+  expect(speaker()?.querySelector('[data-copy]')).toBeNull();
+  f.meetings.view.mockResolvedValue(
+    view({
+      rounds: [{ ...firstRound(), answers: [answer('p1', 'answered', 'Tuesday at noon.')] }],
+    }),
+  );
+  await refresh();
+  expect(speaker()?.textContent).toContain('Tuesday at noon.');
+  expect(speaker()?.textContent).not.toContain(words);
+});
+
 it('does not present a broken stream as a complete answer', async () => {
   liveAnswer.current = {
     projection: { modelCalls: { call_1: { finished: false } } },
@@ -593,6 +624,48 @@ it('interleaved human messages and agent mentions display in their posted order'
   ).toEqual(['round_1:message', 'round_1:p1', 'mention:p1', 'round_1:p2']);
 });
 
+it('predicts once per finished meeting round, respects dismissal and leaves the next prompt editable', async () => {
+  preferences.setState({ promptSuggestions: true });
+  const current = { ...firstRound(), mode: 'live' as const };
+  const running = { ...current, active: true, answers: [answer('p1', 'running')] };
+  const requests: unknown[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/v1/session') return Response.json({ csrfToken: 'test' });
+    if (url !== '/api/v1/sessions/session_1/prompt-suggestion')
+      return new Response(null, { status: 404 });
+    requests.push(JSON.parse(String(init.body)));
+    return Response.json({
+      text: requests.length === 1 ? 'Check Tuesday morning?' : 'What about Friday?',
+    });
+  });
+  const f = await mount(view({ rounds: [running] }), {}, { extra: { mode: 'server', live: true } });
+  await act(async () => f.box.focus());
+  expect(await f.press({ key: 'Tab' })).toBe(false);
+  expect(requests).toEqual([]);
+  const refresh = async (rounds: MeetingView['rounds']) => {
+    f.meetings.view.mockResolvedValue(view({ revision: 3, rounds }));
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+  };
+  await refresh([current]);
+  expect(f.container.textContent).toContain('Check Tuesday morning?');
+  expect(await f.press({ key: 'Escape' })).toBe(true);
+  await refresh([current]);
+  expect(await f.press({ key: 'Tab' })).toBe(false);
+  expect(f.box.value).toBe('');
+  const next = { ...current, roundId: 'round_2', commandId: 'c2' };
+  await refresh([current, next]);
+  expect(await f.press({ key: 'ArrowRight' })).toBe(true);
+  expect(f.box.value).toBe('What about Friday?');
+  expect(f.meetings.send).not.toHaveBeenCalled();
+  await f.type('Ship');
+  expect(await f.press({ key: 'Tab' })).toBe(true);
+  expect(f.box.value).toBe('Ship it?');
+  expect(requests).toEqual([
+    { kind: 'round', id: 'round_1' },
+    { kind: 'round', id: 'round_2' },
+  ]);
+});
+
 it('sending from a stale meeting tab leaves the newer draft available after reopening', async () => {
   const f = await mount(view());
   await f.type('First');
@@ -605,27 +678,53 @@ it('sending from a stale meeting tab leaves the newer draft available after reop
   expect(f.container.querySelector('textarea')?.value).toBe('Second');
 });
 
-it('typing while a send receipt is pending preserves the next draft', async () => {
-  const f = await mount(view());
-  let finish!: (result: any) => void;
-  f.meetings.send.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  await f.type('First');
+it('keeps an accepted message visible until the meeting view includes its command', async () => {
+  const f = await mount(view({ rounds: [] }));
+  await f.type('Review the draft');
   await act(async () => f.button('send')?.click());
-  expect(f.box.disabled).toBe(false);
-  await f.type('Second');
-  await act(async () => finish({ ok: true, outcome: 'started' }));
-  expect(f.box.value).toBe('Second');
-  await act(async () => f.button('send')?.click());
-  expect(f.meetings.send).toHaveBeenLastCalledWith(
-    'session_1',
-    expect.objectContaining({ text: 'Second' }),
-  );
+  const request = must(f.meetings.send.mock.calls[0], 'the sent message')[1];
+  expect(f.box.value).toBe('');
+  expect(timeline()?.textContent).toContain('Review the draft');
+  const sent = { ...firstRound(), commandId: request.commandId, message: 'Review the draft' };
+  f.meetings.view.mockResolvedValue(view({ revision: 3, rounds: [sent] }));
+  await act(async () => void window.dispatchEvent(new Event('focus')));
+  expect(timeline()?.querySelector('[data-copy="Review the draft"]')).not.toBeNull();
+  expect(timeline()?.textContent?.match(/Review the draft/g)).toHaveLength(1);
 });
+
+it.each(['Second', 'First'])(
+  'typing while a send receipt is pending preserves the next draft of "%s"',
+  async (next) => {
+    const f = await mount(view());
+    let finish!: (result: any) => void;
+    f.meetings.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await f.type('First');
+    await act(async () => f.button('send')?.click());
+    expect(timeline()?.textContent).toContain('First');
+    expect(f.box.value).toBe('');
+    expect(f.box.disabled).toBe(false);
+    await f.type(next);
+    expect(f.box.value).toBe(next);
+    const request = must(f.meetings.send.mock.calls[0], 'the pending meeting request')[1];
+    const sent = { ...firstRound(), commandId: request.commandId, message: 'First' };
+    f.meetings.view.mockResolvedValue(view({ revision: 3, rounds: [sent] }));
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    expect(timeline()?.querySelector('[data-copy="First"]')).not.toBeNull();
+    expect(timeline()?.textContent?.match(/First/g)).toHaveLength(1);
+    await act(async () => finish({ ok: true, outcome: 'started' }));
+    expect(f.box.value).toBe(next);
+    await act(async () => f.button('send')?.click());
+    expect(f.meetings.send).toHaveBeenLastCalledWith(
+      'session_1',
+      expect.objectContaining({ text: next }),
+    );
+  },
+);
 
 it('Enter while composing with an IME does not send, and a lost answer keeps its command ID', async () => {
   const f = await mount(view());
@@ -638,6 +737,8 @@ it('Enter while composing with an IME does not send, and a lost answer keeps its
   expect(f.meetings.send).not.toHaveBeenCalled();
   f.meetings.send.mockRejectedValueOnce(new Error('connection lost'));
   await act(async () => f.button('send')?.click());
+  expect(timeline()?.textContent).not.toContain('한글 입력');
+  expect(f.box.value).toBe('한글 입력');
   await act(async () => f.button('send')?.click());
   const [first, second] = f.meetings.send.mock.calls.map(
     (call) => call[1] as { commandId: string },

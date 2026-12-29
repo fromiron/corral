@@ -58,7 +58,9 @@ import { markPassage } from '../../workbench/ReplySelection.tsx';
 import { watchRefresh } from '../../workbench/refresh.ts';
 import { reveal } from '../../workbench/reviewNavigation.ts';
 import { Composer } from '../../workbench/session/Composer.tsx';
+import { received } from '../../workbench/session/composer/meetingRecovery.ts';
 import { OriginalDocumentTab } from '../../workbench/session/OriginalDocumentTab.tsx';
+import { OutgoingBubble, useOutgoingMessage } from '../../workbench/session/OutgoingMessage.tsx';
 import { useFolderAccess } from '../../workbench/WorkFolderNotice.tsx';
 import { useRemembered } from '../Workbench.tsx';
 import { AnswerCard } from './AnswerCard.tsx';
@@ -258,7 +260,10 @@ function MeetingRoom({
   const lanes = meetingLanes(view);
   const notes = roundNotes(view, lanes);
   const handoffs = useMeetingHandoffs(sessionId, refresh);
-  const [sent, setSent] = useState(0);
+  const mode = sessionRunMode(services.mode, services.live);
+  const { sent, onSent, outgoing, commandId } = useOutgoingMessage(sessionId, (id) =>
+    received(view, id, mode),
+  );
   const [reading, setReading] = useState<Reading | null>(null);
   const [people, setPeople] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -388,7 +393,6 @@ function MeetingRoom({
     const arrived = takeMeetingArrival(sessionId);
     if (arrived) showAnswer(arrived.source, arrived.text);
   };
-  const mode = sessionRunMode(services.mode, services.live);
   const recoveryScope =
     services.mode === 'server'
       ? JSON.stringify([services.mode, services.workspaceId, session.projectId, sessionId, mode])
@@ -417,7 +421,7 @@ function MeetingRoom({
     if (asking.current?.key !== key) asking.current = { key, commandId: newCommandId() };
     const { commandId } = asking.current;
     setRequestingMinutes(true);
-    setSent((count) => count + 1);
+    onSent();
     try {
       const result = await act(() =>
         meetings.send(sessionId, { kind: 'request_minutes', commandId, mode }),
@@ -597,6 +601,7 @@ function MeetingRoom({
                   <MeetingMessage
                     sessionId={sessionId}
                     round={round}
+                    alreadyShown={!!commandId && round.commandId === commandId}
                     config={view.config}
                     handoffs={handoffs.receipts}
                     queuedBehindTeam={
@@ -744,6 +749,15 @@ function MeetingRoom({
         ),
       };
     }),
+    ...(outgoing
+      ? [
+          {
+            id: `sending:${outgoing.commandId}`,
+            order: Number.POSITIVE_INFINITY,
+            content: <OutgoingBubble sessionId={sessionId} message={outgoing} />,
+          },
+        ]
+      : []),
   ].sort((a, b) => a.order - b.order);
   const outline = meetingOutline({
     view,
@@ -793,7 +807,7 @@ function MeetingRoom({
           open={sheet}
           onOpen={(open, done) => {
             setSheet(open);
-            if (done) setSent((count) => count + 1);
+            if (done) onSent();
           }}
           onChange={refresh}
           minutesDisabled={minutesDisabled}
@@ -843,7 +857,7 @@ function MeetingRoom({
                   onStop: active
                     ? () => act(() => meetings.stop(sessionId, active.roundId))
                     : undefined,
-                  onSent: () => setSent((count) => count + 1),
+                  onSent,
                   requestMinutes: askSecretary,
                   minutesDisabled,
                   recoveryScope,
@@ -857,7 +871,7 @@ function MeetingRoom({
               />
             }
           >
-            {view.rounds.length === 0 ? (
+            {view.rounds.length === 0 && !outgoing ? (
               <h3
                 className="py-5 text-center text-title"
                 style={{ fontVariationSettings: fontWeights.semibold }}

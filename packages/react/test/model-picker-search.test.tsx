@@ -4,8 +4,12 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { IntlProvider } from 'use-intl';
 import { describe, expect, it, vi } from 'vitest';
+import { ServicesProvider, type StudioServices } from '../../../apps/studio/src/services.tsx';
 import { AutoModelMenu } from '../../../apps/studio/src/workbench/AutoModelMenu.tsx';
-import type { ProfileInfo } from '../../../apps/studio/src/workbench/useModels.ts';
+import {
+  type ProfileInfo,
+  useModelProfiles,
+} from '../../../apps/studio/src/workbench/useModels.ts';
 import { DesignKitProvider, type ModelOption, ModelPicker } from '../src/components/index.ts';
 import messages from '../src/messages/en.json' with { type: 'json' };
 
@@ -254,6 +258,155 @@ describe('model picker search and groups', () => {
   });
 });
 
+describe('composer model sources', () => {
+  const gpt = {
+    profileId: 'openai:gpt-6',
+    source: 'connection',
+    provider: 'openai',
+    providerName: 'OpenAI',
+    modelId: 'gpt-6',
+    modelName: 'GPT-6',
+    available: true,
+    method: 'api_key',
+  };
+  const codex = {
+    ...gpt,
+    profileId: 'openai-codex:gpt-6',
+    provider: 'openai-codex',
+    providerName: 'OpenAI Codex',
+    method: 'oauth',
+  };
+
+  type ListedProfile = typeof gpt & { disabled?: boolean };
+  function show(
+    profiles: [ListedProfile, ...ListedProfile[]],
+    connections: { providerId: string; source: string }[] = [],
+    locale = 'en',
+  ) {
+    const models = { profiles: async () => profiles, auth: async () => connections };
+    const onChange = vi.fn();
+    function Menu() {
+      const available = useModelProfiles();
+      const [choice, setChoice] = useState<ModelChoice>({ modelProfile: profiles[0].profileId });
+      if (!available) return null;
+      return (
+        <AutoModelMenu
+          profiles={available}
+          value={choice}
+          onChange={(next) => {
+            onChange(next);
+            setChoice(next);
+          }}
+          showReasoning
+          open
+          disabled={false}
+          onOpenChange={vi.fn()}
+        />
+      );
+    }
+    render(
+      <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
+        <DesignKitProvider>
+          <ServicesProvider services={{ models } as unknown as StudioServices}>
+            <Menu />
+          </ServicesProvider>
+        </DesignKitProvider>
+      </IntlProvider>,
+    );
+    return onChange;
+  }
+
+  it('distinguishes an environment API key from the Codex CLI login through keyboard selection', async () => {
+    const user = userEvent.setup();
+    const onChange = show(
+      [gpt, codex],
+      [
+        { providerId: 'openai', source: 'environment' },
+        { providerId: 'openai-codex', source: 'codex-cli' },
+      ],
+    );
+    const trigger = await screen.findByRole('button', { name: /^Model: GPT-6/ });
+    expect(trigger).toHaveTextContent('OpenAI API key');
+    expect(trigger).toHaveAccessibleName(/OpenAI API key/);
+    const key = screen.getByRole('option', { selected: true });
+    expect(key).toHaveTextContent('OpenAI API key');
+    expect(key).toHaveAccessibleName(/OpenAI API key.*Environment credential/);
+    expect(screen.getByText('Environment credential')).toBeVisible();
+    const field = screen.getByRole('combobox', { name: 'Search models' });
+    await user.type(field, 'Codex CLI');
+    const cli = screen.getByRole('option');
+    expect(cli).toHaveTextContent('Codex CLI');
+    expect(cli).toHaveAccessibleName(/GPT-6.*Codex CLI/);
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ modelProfile: codex.profileId });
+    expect(trigger).toHaveAccessibleName(/GPT-6.*Codex CLI/);
+    expect(trigger).toHaveTextContent('Codex CLI');
+  });
+
+  it.each([gpt, codex])(
+    'identifies a single saved $provider OAuth login as a ChatGPT subscription',
+    async (profile) => {
+      show(
+        [{ ...profile, method: 'oauth' }],
+        [{ providerId: profile.provider, source: 'corral' }],
+        'ko',
+      );
+      const trigger = await screen.findByRole('button', { name: /^모델: GPT-6/ });
+      expect(trigger).toHaveTextContent('ChatGPT 구독');
+      expect(trigger).toHaveAccessibleName(/ChatGPT 구독/);
+      expect(screen.getByRole('option')).toHaveTextContent('ChatGPT 구독');
+      expect(screen.getByRole('option')).not.toHaveTextContent('Codex CLI');
+    },
+  );
+
+  it('keeps the provider visible when two saved logins share the same subscription label', async () => {
+    show(
+      [{ ...gpt, method: 'oauth' }, codex],
+      [
+        { providerId: 'openai', source: 'corral' },
+        { providerId: 'openai-codex', source: 'corral' },
+      ],
+    );
+    const trigger = await screen.findByRole('button', { name: /^Model: GPT-6/ });
+    expect(trigger).toHaveTextContent('ChatGPT subscription');
+    const other = screen.getByRole('option', { selected: false });
+    expect(other).toHaveTextContent('OpenAI Codex');
+    fireEvent.click(other);
+    expect(trigger).toHaveAccessibleName(/OpenAI Codex/);
+    expect(trigger).toHaveAccessibleName(/ChatGPT subscription/);
+  });
+
+  it('shows providers only for duplicate names outside OpenAI, even when search hides a match', async () => {
+    const user = userEvent.setup();
+    const cloud = { ...gpt, provider: 'cloud', providerName: 'Cloud', profileId: 'cloud:gpt-6' };
+    show([
+      cloud,
+      { ...gpt, provider: 'gateway', providerName: 'Gateway', profileId: 'gateway:gpt-6' },
+      { ...cloud, modelName: 'One', modelId: 'one', profileId: 'cloud:one' },
+    ]);
+    const trigger = await screen.findByRole('button', { name: /^Model: GPT-6/ });
+    expect(trigger).toHaveTextContent('Cloud');
+    expect(screen.getByRole('option', { name: 'One' }).textContent).toBe('One');
+    await user.type(screen.getByRole('combobox'), 'gateway');
+    expect(screen.getByRole('option')).toHaveTextContent('Gateway');
+    expect(screen.getByRole('option')).toHaveAccessibleName(/GPT-6.*Gateway/);
+  });
+
+  it('keeps a disabled saved profile unavailable and omits other disabled models', async () => {
+    const onChange = show([
+      { ...gpt, disabled: true },
+      { ...gpt, profileId: 'openai:o9', modelId: 'o9', modelName: 'o9', disabled: true },
+      codex,
+    ]);
+    const saved = await screen.findByRole('option', { selected: true });
+    expect(saved).toHaveAccessibleName('openai:gpt-6, Unavailable model');
+    expect(saved).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('option', { name: /GPT-6/ })).toHaveAttribute('aria-selected', 'false');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
 describe('composer picker groups', () => {
   const profiles: ProfileInfo[] = [
     {
@@ -457,7 +610,7 @@ describe('composer picker groups', () => {
     ).toHaveAccessibleDescription(/Agent Beta/);
   });
 
-  it('lists named profiles first, then one group per provider in alphabetical order', async () => {
+  it('groups legacy selections with the same provider without a separate Profiles section', async () => {
     render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
         <DesignKitProvider>
@@ -475,23 +628,12 @@ describe('composer picker groups', () => {
     );
     expect(await screen.findByRole('combobox', { name: 'Search models' })).toBeInTheDocument();
     const groups = within(screen.getByRole('listbox')).getAllByRole('group');
-    // Providers in alphabetical order after the profiles.
-    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual([
-      'Profiles',
-      'GitHub Copilot',
-      'OpenAI',
-    ]);
-    // A row is the model's name; the profile's name shows only when it differs from the model id.
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['GitHub Copilot', 'OpenAI']);
     expect(
-      within(groups[0] as HTMLElement)
+      within(screen.getByRole('group', { name: 'OpenAI' }))
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['GPT-6 Luna model-a', 'GPT-6 Sol']);
-    expect(
-      within(groups[2]!)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['o9']);
+    ).toEqual(['GPT-6 Luna · OpenAI', 'GPT-6 Sol · OpenAI', 'o9 · OpenAI']);
     expect(screen.getAllByRole('option', { name: /GPT-6 Luna/ })).toHaveLength(1);
   });
 

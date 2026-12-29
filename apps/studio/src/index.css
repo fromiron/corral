@@ -105,7 +105,9 @@
       flex-direction: column;
       gap: 12px;
     }
-    .settings-row:has([role="switch"]):not(:has([role="combobox"])) {
+    .settings-row:has([role="switch"]):not(
+      :has([role="combobox"], [data-slot="model-picker-trigger"])
+    ) {
       align-items: center;
       flex-direction: row;
     }
@@ -116,7 +118,9 @@
       flex-direction: column;
       gap: 12px;
     }
-    .settings-row:has([role="switch"]):not(:has([role="combobox"])) {
+    .settings-row:has([role="switch"]):not(
+      :has([role="combobox"], [data-slot="model-picker-trigger"])
+    ) {
       align-items: center;
       flex-direction: row;
     }

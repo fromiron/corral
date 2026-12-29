@@ -86,6 +86,7 @@ import { NewMeetingDialog } from '../../workbench/NewMeeting.tsx';
 import { sessionIdInPath, useSettingsNavigation, workHref } from '../../workbench/navigation.ts';
 import { type SetupWord, setupWord } from '../../workbench/PaddockSetupStatus.tsx';
 import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
+import { usePreferences } from '../../workbench/preferences.ts';
 import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
@@ -591,6 +592,7 @@ function NewConversation({
   const tw = useTranslations('Workspace');
   const services = useServices();
   const { repository } = services;
+  const { newAdvisor } = usePreferences();
   const first = useTranslations('FirstRequest');
   const navigate = useNavigate();
   const router = useRouter();
@@ -615,8 +617,12 @@ function NewConversation({
       if (!active.current) return;
       const quick = readFirstDraft(services, projectId);
       const choice = readFirstChoice(services, projectId);
+      const advisor = services.live ? newAdvisor : null;
+      const pending = pendingFirstCreation(services, projectId);
       const reused =
-        quick || choice ? null : latestEmptySession(await repository.listSessions(projectId));
+        quick || choice || pending
+          ? null
+          : latestEmptySession(await repository.listSessions(projectId));
       if (reused) {
         if (!active.current || router.state.location.search.settings) return;
         await navigate({
@@ -626,7 +632,8 @@ function NewConversation({
         });
         return;
       }
-      const firstInput = quick || choice ? firstCreation(services, projectId, t('new')) : null;
+      const firstInput =
+        quick || choice || advisor || pending ? firstCreation(services, projectId, t('new')) : null;
       const result = await repository.createSession(
         firstInput ?? {
           projectId,
@@ -641,9 +648,10 @@ function NewConversation({
           forgetFirstCreation(services, projectId, firstInput.operationId);
           return setError(first('hold'));
         }
-        if (choice) {
+        if (choice || advisor) {
           const saved = await repository.updateSession(session.sessionId, {
-            choice,
+            ...(choice ? { choice } : {}),
+            ...(advisor ? { advisor } : {}),
             expectedRevision: session.revision,
           });
           if (!saved.ok) return setError(first('failed'));

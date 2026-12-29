@@ -20,16 +20,19 @@ import {
   MenuItem,
   MenuPopup,
   MenuTrigger,
+  ModelFavoriteButton,
   Popover,
   PopoverPopup,
   PopoverTrigger,
   providerMark,
+  Switch,
 } from '@corral/react/components';
-import { Brain, Ellipsis, ImageIcon, Plus, RefreshCw, Search } from '@corral/react/icons';
+import { Brain, Ellipsis, ImageIcon, RefreshCw, Search } from '@corral/react/icons';
 import { type KeyboardEvent, useMemo, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { parseContextWindow } from '../../workbench/contextWindowText.ts';
+import { useModelFavorites } from '../../workbench/modelFavorites.ts';
 import { useModelSettingsRefresh } from '../../workbench/modelSettings.tsx';
 import { withProfileWindow } from '../../workbench/profileWindow.ts';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -42,7 +45,6 @@ import {
   connectionModels,
   connectionState,
   MODEL_FILTER_THRESHOLD,
-  modelKey,
   sortConnections,
 } from './modelConnections.ts';
 import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
@@ -50,24 +52,16 @@ import { ProviderQuotaDetails } from './ProviderQuotaDetails.tsx';
 /** Rows drawn at first; scrolling near the end draws the next ones. */
 const PAGE = 60;
 
-/**
- * Settings → Models → Connections: the connected providers (and the ones profiles name) as rows
- * with one line each, and one way to add a connection (features/model-connections.md, 연결).
- */
 export function ModelConnections({
   providers,
   catalog,
   profiles,
   config,
-  onMakeProfile,
-  onOpenProfile,
 }: {
   providers: ProviderAuthView[];
   catalog: CatalogProvider[];
   profiles: ModelProfileView[];
   config: ModelConfig | null;
-  onMakeProfile: (provider: string, modelId: string) => void;
-  onOpenProfile: (profileId: string) => void;
 }) {
   const t = useTranslations('Connections');
   const ts = useTranslations('SettingsDialog');
@@ -90,6 +84,7 @@ export function ModelConnections({
     try {
       await runTask(action, providerId);
     } catch (failure) {
+      if (conflicted(failure)) await refresh().catch(() => {});
       setErrors((all) => ({
         ...all,
         [providerId]:
@@ -120,7 +115,6 @@ export function ModelConnections({
         return await models.refreshEndpointModels(provider.providerId, config.revision);
       } catch (failure) {
         if (!conflicted(failure)) throw failure;
-        // Something else was saved since (a profile, say): fetch on the config as it is now.
         return await models.refreshEndpointModels(
           provider.providerId,
           (await models.config()).revision,
@@ -190,7 +184,9 @@ export function ModelConnections({
     const users = (config?.modelProfiles ?? []).filter((p) => p.provider === provider.providerId);
     const line =
       state.kind === 'connected'
-        ? state.count === 0 && users.length
+        ? state.count === 0 &&
+          users.length &&
+          !profiles.some((view) => view.provider === provider.providerId && view.disabled)
           ? t('usedBy', { profiles: users.map((p) => p.id).join(', ') })
           : t('summary', {
               method: t(`method.${state.method}`),
@@ -229,8 +225,6 @@ export function ModelConnections({
           open={expanded === provider.providerId}
           busy={working}
           error={errors[provider.providerId] ?? null}
-          onMakeProfile={onMakeProfile}
-          onOpenProfile={onOpenProfile}
           onDisconnect={() =>
             void act(
               provider.providerId,
@@ -240,6 +234,17 @@ export function ModelConnections({
           onRefresh={() => void refreshModels(provider)}
           onEditAddress={() => setAdding({ face: 'address', providerId: provider.providerId })}
           onRemove={() => removeEndpoint(provider)}
+          onAvailability={(ids, enabled) => {
+            if (config && models)
+              void act(provider.providerId, () =>
+                models.setModelAvailability({
+                  revision: config.revision,
+                  provider: provider.providerId,
+                  models: ids,
+                  enabled,
+                }),
+              );
+          }}
           onContextWindow={(model, value, profile) =>
             void saveContextWindow(provider, model, value, profile)
           }
@@ -319,14 +324,13 @@ export function ModelConnections({
 /** One model of a connection, with the limits the row marks. */
 interface ConnectionModel {
   id: string;
+  choiceId: string | undefined;
   name: string;
   contextWindow: SourcedValue<number> | null;
   contextSet: number | null;
   contextProfile: string | null;
   reasoning: SourcedValue<string[]> | null;
   imageInput: SourcedValue<boolean> | null;
-  /** The named profile that already points at this model. */
-  profile: string | null;
 }
 
 function modelsOf(
@@ -335,36 +339,34 @@ function modelsOf(
   profiles: ModelProfileView[],
   windows: readonly ModelContextWindow[],
 ): ConnectionModel[] {
-  const owner = (modelId: string) => {
-    const id = named.get(modelKey(provider.providerId, modelId));
-    const view = id ? profiles.find((p) => p.source === 'profile' && p.profileId === id) : null;
-    return view?.contextPolicy?.sources.contextWindow === 'profile' ? view : null;
-  };
-  const contextOf = (modelId: string) => ({
-    contextSet:
-      owner(modelId)?.contextPolicy?.contextWindow ??
-      windows.find((entry) => entry.provider === provider.providerId && entry.model === modelId)
-        ?.contextWindow ??
-      null,
-    contextProfile: owner(modelId)?.profileId ?? null,
-  });
+  const ownModels = profiles.filter((view) => view.provider === provider.providerId);
   const named = new Map(
-    profiles
-      .filter((p) => p.source === 'profile' && p.provider === provider.providerId)
-      .map((p) => [modelKey(p.provider, p.modelId), p.profileId]),
+    ownModels.filter((view) => view.source === 'profile').map((view) => [view.modelId, view]),
   );
+  const contextOf = (modelId: string) => {
+    const view = named.get(modelId);
+    const owner = view?.contextPolicy?.sources.contextWindow === 'profile' ? view : null;
+    return {
+      contextSet:
+        owner?.contextPolicy?.contextWindow ??
+        windows.find((entry) => entry.provider === provider.providerId && entry.model === modelId)
+          ?.contextWindow ??
+        null,
+      contextProfile: owner?.profileId ?? null,
+    };
+  };
   const endpoint = provider.endpoint
     ? catalog.find((entry) => entry.endpoint && entry.providerId === provider.providerId)
     : undefined;
   // The levels a model offers are the server's, read from its model views; none means the
   // provider's own default only.
   const levels = (modelId: string) =>
-    profiles.find(
-      (p) => p.provider === provider.providerId && p.modelId === modelId && p.reasoningCapabilities,
-    )?.reasoningCapabilities?.levels ?? [];
+    ownModels.find((view) => view.modelId === modelId && view.reasoningCapabilities)
+      ?.reasoningCapabilities?.levels ?? [];
   if (endpoint)
     return endpoint.models.map((model) => ({
       id: model.id,
+      choiceId: ownModels.find((view) => view.modelId === model.id)?.profileId,
       name: model.name,
       contextWindow: model.limits?.contextWindow ?? null,
       ...contextOf(model.id),
@@ -372,16 +374,15 @@ function modelsOf(
         ? { value: levels(model.id), source: model.limits.reasoning.source }
         : null,
       imageInput: model.limits?.imageInput ?? null,
-      profile: named.get(modelKey(provider.providerId, model.id)) ?? null,
     }));
   if (!provider.signedIn) return [];
   const out: ConnectionModel[] = [];
-  const ownModels = profiles.filter((view) => view.provider === provider.providerId);
   for (const view of connectionModels(ownModels)) {
     const config = { source: 'config' as const };
     const own = view.contextPolicy ? view.contextPolicy.baseContextWindow : view.contextWindow;
     out.push({
       id: view.modelId,
+      choiceId: view.profileId,
       name: readableModelName(view),
       contextWindow: own !== null ? { value: own, ...config } : null,
       ...contextOf(view.modelId),
@@ -391,7 +392,6 @@ function modelsOf(
           ? { value: [], ...config }
           : null,
       imageInput: view.imageInput != null ? { value: view.imageInput, ...config } : null,
-      profile: named.get(modelKey(view.provider, view.modelId)) ?? null,
     });
   }
   return out;
@@ -415,13 +415,12 @@ function ConnectionDetails({
   open,
   busy,
   error,
-  onMakeProfile,
-  onOpenProfile,
   onDisconnect,
   onRefresh,
   onEditAddress,
   onRemove,
   onContextWindow,
+  onAvailability,
   onSignInHere,
 }: {
   provider: ProviderAuthView;
@@ -433,18 +432,18 @@ function ConnectionDetails({
   open: boolean;
   busy: boolean;
   error: string | null;
-  onMakeProfile: (provider: string, modelId: string) => void;
-  onOpenProfile: (profileId: string) => void;
   onDisconnect: () => void;
   onRefresh: () => void;
   onEditAddress: () => void;
   onRemove: () => void;
   onContextWindow: (model: string, contextWindow: number | null, profile: string | null) => void;
+  onAvailability: (ids: string[], enabled: boolean) => void;
   onSignInHere: () => void;
 }) {
   const t = useTranslations('Connections');
   const tm = useTranslations('Models');
   const tq = useTranslations('Reasoning');
+  const { favorites, toggleFavorite, favorite } = useModelFavorites();
   const windows = config?.modelContextWindows;
   const list = useMemo(
     () => modelsOf(provider, catalog, profiles, windows ?? []),
@@ -468,7 +467,18 @@ function ConnectionDetails({
       )
     : list;
   const drawn = matches.slice(0, shown);
-  // A list that shrank keeps its one tab stop on a row that is still there.
+  const off = new Set(
+    config?.disabledModels
+      ?.filter((entry) => entry.provider === provider.providerId)
+      .map((entry) => entry.model),
+  );
+  const enabledCount = matches.filter((item) => !off.has(item.id)).length;
+  const setAll = (enabled: boolean) =>
+    onAvailability(
+      matches.filter((item) => off.has(item.id) === enabled).map((item) => item.id),
+      enabled,
+    );
+  // If the list shrinks, keep the active row within it.
   const focusIndex = Math.min(focusAt, Math.max(0, drawn.length - 1));
   const users = (config?.modelProfiles ?? []).filter((p) => p.provider === provider.providerId);
   const own =
@@ -479,7 +489,7 @@ function ConnectionDetails({
     value && value.source !== 'config'
       ? t('withSource', { value: text, source: t(`source.${value.source}`) })
       : text;
-  // One tab stop for the list; arrows move between the rows' actions.
+  // Tab visits controls in the active row. Arrows keep the same control on the next row.
   const onListKey = (e: KeyboardEvent<HTMLUListElement>) => {
     if (!e.currentTarget.contains(e.target as Node)) return;
     const next =
@@ -497,9 +507,17 @@ function ConnectionDetails({
     const index = Math.max(0, Math.min(matches.length - 1, next));
     if (index >= shown) setShown(index + PAGE);
     setFocusIndex(index);
-    requestAnimationFrame(() =>
-      listRef.current?.querySelectorAll<HTMLElement>('[data-model-action]')[index]?.focus(),
-    );
+    const target = (e.target as HTMLElement).closest('[role="switch"]')
+      ? '[role="switch"]'
+      : (e.target as HTMLElement).closest('[data-model-favorite]')
+        ? '[data-model-favorite]'
+        : '[data-mark="context"]';
+    requestAnimationFrame(() => {
+      const row = listRef.current?.children[index];
+      const action = row?.querySelector<HTMLElement>(target);
+      const fallback = row?.querySelector<HTMLElement>('[role="switch"]');
+      (action && !action.matches(':disabled') ? action : fallback)?.focus();
+    });
   };
 
   return (
@@ -533,11 +551,34 @@ function ConnectionDetails({
           />
         </InputGroup>
       ) : null}
+      {matches.length && config ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="mr-auto text-caption tabular-nums text-muted-foreground">
+            {t('enabledCount', { count: enabledCount, total: matches.length })}
+          </span>
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={busy || enabledCount === matches.length}
+            onClick={() => setAll(true)}
+          >
+            {t(q ? 'enableMatches' : 'enableAll')}
+          </Button>
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={busy || enabledCount === 0}
+            onClick={() => setAll(false)}
+          >
+            {t(q ? 'disableMatches' : 'disableAll')}
+          </Button>
+        </div>
+      ) : null}
       {list.length ? (
         <ul
           ref={listRef}
           aria-label={t('modelList', { name: provider.name })}
-          className="m-0 grid max-h-[22rem] list-none overflow-y-auto overscroll-contain p-0"
+          className="@container/models m-0 grid max-h-[22rem] min-w-0 grid-cols-1 list-none overflow-y-auto overscroll-contain p-0"
           onKeyDown={onListKey}
           onScroll={(event) => {
             const el = event.currentTarget;
@@ -546,6 +587,8 @@ function ConnectionDetails({
           }}
         >
           {drawn.map((model, index) => {
+            const choiceId = model.choiceId;
+            const starred = !!choiceId && favorites.includes(choiceId);
             const context = model.contextWindow;
             const inEffect = model.contextSet ?? context?.value ?? null;
             const reasoning = model.reasoning;
@@ -558,13 +601,21 @@ function ConnectionDetails({
               <li
                 key={model.id}
                 className={cn(
-                  'group/model flex min-h-8 items-center gap-2 py-1 text-body',
+                  'flex min-h-8 min-w-0 items-center gap-2 py-1 text-body @max-[27rem]/models:flex-wrap @max-[27rem]/models:gap-x-1 @max-[27rem]/models:gap-y-0',
                   index > 0 && 'border-t border-border',
                 )}
               >
-                <span className="min-w-0 flex-1 truncate text-foreground">{model.name}</span>{' '}
+                <span
+                  title={model.name}
+                  className={cn(
+                    'min-w-0 flex-1 truncate @max-[27rem]/models:basis-full',
+                    off.has(model.id) ? 'text-muted-foreground' : 'text-foreground',
+                  )}
+                >
+                  {model.name}
+                </span>{' '}
                 {/* Fixed slots keep each mark in its own column down the list. */}
-                <span className="flex shrink-0 items-center gap-2 text-caption text-muted-foreground tabular-nums">
+                <span className="flex shrink-0 items-center gap-2 text-caption text-muted-foreground tabular-nums @max-[27rem]/models:mr-auto @max-[27rem]/models:gap-1">
                   {inEffect !== null ? (
                     <ContextWindowMark
                       name={model.name}
@@ -610,35 +661,29 @@ function ConnectionDetails({
                     <span aria-hidden className="size-3.5" />
                   )}
                 </span>{' '}
-                {model.profile ? (
-                  <Button
-                    variant="ghost"
-                    size="compact"
-                    data-model-action=""
+                {choiceId ? (
+                  <ModelFavoriteButton
+                    label={favorite(model.name, starred)}
+                    starred={starred}
+                    disabled={!starred && off.has(model.id)}
                     tabIndex={index === focusIndex ? 0 : -1}
                     onFocus={() => setFocusIndex(index)}
-                    aria-label={t('openProfile', { profile: model.profile })}
-                    className="max-w-[40%] shrink-0 font-mono text-muted-foreground"
-                    onClick={() => onOpenProfile(model.profile as string)}
-                  >
-                    <span className="truncate">{model.profile}</span>
-                  </Button>
-                ) : (
-                  <Button
-                    variant="ghost"
+                    onClick={() => toggleFavorite(choiceId)}
+                  />
+                ) : null}
+                {config ? (
+                  <Switch
                     size="compact"
-                    data-model-action=""
+                    className="shrink-0 px-1"
+                    label={t('useModel', { model: model.name })}
+                    labelHidden
                     tabIndex={index === focusIndex ? 0 : -1}
                     onFocus={() => setFocusIndex(index)}
-                    aria-label={t('makeProfileFor', { model: model.name })}
-                    className="shrink-0 text-muted-foreground opacity-0 transition-opacity duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none group-hover/model:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
-                    onClick={() => onMakeProfile(provider.providerId, model.id)}
-                  >
-                    {/* Narrow, the row keeps the model's name and marks; the plus is the action. */}
-                    <Plus aria-hidden className="sm:hidden" />
-                    <span className="max-sm:hidden">{t('makeProfile')}</span>
-                  </Button>
-                )}
+                    checked={!off.has(model.id)}
+                    disabled={busy}
+                    onToggle={() => onAvailability([model.id], off.has(model.id))}
+                  />
+                ) : null}
               </li>
             );
           })}

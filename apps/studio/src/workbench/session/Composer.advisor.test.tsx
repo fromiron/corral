@@ -39,7 +39,12 @@ vi.mock('../navigation.ts', () => ({
 vi.mock('../useModels.ts', () => ({
   useModelProfiles: () => [
     { profileId: 'model-a', label: 'Model A', available: true },
-    { profileId: 'model-b', label: 'Model B', available: true },
+    {
+      profileId: 'model-b',
+      label: 'Model B',
+      available: true,
+      reasoningCapabilities: { levels: ['high'], providerDefault: true },
+    },
   ],
 }));
 vi.mock('../useMentionSearch.ts', () => ({
@@ -344,6 +349,52 @@ describe('the advisor control on the tool line', () => {
     expect(picker?.textContent).toContain('Model A');
     await f.flip();
     expect(advisorSaves(f.repository).at(-1)).toEqual({ advisor: null, expectedRevision: 3 });
+  });
+
+  it('changes and clears advisor effort without changing either model', async () => {
+    const advisor = { modelProfile: 'model-b' };
+    const f = await mount({ session: { ...baseSession, advisor } });
+    await f.open();
+    await act(async () =>
+      document
+        .querySelector<HTMLElement>(
+          '[data-slot="advisor-popover"] [data-slot="model-picker-trigger"]',
+        )
+        ?.click(),
+    );
+    const effort = (label: string) =>
+      document.querySelector<HTMLElement>(
+        `[role="radiogroup"][aria-label="${messages.Reasoning.label}"] [role="radio"][aria-label="${label}"]`,
+      );
+    expect(effort(messages.Reasoning.legacy)?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => effort(messages.Reasoning.level.high)?.click());
+    expect(f.current().advisor).toEqual({
+      ...advisor,
+      reasoning: { mode: 'fixed', level: 'high' },
+    });
+    expect(effort(messages.Reasoning.level.high)?.getAttribute('aria-checked')).toBe('true');
+    await act(async () => effort(messages.Reasoning.legacy)?.click());
+    expect(f.current().advisor).toEqual(advisor);
+    expect(f.current().choice).toEqual(baseSession.choice);
+    expect(advisorSaves(f.repository)).toHaveLength(2);
+  });
+
+  it('holds a new request for an unsupported advisor effort and offers a way to fix it', async () => {
+    const f = await mount({
+      session: {
+        ...baseSession,
+        advisor: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'max' } },
+      },
+    });
+    await f.type('Check the access log');
+    await f.press();
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(f.button('Send')?.disabled).toBe(true);
+    await act(async () => f.button(messages.Refusal.chooseAdvisor)?.click());
+    expect(f.toggle()?.getAttribute('aria-checked')).toBe('true');
+    await f.flip();
+    expect(f.button('Send')?.disabled).toBe(false);
+    expect(f.box().value).toBe('Check the access log');
   });
 
   it('reads the session again on a revision conflict and shows what it says', async () => {

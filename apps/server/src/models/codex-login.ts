@@ -8,6 +8,7 @@ import type {
   OAuthCredential,
 } from '@earendil-works/pi-ai';
 import { privatePermissions } from '../private-files.ts';
+import type { ModelCredentialStore } from './credential-store.ts';
 import { DEFAULT_PROFILES, type ProfileConfig } from './registry.ts';
 
 // reuse the Codex CLI login, read only. Its access token works with pi-ai's
@@ -85,12 +86,12 @@ export function readCodexLogin(path: string): CodexLogin {
  * login read fresh from its file each time (Codex may have refreshed it meanwhile).
  */
 export class LayeredCredentialStore implements CredentialStore {
-  private readonly own: CredentialStore;
+  private readonly own: ModelCredentialStore;
   private readonly codexPath: string;
   private readonly codexProvider: string;
 
   /** `codexProvider` is the provider the Codex login serves; tests point it at a fake. */
-  constructor(own: CredentialStore, codexPath: string, codexProvider = CODEX_PROVIDER) {
+  constructor(own: ModelCredentialStore, codexPath: string, codexProvider = CODEX_PROVIDER) {
     this.own = own;
     this.codexPath = codexPath;
     this.codexProvider = codexProvider;
@@ -154,6 +155,12 @@ export class LayeredCredentialStore implements CredentialStore {
     // Signing out removes Corral's own sign-in only; the Codex file is Codex's.
     await this.own.delete(providerId);
     this.ownCache.set(providerId, false);
+  }
+
+  async moveToDecisions(provider: string) {
+    const moved = await this.own.moveToDecisions?.(provider);
+    if (moved) this.ownCache.set(provider, false);
+    return moved ?? false;
   }
 }
 

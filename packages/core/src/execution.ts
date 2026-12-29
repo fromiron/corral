@@ -11,13 +11,12 @@ import {
 } from '@corral/contracts';
 import { ADVISOR_COLLABORATION_TOOLS, ADVISOR_WORK_TOOLS } from './advisor/tools.ts';
 import { type AssistantVoice, assistantAgent } from './assistant.ts';
+import type { SessionAdvisor } from './repository/index.ts';
 
 export type SessionFiles =
   { mode: 'copy' } | { mode: 'direct' } | { mode: 'none'; reason: 'unlinked' | 'missing' };
 
-export interface SessionAdvisorChoice {
-  modelProfile: string;
-}
+export type SessionAdvisorChoice = SessionAdvisor;
 
 export interface RunPreparation {
   assistant?: AssistantVoice | null;
@@ -177,6 +176,7 @@ function sessionAdvisor(main: AgentConfig, choice: SessionAdvisorChoice): AgentC
     name: SESSION_ADVISOR_NAME,
     prompt: SESSION_ADVISOR_PROMPT,
     modelProfile: choice.modelProfile,
+    ...(choice.reasoning ? { reasoning: choice.reasoning } : {}),
     allowedWorkTools: main.allowedWorkTools.filter((tool) => ADVISOR_WORK_TOOLS.includes(tool)),
     allowedCollaborationTools: [...ADVISOR_COLLABORATION_TOOLS],
     outputContract: 'text',

@@ -1,12 +1,6 @@
 import type { ProviderAuthView } from '@corral/client';
 import { describe, expect, it } from 'vitest';
-import {
-  connectionState,
-  endpointIdFor,
-  profileNameFor,
-  sortConnections,
-  uniqueName,
-} from './modelConnections.ts';
+import { connectionState, endpointIdFor, sortConnections, uniqueName } from './modelConnections.ts';
 import { provider } from './modelTestDom.ts';
 
 describe('a connection row says one thing', () => {
@@ -151,15 +145,8 @@ describe('a connection row says one thing', () => {
   });
 });
 
-describe('a new profile is named after its model', () => {
-  it('makes the model id a valid name and numbers a taken one', () => {
-    expect(profileNameFor('gpt-6-luna', [])).toBe('gpt-6-luna');
-    expect(profileNameFor('meta-llama/llama-3.1-8b', [])).toBe('meta-llama-llama-3.1-8b');
-    expect(profileNameFor('4o', [])).toBe('model-4o');
-    expect(profileNameFor('llama3.2:latest', [])).toBe('llama3.2:latest');
-    expect(profileNameFor('gpt-6-luna', ['gpt-6-luna'])).toBe('gpt-6-luna-2');
-    expect(profileNameFor('gpt-6-luna', ['gpt-6-luna', 'gpt-6-luna-2'])).toBe('gpt-6-luna-3');
-    expect(profileNameFor('x'.repeat(200), []).length).toBeLessThanOrEqual(120);
+describe('connection identifiers', () => {
+  it('keeps the collision suffix within the identifier length limit', () => {
     expect(uniqueName('a'.repeat(120), ['a'.repeat(120)])).toMatch(/^a+-2$/);
     expect(uniqueName('a'.repeat(120), ['a'.repeat(120)]).length).toBe(120);
   });

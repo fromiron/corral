@@ -5,8 +5,8 @@ import { type MeetingJudgeOption, MeetingNoteAction, type ModelAttempt } from '@
 import { createLocalIntelligence } from '@corral/local-intelligence';
 import { ScriptedAgentAdapter } from '@corral/testkit';
 import { fauxAssistantMessage } from '@earendil-works/pi-ai';
+import { builtinModels } from '@earendil-works/pi-ai/providers/all';
 import { googleProvider } from '@earendil-works/pi-ai/providers/google';
-import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/index.ts';
 import {
@@ -17,7 +17,7 @@ import {
   obviousNoteAction,
   supportedNote,
 } from '../src/models/meeting-judge.ts';
-import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
+import { FAKE_PROFILES, FAKE_REDIRECT_OK, fakeOpenAI } from '../src/testing.ts';
 
 const chat = { kind: 'chat', provider: 'openai', modelId: 'gpt-test-b', profileId: 'model-b' };
 const openai = { kind: 'classifier', provider: 'openai', modelId: 'gpt-6-luna' };
@@ -38,19 +38,8 @@ async function setup(
       ? {}
       : { OPENAI_API_KEY: 'test-openai-key', GEMINI_API_KEY: 'test-google-key' },
   });
-  const pi = fake.live.models;
-  const original = pi.getProvider('openai');
-  const decisions = openaiProvider();
-  if (!original || !decisions.getAllModels || !decisions.classify || !decisions.filterAllModels)
-    throw new Error('OpenAI classifier fixture unavailable');
-  const classifiers = decisions.getAllModels().filter((m) => m.type === 'classifier');
-  pi.setProvider({
-    ...original,
-    getAllModels: () => [...original.getModels(), ...classifiers],
-    classify: decisions.classify,
-    filterAllModels: decisions.filterAllModels,
-  });
-  pi.setProvider(googleProvider());
+  fake.addDecisionModels();
+  fake.live.models.setProvider(googleProvider());
   const requests: Request[] = [];
   const responses: Response[] = [];
   const decisionFetch: typeof fetch = async (url, init) => {
@@ -83,9 +72,11 @@ async function setup(
   headers.set('cookie', cookie);
   headers.set('x-corral-csrf', csrf);
   const call = async (path: string, body?: unknown, method = body ? 'POST' : 'GET') => {
+    const requestHeaders = new Headers(headers);
+    if (body === undefined) requestHeaders.delete('content-type');
     const response = await fetch(base + path, {
       method,
-      headers,
+      headers: requestHeaders,
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     return { status: response.status, body: await response.json() };
@@ -367,6 +358,273 @@ it('does not offer or save a disconnected judge', async () => {
   expect(await call('/meeting-judges')).toEqual({ status: 200, body: [] });
   expect((await create(google)).status).toBe(400);
   expect((await create(chat)).status).toBe(400);
+});
+
+it('keeps a dedicated judge available when an unrelated chat login cannot be read', async () => {
+  const { call, fake } = await setup({ unconnected: true });
+  expect(
+    (await call('/model-auth/typesafe/decision-key', { key: 'test-judge' }, 'PUT')).status,
+  ).toBe(200);
+  const read = fake.credentials.read.bind(fake.credentials);
+  vi.spyOn(fake.credentials, 'read').mockImplementation(async (provider) => {
+    if (provider === 'anthropic') throw new Error('Unavailable chat login');
+    return read(provider);
+  });
+  const choices = await call('/meeting-judges');
+  expect(choices.status).toBe(200);
+  expect(choices.body).toMatchObject([
+    { judge: { kind: 'classifier', provider: 'typesafe', modelId: 'jev-latest' } },
+  ]);
+});
+
+it('discovers native classifier providers, including TypeSafe with no chat catalog, and isolates their keys', async () => {
+  const { call, create, fake, requests, responses } = await setup({ unconnected: true });
+  const builtins = builtinModels();
+  for (const provider of builtins.getProviders()) {
+    if (provider.id !== 'openai' && builtins.getModelsOfType('classifier', provider.id).length)
+      fake.live.models.setProvider(provider);
+  }
+  const catalog = (await call('/model-config')).body.decisionProviders;
+  expect(catalog.map((p: { provider: string }) => p.provider)).toEqual(
+    expect.arrayContaining([
+      'typesafe',
+      'openai',
+      'google',
+      'openrouter',
+      'opencode',
+      'opencode-go',
+      'baseten',
+      'github-copilot',
+      'cloudflare-workers-ai',
+      'radius',
+      'vercel-ai-gateway',
+    ]),
+  );
+  expect(catalog).not.toContainEqual(expect.objectContaining({ provider: 'anthropic' }));
+  expect(catalog).toContainEqual(
+    expect.objectContaining({
+      provider: 'typesafe',
+      models: [{ id: 'jev-latest', name: 'Jev' }],
+    }),
+  );
+  expect(
+    (await call('/model-auth/anthropic/decision-key', { key: 'not-a-classifier' }, 'PUT')).status,
+  ).toBe(404);
+  const accountId = 'a'.repeat(32);
+  const cases = [
+    ['typesafe', 'jev-latest', 'https://api.typesafe.ai/v1/systemone'],
+    ['openrouter', 'typesafe/jev-1.14', 'https://openrouter.ai/api/v1/systemone'],
+    [
+      'cloudflare-workers-ai',
+      '@cf/cloudflare/clef',
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run`,
+    ],
+    ['radius', 'jev', 'https://radius.pi.dev/v1/decision'],
+    [
+      'baseten',
+      'decision-models/baseten-bison-latest',
+      'https://inference.baseten.co/v1/systemone',
+    ],
+    [
+      'github-copilot',
+      'microsoft-decision-1',
+      'https://api.individual.githubcopilot.com/v1/systemone',
+    ],
+    ['opencode', 'gemini-decision-1', 'https://opencode.ai/inference/systemone/v1/systemone'],
+    ['opencode-go', 'gemini-decision-1', 'https://opencode.ai/inference/go/systemone/v1/systemone'],
+    ['vercel-ai-gateway', 'baseten/bison-1', 'https://ai-gateway.vercel.sh/typesafe/v1/systemone'],
+  ] as const;
+  for (const [provider] of cases) {
+    const path = `/model-auth/${provider}/decision-key`;
+    if (provider === 'cloudflare-workers-ai')
+      expect((await call(path, { key: 'private-missing' }, 'PUT')).status).toBe(400);
+    const saved = await call(
+      path,
+      {
+        key: `private-${provider}`,
+        ...(provider === 'cloudflare-workers-ai' ? { accountId } : {}),
+      },
+      'PUT',
+    );
+    expect(saved.status).toBe(200);
+    expect(JSON.stringify(saved.body)).not.toContain('private-');
+    expect(JSON.stringify(saved.body)).not.toContain(accountId);
+  }
+  const choices = await call('/meeting-judges');
+  expect(
+    choices.body.every((option: MeetingJudgeOption) => option.judge.kind === 'classifier'),
+  ).toBe(true);
+  expect((await call('/model-auth')).body.some((p: { signedIn: boolean }) => p.signedIn)).toBe(
+    false,
+  );
+  expect(
+    (await call('/model-profiles')).body.some(
+      (p: { available: boolean; method: string | null }) => p.available && p.method,
+    ),
+  ).toBe(false);
+  for (const [provider, modelId, url] of cases) {
+    const judge = { kind: 'classifier', provider, modelId };
+    expect(choices.body).toContainEqual(expect.objectContaining({ judge }));
+    const created = await create(judge);
+    expect(created.status).toBe(201);
+    const result = {
+      answers: {
+        speaker: {
+          type: 'choice',
+          choice: 'B',
+          probabilities: { A: 0.1, B: 0.9 },
+          confidence: 0.9,
+        },
+        needsReply:
+          provider === 'radius'
+            ? { type: 'bool', probability: 0.01 }
+            : { type: 'noul', noul: 0.01 },
+      },
+      ...(provider === 'radius' ? {} : { usage: { input_tokens: 17, output_tokens: 0 } }),
+    };
+    responses.push(
+      Response.json(provider === 'cloudflare-workers-ai' ? { success: true, result } : result),
+    );
+    const { sessionId } = created.body.session;
+    const sent = await call(`/sessions/${sessionId}/meeting/rounds`, {
+      kind: 'message',
+      mode: 'live',
+      text: 'Thanks, understood.',
+      commandId: 'classify',
+    });
+    expect(sent.body.view.rounds[0].selection.judge).toEqual({ ...judge, applied: true });
+    const request = requests.at(-1);
+    expect(request?.url).toBe(url);
+    expect(request?.headers.get('authorization')).toBe(`Bearer private-${provider}`);
+    const payload = await request?.json();
+    expect(payload.model).toBe(modelId);
+    expect(JSON.stringify(payload)).not.toContain('private instructions');
+    expect((await call(`/model-attempts?sessionId=${sessionId}`)).body.items).toMatchObject([
+      { status: 'completed', provider, modelId, intent: { purpose: 'meeting_judge' } },
+    ]);
+  }
+  expect(requests).toHaveLength(cases.length);
+  expect(fake.seen.hostRequests).toHaveLength(0);
+  expect((await call('/model-auth/typesafe/decision-key', undefined, 'DELETE')).status).toBe(200);
+  expect(
+    (await create({ kind: 'classifier', provider: 'typesafe', modelId: 'jev-latest' })).status,
+  ).toBe(400);
+  expect(
+    (await create({ kind: 'classifier', provider: 'openrouter', modelId: 'typesafe/jev-1.14' }))
+      .status,
+  ).toBe(201);
+});
+
+it.each([openai, google])(
+  'keeps a $provider decision-only key out of chat and uses it on the Decisions endpoint',
+  async (judge) => {
+    const { call, create, requests, responses } = await setup({ unconnected: true });
+    const path = `/model-auth/${judge.provider}/decision-key`;
+    const secret = 'test-decision-only';
+    const connected = await call(path, { key: secret }, 'PUT');
+    expect(connected.status).toBe(200);
+    const config = await call('/model-config');
+    expect(config.body.decisionProviders).toContainEqual(
+      expect.objectContaining({
+        provider: judge.provider,
+        dedicated: true,
+      }),
+    );
+    const profiles = await call('/model-profiles');
+    expect(profiles.body.every((p: { method: string | null }) => !p.method)).toBe(true);
+    const choices = await call('/meeting-judges');
+    expect(choices.body.map((o: MeetingJudgeOption) => o.judge)).toEqual([judge]);
+    expect(
+      JSON.stringify([connected, config, profiles, choices, await call('/model-auth')]),
+    ).not.toContain(secret);
+    if (judge.provider === 'openai') {
+      await call('/model-auth/openai/login', {}, 'POST');
+      await call('/model-auth/openai/login/callback', { url: FAKE_REDIRECT_OK });
+      await vi.waitFor(async () =>
+        expect((await call('/model-auth')).body[0].method).toBe('oauth'),
+      );
+      expect((await call('/meeting-judges')).body).toContainEqual(
+        expect.objectContaining({
+          judge,
+          price: expect.objectContaining({ input: expect.any(Number) }),
+        }),
+      );
+    }
+    const { session } = (await create(judge)).body;
+    responses.push(new Response(null, { status: 503 }));
+    await call(`/sessions/${session.sessionId}/meeting/rounds`, {
+      kind: 'message',
+      mode: 'live',
+      commandId: 'dedicated_judge',
+      text: 'Which one?',
+    });
+    const googleKey = judge.provider === 'google';
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      googleKey
+        ? 'https://generativelanguage.googleapis.com/v1beta/decisions'
+        : 'https://api.openai.com/v1/decisions',
+    );
+    expect(requests[0]?.headers.get(googleKey ? 'x-goog-api-key' : 'authorization')).toBe(
+      googleKey ? secret : `Bearer ${secret}`,
+    );
+    expect((await call(path, undefined, 'DELETE')).status).toBe(200);
+    expect(
+      (await call('/meeting-judges')).body.map((o: MeetingJudgeOption) => o.judge),
+    ).not.toContainEqual(judge);
+    if (!googleKey) expect((await call('/model-auth')).body[0].method).toBe('oauth');
+  },
+);
+
+it('keeps a dedicated Decisions rate limit separate from chat with the same provider', async () => {
+  const { call, create, requests, responses, fake } = await setup();
+  expect(
+    (await call('/model-auth/openai/decision-key', { key: 'separate-key' }, 'PUT')).status,
+  ).toBe(200);
+  const send = async (judge: unknown, commandId: string) => {
+    const { session } = (await create(judge)).body;
+    const sent = await call(`/sessions/${session.sessionId}/meeting/rounds`, {
+      kind: 'message',
+      mode: 'live',
+      text: 'Which cases could fail?',
+      commandId,
+    });
+    return sent.body.view.rounds[0].selection.judge;
+  };
+  responses.push(new Response(null, { status: 429, headers: { 'retry-after': '60' } }));
+  expect(await send(openai, 'limited_judge')).toMatchObject({ ...openai, applied: false });
+  expect(requests[0]?.headers.get('authorization')).toBe('Bearer separate-key');
+  expect(await send(openai, 'cooling_judge')).toMatchObject({ ...openai, applied: false });
+  expect(requests).toHaveLength(1);
+  fake.replyText('{"speaker":"B","needsReply":true}');
+  expect(await send(chat, 'independent_chat')).toMatchObject({ ...chat, applied: true });
+  expect(fake.seen.hostRequests).toHaveLength(1);
+});
+
+it('moves the saved key to decisions without changing the selected judge or exposing it to chat', async () => {
+  const { call, create } = await setup({ unconnected: true });
+  const path = '/model-auth/openai/decision-key';
+  expect((await call('/model-auth/other/decision-key', { key: 'fixture' }, 'PUT')).status).toBe(
+    404,
+  );
+  expect((await call('/model-auth/openai/api-key', { key: 'move-fixture' }, 'PUT')).status).toBe(
+    200,
+  );
+  const { session } = (await create(openai)).body;
+  const moved = await call(path, { move: true }, 'PUT');
+  expect(moved.status).toBe(200);
+  expect(JSON.stringify(moved)).not.toContain('move-fixture');
+  expect((await call('/model-auth')).body[0]).toMatchObject({ signedIn: false, method: null });
+  expect((await call(`/sessions/${session.sessionId}/meeting`)).body.config.judge).toEqual(openai);
+  expect((await call('/meeting-judges')).body.map((o: MeetingJudgeOption) => o.judge)).toEqual([
+    openai,
+  ]);
+  await call('/model-auth/openai/api-key', { key: 'second-fixture' }, 'PUT');
+  expect((await call(path, { move: true }, 'PUT')).status).toBe(409);
+  expect((await call('/model-auth/openai', undefined, 'DELETE')).status).toBe(200);
+  expect((await call('/meeting-judges')).body.map((o: MeetingJudgeOption) => o.judge)).toEqual([
+    openai,
+  ]);
 });
 
 it('rejects an external judge for a one-person meeting at creation as well as on edit', async () => {

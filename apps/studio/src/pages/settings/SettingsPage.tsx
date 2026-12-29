@@ -245,6 +245,20 @@ function General() {
               ]}
             />
           </section>
+          {mode === 'server' ? (
+            <section {...target('prompt-suggestions')} className="settings-row">
+              <div>
+                <h3>{t('promptSuggestions')}</h3>
+                <p>{t('promptSuggestionsHint')}</p>
+              </div>
+              <Switch
+                label={t('promptSuggestions')}
+                checked={prefs.promptSuggestions}
+                onToggle={() => changePreferences({ promptSuggestions: !prefs.promptSuggestions })}
+                className={SWITCH_ONLY}
+              />
+            </section>
+          ) : null}
           {mode === 'server' ? <RecoverySettingsRow /> : null}
         </SettingsGroup>
         {mode === 'server' ? (

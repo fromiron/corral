@@ -18,6 +18,7 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { FirstRequest } from './FirstRequestCard.tsx';
 import { firstChoiceKey, firstDraftKey } from './firstRequest.ts';
 import { SettingsNavigationContext } from './navigation.ts';
+import { changePreferences, PREFERENCES_KEY, parsePreferences } from './preferences.ts';
 import { readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -27,6 +28,7 @@ vi.mock('../sessionPageEntry.ts', () => ({ prepareSessionScreen: () => {} }));
 const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
+  changePreferences({ newAdvisor: null });
   vi.unstubAllGlobals();
   localStorage.clear();
   sessionStorage.clear();
@@ -209,6 +211,19 @@ async function open({
   };
 }
 
+it('shows the first request while creating its conversation and restores it if creation fails', async () => {
+  const f = await open();
+  const creating = Promise.withResolvers<Awaited<ReturnType<typeof f.repository.createSession>>>();
+  f.repository.createSession.mockReturnValueOnce(creating.promise);
+  await f.sendByKey();
+  const box = f.container.querySelector('textarea');
+  expect(box?.value).toBe('');
+  expect(f.container.querySelector('.chat-turn')?.textContent).toContain('Fix the login');
+  await act(async () => creating.reject(new Error('unavailable')));
+  expect(f.container.querySelector('.chat-turn')).toBeNull();
+  expect(box?.value).toBe('Fix the login');
+});
+
 it('sends nothing while the default is still being read, then uses the saved one', async () => {
   let answer = (_: { choice: ModelChoice; revision: string }) => {};
   const f = await open({ standing: () => new Promise((resolve) => (answer = resolve)) });
@@ -329,6 +344,31 @@ const high = {
   modelProfile: 'beta',
   reasoning: { mode: 'fixed', level: 'high' },
 } as ModelChoice;
+
+it('saves the default advisor effort separately from the first request model', async () => {
+  changePreferences({ newAdvisor: high });
+  expect(parsePreferences(localStorage.getItem(PREFERENCES_KEY)).newAdvisor).toEqual(high);
+  const f = await open({ picked: alpha });
+  await f.sendByKey();
+  expect(f.repository.updateSession).toHaveBeenCalledExactlyOnceWith('session_new', {
+    choice: alpha,
+    advisor: high,
+    expectedRevision: 1,
+  });
+});
+
+it('keeps the first draft and links to model settings for an unsupported default advisor effort', async () => {
+  changePreferences({ newAdvisor: { ...alpha, reasoning: { mode: 'fixed', level: 'high' } } });
+  const f = await open();
+  expect(f.send()?.disabled).toBe(true);
+  await f.sendByKey();
+  expect(f.repository.createSession).not.toHaveBeenCalled();
+  expect(f.container.querySelector('textarea')?.value).toBe('Fix the login');
+  expect(f.container.querySelector('[role="alert"] a')?.getAttribute('href')).toContain(
+    'settings=models',
+  );
+});
+
 const leaveWhileCreating = async (to: 'session' | 'settings') => {
   const f = await open({ standing: async () => ({ choice: alpha, revision: '1' }), picked: high });
   const answer = await f.repository.createSession();

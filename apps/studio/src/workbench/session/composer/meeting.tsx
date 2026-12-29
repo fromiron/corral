@@ -44,6 +44,7 @@ import { useMeetingModelLabel } from '../../MeetingParticipants.tsx';
 import { activeMeetingRound } from '../../meetingActivity.ts';
 import { useMeetingPeople } from '../../meetingPeople.ts';
 import { usePreferences } from '../../preferences.ts';
+import { usePromptSuggestion } from '../../promptSuggestion.ts';
 import {
   CARRY_ANSWER,
   COMPOSER_DRAFT_SENT,
@@ -53,6 +54,7 @@ import {
 } from '../../sessionDraft.ts';
 import { isQuote, QuoteChip, TextAttachmentPicker } from '../../TextAttachments.tsx';
 import { ComposerQueue } from '../ComposerQueue.tsx';
+import { type OnSent, useSendPreview } from '../OutgoingMessage.tsx';
 import { ComposerAttachments } from './ComposerAttachments.tsx';
 import { ComposerCard, type ComposerStop, type SendTarget } from './ComposerCard.tsx';
 import { backToInput, menuOpenChange } from './focus.ts';
@@ -90,7 +92,7 @@ export interface MeetingComposerProps {
   checkReceipt(): Promise<MeetingView | null>;
   send(request: MeetingRoundRequest): Promise<MeetingResult | null>;
   /** The person sent. The conversation follows the end again. */
-  onSent?: () => void;
+  onSent?: OnSent;
   requestMinutes(): Promise<void>;
   minutesDisabled: boolean;
   sendQueued(): Promise<MeetingResult | null>;
@@ -178,7 +180,7 @@ export function MeetingSend({
   const tc = useTranslations('Composer');
   const serverMode = useServices().mode === 'server';
   const model = useMeetingModelLabel(mode);
-  const { sendKey } = usePreferences();
+  const { sendKey, promptSuggestions } = usePreferences();
   const [restored] = useState(() => readComposerDraft(view.sessionId));
   const [method, setMethod] = useState<AnswerMethod>(
     isAlone(view.config) ? 'chat' : (restored.meetingMethod ?? 'chat'),
@@ -265,6 +267,12 @@ export function MeetingSend({
   const preparing = attachmentLoading || filesLoading || imagesBusy;
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
+  const { preview, onEdit, visibleText } = useSendPreview(
+    view.sessionId,
+    text,
+    draftRevision,
+    onSent,
+  );
   const request = useMemo<MeetingMessage>(
     () => ({
       kind: 'message',
@@ -303,13 +311,16 @@ export function MeetingSend({
     inFlight.current = true;
     setSending(true);
     setParticipantsChanged(false);
-    onSent?.();
+    const finish = preview({ ...request, commandId: message.commandId, kind: 'meeting' });
+    let accepted = false;
     try {
       const result = await send({ ...request, commandId: message.commandId });
-      if (result?.ok && active && draftRevision.current === message.revision)
+      accepted = result?.ok === true;
+      if (accepted && active && draftRevision.current === message.revision)
         setSentRevision(message.revision);
       recovery.finish(message, result);
     } finally {
+      finish(accepted);
       inFlight.current = false;
       setSending(false);
     }
@@ -410,6 +421,21 @@ export function MeetingSend({
       docked={docked}
     />
   );
+  const suggestion = usePromptSuggestion(
+    { view },
+    {
+      text,
+      predict: promptSuggestions && mode === 'live',
+      available:
+        !active &&
+        !held &&
+        !notice &&
+        !error &&
+        !attachments.length &&
+        !images.length &&
+        !picked.length,
+    },
+  );
   const meeting: SendTarget = {
     badge: null,
     meaning: t('send'),
@@ -443,9 +469,11 @@ export function MeetingSend({
         <ComposerCard
           label={t('message')}
           placeholder={t('placeholder')}
+          suggestion={suggestion}
           inputRef={input}
-          text={text}
+          text={visibleText}
           onText={(value) => {
+            onEdit(value);
             paste.onEdit();
             setText(value);
           }}

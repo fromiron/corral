@@ -268,6 +268,12 @@ import { PreviewToolsBroker } from './preview/tools.ts';
 import { PTY_INTERACTIVE_ROUTES, registerTerminalRoutes } from './processes/pty-routes.ts';
 import { changeProject, projectTasks } from './project-lifecycle.ts';
 import { registerProjectRoutes } from './projects/routes.ts';
+import {
+  currentSuggestionSource,
+  PromptSuggestionSource,
+  suggestionTurn,
+  suggestPrompt,
+} from './prompt-suggestion.ts';
 import { ProofAuth } from './proof-brief/auth.ts';
 import { ProofAuthStore } from './proof-brief/auth-state.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
@@ -729,6 +735,7 @@ async function createCorralServer(
     );
     const started = registry;
     resources.defer(() => started.close());
+    registry.setDisabledModels(workspace.config.disabledModels ?? []);
     await registry.refreshStatus();
     registry.refreshDynamicProviders();
   }
@@ -1506,9 +1513,11 @@ async function createCorralServer(
       ? damagedCredentials(reply, error)
       : error instanceof RegistryError && error.code === 'unsupported'
         ? fail(reply, 'COMMAND_NOT_SUPPORTED', error.message)
-        : error instanceof RegistryError && error.code === 'conflict'
-          ? fail(reply, 'REVISION_CONFLICT', error.message)
-          : fail(reply, 'TARGET_NOT_FOUND', 'no such model provider');
+        : error instanceof RegistryError && error.code === 'invalid'
+          ? fail(reply, 'SCHEMA_INVALID', error.message)
+          : error instanceof RegistryError && error.code === 'conflict'
+            ? fail(reply, 'REVISION_CONFLICT', error.message)
+            : fail(reply, 'TARGET_NOT_FOUND', 'no such model provider');
   const noLive = (reply: FastifyReply) =>
     fail(reply, 'COMMAND_NOT_SUPPORTED', 'this server has no live model connection');
   app.post<ProviderParams>('/api/v1/model-auth/:providerId/login', async (request, reply) => {
@@ -1539,6 +1548,39 @@ async function createCorralServer(
       return registryFailure(reply, error);
     }
     return registry.authView();
+  });
+  const decisionKeyRoute = '/api/v1/model-auth/:providerId/decision-key';
+  app.put<ProviderParams>(decisionKeyRoute, async (request, reply) => {
+    if (!registry) return noLive(reply);
+    const body = parse(
+      z.union([
+        z.strictObject({
+          key: z.string().trim().min(1).max(1000),
+          accountId: z
+            .string()
+            .trim()
+            .regex(/^[a-f0-9]{32}$/i)
+            .optional(),
+        }),
+        z.strictObject({ move: z.literal(true) }),
+      ]),
+      request,
+      reply,
+    );
+    if (!body) return reply;
+    try {
+      return await registry.setDecisionKey(request.params.providerId, body);
+    } catch (error) {
+      return registryFailure(reply, error);
+    }
+  });
+  app.delete<ProviderParams>(decisionKeyRoute, async (request, reply) => {
+    if (!registry) return noLive(reply);
+    try {
+      return await registry.setDecisionKey(request.params.providerId, null);
+    } catch (error) {
+      return registryFailure(reply, error);
+    }
   });
   app.post<ProviderParams>(
     '/api/v1/model-auth/:providerId/login/callback',
@@ -1732,6 +1774,8 @@ async function createCorralServer(
         snapshot.config.modelProfiles ?? (await options.live?.defaultProfiles?.()) ?? [],
       modelProviders: snapshot.config.modelProviders ?? [],
       modelContextWindows: snapshot.config.modelContextWindows ?? [],
+      disabledModels: snapshot.config.disabledModels ?? [],
+      decisionProviders: await registry.decisionProviders(),
       ...(snapshot.config.newMeetingJudge
         ? { newMeetingJudge: snapshot.config.newMeetingJudge }
         : {}),
@@ -1818,6 +1862,50 @@ async function createCorralServer(
       effectiveProfiles: current.contextPolicies(),
     };
   });
+  const availabilityBody = z.strictObject({
+    revision: z.string().min(1).max(100),
+    provider: Identifier,
+    models: z.array(z.string().min(1).max(200)).min(1),
+    enabled: z.boolean(),
+  });
+  app.put('/api/v1/model-availability', async (request, reply) => {
+    if (!registry) return noLive(reply);
+    const body = parse(availabilityBody, request, reply);
+    if (!body) return reply;
+    const current = registry;
+    const selected = new Set(body.models);
+    for (const id of selected) {
+      if (!current.hasModel(body.provider, id))
+        return fail(reply, 'TARGET_NOT_FOUND', 'Unknown model');
+    }
+    let snapshot: ReturnType<typeof readWorkspaceConfig>;
+    try {
+      snapshot = readWorkspaceConfig(workspace.root);
+    } catch {
+      return fail(reply, 'SCHEMA_INVALID', 'workspace configuration is invalid');
+    }
+    const { config, revision } = snapshot;
+    if (revision !== body.revision)
+      return fail(reply, 'REVISION_CONFLICT', 'The model settings changed.');
+    const disabledModels = (config.disabledModels ?? []).filter(
+      (entry) => entry.provider !== body.provider || !selected.has(entry.model),
+    );
+    if (!body.enabled) {
+      for (const model of selected) disabledModels.push({ provider: body.provider, model });
+    }
+    const written = writeConfigFields(workspace.root, { disabledModels }, revision);
+    if (!written.ok)
+      return fail(
+        reply,
+        written.conflict ? 'REVISION_CONFLICT' : 'SCHEMA_INVALID',
+        written.errors.join('; '),
+      );
+    workspace.config = written.config;
+    workspace.configRevision = written.revision;
+    current.setDisabledModels(disabledModels);
+    current.setModelContextWindows(written.config.modelContextWindows ?? [], written.revision);
+    return { disabledModels, revision: written.revision };
+  });
   const contextWindowBody = z.strictObject({
     revision: z.string().min(1).max(100),
     provider: Identifier,
@@ -1902,6 +1990,7 @@ async function createCorralServer(
     },
   );
 
+  const operationKey = (id: string, fingerprint: string) => JSON.stringify([id, fingerprint]);
   const modelOperations = new Map<
     string,
     { controller: AbortController; work: Promise<unknown> }
@@ -2228,7 +2317,7 @@ async function createCorralServer(
     reply?: FastifyReply,
   ) => {
     startOperation.run(id, fingerprint);
-    const key = JSON.stringify([id, fingerprint]);
+    const key = operationKey(id, fingerprint);
     const controller = new AbortController();
     const closed = () => {
       if (!reply?.raw.writableFinished) controller.abort();
@@ -2258,7 +2347,7 @@ async function createCorralServer(
     const previous = findOperation.get(id);
     if (previous && previous.fingerprint !== fingerprint)
       return fail(reply, 'REVISION_CONFLICT', 'This operation belongs to another request.');
-    const key = JSON.stringify([id, fingerprint]);
+    const key = operationKey(id, fingerprint);
     const active = modelOperations.get(key);
     let work = active?.work as Promise<T | ModelFailure> | undefined;
     if (previous && !previous.result_json && !work)
@@ -5296,6 +5385,58 @@ async function createCorralServer(
         (signal) => generateTitle(id, body, signal),
         ({ title, revision }) => ({ title, revision }),
       );
+    },
+  );
+  const promptSuggestions = new Map<string, string>();
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/prompt-suggestion',
+    async (request, reply) => {
+      reply.header('Cache-Control', 'private, no-store');
+      const source = parse(PromptSuggestionSource, request, reply);
+      if (!source) return reply;
+      const { sessionId } = request.params;
+      const current = () =>
+        !reply.raw.destroyed &&
+        !request.raw.aborted &&
+        ![...pendingStarts.values(), ...handoffStarts.values()].some(
+          (s) => s.sessionId === sessionId,
+        ) &&
+        currentSuggestionSource(coordinator, corrals.session(sessionId), source);
+      if (!registry || !current()) return { text: null };
+      const fingerprint = canonicalJson(['prompt_suggestion', sessionId, source.kind, source.id]);
+      const operationId = `prompt_suggestion_${createHash('sha256').update(fingerprint).digest('hex')}`;
+      const meeting = source.kind === 'round' ? await meetings.view(sessionId) : null;
+      if (meeting && !current()) return { text: null };
+      const turn = suggestionTurn(coordinator, sessionId, source, meeting);
+      if (!turn) return { text: null };
+      if (findOperation.get(operationId)) {
+        await modelOperations.get(operationKey(operationId, fingerprint))?.work;
+      } else {
+        await beginModelOperation(
+          operationId,
+          fingerprint,
+          async (signal) => {
+            const text = await suggestPrompt(
+              registry,
+              sessionId,
+              operationId,
+              turn,
+              current,
+              signal,
+            );
+            if (text) {
+              if (promptSuggestions.size >= 64) {
+                const oldest = promptSuggestions.keys().next().value;
+                if (oldest) promptSuggestions.delete(oldest);
+              }
+              promptSuggestions.set(operationId, text);
+            }
+            return { ok: true };
+          },
+          reply,
+        );
+      }
+      return { text: current() ? (promptSuggestions.get(operationId) ?? null) : null };
     },
   );
   app.patch<SessionParams>('/api/v1/sessions/:sessionId/triage', async (request, reply) => {

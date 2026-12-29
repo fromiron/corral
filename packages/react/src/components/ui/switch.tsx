@@ -23,6 +23,7 @@ import { cn } from '../../lib/utils.ts';
 
 interface SwitchProps extends HTMLAttributes<HTMLDivElement> {
   label: string;
+  labelHidden?: boolean;
   checked: boolean;
   /** Called by a click, the keyboard, or a drag released past the
    *  midpoint. Update `checked` here. */
@@ -68,11 +69,13 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
   (
     {
       label,
+      labelHidden = false,
       checked,
       onToggle,
       disabled = false,
       thumbTransition,
       size,
+      tabIndex = 0,
       className,
       'aria-describedby': describedBy,
       ...props
@@ -258,7 +261,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             onToggle();
           }}
           disabled={disabled}
-          tabIndex={0}
+          tabIndex={tabIndex}
           className={cn(
             'relative shrink-0 rounded-full cursor-pointer',
             'forced-colors:before:absolute forced-colors:before:inset-0 forced-colors:before:rounded-full forced-colors:before:border forced-colors:before:border-[ButtonText]',
@@ -327,6 +330,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             'trim-label transition-[color] duration-(--duration-fast)',
             sizeClasses.text,
             checked ? 'text-foreground' : 'text-muted-foreground',
+            labelHidden && 'sr-only',
           )}
         >
           {label}

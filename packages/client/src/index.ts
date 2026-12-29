@@ -1666,6 +1666,18 @@ export class RestCorralRepository implements CorralRepository {
     });
   }
 
+  promptSuggestion(
+    sessionId: string,
+    source: { kind: 'run' | 'round'; id: string },
+    signal?: AbortSignal,
+  ): Promise<{ text: string | null }> {
+    return this.http.json(`/sessions/${encodeURIComponent(sessionId)}/prompt-suggestion`, {
+      method: 'POST',
+      body: JSON.stringify({ kind: source.kind, id: source.id }),
+      signal,
+    });
+  }
+
   async getSession(sessionId: string): Promise<WorkSession | null> {
     const response = await this.http.request(`/sessions/${encodeURIComponent(sessionId)}`, {
       signal: this.http.receiptSignal(),
@@ -1886,6 +1898,7 @@ export interface ModelProfileView {
   modelName: string | null;
   releaseDate?: string;
   available: boolean;
+  disabled?: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
   reasoningCapabilities?: ReasoningCapabilities;
@@ -1898,7 +1911,7 @@ export interface ModelProfileView {
   subscriptionSupported: boolean | null;
 }
 
-/** A provider and its models, for the profile editor. No credentials or status. */
+/** A provider and its models, without credentials or sign-in status. */
 export interface CatalogProvider {
   providerId: string;
   name: string;
@@ -1960,8 +1973,19 @@ export interface ModelContextWindow {
   contextWindow: number;
 }
 
+export interface DecisionProvider {
+  provider: string;
+  name: string;
+  models?: { id: string; name: string }[];
+  dedicated: boolean;
+  shared: boolean;
+  canMove: boolean;
+}
+
 export interface ModelConfig {
   newMeetingJudge?: MeetingJudge;
+  decisionProviders?: DecisionProvider[];
+  disabledModels?: { provider: string; model: string }[];
   effectiveProfiles?: Record<string, ProfileContextResolution>;
   modelProfiles: ProfileConfig[];
   modelProviders: EndpointConfig[];
@@ -2001,6 +2025,15 @@ export class ModelsApi {
 
   meetingJudges(): Promise<MeetingJudgeOption[]> {
     return this.http.json('/meeting-judges');
+  }
+  setDecisionKey(
+    provider: string,
+    change: { key: string; accountId?: string } | { move: true } | null,
+  ): Promise<DecisionProvider[]> {
+    return this.http.json(
+      `/model-auth/${encodeURIComponent(provider)}/decision-key`,
+      change === null ? { method: 'DELETE' } : { method: 'PUT', body: JSON.stringify(change) },
+    );
   }
   newMeetingJudge(): Promise<{ choice: MeetingJudge | null; revision: string }> {
     return this.http.json('/settings/meeting-judge');
@@ -2145,6 +2178,15 @@ export class ModelsApi {
       method: 'PUT',
       body: JSON.stringify(change),
     });
+  }
+
+  setModelAvailability(change: {
+    revision: string;
+    provider: string;
+    models: string[];
+    enabled: boolean;
+  }): Promise<{ disabledModels: { provider: string; model: string }[]; revision: string }> {
+    return this.http.json('/model-availability', { method: 'PUT', body: JSON.stringify(change) });
   }
 
   /**

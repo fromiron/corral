@@ -139,14 +139,7 @@ const show = async (locale = 'en') => {
     root.render(
       <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
         <DesignKitProvider>
-          <ModelConnections
-            providers={[]}
-            catalog={[]}
-            profiles={[]}
-            config={config}
-            onMakeProfile={() => {}}
-            onOpenProfile={() => {}}
-          />
+          <ModelConnections providers={[]} catalog={[]} profiles={[]} config={config} />
         </DesignKitProvider>
       </IntlProvider>,
     ),
@@ -494,6 +487,36 @@ describe('External agents in the connection list', () => {
     );
     expect(coloredWords(ready)).toEqual([]);
     expect(discoverExternalAgentCatalog).toHaveBeenCalledExactlyOnceWith('agent_claude');
+  });
+
+  it('switches reported and manually added ACP models independently without removing them', async () => {
+    let current = agent({ customModels: ['private-model'] }, { catalog: reported });
+    fixture.automation = {
+      externalAgents: async () => ({ agents: [current], presets }),
+      configureExternalAgent: async (id, { modelAvailability }) => {
+        if (id !== current.agentId || !modelAvailability) throw new Error('Wrong agent or update');
+        const next = new Set(current.disabledModels);
+        if (modelAvailability.enabled) next.delete(modelAvailability.modelId);
+        else next.add(modelAvailability.modelId);
+        current = { ...current, disabledModels: [...next] };
+        return current;
+      },
+    };
+    await show();
+    await click(row('Claude Code ACP')?.querySelector('[data-connection-row]'));
+    const model = (id: string) =>
+      row('Claude Code ACP')?.querySelector(`[data-model="${id}"] [role="switch"]`);
+    await click(model('gemini-3-pro'));
+    await settle();
+    expect(model('gemini-3-pro')?.getAttribute('aria-checked')).toBe('false');
+    expect(model('gemini-3-flash')?.getAttribute('aria-checked')).toBe('true');
+    await click(model('private-model'));
+    await settle();
+    expect(model('private-model')?.getAttribute('aria-checked')).toBe('false');
+    await click(model('gemini-3-pro'));
+    await settle();
+    expect(current.disabledModels).toEqual(['private-model']);
+    expect(current.customModels).toEqual(['private-model']);
   });
 
   it('shows the newest reported model first without changing the agent default', async () => {

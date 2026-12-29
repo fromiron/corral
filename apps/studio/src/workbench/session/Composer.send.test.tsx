@@ -919,6 +919,170 @@ const saved: SessionEntry = {
   },
 };
 
+describe('AI next message suggestions', () => {
+  const entry = {
+    ...saved,
+    intent: 'next',
+    text: '/plan Move the settings',
+    state: 'started',
+    runId: ended.runId,
+  } as const;
+  const session = { ...baseSession, entries: [entry] };
+  const next = '설정 화면의 키보드 탐색부터 점검해 줘.';
+  const listen = (gate?: Gate) => {
+    const previous = fetch;
+    const requests: RequestInit[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url !== '/api/v1/sessions/session/prompt-suggestion') return previous(url, init);
+      requests.push(init);
+      await gate?.wait();
+      return Response.json({ text: next });
+    });
+    return requests;
+  };
+  afterEach(() => changePreferences({ promptSuggestions: false }));
+
+  it('asks once after completion and inserts an editable prediction without sending', async () => {
+    changePreferences({ promptSuggestions: true });
+    const f = await mount({ active: running, session });
+    const requests = listen();
+    await act(async () => f.box().focus());
+    await f.press({ key: 'Tab' });
+    expect(f.box().value).toBe('');
+    expect(requests).toHaveLength(0);
+    await f.render(ended);
+    await f.render({ ...ended });
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0]?.body))).toEqual({ kind: 'run', id: ended.runId });
+    expect(f.container.textContent).toContain(next);
+    await f.press({ key: 'Tab', isComposing: true });
+    await f.press({ key: 'Tab', keyCode: 229 });
+    await f.press({ key: 'Tab', shiftKey: true });
+    await f.press({ key: 'ArrowRight', ctrlKey: true });
+    expect(f.box().value).toBe('');
+    await f.press({ key: 'Tab' });
+    expect(f.box().value).toBe(next);
+    expect(f.box().selectionStart).toBe(next.length);
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(f.sendCommand).not.toHaveBeenCalled();
+  });
+
+  it('makes no prediction by default or when enabling suggestions on a past answer', async () => {
+    const f = await mount({ active: running, session });
+    const requests = listen();
+    await act(async () => f.box().focus());
+    await f.render(ended);
+    await act(async () => changePreferences({ promptSuggestions: true }));
+    await f.press({ key: 'Tab' });
+    expect(f.box().value).toBe('');
+    expect(requests).toEqual([]);
+  });
+
+  it('waits for the conversation to be visible and drops the prediction when another run starts', async () => {
+    changePreferences({ promptSuggestions: true });
+    const f = await mount({ active: running, session });
+    const gate = new Gate();
+    const requests = listen(gate);
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    try {
+      await act(async () => void window.dispatchEvent(new Event('blur')));
+      await f.render(ended);
+      expect(requests).toHaveLength(0);
+      focused.mockReturnValue(true);
+      await act(async () => void window.dispatchEvent(new Event('focus')));
+      expect(requests).toHaveLength(1);
+      await f.render({ ...running, runId: 'another', requestId: 'another' });
+      expect(requests[0]?.signal?.aborted).toBe(true);
+    } finally {
+      focused.mockRestore();
+      await act(async () => gate.open());
+    }
+    expect(f.container.textContent).not.toContain(next);
+    expect(f.box().value).toBe('');
+  });
+
+  it('ignores a click during IME composition and leaves a dismissed prediction out of the draft', async () => {
+    changePreferences({ promptSuggestions: true });
+    const f = await mount({ active: running, session });
+    const requests = listen();
+    await act(async () => f.box().focus());
+    await f.render(ended);
+    const insert = f.container.querySelector<HTMLButtonElement>(
+      `button[aria-label="${messages.Composer.prompts.insert}"]`,
+    );
+    if (!insert) throw new Error('Missing suggestion button');
+    await act(async () => {
+      f.box().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      insert.click();
+    });
+    expect(f.box().value).toBe('');
+    await act(async () => {
+      f.box().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(f.container.textContent).toContain(next);
+    await f.press({ key: 'Escape' });
+    await f.render({ ...ended });
+    expect(f.container.textContent).not.toContain(next);
+    await f.press({ key: 'Tab' });
+    expect(f.box().value).toBe('');
+    expect(requests).toHaveLength(1);
+  });
+
+  it('cancels the pending prediction on typing and discards a late response after clearing', async () => {
+    changePreferences({ promptSuggestions: true });
+    const f = await mount({ active: running, session });
+    const gate = new Gate();
+    const requests = listen(gate);
+    await act(async () => f.box().focus());
+    await f.render(ended);
+    try {
+      expect(gate.waiting).toBe(1);
+      await f.type('My own question');
+      expect(requests[0]?.signal?.aborted).toBe(true);
+      await f.type('');
+    } finally {
+      await act(async () => gate.open());
+    }
+    await f.press({ key: 'Tab' });
+    expect(f.box().value).toBe('');
+    expect(requests).toHaveLength(1);
+  });
+});
+
+it('completes only plain previous requests at the end of the draft', async () => {
+  const entry = { ...saved, intent: 'next', state: 'started', runId: ended.runId } as const;
+  const f = await mount({
+    active: ended,
+    session: {
+      ...baseSession,
+      entries: [
+        { ...entry, entryId: 'one', text: 'Check the mobile layout' },
+        { ...entry, entryId: 'two', text: 'Check @private.txt' },
+        {
+          ...entry,
+          entryId: 'three',
+          text: 'Check the diagram',
+          attachments: [createTextAttachment('notes.txt', 'text/plain', 'Notes')],
+        },
+        { ...entry, text: 'Review the result' },
+      ],
+    },
+  });
+  await f.type('Check');
+  expect(f.box().getAttribute('aria-autocomplete')).toBe('inline');
+  f.box().setSelectionRange(1, 3);
+  await f.press({ key: 'ArrowRight' });
+  expect(f.box().value).toBe('Check');
+  await act(async () => {
+    f.box().setSelectionRange(5, 5);
+    f.box().dispatchEvent(new KeyboardEvent('keyup', { key: 'End', bubbles: true }));
+  });
+  expect(f.box().getAttribute('aria-autocomplete')).toBe('inline');
+  await f.press({ key: 'ArrowRight' });
+  expect(f.box().value).toBe('Check the mobile layout');
+  expect(f.startRun).not.toHaveBeenCalled();
+});
+
 /** What Send says it does now, read with its name. */
 function sendWhy(container: HTMLElement) {
   return (

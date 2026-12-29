@@ -50,7 +50,7 @@ function remember(key: string | null, message: Message) {
   }
 }
 
-function received(view: MeetingView, commandId: string, mode: 'mock' | 'live') {
+export function received(view: MeetingView, commandId: string, mode: 'mock' | 'live') {
   return (
     (view.queued?.commandId === commandId && view.queued.mode === mode) ||
     view.rounds.some(

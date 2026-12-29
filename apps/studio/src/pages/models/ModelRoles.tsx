@@ -97,10 +97,9 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
         {newAdvisor ? (
           <RoleModel
             label={t('advisorModel')}
-            value={{ modelProfile: newAdvisor }}
+            value={newAdvisor}
             profiles={profiles}
-            plain
-            onChange={(model) => changePreferences({ newAdvisor: model.modelProfile })}
+            onChange={(model) => changePreferences({ newAdvisor: model })}
           />
         ) : null}
         <Switch
@@ -109,7 +108,7 @@ export function ModelRoles({ profiles: listed }: { profiles: ModelProfileView[] 
           checked={Boolean(newAdvisor)}
           onToggle={() =>
             changePreferences({
-              newAdvisor: newAdvisor ? null : modelChoiceFor(null, profiles).modelProfile,
+              newAdvisor: newAdvisor ? null : modelChoiceFor(null, profiles),
             })
           }
         />
@@ -149,7 +148,6 @@ function RoleModel({
   value,
   profiles,
   agents,
-  plain = false,
   readOnly = false,
   disabled = false,
   onChange,
@@ -158,7 +156,6 @@ function RoleModel({
   value: ModelChoice;
   profiles: ProfileInfo[];
   agents?: Parameters<typeof AutoModelMenu>[0]['agents'];
-  plain?: boolean;
   readOnly?: boolean;
   disabled?: boolean;
   onChange: (model: ModelChoice) => void;
@@ -170,7 +167,7 @@ function RoleModel({
       value={value}
       profiles={profiles}
       {...(agents ? { agents } : {})}
-      showReasoning={!plain}
+      showReasoning
       readOnly={readOnly}
       disabled={disabled}
       open={open}

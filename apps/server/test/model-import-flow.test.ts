@@ -94,7 +94,7 @@ describe('import through the authenticated model settings API', () => {
     expect((await commit('2')).status).toBe(200);
   });
 
-  it('previews chosen file, explicitly copies key, saves atomically and reads profiles back', async () => {
+  it('imports an endpoint and its chosen key without creating named profiles', async () => {
     const { workspace, configDir, request } = await start();
     const path = join(temp(), 'models.json');
     const secret = 'test-private-import-secret';
@@ -129,6 +129,8 @@ describe('import through the authenticated model settings API', () => {
     expect(JSON.stringify(saved.body)).not.toContain(secret);
     const config = await request('/model-config');
     expect(config.body.modelProfiles).toEqual(saved.body.modelProfiles);
+    expect(config.body.modelProfiles).toEqual(FAKE_PROFILES);
+    expect(config.body.usingDefaults).toBe(true);
     expect(readFileSync(join(workspace, '.corral-state', 'config.json'), 'utf8')).not.toContain(
       secret,
     );
@@ -142,6 +144,8 @@ describe('import through the authenticated model settings API', () => {
     const profiles = await request('/model-profiles');
     expect(profiles.body.find((p: { provider: string }) => p.provider === provider)).toMatchObject({
       available: true,
+      source: 'connection',
+      profileId: preview.body.candidates[0].profileId,
       reasoning: false,
     });
     expect(
@@ -170,6 +174,7 @@ describe('import through the authenticated model settings API', () => {
       selected: [{ id: '0', copyKey: false }],
     });
     expect(saved.status).toBe(200);
+    expect(saved.body.modelProfiles).toEqual(FAKE_PROFILES);
     const profiles = await request('/model-profiles');
     expect(
       profiles.body.find(

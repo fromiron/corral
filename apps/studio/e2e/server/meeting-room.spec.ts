@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
+import { fauxAssistantMessage } from '@corral/server/testing';
 import { Gate, simulatedReply } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import { waitForStill } from '../flow/probe.ts';
@@ -15,7 +16,13 @@ import {
   recipients,
   takeNotes,
 } from '../meetings.ts';
-import { chooseModel, newConversation, requestBox } from '../workbench.ts';
+import {
+  chooseModel,
+  closeSettings,
+  newConversation,
+  openSettings,
+  requestBox,
+} from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 // only model replies are simulated. Creation, conversation, decisions and handoffs
@@ -1276,6 +1283,112 @@ test.describe('secretary failure', () => {
     await page.screenshot({ path: test.info().outputPath('meeting-minutes-failure.png') });
     expect(corral.errors).toEqual([]);
   });
+});
+
+test.describe('meeting images', () => {
+  test.use({ live: true, codexLogin: true, imageInput: true, meetingScores: [0.1, 0.9, 0.1] });
+
+  test('pastes a clipboard image and shows the message before the meeting acknowledges it', async ({
+    page,
+    context,
+    corral,
+  }) => {
+    await corral.open('/');
+    const settings = await openSettings(page);
+    await settings.getByRole('switch', { name: 'AI message suggestions' }).click();
+    await closeSettings(page);
+    const id = await createMeeting(page, corral, false);
+    const prediction = 'Which labels in the diagram need a closer look?';
+    let sawImage = false;
+    corral.fake?.setResponses([
+      (input) => {
+        sawImage = input.messages.some(
+          (message) =>
+            Array.isArray(message.content) && message.content.some((part) => part.type === 'image'),
+        );
+        return fauxAssistantMessage('I can see the diagram.');
+      },
+      fauxAssistantMessage(
+        '{"decisionPoints":[],"agreements":[],"remainingDissent":[],"unverifiedFacts":[]}',
+      ),
+      fauxAssistantMessage(prediction),
+    ]);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: corral.server.url,
+    });
+    await page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 16;
+      canvas.getContext('2d')?.fillRect(0, 0, 8, 8);
+      const png = await new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('No PNG')))),
+      );
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    });
+    const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+    const prompt = 'Describe this diagram';
+    await box.fill(prompt);
+    await box.press('ControlOrMeta+v');
+    await expect(page.getByRole('button', { name: 'Remove image pasted-image.png' })).toBeVisible();
+    await expect(box).toHaveValue(prompt);
+    const sendRound = new Gate();
+    await page.route('**/meeting/rounds', async (route) => {
+      await sendRound.wait();
+      await route.continue();
+    });
+    await box.press('Enter');
+    const timeline = page.getByTestId('chat-timeline');
+    try {
+      await expect.poll(() => sendRound.waiting).toBe(1);
+      await expect(timeline.getByText(prompt, { exact: true })).toBeVisible();
+      await expect(timeline).toContainText('pasted-image.png');
+      await expect(box).toHaveValue('');
+    } finally {
+      sendRound.open();
+    }
+    await finishReplies(page, id, 0);
+    expect(sawImage).toBe(true);
+    expect((await meeting(page, id)).rounds[0]?.images).toMatchObject([
+      { name: 'pasted-image.png', width: 32, height: 16 },
+    ]);
+    await expect(timeline.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Insert suggestion' })).toBeVisible();
+    await box.press('Tab');
+    await expect(box).toHaveValue(prediction);
+    expect((await meeting(page, id)).rounds).toHaveLength(1);
+    expect(corral.errors).toEqual([]);
+  });
+});
+
+test('reads working and committed changes from a meeting without leaving its draft', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const { source } = await checkedProject(page, corral);
+  writeFileSync(join(source, 'notes/main.md'), 'GET /v1/items\nGET /v2/items\n');
+  await createMeeting(page, corral, false);
+  const box = page.getByRole('textbox', { name: 'Meeting message', exact: true });
+  await box.fill('Compare the two APIs');
+  const actions = page
+    .getByRole('banner')
+    .getByRole('button', { name: 'Actions for Dinner chat', exact: true });
+  await actions.click();
+  await page.getByRole('menuitem', { name: 'Git history and changes' }).click();
+  const git = page.getByRole('dialog', { name: 'Git history and changes' });
+  await git.getByRole('button', { name: /notes\/main.md/ }).click();
+  await expect(git).toContainText('GET /v2/items');
+  await expect(git.getByRole('button', { name: /Stage|Commit|Push|Pull/ })).toHaveCount(0);
+  await git.getByRole('tab', { name: 'Commits' }).click();
+  await git.getByRole('button', { name: /base/ }).click();
+  await git.getByRole('button', { name: /notes\/main.md/ }).click();
+  await expect(git).toContainText('GET /v1/items');
+  await page.keyboard.press('Escape');
+  await expect(git).toBeHidden();
+  await expect(actions).toBeFocused();
+  await expect(box).toHaveValue('Compare the two APIs');
+  expect(corral.errors).toEqual([]);
 });
 
 test.describe('meeting judge in a connected workspace', () => {

@@ -80,6 +80,7 @@ import {
   type StashRefusal,
   usePromptStash,
 } from '../promptStash.ts';
+import { usePromptSuggestion } from '../promptSuggestion.ts';
 import { ReviewSetup } from '../ReviewSetup.tsx';
 import {
   clearSentComposerDraft,
@@ -145,6 +146,7 @@ import { useMainReceiver } from './composer/useRunState.ts';
 import { useSendQueuedNow } from './composer/useSendQueuedNow.ts';
 import { useSessionSettings } from './composer/useSessionSettings.ts';
 import { useSubmission } from './composer/useSubmission.ts';
+import { type OnSent, useSendPreview } from './OutgoingMessage.tsx';
 import { useTrayStore } from './pendingTrayState.ts';
 import { useCommandSending, useStopAsks } from './useActivity.ts';
 import { pendingWork, type ResultActions, type WorkResponse } from './WorkResponse.tsx';
@@ -208,7 +210,7 @@ function SessionComposer({
   queued: SessionEntry[];
   onChange: () => void;
   /** The person sent. The conversation follows the end again. */
-  onSent?: () => void;
+  onSent?: OnSent;
   onGoalShown?: () => void;
   reference: FileReference | null;
   onReferenceUsed: () => void;
@@ -447,6 +449,12 @@ function SessionComposer({
     }
   }
   const { text, attachments, setAttachments, takeBack } = draft;
+  const { preview, onEdit, visibleText } = useSendPreview(
+    session.sessionId,
+    text,
+    draft.draftRevision,
+    onSent,
+  );
   useEffect(() => {
     if (recoveredEdit) return stageEdit(recoveredEdit);
     if (edited && (editError || !consumeEdit(edited, takeBack))) return;
@@ -528,6 +536,7 @@ function SessionComposer({
       live,
       profiles,
       choice,
+      advisor: withAssistant || advisorUnknown ? null : advisor,
       choiceUnread: unreadChoice,
       draft,
       steerTarget,
@@ -572,7 +581,7 @@ function SessionComposer({
     setError,
   };
 
-  const submit = async (submission: ComposerSend, checking = false) => {
+  const submit = async (submission: ComposerSend, checking = false, commandId?: string) => {
     const { input, settings, withdrawal } = submission;
     const checkOnly = () =>
       checking &&
@@ -589,6 +598,7 @@ function SessionComposer({
         checkOnly,
         commands: {
           ...commands,
+          newId: commandId ? () => commandId : commands.newId,
           remember: (command, withdrawal) => {
             if (input.intent === 'steer') {
               steerCommandId = command.commandId;
@@ -646,6 +656,7 @@ function SessionComposer({
       else setNotice(tGoal('none'));
     }
     if (mounted.current) setLowered(outcome.lowered);
+    return outcome.sent;
   };
 
   const lastPick = useRef<SendKeyRole>('send');
@@ -719,45 +730,69 @@ function SessionComposer({
       if (revision !== draft.revision()) return;
     }
     if (remembered === undefined) return;
-    // Whether the advisor rides along is not known: the session is read first, or nothing goes.
-    if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
-      if (mounted.current) setError(tc('advisor.unconfirmedSend'));
-      return;
+    const outgoing =
+      !goalControl && (how.intent === 'next' || how.intent === 'steer')
+        ? {
+            commandId: newCommandId(),
+            text: body,
+            kind: how.intent,
+            attachments,
+            images: how.intent === 'next' ? images : [],
+          }
+        : undefined;
+    const finish = preview(outgoing);
+    let accepted = false;
+    try {
+      // Whether the advisor rides along is not known: the session is read first, or nothing goes.
+      if (!goalControl && advisorUnknown && !(await recheckAdvisor())) {
+        if (mounted.current) setError(tc('advisor.unconfirmedSend'));
+        return;
+      }
+      lastPick.current = pick;
+      if (!goalControl && (readOnly || admits(how.intent))) {
+        setBusy(true);
+        const ready = readOnly ? await admission.dropCopy() : await admission.admit();
+        if (!mounted.current) return;
+        setBusy(false);
+        if (!ready) return;
+        if (readOnly) setWorkPlace('direct');
+      }
+      accepted = await submit(
+        {
+          stamp,
+          settings: {
+            ownActive: ownActive ? { runId: ownActive.runId } : null,
+            choice,
+            tools: draft.tools,
+            throughRunId,
+            ...(how.intent === 'next' && returnCompaction.chosen ? { compact: true } : {}),
+          },
+          input: {
+            body,
+            intent: goalControl ? 'next' : how.intent,
+            delivery: how.delivery,
+            steerTarget,
+            references,
+            attachments,
+            images,
+            permissionMode: how.intent === 'queue' ? (remembered ?? undefined) : undefined,
+            ...(draft.skill
+              ? {
+                  invokedSkill: {
+                    resourceHash: draft.skill.resourceHash,
+                    entry: draft.skill.entry,
+                  },
+                }
+              : {}),
+            revision,
+          },
+        },
+        false,
+        outgoing?.commandId,
+      );
+    } finally {
+      finish(accepted);
     }
-    onSent?.();
-    lastPick.current = pick;
-    if (!goalControl && (readOnly || admits(how.intent))) {
-      setBusy(true);
-      const ready = readOnly ? await admission.dropCopy() : await admission.admit();
-      if (!mounted.current) return;
-      setBusy(false);
-      if (!ready) return;
-      if (readOnly) setWorkPlace('direct');
-    }
-    await submit({
-      stamp,
-      settings: {
-        ownActive: ownActive ? { runId: ownActive.runId } : null,
-        choice,
-        tools: draft.tools,
-        throughRunId,
-        ...(how.intent === 'next' && returnCompaction.chosen ? { compact: true } : {}),
-      },
-      input: {
-        body,
-        intent: goalControl ? 'next' : how.intent,
-        delivery: how.delivery,
-        steerTarget,
-        references,
-        attachments,
-        images,
-        permissionMode: how.intent === 'queue' ? (remembered ?? undefined) : undefined,
-        ...(draft.skill
-          ? { invokedSkill: { resourceHash: draft.skill.resourceHash, entry: draft.skill.entry } }
-          : {}),
-        revision,
-      },
-    });
   };
 
   const first = useTranslations('FirstRequest');
@@ -1004,7 +1039,10 @@ function SessionComposer({
     paste.onEdit();
     write(value);
   };
-  const onText = (value: string) => applyText(value, input.current?.selectionStart ?? null);
+  const onText = (value: string) => {
+    onEdit(value);
+    applyText(value, input.current?.selectionStart ?? null);
+  };
 
   const runNumber = (runId: string) => runs.findIndex((run) => run.runId === runId) + 1;
   const destination = recovering
@@ -1515,14 +1553,36 @@ function SessionComposer({
       line={going ? null : admission.line}
     />
   );
+  const suggestion = usePromptSuggestion(
+    { session, runs, runsListed },
+    {
+      text,
+      predict: prefs.promptSuggestions && runMode === 'live',
+      available:
+        !going &&
+        !holder &&
+        !unlistedRunId &&
+        !queued.length &&
+        !attachBusy &&
+        !admission.busy &&
+        !stashing &&
+        !refusal &&
+        !draft.skill &&
+        !attachments.length &&
+        !images.length &&
+        !references.length &&
+        !missingChips.length,
+    },
+  );
   const compose = (
     <ComposerCard
       stop={stop}
       label={t('requestLabel')}
       placeholder={withAssistant ? ta('ask') : tc('placeholder')}
+      suggestion={suggestion}
       describedBy={destinationId}
       inputRef={input}
-      text={text}
+      text={visibleText}
       onText={onText}
       onKeyDown={(event) => {
         if (!event.nativeEvent.isComposing && event.keyCode !== 229 && isStashChord(event)) {
@@ -1648,6 +1708,18 @@ function SessionComposer({
             <span className="text-caption text-muted-foreground">
               {feedbackText('limit', { count: effectiveContinuationLimit({}) })}
             </span>
+          ) : null}
+          {availability.advisorReasoningBlocked ? (
+            <ComposerSurface.Notice
+              role="alert"
+              status="warning"
+              contrast="high"
+              title={tc('advisor.reasoningUnsupported')}
+            >
+              <Button disabled={busy} onClick={openAdvisorControl}>
+                {tRefusal('chooseAdvisor')}
+              </Button>
+            </ComposerSurface.Notice>
           ) : null}
           <ComposerNotices
             sessionId={session.sessionId}

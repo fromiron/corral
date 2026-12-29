@@ -192,7 +192,7 @@ export const openProjectSettings = (page: Page, project = 'My project') =>
 /** In Settings › Models: one of its groups; Connections says how many there are after its name. */
 export async function modelSettingsGroup(
   page: Page,
-  name: 'Connections' | 'Profiles' | 'Image generation' | 'Local AI',
+  name: 'Connections' | 'Image generation' | 'Local AI',
 ) {
   const group = settingsScreen(page).getByRole('region', { name: new RegExp(`^${name}( \\d+)?$`) });
   await expect(group).toBeVisible();
@@ -222,12 +222,6 @@ export async function addConnection(page: Page, provider?: string) {
   await expect(face).toBeVisible();
   return face;
 }
-
-/**
- * In Settings › Models: the list of named profiles, edited in place (each row a name and a model;
- * Save and Cancel show once something changed).
- */
-export const editModels = (page: Page) => modelSettingsGroup(page, 'Profiles');
 
 /**
  * Chooses a model in a form's model field (a meeting participant,

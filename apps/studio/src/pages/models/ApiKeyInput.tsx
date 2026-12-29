@@ -1,7 +1,37 @@
-import { Button, Input } from '@corral/react/components';
+import { Button, Input, InputField, InputGroup } from '@corral/react/components';
 import { Eye, EyeOff } from '@corral/react/icons';
 import { useEffect, useId, useState } from 'react';
 import { useTranslations } from 'use-intl';
+
+export function DecisionAccountInput({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  const t = useTranslations('Meetings.judge');
+  return (
+    <div className="grid gap-1">
+      <InputGroup className="w-full">
+        <InputField
+          index={0}
+          label={t('accountId')}
+          pattern="[a-fA-F0-9]{32}"
+          title={t('accountHint')}
+          value={value}
+          onChange={(value) => onChange(value.trim())}
+          disabled={disabled}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </InputGroup>
+      <p className="m-0 pl-2.5 text-caption text-muted-foreground">{t('accountHint')}</p>
+    </div>
+  );
+}
 
 /** Only reveals the value being entered; stored credentials are never loaded into this field. */
 export function ApiKeyInput({

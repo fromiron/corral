@@ -500,6 +500,33 @@ it('stopping live notes cancels the ACP secretary and leaves the posted Pi reply
   }, wait);
 });
 
+it('keeps disabled ACP model IDs scoped to their registration and blocks saved choices before launch', async () => {
+  const first = await f.registerFixture();
+  const second = await f.registerFixture();
+  const configure = (modelId: string, enabled: boolean) =>
+    f.api().configureExternalAgent(first.agentId, { modelAvailability: { modelId, enabled } });
+  await f.api().configureExternalAgent(first.agentId, { customModels: ['gemini-pro', 'other'] });
+  await configure('gemini-pro', false);
+  await configure('other', false);
+  await f.restart();
+  const agents = (await f.api().externalAgents()).agents;
+  expect(agents.find((a) => a.agentId === first.agentId)).toMatchObject({
+    customModels: ['gemini-pro', 'other'],
+    disabledModels: ['gemini-pro', 'other'],
+  });
+  expect(agents.find((a) => a.agentId === second.agentId)?.disabledModels ?? []).toEqual([]);
+  const saved = f.external(first.agentId, '@say configured', true, {
+    model: { configId: 'model', value: 'gemini-pro' },
+  });
+  expect(await f.start(saved)).toMatchObject({
+    runId: null,
+    receipt: { error: { code: 'CAPABILITY_DENIED', message: expect.stringMatching(/off/i) } },
+  });
+  expect(f.log()).toEqual([]);
+  expect((await configure('gemini-pro', true)).disabledModels).toEqual(['other']);
+  expect((await f.finish(f.start(saved))).status).toBe('succeeded');
+});
+
 it('applies an edited ACP environment to a fresh process on the next request', async () => {
   const agent = await f.registerScript(`
     import { appendFileSync } from 'node:fs';

@@ -4,7 +4,7 @@ import type { Locator, Page } from '@playwright/test';
 import { modelSettingsGroup } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
-test.use({ live: true, reasoningApi: true });
+test.use({ live: true, reasoningApi: true, codexLogin: true });
 
 /** Settings › Models › Connections › Add provider → Import from another tool's settings. */
 async function openImport(page: Page) {
@@ -32,6 +32,9 @@ test('Settings imports selected models and keeps reasoning capability', async ({
     'model = "gpt-test-a"\nmodel_provider = "openai"\nmodel_reasoning_effort = "high"',
   );
   await corral.open('/settings/models');
+  const savedProfiles = () =>
+    page.evaluate(async () => (await (await fetch('/api/v1/model-config')).json()).modelProfiles);
+  const before = await savedProfiles();
   const dialog = await openImport(page);
   await dialog
     .getByRole('tablist', { name: 'Source', exact: true })
@@ -48,18 +51,22 @@ test('Settings imports selected models and keeps reasoning capability', async ({
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  const imported = (await modelSettingsGroup(page, 'Profiles')).getByRole('button', {
-    name: /^Model of import-[0-9a-f]+: /,
-  });
-  await expect(imported).toHaveAccessibleName(/: Test A · Not connected$/);
+  const checkConnection = async () => {
+    const openai = (await modelSettingsGroup(page, 'Connections')).getByRole('article', {
+      name: 'OpenAI',
+      exact: true,
+    });
+    await openai.getByRole('button', { expanded: false }).click();
+    const model = openai.getByRole('listitem').filter({ hasText: 'Test A' });
+    await expect(model.getByRole('switch', { name: 'Use Test A' })).toBeChecked();
+    await expect(model.getByRole('button', { name: 'Remove Test A from favorites' })).toBeVisible();
+    await expect(model).toContainText(/Reasoning: .*High/);
+    expect(await savedProfiles()).toEqual(before);
+  };
+  await checkConnection();
   await page.reload();
-  await expect(
-    (await modelSettingsGroup(page, 'Profiles')).getByRole('button', {
-      name: /^Model of import-[0-9a-f]+: /,
-    }),
-  ).toHaveAccessibleName(/: Test A · Not connected$/);
+  await checkConnection();
   // The models.dev catalog is under the Connections menu.
-  await modelSettingsGroup(page, 'Connections');
   await page.getByRole('button', { name: 'More connection actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'models.dev catalog', exact: true }).click();
   const catalog = page.getByRole('dialog', { name: 'models.dev catalog', exact: true });

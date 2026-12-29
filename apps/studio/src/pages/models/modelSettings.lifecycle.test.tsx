@@ -277,14 +277,7 @@ describe('connections with the real settings tasks', () => {
     }),
   ];
   const tab = () => (
-    <ModelConnections
-      providers={connected}
-      catalog={[]}
-      profiles={[]}
-      config={config}
-      onMakeProfile={vi.fn()}
-      onOpenProfile={vi.fn()}
-    />
+    <ModelConnections providers={connected} catalog={[]} profiles={[]} config={config} />
   );
   const row = (name: string) =>
     document.querySelector<HTMLElement>(`article[aria-label="${name}"] [data-connection-row]`);

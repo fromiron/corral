@@ -1913,8 +1913,54 @@ async function typeDraft(text: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await settle();
+  return input;
 }
 const draft = () => (composer()?.querySelector('textarea') as HTMLTextAreaElement | null)?.value;
+
+it.each(['Then check keyboard access', 'Check the color contrast'])(
+  'shows a request before preparation returns and keeps a new draft of "%s" through confirmation',
+  async (next) => {
+    const world = await createShellWorld();
+    const ready = Promise.withResolvers<void>();
+    const prepare = world.transport.prepareRun;
+    world.transport.prepareRun = async (...args) => {
+      await ready.promise;
+      return prepare(...args);
+    };
+    await open(world, `/sessions/${world.sessionId}`);
+    const input = await typeDraft('Check the color contrast');
+    const timeline = () => document.querySelector('[data-testid="chat-timeline"]');
+    await key(input, { key: 'Enter' });
+    expect(timeline()?.textContent).toContain('Check the color contrast');
+    expect(draft()).toBe('');
+    await typeDraft(next);
+    expect(draft()).toBe(next);
+    await act(async () => ready.resolve());
+    await until(() => !!timeline()?.querySelector('[data-testid^="entry-"]'));
+    expect(timeline()?.textContent?.match(/Check the color contrast/g)).toHaveLength(1);
+    expect(draft()).toBe(next);
+  },
+);
+
+it('restores the original draft and removes the tentative message on preparation refusal', async () => {
+  const world = await createShellWorld();
+  const ready = Promise.withResolvers<void>();
+  world.transport.prepareRun = async () => {
+    await ready.promise;
+    return {
+      ready: false,
+      problems: [{ code: 'RESOURCE_CAPACITY', field: 'model', message: 'No capacity' }],
+    };
+  };
+  await open(world, `/sessions/${world.sessionId}`);
+  const input = await typeDraft('Check this request');
+  const timeline = () => document.querySelector('[data-testid="chat-timeline"]');
+  await key(input, { key: 'Enter' });
+  expect(timeline()?.textContent).toContain('Check this request');
+  await act(async () => ready.resolve());
+  await until(() => draft() === 'Check this request');
+  expect(timeline()?.textContent).not.toContain('Check this request');
+});
 
 it('attaches a paste beyond the remaining budget and preserves the draft on refusal', async () => {
   const world = await createShellWorld();

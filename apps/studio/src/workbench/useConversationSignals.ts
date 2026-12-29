@@ -94,8 +94,12 @@ function onViewingChange(listener: () => void) {
 }
 const viewing = () => document.visibilityState === 'visible' && document.hasFocus();
 
+export function useViewingConversation() {
+  return useSyncExternalStore(onViewingChange, viewing, () => false);
+}
+
 export function useConversationVisit(api: VisitApi | null, sessionId: string) {
-  const visible = useSyncExternalStore(onViewingChange, viewing, () => false);
+  const visible = useViewingConversation();
   const visit = useMemo(() => {
     const sent = new Set<string | null>();
     return (ref: CompletionRef | null) => {

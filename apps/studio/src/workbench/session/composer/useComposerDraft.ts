@@ -586,6 +586,7 @@ export function useComposerDraft({
     picked,
     setPicked,
     missing,
+    draftRevision,
     revision: () => draftRevision.current,
   };
 }

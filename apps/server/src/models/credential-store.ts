@@ -6,9 +6,8 @@ import { z } from 'zod';
 import { ensurePrivateDirectory, protectPrivatePaths } from '../private-files.ts';
 import { credentialsDamaged } from '../startup-errors.ts';
 
-// pi-ai's CredentialStore on one file (0600, in a 0700 directory). Writes go through
-// `modify`, one provider at a time, and replace the file atomically. Nothing here logs or
-// returns a token except to pi-ai, which resolves request auth from it.
+// Pi's CredentialStore and Decisions keys share a 0600 file in a 0700 directory.
+// Serialize changes per provider and replace the file atomically.
 
 const credentialMap = z.record(
   z.string(),
@@ -30,6 +29,13 @@ const credentialMap = z.record(
 interface FileShape {
   version: 1;
   credentials: Record<string, Credential>;
+}
+
+// A slash cannot occur in a provider or endpoint ID.
+export const decisionKeyId = (provider: string) => `decisions/${provider}`;
+
+export interface ModelCredentialStore extends CredentialStore {
+  moveToDecisions?(provider: string): Promise<boolean>;
 }
 
 export class FileCredentialStore implements CredentialStore {
@@ -76,6 +82,19 @@ export class FileCredentialStore implements CredentialStore {
       const data = this.load();
       delete data.credentials[providerId];
       this.save(data);
+    });
+  }
+
+  moveToDecisions(provider: string): Promise<boolean> {
+    return this.serialize(provider, async () => {
+      const data = this.load();
+      const current = data.credentials[provider];
+      const target = decisionKeyId(provider);
+      if (current?.type !== 'api_key' || !current.key || data.credentials[target]) return false;
+      data.credentials[target] = current;
+      delete data.credentials[provider];
+      this.save(data);
+      return true;
     });
   }
 

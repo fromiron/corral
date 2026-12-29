@@ -50,7 +50,12 @@ function returnFocus(opener: Element | null) {
   if (!view) return;
   let checks = 0;
   const settle = () => {
-    if (document.querySelector(SCREEN)) return true;
+    if (
+      typeof document === 'undefined' ||
+      document.defaultView !== view ||
+      document.querySelector(SCREEN)
+    )
+      return true;
     if (document.activeElement === document.body)
       (usable(opener) ?? fallbackFocus())?.focus({ preventScroll: true });
     return ++checks > 15;

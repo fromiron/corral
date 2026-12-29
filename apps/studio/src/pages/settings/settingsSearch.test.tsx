@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { registeredCommands } from '../../commandRegistry.ts';
 import { holdCheck } from '../../workbench/checkHandoff.ts';
 import { settingsOpenState } from '../../workbench/navigation.ts';
+import { findSettings } from '../../workbench/settingsIndex.ts';
 import { createShellWorld, mountShell, stubBrowser } from '../session/sessionShell.fixture.tsx';
 
 beforeEach(() => {
@@ -258,6 +259,24 @@ it('reveals a cleanup rule and the project history by their other-language names
     expect(posts).toEqual([]);
   } finally {
     await shell.unmount();
+  }
+});
+
+it('finds connection settings in both languages without listing a chat profile editor', () => {
+  const available = {
+    desktop: false,
+    server: true,
+    project: true,
+    serverVersion: true,
+    models: true,
+    tools: true,
+  };
+  for (const locale of [enMessages, koMessages]) {
+    const results = findSettings(locale.Models.parts.connections, available);
+    expect(results.some((row) => row.id === 'models:connections')).toBe(true);
+  }
+  for (const query of ['Profiles', '프로필']) {
+    expect(findSettings(query, available).filter((row) => row.section === 'models')).toEqual([]);
   }
 });
 

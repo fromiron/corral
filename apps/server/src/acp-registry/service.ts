@@ -22,6 +22,7 @@ import {
   InstallAcpRegistryAgent,
   RegisterExternalAgent,
   UpdateExternalAgent,
+  updatedAgentAvailability,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import { conflict, FeatureError, missing } from '../repo-config/routes.ts';
@@ -258,7 +259,15 @@ export class AgentRegistry {
         'CAPABILITY_DENIED',
         'ACP model and reasoning settings must name different options',
       );
-    return this.get(binding.externalAgentId);
+    const agent = this.get(binding.externalAgentId);
+    const selected = binding.externalAgentConfig?.model.value;
+    if (selected && agent.disabledModels?.includes(selected))
+      throw new FeatureError(
+        403,
+        'CAPABILITY_DENIED',
+        'This agent model is off. Enable it in Settings → Models → Connections or choose another model.',
+      );
+    return agent;
   }
   register(raw: unknown) {
     const input = RegisterExternalAgent.parse(raw),
@@ -296,12 +305,13 @@ export class AgentRegistry {
   }
   update(id: string, raw: unknown) {
     const old = this.read(id);
-    const { command, environment, customModels, protocolPreference } =
+    const { command, environment, customModels, modelAvailability, protocolPreference } =
       UpdateExternalAgent.parse(raw);
     if (command && (old.agent.preset !== 'custom' || old.agent.installation))
       throw conflict('Only custom agent commands can be edited');
     const updated: ExternalAgent = {
       ...old.agent,
+      ...updatedAgentAvailability(old.agent.disabledModels, modelAvailability),
       ...(command ? { command } : {}),
       ...(environment
         ? { environment: resolveEnvironment(environment, old.agent.environment) }

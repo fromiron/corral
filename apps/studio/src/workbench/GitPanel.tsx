@@ -176,6 +176,7 @@ const typingElsewhere = () => {
 export function GitPanel({
   sessionId,
   projectId,
+  readOnlyProject,
   shown = true,
   mergeBranch,
   revealBranch = 0,
@@ -185,6 +186,7 @@ export function GitPanel({
 }: {
   sessionId: string;
   projectId: string;
+  readOnlyProject?: { bindingId: string };
   shown?: boolean;
   mergeBranch?: string;
   revealBranch?: number;
@@ -216,7 +218,8 @@ export function GitPanel({
     base?: string;
   } | null>(null);
   const hasCopy = copied?.sessionId === sessionId ? copied.present : null;
-  const source = chosen ?? (hasCopy === false ? 'project' : 'session');
+  const originalOnly = readOnlyProject !== undefined;
+  const source = originalOnly ? 'project' : (chosen ?? (hasCopy === false ? 'project' : 'session'));
   const [linked, setLinked] = useState(false);
   const [unlinked, setUnlinked] = useState(false);
   const [busy, setBusy] = useState<Pending | null>(null);
@@ -257,7 +260,7 @@ export function GitPanel({
   useEffect(() => {
     void revision;
     let live = true;
-    if (!workspaces?.binding) return;
+    if (originalOnly || !workspaces?.binding) return;
     void workspaces.binding(projectId).then(
       (binding) => {
         if (!live) return;
@@ -278,9 +281,10 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [workspaces, projectId, revision, authorApi]);
+  }, [workspaces, projectId, revision, authorApi, originalOnly]);
   useEffect(() => {
     void revision;
+    if (originalOnly) return;
     let live = true;
     if (!workspaces || mode !== 'server' || !workspaceId) {
       setCopied({ sessionId, present: true });
@@ -299,7 +303,7 @@ export function GitPanel({
     return () => {
       live = false;
     };
-  }, [workspaces, workspaceId, mode, sessionId, revision]);
+  }, [workspaces, workspaceId, mode, sessionId, revision, originalOnly]);
   const settle = useCallback(
     (
       receipt: GitOperation | GitAdvancedOperation,
@@ -466,20 +470,30 @@ export function GitPanel({
   };
   // A change whose answer never arrived is read back by its own ID, never sent again.
   useEffect(() => {
-    const pending = readPending(sessionId);
+    const pending = originalOnly ? null : readPending(sessionId);
     setUnconfirmed(null);
     if (pending) void check(pending);
-  }, [sessionId, check]);
+  }, [sessionId, check, originalOnly]);
   const query = useMemo(
     () => ({
       client: workspaces,
       hostId: workspaceId,
       projectId,
+      bindingId: readOnlyProject?.bindingId,
       revision,
       mode,
       scope: { kind: source, id: source === 'session' ? sessionId : projectId } as FileBrowseScope,
     }),
-    [workspaces, workspaceId, projectId, revision, mode, source, sessionId],
+    [
+      workspaces,
+      workspaceId,
+      projectId,
+      readOnlyProject?.bindingId,
+      revision,
+      mode,
+      source,
+      sessionId,
+    ],
   );
   const [loaded, setLoaded] = useState<{
     query: typeof query;
@@ -525,7 +539,7 @@ export function GitPanel({
   }, [status, workspaces, sessionId]);
   const id = useId();
   // Until the copy is known, the source is not: nothing is read yet.
-  const sourceKnown = chosen !== null || hasCopy !== null;
+  const sourceKnown = originalOnly || chosen !== null || hasCopy !== null;
   useEffect(() => {
     let live = true;
     const client = query.client;
@@ -543,6 +557,7 @@ export function GitPanel({
             target.kind === query.scope.kind &&
             target.hostId === query.hostId &&
             target.projectId === query.projectId &&
+            (query.bindingId === undefined || target.bindingId === query.bindingId) &&
             (target.kind === 'project'
               ? target.projectId === query.scope.id
               : target.sessionId === query.scope.id);
@@ -997,27 +1012,29 @@ export function GitPanel({
       aria-label={t('title')}
       className="flex min-w-0 flex-col gap-3"
     >
-      <div className="flex flex-wrap items-end gap-2">
-        <Select
-          label={t('source')}
-          value={source}
-          onValueChange={(value) => setSource(value as 'session' | 'project')}
-          options={[
-            { value: 'session', label: t('sessionSource') },
-            { value: 'project', label: t('projectSource') },
-          ]}
-        />
-        <Button
-          variant="tertiary"
-          disabled={!result}
-          onClick={() => {
-            setRevision((value) => value + 1);
-            onRefresh?.();
-          }}
-        >
-          {t('refresh')}
-        </Button>
-      </div>
+      {!originalOnly ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <Select
+            label={t('source')}
+            value={source}
+            onValueChange={(value) => setSource(value as 'session' | 'project')}
+            options={[
+              { value: 'session', label: t('sessionSource') },
+              { value: 'project', label: t('projectSource') },
+            ]}
+          />
+          <Button
+            variant="tertiary"
+            disabled={!result}
+            onClick={() => {
+              setRevision((value) => value + 1);
+              onRefresh?.();
+            }}
+          >
+            {t('refresh')}
+          </Button>
+        </div>
+      ) : null}
       {!result ? (
         <p role="status" className="text-caption text-muted-foreground">
           {t('loading')}

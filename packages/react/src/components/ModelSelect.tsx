@@ -37,24 +37,21 @@ export function providerMark(providerId: string | undefined): AgentMark | undefi
   return undefined;
 }
 
-/**
- * Picker rows for model profiles: the named profiles first, then one group per connected
- * provider. A row is the model's name; a profile's own name shows only when it is not the
- * model id, and a profile that cannot run says so.
- */
+/** Keep saved IDs selectable under their provider. Show aliases only to distinguish duplicates. */
 export function profileChoices(
   profiles: readonly ProfileChoice[],
   labels: { profiles: string; unavailable: string; environment: string },
 ): ModelOption[] {
-  const named: ModelOption[] = [];
   const groups = new Map<string, ModelOption[]>();
+  const pairs = Map.groupBy(profiles, (p) => `${p.provider}\0${p.modelId}`);
   for (const profile of profiles) {
-    const connection = profile.source === 'connection';
-    const group = connection
-      ? (profile.providerName ?? profile.provider ?? labels.profiles)
-      : labels.profiles;
+    const group = profile.providerName ?? profile.provider ?? labels.profiles;
     const mark = providerMark(profile.provider);
-    const own = !connection && profile.modelId !== profile.profileId ? profile.profileId : '';
+    const own =
+      profile.source === 'profile' &&
+      (pairs.get(`${profile.provider}\0${profile.modelId}`)?.length ?? 0) > 1
+        ? profile.profileId
+        : '';
     const option: ModelOption = {
       id: profile.profileId,
       ...(profile.provider
@@ -77,7 +74,7 @@ export function profileChoices(
         .filter(Boolean)
         .join(' · '),
       group,
-      ...(connection && profile.available && profile.environmentCredential
+      ...(profile.available && profile.environmentCredential
         ? { groupDetail: labels.environment }
         : {}),
       keywords: [profile.profileId, profile.modelId, profile.providerName, profile.provider]
@@ -88,15 +85,13 @@ export function profileChoices(
       // Only a confirmed image input is marked; text-only and unknown look alike.
       ...(profile.imageInput === true ? { imageInput: true } : {}),
     };
-    if (!connection) named.push(option);
-    else groups.set(group, [...(groups.get(group) ?? []), option]);
+    const current = groups.get(group);
+    if (current) current.push(option);
+    else groups.set(group, [option]);
   }
-  return [
-    ...named,
-    ...[...groups.entries()]
-      .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-      .flatMap(([, options]) => options),
-  ];
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    .flatMap(([, options]) => options);
 }
 
 /**

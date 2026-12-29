@@ -507,12 +507,19 @@ export function RunMessage({
   const lead = projection.executionOrder.find(
     (id) => projection.executions[id]?.purpose === 'main',
   );
+  const callsInOrder = sessionId && lead ? projection.executions[lead]?.modelCallIds : null;
+  const replies = callsInOrder?.length
+    ? callsInOrder.flatMap((id) => {
+        const stream = state.streams[id];
+        return stream ? [[id, stream] as [string, typeof stream]] : [];
+      })
+    : Object.entries(state.streams);
   // Responses an interrupt cut, in call order: interrupted output, never the answer. In a
   // conversation they stay where they stood, through later replies and the run's end; what the
   // run writes after them comes below.
   const stopped =
     sessionId && chatDensity !== 'results'
-      ? Object.entries(state.streams).filter(([id, stream]) => {
+      ? replies.filter(([id, stream]) => {
           const call = projection.modelCalls[id];
           return (
             call?.interrupted === true &&
@@ -521,36 +528,33 @@ export function RunMessage({
           );
         })
       : [];
-  const lastCut = stopped.length
-    ? Object.keys(state.streams).indexOf(stopped[stopped.length - 1]?.[0] ?? '')
-    : -1;
+  const lastCut = stopped.length ? replies.findLastIndex(([id]) => id === stopped.at(-1)?.[0]) : -1;
   const streams =
     working || handoff || !projection.output
-      ? Object.entries(state.streams).filter(([id], index) => {
+      ? replies.filter(([id, stream], index) => {
           const owner = projection.modelCalls[id]?.executionId;
           return (
             index > lastCut &&
+            /\S/.test(stream.text) &&
             (!sessionId || !owner || owner === lead) &&
             (working ||
               handoff ||
               // A conversation turn that ended with no result keeps the last words it showed
               // in their place; elsewhere only an unfinished response stays.
-              ((sessionId !== null || !projection.modelCalls[id]?.responseRef) &&
-                Boolean(state.streams[id]?.text)))
+              sessionId !== null ||
+              !projection.modelCalls[id]?.responseRef)
           );
         })
       : [];
   const current = working
-    ? streams
-        .filter(
-          ([id, stream]) =>
-            !stream.completed && !stream.broken && !projection.modelCalls[id]?.finished,
-        )
-        .at(-1)
+    ? streams.findLast(
+        ([id, stream]) =>
+          !stream.completed && !stream.broken && !projection.modelCalls[id]?.finished,
+      )
     : undefined;
   // Between model calls the last reply keeps its place until the run ends, so the block
   // does not vanish and return with every call.
-  const writing = current ?? streams.filter(([, stream]) => stream.text).at(-1);
+  const writing = current ?? streams.at(-1);
   const writer = writing ? projection.modelCalls[writing[0]]?.executionId : undefined;
   // The head is the same in every density: it opens the log whenever the log holds something.
   const processShown = Boolean(sessionId);
@@ -561,7 +565,7 @@ export function RunMessage({
     Boolean(sessionId) &&
     (presence.kind === 'starting' || presence.kind === 'working') &&
     interactions.length === 0 &&
-    !streams.some(([, stream]) => stream.text) &&
+    !writing &&
     stopped.length === 0 &&
     visible.length === 0;
   // The wait says what goes on as the record has it; the head already says the state.
