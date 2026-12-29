@@ -26,7 +26,12 @@ async function drain() {
   for (let i = 0; i < 100; i++) await Promise.resolve();
 }
 
-async function setup(definition = runRequest(), cancelSettles = true, admission?: AdmissionConfig) {
+async function setup(
+  definition = runRequest(),
+  cancelSettles = true,
+  admission?: AdmissionConfig,
+  maxModelConcurrency = SPEC_HARD_CAPS.maxModelConcurrency,
+) {
   const clock = new FakeClock();
   const hosts: AgentHost[] = [];
   const settles: ((result: AgentSettlement) => void)[] = [];
@@ -52,7 +57,7 @@ async function setup(definition = runRequest(), cancelSettles = true, admission?
     timers: clock,
     ids: new SequentialIdFactory(),
     agents,
-    policy: SPEC_HARD_CAPS,
+    policy: { ...SPEC_HARD_CAPS, maxModelConcurrency },
   });
   const transport = new InProcessTransport(coordinator);
   const start = coordinator.startRun({ ...definition, commandId: 'start' });
@@ -88,6 +93,54 @@ const observe = (host: AgentHost, id: string, outputTokens: number | null) =>
   });
 
 describe('Coordinator model requests', () => {
+  it.each(['before', 'immediately after'])(
+    'pausing %s a slot grant leaves capacity available until resume',
+    async (when) => {
+      const definition = runRequest();
+      definition.limits = { ...definition.limits, maxModelConcurrency: 1 };
+      const s = await setup(definition, true, undefined, 1);
+      const idle = { aborted: false, onCancel: () => () => {} };
+      const release = await s.coordinator.acquireAuxiliaryModelSlot(idle);
+      const waiting = s.host().prepareModelRequest();
+      await drain();
+      if (when === 'immediately after') release();
+      s.send('pause', { scope: 'run' }, 'pause');
+      if (when === 'before') release();
+      let otherGranted = false;
+      const other = s.coordinator.acquireAuxiliaryModelSlot(idle).then((free) => {
+        otherGranted = true;
+        free();
+      });
+      await drain();
+      expect(s.projection()).toMatchObject({ status: 'paused', modelCalls: {} });
+      expect(otherGranted).toBe(true);
+      await other;
+      s.send('resume', { scope: 'run' }, 'resume');
+      await observe(s.host(), (await waiting).modelCallId, 1);
+      s.send('cancel', { scope: { kind: 'run' }, reason: 'cleanup' }, 'cancel');
+      await drain();
+    },
+  );
+
+  it.each(['constructor', 'toString'])('rejects inherited execution target %s', async (id) => {
+    const s = await setup();
+    const steer = s.send(
+      'steer',
+      { targetExecutionId: id, text: 'update', delivery: 'next_request' },
+      'steer',
+    );
+    const stop = s.send(
+      'cancel',
+      { scope: { kind: 'execution', executionId: id }, reason: 'stop' },
+      'stop',
+    );
+    expect([steer.error?.code, stop.error?.code]).toEqual(['TARGET_NOT_FOUND', 'TARGET_NOT_FOUND']);
+    s.send('cancel', { scope: { kind: 'run' }, reason: 'cleanup' }, 'cancel');
+    await drain();
+    expect(s.events.filter((e) => e.type === 'cancel.confirmed')).toHaveLength(1);
+    expect(s.projection().directiveOrder).toEqual([]);
+  });
+
   it('workers queued for a model slot pause and resume within the concurrency limit', async () => {
     const definition = investigationRequest();
     definition.limits = { ...definition.limits, maxModelConcurrency: 1 };
@@ -200,9 +253,41 @@ describe('Coordinator model requests', () => {
     ).toHaveLength(1);
   });
 
+  it('bounds descendant cleanup when a failed parent cannot confirm child termination', async () => {
+    const s = await setup(investigationRequest(), false);
+    const spawned = await s.host().invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ brief: 'Read the notes' }] },
+    });
+    expect(spawned.ok).toBe(true);
+    await drain();
+    s.settles[0]!({ outcome: 'failed', error: 'parent failed' });
+    await drain();
+    s.clock.advance(9_999);
+    await drain();
+    expect(s.projection().status).toBe('running');
+    s.clock.advance(1);
+    await drain();
+    expect(s.projection()).toMatchObject({
+      status: 'failed',
+      statusReason: 'termination_unconfirmed',
+    });
+    expect(Object.values(s.projection().executions).map((e) => e.status)).toEqual([
+      'failed',
+      'failed',
+    ]);
+    s.settles[1]!({ outcome: 'cancelled' });
+    await drain();
+    expect(s.events.filter((e) => e.type === 'execution.settled')).toHaveLength(2);
+    expect(s.events.some((e) => e.type === 'cancel.confirmed')).toBe(false);
+  });
+
   it('the ten-second cleanup deadline fails unconfirmed termination without false confirmation', async () => {
     const s = await setup(runRequest(), false);
+    const targetExecutionId = s.projection().executionOrder[0]!;
+    s.send('steer', { targetExecutionId, text: 'update', delivery: 'next_request' }, 'steer');
     await s.host().prepareModelRequest();
+    expect(Object.values(s.projection().directives)[0]?.status).toBe('attached_to_request');
     s.send('cancel', { scope: { kind: 'run' }, reason: 'stop' }, 'cancel');
     s.clock.advance(9_999);
     await drain();
@@ -212,6 +297,9 @@ describe('Coordinator model requests', () => {
     await drain();
     expect(s.projection().status).toBe('failed');
     expect(s.projection().statusReason).toBe('termination_unconfirmed');
+    expect(Object.values(s.projection().directives)[0]?.status).toBe('delivery_unknown');
+    expect(s.coordinator.getReceipt(s.runId, 'steer')?.status).toBe('cancelled');
+    expect(s.events.filter((e) => e.type === 'directive.undelivered')).toHaveLength(1);
     expect(usageTotals(s.projection())).toMatchObject({ inFlight: 0, unknown: 1 });
     expect(s.events.some((e) => e.type === 'cancel.confirmed')).toBe(false);
   });
