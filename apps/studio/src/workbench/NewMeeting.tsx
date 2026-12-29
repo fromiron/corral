@@ -133,6 +133,19 @@ export function NewMeetingDialog({
     defaults.value ?? undefined,
   );
   const [error, setError] = useState('');
+  const written = JSON.stringify([
+    title,
+    question,
+    draftParticipants.map(({ key: _key, open: _open, ...item }) => item),
+    secretaryChoice,
+  ]);
+  const [opened] = useState(written);
+  const [leaving, setLeaving] = useState(false);
+  const leave = () => {
+    if (saving) return;
+    if (written === opened && !judge.dirty) onClose();
+    else setLeaving(true);
+  };
   const { isAvailable, field } = models;
   const unavailable = participants.filter((item) => !isAvailable(item.choice));
   const problems = new Map(
@@ -277,7 +290,7 @@ export function NewMeetingDialog({
     <Dialog
       open
       onOpenChange={(next) => {
-        if (!next && !saving) onClose();
+        if (!next) leave();
       }}
     >
       <DialogContent size="lg" position="top" className="max-w-160 origin-top overflow-hidden">
@@ -606,11 +619,36 @@ export function NewMeetingDialog({
                   {error}
                 </p>
               ) : null}
+              {leaving ? <p role="alert">{tb('unsaved')}</p> : null}
             </div>
             <DialogFooter>
-              <Button type="button" variant="tertiary" disabled={saving} onClick={onClose}>
-                {t('cancel')}
-              </Button>
+              {leaving ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    tone="destructive"
+                    className="mr-auto"
+                    disabled={saving}
+                    onClick={onClose}
+                  >
+                    {tb('discard')}
+                  </Button>
+                  <Button
+                    ref={focusOnMount}
+                    type="button"
+                    variant="tertiary"
+                    disabled={saving}
+                    onClick={() => setLeaving(false)}
+                  >
+                    {tb('keepEditing')}
+                  </Button>
+                </>
+              ) : (
+                <Button type="button" variant="tertiary" disabled={saving} onClick={leave}>
+                  {t('cancel')}
+                </Button>
+              )}
               <Button type="submit" disabled={saving || !ready}>
                 {saving ? t('creating') : offer ? t('startOffered') : t('create')}
               </Button>

@@ -81,6 +81,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { openPalette } from '../commandRegistry.ts';
 import { desktop } from '../desktop.tsx';
@@ -647,6 +648,57 @@ const SessionRow = memo(function SessionRow({
   );
 });
 
+export function setSidebarOpen(sidebarOpen: boolean) {
+  const from = document.activeElement;
+  flushSync(() => changePreferences({ sidebarOpen }));
+  if (sidebarOpen ? from?.matches('[data-sidebar-show]') : from?.closest('[inert]'))
+    document
+      .querySelector<HTMLElement>(sidebarOpen ? '[data-sidebar-hide]' : '[data-sidebar-show]')
+      ?.focus();
+}
+
+type SidebarRow =
+  | { kind: 'project'; project: ProjectSummary }
+  | { kind: 'heading' }
+  | { kind: 'session'; session: ListedSession; depth: number; inPins?: boolean }
+  | { kind: 'empty'; id: string; settled: number };
+
+const rowKey = (row: SidebarRow | undefined) =>
+  row?.kind === 'session'
+    ? row.session.sessionId
+    : row?.kind === 'project'
+      ? row.project.projectId
+      : null;
+const rowPinned = (row: SidebarRow | undefined) =>
+  row?.kind === 'session'
+    ? Boolean(row.session.pinned)
+    : row?.kind === 'project' && Boolean(row.project.pinnedAt);
+
+/** Null while the list still shows the row as it was before the action. */
+export function followedRow(
+  key: string,
+  before: SidebarRow[],
+  now: SidebarRow[],
+  shown: (index: number) => boolean,
+): number | null {
+  const from = before.findIndex((row) => rowKey(row) === key);
+  const to = now.findIndex((row) => rowKey(row) === key);
+  if (to >= 0 && rowPinned(before[from]) === rowPinned(now[to])) return null;
+  if (shown(to)) return to;
+  const after = before.slice(from + 1);
+  const beside = [
+    ...(after[0]?.kind === 'session' ? [after[0]] : []),
+    ...before.slice(0, Math.max(from, 0)).reverse(),
+    ...after,
+  ];
+  for (const row of beside) {
+    const wanted = rowKey(row);
+    const index = wanted === null ? -1 : now.findIndex((item) => rowKey(item) === wanted);
+    if (index >= 0) return index;
+  }
+  return null;
+}
+
 type SidebarModel = ReturnType<typeof useCorralSidebar> & { recent?: string | undefined };
 
 interface SidebarProps {
@@ -744,7 +796,10 @@ function ProjectsPane({
   const [editing, setEditing] = useState<ListedSession | null>(null);
   const [deleting, setDeleting] = useState<ListedSession | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const projectActions = useSidebarProjects(model.current, path, setError);
+  const following = useRef<{ key: string; rows: SidebarRow[] } | null>(null);
+  const projectActions = useSidebarProjects(model.current, path, setError, (key) => {
+    following.current = { key, rows };
+  });
   const [busy, setBusy] = useState(false);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [contextRow, setContextRow] = useState<
@@ -789,12 +844,7 @@ function ProjectsPane({
   const activeSessionId = sessionIdInPath(path);
   const pinsFolded = collapsed?.[PINNED_SECTION] === true;
   const { rows, hasPins } = useMemo(() => {
-    const result: (
-      | { kind: 'project'; project: ProjectSummary }
-      | { kind: 'heading' }
-      | { kind: 'session'; session: ListedSession; depth: number; inPins?: boolean }
-      | { kind: 'empty'; id: string; settled: number }
-    )[] = [];
+    const result: SidebarRow[] = [];
     const settled = new Map<string, number>();
     for (const session of currentSessions)
       if (session.triage?.settled)
@@ -837,13 +887,7 @@ function ProjectsPane({
     getItemKey: useCallback(
       (index: number) => {
         const row = rows[index];
-        return row?.kind === 'session'
-          ? row.session.sessionId
-          : row?.kind === 'project'
-            ? row.project.projectId
-            : row?.kind === 'heading'
-              ? 'projects:heading'
-              : `empty:${index}`;
+        return rowKey(row) ?? (row?.kind === 'heading' ? 'projects:heading' : `empty:${index}`);
       },
       [rows],
     ),
@@ -962,7 +1006,29 @@ function ProjectsPane({
     virtual.scrollToIndex(activeIndex, { align: 'auto' });
   }, [path, hasActive, virtual]);
 
+  const focusRow = useCallback(
+    (index: number) => {
+      virtual.scrollToIndex(index, { align: 'auto' });
+      requestAnimationFrame(() =>
+        scroll.current?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] a`)?.focus(),
+      );
+    },
+    [virtual],
+  );
+  useLayoutEffect(() => {
+    const held = following.current;
+    if (!held || held.rows === rows) return;
+    const index = followedRow(held.key, held.rows, rows, (at) =>
+      virtual.getVirtualItems().some((item) => item.index === at),
+    );
+    if (index === null) return;
+    following.current = null;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused.closest('[role="menu"]')) focusRow(index);
+  }, [rows, focusRow, virtual]);
+
   const togglePin = async (session: ListedSession) => {
+    following.current = { key: session.sessionId, rows };
     setBusy(true);
     setError(null);
     try {
@@ -1028,7 +1094,10 @@ function ProjectsPane({
       </MenuItem>
       <MenuItem
         disabled={busy || archiving !== null}
-        onClick={() => void setArchived(session.sessionId, true)}
+        onClick={() => {
+          following.current = { key: session.sessionId, rows };
+          void setArchived(session.sessionId, true);
+        }}
       >
         {ts('archive')}
       </MenuItem>
@@ -1197,7 +1266,8 @@ function ProjectsPane({
               variant="ghost"
               size="icon-compact"
               aria-label={tw('collapseSidebar')}
-              onClick={onClose ?? (() => changePreferences({ sidebarOpen: false }))}
+              data-sidebar-hide=""
+              onClick={onClose ?? (() => setSidebarOpen(false))}
             >
               <PanelLeft />
             </Button>
@@ -1322,12 +1392,7 @@ function ProjectsPane({
                   if (!rows[index]) return;
                   event.preventDefault();
                   event.stopPropagation();
-                  virtual.scrollToIndex(index, { align: 'auto' });
-                  requestAnimationFrame(() =>
-                    scroll.current
-                      ?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] a`)
-                      ?.focus(),
-                  );
+                  focusRow(index);
                 }}
               >
                 {hasPins &&
@@ -1516,6 +1581,7 @@ function ProjectsPane({
           onClose={() => setDeleting(null)}
           onDeleted={() => {
             const gone = deleting;
+            following.current = { key: gone.sessionId, rows };
             setDeleting(null);
             projectsChanged();
             void router.invalidate();

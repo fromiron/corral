@@ -23,7 +23,7 @@ import {
   libraryLink,
   SettingsNavigationContext,
 } from '../../workbench/navigation.ts';
-import { LibraryPage, validateLibrarySearch } from './LibraryPage.tsx';
+import { LibraryScreen, validateLibrarySearch } from './LibraryPage.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
@@ -89,7 +89,7 @@ async function render(url: string) {
     createRoute({
       getParentRoute: () => root,
       path: `/library/${view}`,
-      component: () => <LibraryPage view={view} />,
+      component: LibraryScreen,
     }),
   );
   const router = createRouter({
@@ -415,4 +415,18 @@ it('preserves project and return path when changing library views', async () => 
   await settle();
   expect(router.state.location.pathname).toBe('/library/skills');
   expect(router.state.location.search).toEqual({ project: 'project_1', returnTo: '/sessions/s' });
+});
+
+it('keeps the pressed tab and its focus while the view changes', async () => {
+  const { container, router } = await render('/library/skills');
+  const tab = container.querySelector<HTMLElement>('[role="tab"][data-view="bots"]');
+  if (!tab) throw new Error('Missing the bots tab');
+  await act(async () => {
+    tab.focus();
+    tab.click();
+  });
+  await settle();
+  expect(router.state.location.pathname).toBe('/library/bots');
+  expect(tab.isConnected).toBe(true);
+  expect(document.activeElement).toBe(tab);
 });

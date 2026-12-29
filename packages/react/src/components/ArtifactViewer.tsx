@@ -7,6 +7,7 @@ import { type CriteriaVersion, criteriaVersions, criterionRef } from '../run/cri
 import { useRunDisplay } from '../run/display.tsx';
 import { currentReview } from '../run/results.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { useSimulatedText } from '../run/simulated-text.ts';
 import { CriterionLabel } from './CriteriaBoard.tsx';
 import {
   Accordion,
@@ -53,7 +54,9 @@ export function ArtifactViewer({
   const projection = useRunDisplay(session, (s) => s.projection);
   const currentProjection = useStore(session, (s) => s.projection);
   const artifact = useRunDisplay(session, (s) => s.projection?.artifacts[shownId]);
-  const text = useStore(session, (s) => s.artifactTexts[shownId]);
+  const simulated = useSimulatedText(projection?.mode);
+  const recorded = useStore(session, (s) => s.artifactTexts[shownId]);
+  const text = recorded && simulated(recorded);
   const submitted = currentReview(projection, submission);
   const review = submitted?.artifactVersionId === shownId ? submitted : null;
   const lineage = projection ? artifactLineage(projection, shownId) : null;

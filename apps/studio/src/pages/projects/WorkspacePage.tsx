@@ -89,6 +89,7 @@ import { ProjectMaterials } from '../../workbench/ProjectMaterials.tsx';
 import { usePreferences } from '../../workbench/preferences.ts';
 import { ReviewSetup } from '../../workbench/ReviewSetup.tsx';
 import { RunList } from '../../workbench/RunList.tsx';
+import { rowFocus } from '../../workbench/rowFocus.ts';
 import { SessionDeletionDialog } from '../../workbench/SessionDeletionDialog.tsx';
 import { SessionTriageStatus } from '../../workbench/SessionTriageStatus.tsx';
 import { SharedConfigEcho } from '../../workbench/SharedConfigEcho.tsx';
@@ -200,12 +201,15 @@ export function WorkspacePage() {
                         </Button>
                       </>
                     )}
-                    <ProjectMenu
-                      key={projectId}
-                      project={project}
-                      linked={folder.state === 'ready' && !folder.binding.missing}
-                      onError={(message) => setErrors([message])}
-                    />
+                    {/* One box: an open menu adds focus guards, and the order above counts children. */}
+                    <div className="flex">
+                      <ProjectMenu
+                        key={projectId}
+                        project={project}
+                        linked={folder.state === 'ready' && !folder.binding.missing}
+                        onError={(message) => setErrors([message])}
+                      />
+                    </div>
                   </div>
                 </div>
                 {project.archivedAt ? (
@@ -1159,8 +1163,10 @@ function SessionList({
                     pinSlot={pinSlot}
                     archivable={Boolean(row.session.archivedAt) || row.empty}
                     archiving={archiving !== null}
-                    onArchive={(session) =>
-                      void setArchived(session.sessionId, !session.archivedAt)
+                    onArchive={(session, pressed) =>
+                      void setArchived(session.sessionId, !session.archivedAt).then(
+                        rowFocus(pressed, 'data-session-row'),
+                      )
                     }
                     onDelete={
                       sessionDeletion
@@ -1274,7 +1280,7 @@ function SessionRow({
   pinSlot: boolean;
   archivable: boolean;
   archiving: boolean;
-  onArchive: (session: WorkSession) => void;
+  onArchive: (session: WorkSession, pressed: HTMLElement) => void;
   onDelete?: (session: WorkSession) => void;
 }) {
   const { session: x, attention: reasons } = row;
@@ -1429,7 +1435,7 @@ function SessionRow({
             size="compact"
             disabled={archiving}
             aria-label={t(x.archivedAt ? 'restoreNamed' : 'archiveEmpty', { title: x.title })}
-            onClick={() => onArchive(x)}
+            onClick={(event) => onArchive(x, event.currentTarget)}
           >
             {t(x.archivedAt ? 'restoreSession' : 'archive')}
           </Button>

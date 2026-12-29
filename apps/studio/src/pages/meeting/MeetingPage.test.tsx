@@ -109,6 +109,7 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
 
 const { ConversationOutline } = await import('../../workbench/ConversationOutline.tsx');
 const { MeetingPage } = await import('./MeetingPage.tsx');
+const { recordedPassage } = await import('./simulatedMeeting.ts');
 const { writeComposerDraft } = await import('../../workbench/sessionDraft.ts');
 const { preferences } = await import('../../workbench/preferences.ts');
 const { TopbarSlotContext } = await import('../../workbench/TopbarSlot.tsx');
@@ -3230,4 +3231,17 @@ describe('the outline of a meeting', () => {
     expect(listed()?.textContent).not.toContain('handoffsFailed');
     expect(f.meetings.view.mock.calls.length).toBe(views);
   });
+});
+
+it('pins the recorded reply for a passage picked from its translation', () => {
+  const written = 'Simulated response from Builder.';
+  const at = (text: string) =>
+    ({
+      rounds: [{ roundId: 'r1', answers: [{ participantId: 'p1', text }] }],
+    }) as unknown as MeetingView;
+  const source = { roundId: 'r1', participantId: 'p1' };
+  expect(recordedPassage(at(written), at('시뮬레이션 응답입니다.'), source, '시뮬레이션')).toBe(
+    written,
+  );
+  expect(recordedPassage(at(written), at(written), source, 'Builder')).toBe('Builder');
 });

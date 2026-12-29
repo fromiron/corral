@@ -210,27 +210,31 @@ function useMenuScope(containerRef: RefObject<HTMLElement | null>): MenuScope {
   } = useFluidHover(containerRef, { isItemDisabled: rowSkipped });
 
   // A virtualized host moves rows by their inline position without resizing them, which no
-  // ResizeObserver reports. Re-measure when a row's own style changes so the active and hover
-  // backgrounds follow the row instead of staying where it used to be.
+  // ResizeObserver reports. The global reduced-motion rule makes that move a 0.01ms transition,
+  // so the next frame still measures the old place: measure again once it ends.
   useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof MutationObserver === 'undefined') return;
     let frame: number | null = null;
-    const observer = new MutationObserver((mutations) => {
-      const moved = mutations.some(
-        (m) =>
-          m.target instanceof HTMLElement &&
-          m.target.matches('[data-sidebar="menu-item"],[data-sidebar="menu-sub-item"]'),
+    const follow = (moved: { target: EventTarget | null }[]) => {
+      const rowMoved = moved.some(
+        ({ target }) =>
+          target instanceof HTMLElement &&
+          target.matches('[data-sidebar="menu-item"],[data-sidebar="menu-sub-item"]'),
       );
-      if (!moved || frame !== null) return;
+      if (!rowMoved || frame !== null) return;
       frame = requestAnimationFrame(() => {
         frame = null;
         measureItems();
       });
-    });
+    };
+    const settled = (event: TransitionEvent) => follow([event]);
+    const observer = new MutationObserver(follow);
     observer.observe(container, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    container.addEventListener('transitionend', settled);
     return () => {
       observer.disconnect();
+      container.removeEventListener('transitionend', settled);
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [containerRef, measureItems]);

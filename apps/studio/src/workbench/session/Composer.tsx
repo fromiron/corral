@@ -994,6 +994,10 @@ function SessionComposer({
     if (stopAsksFirst) setConfirmStop(true);
     else void runCommand(runDeps, 'cancel', ownActive.runId);
   };
+  const stopFromCard = (byKeyboard: boolean) => {
+    stopRun();
+    if (byKeyboard && !stopAsksFirst) input.current?.focus();
+  };
   const requestStop = () => {
     routeStop?.();
     if (postRun) return void postRun.send('stop');
@@ -1007,7 +1011,7 @@ function SessionComposer({
         targetId: going.runId,
         sentRevision,
         disabled: going.status === 'cancelling' || commandSending,
-        onStop: stopRun,
+        onStop: stopFromCard,
       }
     : null;
   const queue = useQueuedRequests({
@@ -1997,6 +2001,7 @@ function SessionComposer({
       <StopRunDialog
         open={confirmStop && !conversationInoperable}
         onOpenChange={setConfirmStop}
+        focusAfterStop={input}
         onConfirm={() => {
           if (ownActive) void runCommand(runDeps, 'cancel', ownActive.runId);
         }}

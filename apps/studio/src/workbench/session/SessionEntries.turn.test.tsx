@@ -798,3 +798,12 @@ it('a run that is still going has no result under it, and holds the apply of the
     ['run_first', 'true'],
   ]);
 });
+
+it('names the run settings popover and the model in it by the name the model menu shows', async () => {
+  fixture.locale = 'ko';
+  const f = await show(entry({ start: { choice: { modelProfile: 'model-a' } } } as never));
+  await act(async () => f.button(ko.Sessions.runSettings)?.click());
+  const popover = document.querySelector('[role="dialog"]');
+  expect(popover?.getAttribute('aria-label')).toBe(ko.Sessions.runSettings);
+  expect(popover?.querySelector('[data-testid="entry-model"]')?.textContent).toBe('시뮬레이션 A');
+});

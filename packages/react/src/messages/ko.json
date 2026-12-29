@@ -6773,8 +6773,25 @@
     "partialKind": "{count, plural, other {부분 결과}}",
     "investigationLimit": "한 요청에서 조사는 최대 {count}건까지 가능합니다.",
     "statReadFailed": "일부 요청의 사용량을 불러오지 못해 합계를 표시할 수 없습니다.",
-    "simulatedRequest": "모의 모델 요청 {no}",
-    "simulatedReply": "시뮬레이션 응답입니다. 실제 모델을 호출하지 않았습니다."
+    "simulatedRequest": "모의 모델 요청 {no}"
+  },
+  "SimulatedReply": {
+    "reply": "시뮬레이션 응답입니다. 실제 모델을 호출하지 않았습니다.",
+    "option": "시뮬레이션: {name}의 예시 응답을 따릅니다.",
+    "conclusion": "시뮬레이션: 실제 모델을 호출하지 않았습니다. 검증된 답이 아닙니다.",
+    "allClaims": "모든 주장",
+    "issue": "시뮬레이션: 제안을 검토하고 작업 대화로 넘깁니다.",
+    "noAgreement": "실제 모델을 호출하지 않았습니다. 이 예시 회의록은 합의를 뜻하지 않습니다.",
+    "goal": "시뮬레이션에서 회의 결정 넘겨보기",
+    "scope": "채택하기 전에 이 예시를 검토하고 고칩니다.",
+    "excludedScope": "실제 모델의 분석이나 구현",
+    "criterion": "직접 채택한 결정이 작업 대화에 전달됩니다.",
+    "risk": "이 고정 예시는 대화 내용을 평가하지 않습니다.",
+    "action": "넘긴 작업 대화에서 채택한 결정을 확인합니다.",
+    "pointTitle": "시뮬레이션: 따를 예시 응답을 고르세요.",
+    "pointTopic": "예시 응답",
+    "noModel": "실제 모델을 호출하지 않음",
+    "noteText": "시뮬레이션: 이 메모는 고정된 예시이며 대화 내용을 평가하지 않습니다."
   },
   "RunMonitor": {
     "waterfall": "전체 폭포",
