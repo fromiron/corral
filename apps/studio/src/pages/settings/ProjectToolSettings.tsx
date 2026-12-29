@@ -41,6 +41,7 @@ export function ProjectToolSettings({
   const argvHint = useId();
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
+  const [openedConfig, setOpenedConfig] = useState<ProjectToolConfigRevision | null | undefined>();
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const addLsp = useRef<HTMLButtonElement>(null);
@@ -62,18 +63,24 @@ export function ProjectToolSettings({
       setBusy(false);
     }
   }
-  async function save(servers: RegisteredLspServer[]) {
-    const saved = await api.saveProjectTools(projectId, config?.revision ?? 0, {
-      ...projectToolValues(config),
+  async function save(
+    servers: RegisteredLspServer[],
+    base: ProjectToolConfigRevision | null = config,
+  ) {
+    const saved = await api.saveProjectTools(projectId, base?.revision ?? 0, {
+      ...projectToolValues(base),
       lspServers: servers,
     });
     onChange(saved);
     setEditing(null);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setDraft(empty);
     setNotice(t('toolsSaved', { revision: saved.revision }));
   }
   async function saveDraft() {
     if (busy) return false;
+    const base = openedConfig === undefined ? config : openedConfig;
     return work(async () => {
       const parsed = RegisteredLspServer.safeParse({
         id: draft.id.trim(),
@@ -84,12 +91,12 @@ export function ProjectToolSettings({
         timeoutMs: Number(draft.seconds) * 1000,
       });
       if (!parsed.success) throw new Error(t('invalidLsp'));
-      if (!editing && config?.lspServers.some((server) => server.id === parsed.data.id))
+      if (!editing && base?.lspServers.some((server) => server.id === parsed.data.id))
         throw new Error(t('duplicateLsp'));
-      await save([
-        ...(config?.lspServers ?? []).filter((server) => server.id !== editing),
-        parsed.data,
-      ]);
+      await save(
+        [...(base?.lspServers ?? []).filter((server) => server.id !== editing), parsed.data],
+        base,
+      );
     });
   }
   async function submitDialog() {
@@ -98,6 +105,8 @@ export function ProjectToolSettings({
   function closeDialog() {
     setDialogOpen(false);
     setEditing(null);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setDraft(empty);
     setError('');
   }
@@ -130,6 +139,8 @@ export function ProjectToolSettings({
                     setError('');
                     setNotice('');
                     setEditing(null);
+                    setOpened(empty);
+                    setOpenedConfig(config);
                     setDraft(empty);
                     setDialogOpen(true);
                   }}
@@ -168,6 +179,7 @@ export function ProjectToolSettings({
                               seconds: String(server.timeoutMs / 1000),
                             };
                             setOpened(values);
+                            setOpenedConfig(config);
                             setDraft(values);
                             setDialogOpen(true);
                           },
@@ -328,7 +340,10 @@ function ToolRow({
             variant="tertiary"
             size="compact"
             disabled={busy}
-            onClick={() => setRetry((n) => n + 1)}
+            onClick={() => {
+              readWorkspaceAgain();
+              setRetry((n) => n + 1);
+            }}
           >
             {t('readLaunchAgain')}
           </Button>
@@ -355,6 +370,7 @@ function ToolRow({
 export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
   const { harnesses: api } = useServices();
   const t = useTranslations('Harness');
+  const files = useTranslations('Files');
   const [config, setConfig] = useState<ProjectToolConfigRevision | null>(),
     [refreshing, setRefreshing] = useState(false),
     [error, setError] = useState('');
@@ -371,7 +387,11 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
           setRefreshing(false);
           setError('');
         },
-        () => request === latest && setError(t('loadFailed')),
+        () => {
+          if (request !== latest) return;
+          setRefreshing(false);
+          setError(t('loadFailed'));
+        },
       );
     };
     refresh();
@@ -381,15 +401,25 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
       window.removeEventListener(WORKSPACE_CHANGED, refresh);
     };
   }, [api, projectId, t]);
-  return error ? (
-    <p role="alert">{error}</p>
-  ) : api && config !== undefined && (!config || config.projectId === projectId) ? (
-    <ProjectToolSettings
-      api={api}
-      projectId={projectId}
-      config={config}
-      refreshing={refreshing}
-      onChange={setConfig}
-    />
+  const alert = error ? (
+    <div role="alert" className="flex items-center gap-2 text-body text-destructive">
+      <span>{error}</span>
+      <Button variant="tertiary" size="compact" disabled={refreshing} onClick={readWorkspaceAgain}>
+        {files('retry')}
+      </Button>
+    </div>
   ) : null;
+  if (!api || config === undefined || (config && config.projectId !== projectId)) return alert;
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      {alert}
+      <ProjectToolSettings
+        api={api}
+        projectId={projectId}
+        config={config}
+        refreshing={refreshing}
+        onChange={setConfig}
+      />
+    </div>
+  );
 }

@@ -192,6 +192,17 @@ it('requires a new confirmation whenever the target draft changes after preview'
   expect(view.dialog()?.textContent).toContain(messages.Sessions.deleteDraft);
   expect(view.dialog()?.textContent).not.toContain('1 attachment');
   writeComposerDraft('other', { text: 'Keep me', references: [] });
+  const button = view.button(messages.Sessions.deleteConfirm);
+  assert(button && !button.disabled);
+  const repeated = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => button.dispatchEvent(repeated));
+  expect(repeated.defaultPrevented).toBe(true);
+  expect(view.remove).not.toHaveBeenCalled();
   await confirm();
   expect(view.remove).toHaveBeenCalledOnce();
   expect(view.onDeleted).toHaveBeenCalledOnce();

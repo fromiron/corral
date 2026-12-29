@@ -233,6 +233,10 @@ export function SessionDeletionDialog({
             variant="primary"
             tone="destructive"
             disabled={busy || !seen || held || unfinished > 0 || plan?.lossConfirmation === null}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === 'Enter' || event.key === ' '))
+                event.preventDefault();
+            }}
             onClick={() => void remove()}
           >
             {t('deleteConfirm')}

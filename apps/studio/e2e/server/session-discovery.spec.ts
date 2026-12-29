@@ -166,7 +166,10 @@ test('deletion requires confirmation again for an attachment added in another ta
     await expect(attachment).toBeVisible();
     await expect(requestBox(peer)).toHaveValue('');
     await expect(row).toContainText('Draft');
-    await confirm.click();
+    await confirm.focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
     await expect(dialog.getByRole('alert')).toContainText('another tab');
     await expect(dialog).toContainText('Unsent input in this browser');
     await expect(dialog).toContainText('1 attachment');
