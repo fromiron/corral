@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RegisteredMcpServer } from '@corral/contracts';
@@ -41,6 +41,29 @@ async function login(ctx: Awaited<ReturnType<typeof setup>>, check = current) {
   return result;
 }
 describe('MCP credentials', () => {
+  it.each(['{', JSON.stringify({ version: 1, binding: 'invalid' })])(
+    'clears a damaged sign-in only for the active binding (%#)',
+    async (content) => {
+      const { root, credentials, server } = await setup();
+      const currentServer = { ...server, auth: { kind: 'bearer' as const, credentialRef: 'same' } };
+      await credentials.saveBearer('p', currentServer, 'fixture', current);
+      const directory = join(root, 'private');
+      const file = join(directory, readdirSync(directory)[0]!);
+      writeFileSync(file, content);
+      await expect(credentials.authorization('p', currentServer, current)).rejects.toThrow(
+        /cannot be read/,
+      );
+      await expect(credentials.delete('p', currentServer, false)).rejects.toThrow(/cannot be read/);
+      await expect(
+        credentials.delete('p', { ...currentServer, url: server.url + '/old' }),
+      ).rejects.toThrow(/cannot be read/);
+      expect(readdirSync(directory)).toHaveLength(1);
+      await credentials.delete('p', currentServer);
+      expect(readdirSync(directory)).toEqual([]);
+      expect(credentials.status('p', currentServer).state).toBe('missing');
+    },
+  );
+
   it('an old configuration cannot log out a newer binding that reused a legacy credential reference', async () => {
     const ctx = await setup();
     const previous = { ...ctx.server, auth: { kind: 'bearer' as const, credentialRef: 'legacy' } };

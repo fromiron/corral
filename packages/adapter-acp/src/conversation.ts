@@ -96,6 +96,7 @@ export interface AcpConversationOptions {
   readonly config?: ExternalAgentConfig | undefined;
   readonly onImageSupport?: (supported: boolean) => void;
   readonly onSession?: ((session: AcpSessionRecord) => void) | undefined;
+  readonly onPromptDispatched?: (runId: string) => void;
   readonly onConfigConfirmed?: ((config: ExternalAgentConfig) => void) | undefined;
   readonly processGroup?: AcpProcessGroup | undefined;
   readonly killGroup?: ((child: ChildProcess) => void) | undefined;
@@ -739,6 +740,15 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     if (applied?.currentValue !== value) throw new InvalidSetting();
   };
 
+  const selectionOption = (kind: 'model' | 'reasoning', configId: string) => {
+    const matches = configOptions.filter((entry) => entry.id === configId);
+    const option = matches[0];
+    if (matches.length !== 1 || option?.type !== 'select') return undefined;
+    const valid =
+      kind === 'model' ? isAcpModelOption(option) : isAcpReasoningCategory(option.category);
+    return valid ? option : undefined;
+  };
+
   const configure = async (peer: AgentConnection, id: string) => {
     const config = options.config;
     if (!config) return;
@@ -747,12 +757,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
       if (!choice) continue;
       if (!configOptions.some((entry) => entry.id === choice.configId))
         await delay(CONFIG_UPDATE_QUIET_MS);
-      const option = configOptions.find((entry) => entry.id === choice.configId);
-      if (
-        option?.type !== 'select' ||
-        !(kind === 'model' ? isAcpModelOption(option) : isAcpReasoningCategory(option.category))
-      )
-        throw new InvalidSetting();
+      if (!selectionOption(kind, choice.configId)) throw new InvalidSetting();
       await setConfig(peer, id, choice.configId, choice.value);
     }
     if (selectionChanged()) throw new InvalidSetting();
@@ -763,10 +768,9 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
     const config = options.config;
     return (
       config &&
-      [config.model, config.reasoning].some((choice) => {
-        if (!choice) return false;
-        const option = configOptions.find((entry) => entry.id === choice.configId);
-        return option && option.currentValue !== choice.value;
+      (['model', 'reasoning'] as const).some((kind) => {
+        const choice = config[kind];
+        return choice && selectionOption(kind, choice.configId)?.currentValue !== choice.value;
       })
     );
   };
@@ -987,7 +991,6 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         const continuedBrief =
           active.guarded && !handoffDue ? input.meetingAcp?.previous?.brief : undefined;
         const handoff = handoffDue ? await options.handoff?.() : undefined;
-        handoffDue = false;
         await host.beforeExternalPrompt?.(first);
         const claimReportOffered =
           canUseMcp && active.mcp?.tools.some(({ name }) => name === 'report_claims');
@@ -1016,7 +1019,6 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           if (changedSelection) throw new InvalidSetting();
           break;
         }
-        lastInstruction = input.agent.prompt;
         active.modelCallId = permit.modelCallId;
         active.text = '';
         active.chunks = 0;
@@ -1090,6 +1092,9 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
         );
         const outcome = await (async () => {
           try {
+            handoffDue = false;
+            lastInstruction = input.agent.prompt;
+            options.onPromptDispatched?.(input.runId);
             await host.modelRequestDispatched?.(permit.modelCallId);
             return await completion;
           } catch (error) {

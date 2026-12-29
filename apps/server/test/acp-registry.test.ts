@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CatalogDiscovery } from '@corral/adapter-acp';
 import { openDatabase } from '@corral/storage-sqlite';
+import { Gate } from '@corral/testkit';
 import { expect, test, vi } from 'vitest';
 import { ExternalAgentCatalogCache } from '../src/acp-registry/catalog.ts';
 import type { AgentProber } from '../src/acp-registry/probe.ts';
@@ -82,7 +83,7 @@ test('admits a registered agent before its first check and refuses it after remo
     const agent = await registry.register({ preset: 'custom', command: ['fixture'] });
     const binding = { externalAgentId: agent.agentId };
     expect(registry.admit(binding)?.agentId).toBe(agent.agentId);
-    registry.remove(agent.agentId);
+    await registry.remove(agent.agentId);
     expect(() => registry.admit(binding)).toThrow(/no such/i);
   } finally {
     db.close();
@@ -130,7 +131,13 @@ test('uses stored environment overrides for agent operations without echoing val
     await registry.check(agent.agentId);
     await registry.discoverCatalog(agent.agentId);
     await registry.login(agent.agentId);
-    for (const operation of [probe, discover, login]) {
+    expect(login).toHaveBeenLastCalledWith(
+      agent.command,
+      [env[0]],
+      'auto',
+      expect.any(AbortSignal),
+    );
+    for (const operation of [probe, discover]) {
       expect(operation).toHaveBeenLastCalledWith(agent.command, [env[0]], 'auto');
     }
     expect(registry.get(agent.agentId).customModels).toEqual(['private-model']);
@@ -233,7 +240,8 @@ test('a managed npm adapter keeps the original catalog but uses the current Node
     });
     f.discover.mockResolvedValueOnce(reported);
     await registry.discoverCatalog(previous.agentId);
-    for (const op of [f.probe, f.discover, login])
+    expect(login).toHaveBeenCalledWith(current, undefined, 'auto', expect.any(AbortSignal));
+    for (const op of [f.probe, f.discover])
       expect(op).toHaveBeenCalledWith(current, undefined, 'auto');
     const explicit = await registry.register({ preset: 'custom', command });
     expect(explicit.observed.catalog.state).toBe('not_queried');
@@ -453,7 +461,7 @@ test('a registration removed during discovery ends that request in a revision co
     );
     const pending = f.registry.discoverCatalog(agent.agentId);
     await vi.waitFor(() => expect(f.discover).toHaveBeenCalledOnce());
-    f.registry.remove(agent.agentId);
+    await f.registry.remove(agent.agentId);
     finish(reported);
     await expect(pending).rejects.toMatchObject({ status: 409, code: 'REVISION_CONFLICT' });
   } finally {
@@ -644,6 +652,40 @@ test('accepts bound settings and rejects ambiguous or unbound options', async ()
   }
 });
 
+test('cancels a login whose URL arrives after removal', async () => {
+  const db = openDatabase(':memory:');
+  const entered = new Gate();
+  const ready = new Gate();
+  const cancel = vi.fn(async () => {});
+  const registry = new AgentRegistry(
+    db,
+    () => 'agent_delayed',
+    () => new Date(0).toISOString(),
+    undefined,
+    {
+      login: async () => {
+        entered.open();
+        await ready.wait();
+        return { status: 'started', url: null, cancel, finished: new Promise<boolean>(() => {}) };
+      },
+    },
+  );
+  try {
+    const { agentId } = await registry.register({ preset: 'custom', command: ['fixture'] });
+    const pending = registry.login(agentId);
+    await entered.wait();
+    const removal = registry.remove(agentId);
+    ready.open();
+    await expect(pending).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    await removal;
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    ready.open();
+    await registry.close();
+    db.close();
+  }
+});
+
 test('sign-in returns the address the agent gave, replaces an earlier attempt and refuses an agent with no method', async () => {
   const db = openDatabase(':memory:');
   try {
@@ -685,6 +727,8 @@ test('sign-in returns the address the agent gave, replaces an earlier attempt an
       code: 'CAPABILITY_DENIED',
     });
     await expect(registry.login('agent_none')).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+    await registry.remove(agent.agentId);
+    expect(cancelled).toEqual(['attempt-1', 'attempt-2']);
     await registry.close();
     expect(cancelled).toEqual(['attempt-1', 'attempt-2']);
   } finally {

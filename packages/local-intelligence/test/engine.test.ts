@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecisionCancellation } from '@corral/contracts';
 import { describe, expect, it } from 'vitest';
@@ -54,6 +54,37 @@ const meeting = (...texts: string[]) =>
   ({ texts, task: 'clustering', overflow: 'chunk_average' }) as const;
 
 describe('local embedding engine', () => {
+  it('retries after a synchronous startup failure and cooldown', async () => {
+    const { engine, root, bundle, launcher, clock } = setup();
+    const cache = join(bundleDir(root, bundle), 'cache');
+    writeFileSync(cache, 'blocked');
+    await expect(engine.embed(single('one'))).rejects.toThrow();
+    rmSync(cache);
+    clock.advance(61_000);
+    const next = engine.embed(single('two'));
+    expect(launcher.helpers).toHaveLength(1);
+    launcher.last().ready();
+    await flush();
+    launcher.last().answer();
+    await expect(next).resolves.toHaveLength(1);
+    await engine.close();
+  });
+
+  it.each(
+    [null, [null], [[1, 2, 'x', 4]], [[1, 2, 1e80, 4]]].map((embeddings) => ({ embeddings })),
+  )('retires the helper on invalid embedding data %j', async ({ embeddings }) => {
+    const { engine, launcher } = setup();
+    const pending = engine.embed(single('x'));
+    const helper = launcher.last();
+    helper.ready();
+    await flush();
+    helper.emit({ type: 'result', id: helper.sent[0]!.id, embeddings });
+    await expect(pending).rejects.toThrow(/unexpected embedding shape/);
+    expect(engine.busy()).toBe(false);
+    expect(helper.killed).toBe(true);
+    await engine.close();
+  });
+
   it('starts the helper on first use with the bundle paths and returns vectors', async () => {
     const { engine, launcher, root, bundle } = setup();
     expect(engine.status().state).toBe('idle');

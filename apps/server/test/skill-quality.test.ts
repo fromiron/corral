@@ -248,6 +248,31 @@ it('scores skill delivery independently from incomplete, stale and unsupported v
     ]);
   }
 });
+it.each(['candidate', 'baseline'] as const)(
+  'rejects comparison and adoption after the evaluated %s changes',
+  async (side) => {
+    const f = await fixture();
+    const { candidate, baseline } = f.request;
+    f.service.start(f.request);
+    const done = await f.service.wait(f.request.operationId);
+    expect(done.status).toBe('completed');
+    const ref = f.request[side]!;
+    const dir = join(f.root, 'resources', 'resources', `sha256-${ref.resourceHash}`);
+    writeFileSync(join(dir, side === 'candidate' ? ref.entry : 'extra.txt'), 'unreviewed content');
+    expect(() => f.service.compareFile(candidate, baseline, candidate.entry)).toThrow(/changed/);
+    const binding = { profileId: 'personal', revision: 1 };
+    expect(() =>
+      f.service.adopt({
+        operationId: 'adopt',
+        evaluationId: done.id,
+        reviewed: true,
+        target: { scope: 'personal', scopeId: 'default', binding, expectedRevision: 1 },
+      }),
+    ).toThrow(/changed/);
+    expect(f.harness.store.getDefault('personal', 'default').binding).toEqual(binding);
+  },
+);
+
 it('reviews all changes, adopts one new default revision, and rolls back without modifying old snapshots', async () => {
   const f = await fixture();
   f.service.start(f.request);

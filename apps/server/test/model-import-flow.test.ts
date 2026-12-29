@@ -42,17 +42,86 @@ async function start() {
     cookie: login.headers.get('set-cookie')?.split(';')[0] ?? '',
     'x-corral-csrf': login.headers.get('x-corral-csrf') ?? '',
   };
-  async function request(path: string, body?: unknown) {
+  async function request(path: string, body?: unknown, method = 'POST') {
     const response = await fetch(`${server.url}/api/v1${path}`, {
       headers,
-      ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
+      ...(body ? { method, body: JSON.stringify(body) } : {}),
     });
     return { status: response.status, body: await response.json() };
   }
-  return { workspace, configDir, request };
+  return { workspace, configDir, request, credentials: fake.live.credentials };
 }
 
 describe('import through the authenticated model settings API', () => {
+  it.each([{ baseUrl: 'https://new.example.invalid/v1' }, { access: 'none' }])(
+    'refuses to copy a key after editing the endpoint %j',
+    async (change) => {
+      const { request, credentials } = await start();
+      const path = join(temp(), 'models.json');
+      const preview = async (id: string) => {
+        writeFileSync(
+          path,
+          JSON.stringify({
+            providers: {
+              unit: {
+                api: 'openai-completions',
+                baseUrl: 'https://original.example.invalid/v1',
+                apiKey: 'fixture',
+                models: [{ id }],
+              },
+            },
+          }),
+        );
+        return (await request('/model-imports/preview', { source: 'pi', path })).body;
+      };
+      const commit = (
+        { previewId, revision }: { previewId: string; revision: string },
+        copyKey: boolean,
+      ) =>
+        request('/model-imports/commit', { previewId, revision, selected: [{ id: '0', copyKey }] });
+      const first = await commit(await preview('one'), false);
+      expect(first.status).toBe(200);
+      const { revision, modelProfiles, modelProviders } = first.body;
+      const edited = await request(
+        '/model-config',
+        { revision, modelProfiles, modelProviders: [{ ...modelProviders[0], ...change }] },
+        'PUT',
+      );
+      expect(edited.status).toBe(200);
+      const second = await preview('two');
+      expect(second.candidates[0].supported).toBe(false);
+      expect((await commit(second, true)).status).toBe(400);
+      expect(await credentials.read(modelProviders[0].id)).toBeUndefined();
+      expect((await request('/model-config')).body.revision).toBe(edited.body.revision);
+    },
+  );
+
+  it('rejects imports shadowed by another named profile', async () => {
+    const { request } = await start();
+    const { revision } = (await request('/model-config')).body;
+    const modelProfiles = [{ id: 'openai:gpt-test-a', provider: 'openai', model: 'gpt-test-b' }];
+    expect(
+      (await request('/model-config', { revision, modelProfiles, modelProviders: [] }, 'PUT'))
+        .status,
+    ).toBe(200);
+    const path = join(temp(), 'models.json');
+    writeFileSync(
+      path,
+      JSON.stringify({ providers: { openai: { models: [{ id: 'gpt-test-a' }] } } }),
+    );
+    const { body } = await request('/model-imports/preview', { source: 'pi', path });
+    expect(body.candidates[0].supported).toBe(false);
+    expect(
+      (
+        await request('/model-imports/commit', {
+          previewId: body.previewId,
+          revision: body.revision,
+          selected: [{ id: '0', copyKey: false }],
+        })
+      ).status,
+    ).toBe(400);
+  });
+
   it('keeps Pi classifiers and image generators out of chat profiles even with a shared id', async () => {
     const { request } = await start();
     const path = join(temp(), 'models.json');

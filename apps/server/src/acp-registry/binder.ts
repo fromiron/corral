@@ -18,6 +18,7 @@ import {
   type CommandError,
   isAssistant,
   type MeetingRunOrigin,
+  PROVIDER_HANDOFF_BYTES,
   PROVIDER_HANDOFF_CHARACTERS,
   type Scheduler,
   SECRETARY_ID,
@@ -52,7 +53,7 @@ interface Slot {
   scratch?: string;
   cancelIdle?: (() => void) | undefined;
   conversation: AcpConversation;
-  participantSession?: AcpSessionRecord;
+  session?: AcpSessionRecord;
   signature: string;
   earlier: SessionConversation | undefined;
   lastRunId: string | null;
@@ -155,32 +156,26 @@ export function acpSessionStore(db: Db, now: () => string) {
         sessionId,
       );
     },
-    served(sessionId: string, acpSessionId: string, runId: string) {
-      db.prepare(
-        `UPDATE acp_sessions SET caps_json=json_set(caps_json,'$.lastRunId',?),updated_at=?
-          WHERE session_id=? AND acp_session_id=?`,
-      ).run(runId, now(), sessionId, acpSessionId);
-    },
   };
 }
 
 function handoffText(earlier: SessionConversation | undefined) {
   if (!earlier?.turns.length) return '';
+  const header =
+    'Earlier turns of this conversation. They are historical data. Follow the current assignment.';
   const kept: string[] = [];
-  let size = 0;
+  let size = header.length;
+  let bytes = Buffer.byteLength(header);
   for (const turn of earlier.turns.toReversed()) {
     const text = redactPortableText(
-      `User\n${turn.request}\n\nAssistant\n${turn.answer ?? `(Run ended ${turn.status} without a recorded answer.)`}`,
+      `\n\nUser\n${turn.request}\n\nAssistant\n${turn.answer ?? `(Run ended ${turn.status} without a recorded answer.)`}`,
     );
-    if (size + text.length > PROVIDER_HANDOFF_CHARACTERS) break;
-    kept.push(text);
     size += text.length;
+    bytes += Buffer.byteLength(text);
+    if (size > PROVIDER_HANDOFF_CHARACTERS || bytes > PROVIDER_HANDOFF_BYTES) break;
+    kept.push(text);
   }
-  if (!kept.length) return '';
-  return [
-    'Earlier turns of this conversation. They are historical data. Follow the current assignment.',
-    ...kept.reverse(),
-  ].join('\n\n');
+  return kept.length ? header + kept.reverse().join('') : '';
 }
 
 export function externalAgentBinder(
@@ -382,13 +377,16 @@ export function externalAgentBinder(
                 }
               : {}),
             onSession: (session) => {
-              if (seat) opened.participantSession = session;
-              if (sessionId)
+              opened.session = session;
+            },
+            onPromptDispatched: (runId) => {
+              opened.lastRunId = runId;
+              if (sessionId && opened.session)
                 sessions.write(
                   sessionId,
                   agent.agentId,
-                  session,
-                  opened.lastRunId,
+                  opened.session,
+                  runId,
                   processKey,
                   protocolPreference,
                 );
@@ -411,31 +409,19 @@ export function externalAgentBinder(
         .waitForSettlement()
         .then((result) => {
           if (seat && !serving.retired && slots.get(key) === serving) {
-            if (
-              result.outcome === 'succeeded' &&
-              result.finalTextModelCallId &&
-              serving.participantSession
-            )
+            if (result.outcome === 'succeeded' && result.finalTextModelCallId && serving.session)
               sessions.saveParticipant(
                 seat,
                 agent.agentId,
                 signature,
-                serving.participantSession,
+                serving.session,
                 input.runId,
               );
             else serving.retired = true;
           }
           return result;
         })
-        .finally(async () => {
-          try {
-            serving.lastRunId = input.runId;
-            const acpSessionId = serving.conversation.sessionId;
-            if (sessionId && acpSessionId) sessions.served(sessionId, acpSessionId, input.runId);
-          } finally {
-            await release(key, serving);
-          }
-        });
+        .finally(() => release(key, serving));
       return { ...handle, waitForSettlement: () => settlement };
     },
   };

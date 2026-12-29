@@ -52,6 +52,29 @@ const completed: ModelBroker['streamFn'] = () => {
   stream.end(message);
   return stream;
 };
+it.each(['stop', 'error', 'missing'] as const)(
+  'settles a stream ended without a terminal event (%s)',
+  async (reason) => {
+    const f = fixture(() => {
+      const stream = createAssistantMessageEventStream();
+      const message = fauxAssistantMessage('answer');
+      if (reason === 'missing') stream.end();
+      else if (reason === 'error')
+        stream.end({ ...message, stopReason: 'error', errorMessage: 'private-token' });
+      else stream.end(message);
+      return stream;
+    });
+    const stream = await f.request();
+    const events = [];
+    for await (const event of stream) events.push(event.type);
+    expect(events).toEqual([reason === 'stop' ? 'done' : 'error']);
+    const result = await stream.result();
+    expect(result.stopReason).toBe(reason === 'stop' ? 'stop' : 'error');
+    if (reason === 'stop') expect(result.content).toEqual(fauxAssistantMessage('answer').content);
+    expect(JSON.stringify(f.frames)).not.toContain('private-token');
+  },
+);
+
 it('bridge permits more than 100 logical requests without retaining every id', async () => {
   const f = fixture(completed);
   let closed = false;

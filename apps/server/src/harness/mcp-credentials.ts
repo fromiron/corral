@@ -29,6 +29,8 @@ interface Login {
   controller: AbortController;
   close(): Promise<void>;
 }
+class DamagedCredential extends Error {}
+const unreadable = 'The saved MCP sign-in cannot be read; sign in again.';
 const digest = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
 const signIn = () => new Error('Sign in to the configured MCP server again.');
 function withinScope(actual: string | undefined, allowed: string) {
@@ -48,7 +50,7 @@ export class McpCredentials {
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly logins = new Map<string, Login>();
   private disposed = false;
-  private readonly protectedFiles = new Set<string>();
+  private readonly protectedFiles = new Map<string, string>();
 
   constructor(options: { directory: string; fetch?: typeof fetch; newId?: () => string }) {
     this.directory = options.directory;
@@ -66,16 +68,23 @@ export class McpCredentials {
   private load(key: string, binding: string): Saved | undefined {
     const file = join(this.directory, `${key}.json`);
     if (!existsSync(file)) return;
+    let content: string | undefined;
     try {
       const stat = lstatSync(file);
-      if (!stat.isFile() || stat.size > 256 * 1024) throw new Error();
-      if (!this.protectedFiles.has(file)) {
-        protectPrivatePaths([this.directory, file]);
-        this.protectedFiles.add(file);
-      }
-      const value = JSON.parse(readFileSync(file, 'utf8')) as Saved;
-      if (value.version !== 1 || typeof value.binding !== 'string') throw new Error();
+      if (!stat.isFile()) throw new Error();
+      if (!this.protectedFiles.has(file)) protectPrivatePaths([this.directory, file]);
+      if (stat.size <= 256 * 1024) content = readFileSync(file, 'utf8');
+    } catch {
+      throw new Error(unreadable);
+    }
+    try {
+      if (!content) throw new Error();
+      const value = JSON.parse(content) as Saved;
+      if (typeof value.binding !== 'string' || !/^[a-f0-9]{64}$/.test(value.binding))
+        throw new Error();
+      this.protectedFiles.set(file, value.binding);
       if (value.binding !== binding) return;
+      if (value.version !== 1) throw new Error();
       if (
         value.oauth?.tokens &&
         (typeof value.oauth.tokens.access_token !== 'string' ||
@@ -87,7 +96,7 @@ export class McpCredentials {
       if (value.bearer !== undefined && typeof value.bearer !== 'string') throw new Error();
       return value;
     } catch {
-      throw new Error('The saved MCP sign-in cannot be read; sign in again.');
+      throw new DamagedCredential(unreadable);
     }
   }
   private save(key: string, value: Saved) {
@@ -97,7 +106,7 @@ export class McpCredentials {
     try {
       writeFileSync(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' });
       renameSync(temporary, file);
-      this.protectedFiles.add(file);
+      this.protectedFiles.set(file, value.binding);
     } finally {
       rmSync(temporary, { force: true });
     }
@@ -258,10 +267,17 @@ export class McpCredentials {
     login.controller.abort();
     await login.close();
   }
-  async delete(projectId: string, server: HttpServer) {
+  async delete(projectId: string, server: HttpServer, current = true) {
     const { key, binding } = this.identity(projectId, server);
-    // Older configurations may share a older reference with a different endpoint.
-    if (existsSync(join(this.directory, `${key}.json`)) && !this.load(key, binding)) return;
+    const file = join(this.directory, `${key}.json`);
+    // Only the current configuration may clear a damaged record with no readable binding.
+    try {
+      if (existsSync(file) && !this.load(key, binding)) return;
+    } catch (error) {
+      const known = this.protectedFiles.get(file);
+      if (!(error instanceof DamagedCredential) || !current || (known && known !== binding))
+        throw error;
+    }
     if (
       [...this.logins.values()].some(
         (login) => login.key === key && login.state === 'pending' && login.binding !== binding,
@@ -273,7 +289,9 @@ export class McpCredentials {
 
   private async clear(key: string) {
     this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
-    rmSync(join(this.directory, `${key}.json`), { force: true });
+    const file = join(this.directory, `${key}.json`);
+    rmSync(file, { force: true });
+    this.protectedFiles.delete(file);
     for (const [id, login] of [...this.logins]) if (login.key === key) await this.cancelOAuth(id);
   }
 
