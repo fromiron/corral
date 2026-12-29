@@ -101,7 +101,9 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   );
   const [conflicted, setConflicted] = useState(false);
   const candidates = useCheckCandidates(projectId, binding);
-  const [setup, setSetup] = useState<{ draft: string; revision: number } | null>(null);
+  const [setup, setSetup] = useState<{ draft: string; bindingId: string; revision: number } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const target = useSettingsRowTarget();
@@ -295,6 +297,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                       await workspaces.configure(projectId, {
                         setupCommand: setup.draft.trim() ? setup.draft : null,
                         setupRevision: setup.revision,
+                        expectedBindingId: setup.bindingId,
                       });
                       setSetup((current) => (current === setup ? null : current));
                     })
@@ -313,6 +316,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 onChange={(e) =>
                   setSetup((current) => ({
                     draft: e.target.value,
+                    bindingId: current?.bindingId ?? binding.bindingId,
                     revision: current?.revision ?? binding.setupRevision,
                   }))
                 }
@@ -341,6 +345,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                         draft: [(current?.draft ?? binding.setupCommand ?? '').trimEnd(), command]
                           .filter(Boolean)
                           .join('\n'),
+                        bindingId: current?.bindingId ?? binding.bindingId,
                         revision: current?.revision ?? binding.setupRevision,
                       }))
                     }

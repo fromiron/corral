@@ -587,10 +587,11 @@ it('refreshes the parent configuration when Read again is pressed on a check rem
   expect(container.querySelector('ul[aria-label="Harness.projectChecks"]')).toBeNull();
 });
 
-it('keeps an open setup draft bound to its opening setupRevision across automatic refresh', async () => {
+it('keeps an open setup draft bound to its opening binding and setupRevision across automatic refresh', async () => {
   const { container, root } = mount();
+  let bindingId = 'binding_1';
   let revision = 1;
-  let setupRevision = 0;
+  let setupRevision = 1;
   let setupCommand: string | null = 'echo initial';
   const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
   const configure = vi.fn(async () => {});
@@ -598,7 +599,7 @@ it('keeps an open setup draft bound to its opening setupRevision across automati
     mode: 'server',
     workspaces: {
       binding: async () => ({
-        bindingId: 'binding_1',
+        bindingId,
         projectId: 'project',
         path: '/folder',
         isGit: true,
@@ -628,6 +629,7 @@ it('keeps an open setup draft bound to its opening setupRevision across automati
     ),
   );
   await fill(container, 'Files.setupHeading', 'echo window-a');
+  bindingId = 'binding_2';
   revision = 2;
   setupRevision = 1;
   setupCommand = 'echo window-b';
@@ -639,7 +641,8 @@ it('keeps an open setup draft bound to its opening setupRevision across automati
   await clickNamed(container, 'Files.saveSetup');
   expect(configure).toHaveBeenCalledWith('project', {
     setupCommand: 'echo window-a',
-    setupRevision: 0,
+    setupRevision: 1,
+    expectedBindingId: 'binding_1',
   });
 });
 
