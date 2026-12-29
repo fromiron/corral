@@ -12,7 +12,7 @@ import {
   canonicalJson,
 } from '@corral/contracts';
 import { buildRunRequest, emptyProjection, openRunArchive } from '@corral/core';
-import { openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
+import { type Db, openDatabase, SqliteRunStore } from '@corral/storage-sqlite';
 import {
   agentConfig,
   FakeClock,
@@ -897,6 +897,43 @@ it('leaves a recovery for the next boot when shutdown starts during the end capt
     successorRunId: next.attempts[0]!.input.runId,
   });
 });
+
+it.each(['succeeds', 'fails'])(
+  'blocks queued recovery during an update backup and resumes once after it %s',
+  async (outcome) => {
+    const { before, sessionId, sourceId } = await source();
+    const current = await reboot(before);
+    expect(current.jobs).toHaveLength(1);
+    const gate = new Gate();
+    const backup = current.db.backup;
+    const held = vi
+      .spyOn(Object.getPrototypeOf(current.db) as Db, 'backup')
+      .mockImplementationOnce(async function (this: Db, path, options) {
+        await gate.wait();
+        if (outcome === 'fails') throw new Error('backup failed');
+        return backup.call(this, path, options);
+      });
+    const closing = current.server.closeIfIdle(true);
+    try {
+      await vi.waitFor(() => expect(gate.waiting).toBe(1), wait);
+      expect((await current.send('GET', '/health')).status).toBe(503);
+      await current.drain();
+      expect(current.runs(sessionId)).toHaveLength(1);
+      expect(current.attempts).toHaveLength(0);
+      expect(current.records(sourceId, 'run.recovery_decided')).toEqual([]);
+    } finally {
+      gate.open();
+      held.mockRestore();
+      if (outcome === 'fails') await expect(closing).rejects.toThrow('backup failed');
+      else expect(await closing).toBe(true);
+    }
+    const active = outcome === 'fails' ? current : await boot(current.machine);
+    await active.drain();
+    expect(active.attempts).toHaveLength(1);
+    expect(active.runs(sessionId)).toHaveLength(2);
+    await decision(active, sourceId, { status: 'continued' });
+  },
+);
 
 it('two boots before dispatch consume the same reservation just once', async () => {
   const { before, sessionId, sourceId } = await source();

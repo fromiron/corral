@@ -1612,6 +1612,7 @@
     "deleteApplied": "원본 폴더에 {count, plural, other {#번}} 반영한 변경은 폴더에 남습니다. Corral에서 더는 되돌릴 수 없습니다.",
     "deleteSourceCheckpoints": "원본 폴더 체크포인트 {count, plural, other {#개}}. Corral에서 원본 폴더를 그 시점으로 복원할 수 없게 됩니다.",
     "deleteDraft": "이 브라우저의 보내지 않은 입력",
+    "deleteDraftChanged": "다른 탭에서 보내지 않은 초안이나 첨부가 바뀌었습니다. 바뀐 목록을 확인한 뒤 삭제하려면 ‘대화 삭제’를 다시 누르세요.",
     "deleteHandoffDraft": "이 브라우저의 보내지 않은 인계 초안 {count, plural, other {#개}}",
     "deleteStop": "끝나지 않은 실행 멈추기",
     "deleteUnfinished": "끝나지 않은 실행이 {count, plural, other {#개}} 있습니다. 지우기 전에 멈추세요.",

@@ -230,6 +230,7 @@ it('saves the setup command with the revision it was read at', async () => {
   expect(fixture.configure).toHaveBeenCalledWith('project', {
     setupCommand: 'pnpm install --frozen-lockfile',
     setupRevision: 4,
+    expectedBindingId: 'binding_1',
   });
 });
 

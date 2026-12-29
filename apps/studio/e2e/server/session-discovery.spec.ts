@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import {
   newConversation,
   openProject,
@@ -5,7 +6,7 @@ import {
   openSidebarSearch,
   requestBox,
 } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, type Harness, test, watchErrors } from './harness.ts';
 
 test('settles a conversation with an attached paste and opens an editable investigation draft', async ({
   page,
@@ -60,7 +61,7 @@ test('settles a conversation with an attached paste and opens an editable invest
   ).toBeVisible({ timeout: 12_000 });
 });
 
-test('unsettling from the title menu restores the previous pin', async ({ page, corral }) => {
+async function settlePinned(page: Page, corral: Harness) {
   await corral.open('/');
   await newConversation(page);
   const endpoint = `${corral.server.url}/api/v1${new URL(page.url()).pathname}`;
@@ -77,9 +78,119 @@ test('unsettling from the title menu restores the previous pin', async ({ page, 
   await action('Settle');
   await expect(page.getByText('Settled · your choice', { exact: true })).toBeVisible();
   expect(await session()).toMatchObject({ pinned: false, triage: { settled: true } });
+  return { action, session, endpoint };
+}
+
+test('unsettling from the title menu restores the previous pin', async ({ page, corral }) => {
+  const { action, session } = await settlePinned(page, corral);
   await action('Unsettle');
   await expect(page.getByText('Settled · your choice', { exact: true })).toBeHidden();
   expect((await session()).pinned).toBe(true);
+  expect(corral.errors).toEqual([]);
+});
+
+for (const failure of ['network error', 'revision conflict']) {
+  test(`title undo retries with the correct pin state after a ${failure}`, async ({
+    page,
+    corral,
+  }) => {
+    const { action, session, endpoint } = await settlePinned(page, corral);
+    const undo = `${endpoint}/triage/undo`;
+    const writes: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().startsWith(`${endpoint}/triage`)) writes.push(request.method());
+    });
+    const offline = failure === 'network error';
+    await page.route(
+      undo,
+      (route) =>
+        offline
+          ? route.abort('failed')
+          : route.continue({ postData: JSON.stringify({ expectedRevision: 1 }) }),
+      { times: 1 },
+    );
+    await action('Unsettle');
+    await expect(
+      page.getByText('Could not update the conversation’s settled state.'),
+    ).toBeVisible();
+    expect(await session()).toMatchObject({ pinned: false, triage: { settled: true } });
+    await action('Unsettle');
+    await expect(page.getByText('Settled · your choice', { exact: true })).toBeHidden();
+    expect((await session()).pinned).toBe(offline);
+    expect(writes).toEqual(['POST', offline ? 'POST' : 'PATCH']);
+    expect(corral.errors).toEqual([
+      offline
+        ? 'Failed to load resource: net::ERR_FAILED'
+        : 'Failed to load resource: the server responded with a status of 409 (Conflict)',
+    ]);
+  });
+}
+
+test('deletion requires confirmation again for an attachment added in another tab', async ({
+  page,
+  context,
+  corral,
+}) => {
+  await corral.open('/');
+  await newConversation(page);
+  const target = page.url();
+  const endpoint = `${corral.server.url}/api/v1${new URL(target).pathname}`;
+  const { sessionId, projectId } = await (await page.request.get(endpoint)).json();
+  await page.goto(`${corral.server.url}/projects/${projectId}`);
+  const row = page.getByTestId('app-sidebar').locator(`[data-session-row="${sessionId}"]`);
+  await row.hover();
+  await row.getByRole('button', { name: /Actions for/ }).click();
+  await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const confirm = dialog.getByRole('button', { name: 'Delete conversation' });
+  await expect(confirm).toBeEnabled();
+  await expect(dialog).not.toContainText('Unsent input in this browser');
+  const deletes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE') deletes.push(request.url());
+  });
+  const peer = await context.newPage();
+  const errors = watchErrors(peer);
+  try {
+    await peer.goto(target);
+    await expect(requestBox(peer)).toBeVisible();
+    await peer
+      .locator('input[type=file][accept*=".txt"]')
+      .first()
+      .setInputFiles({
+        name: 'note.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('Private notes'),
+      });
+    const attachment = peer.getByRole('button', { name: 'Remove note.txt' });
+    await expect(attachment).toBeVisible();
+    await expect(requestBox(peer)).toHaveValue('');
+    await expect(row).toContainText('Draft');
+    await confirm.focus();
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(dialog.getByRole('alert')).toContainText('another tab');
+    await expect(dialog).toContainText('Unsent input in this browser');
+    await expect(dialog).toContainText('1 attachment');
+    await expect(dialog).not.toContainText('Private notes');
+    expect(deletes).toEqual([]);
+    expect((await page.request.get(endpoint)).status()).toBe(200);
+    await peer.reload();
+    await expect(attachment).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await peer.close();
+  }
+  const removed = page.waitForResponse(
+    (response) => response.url() === endpoint && response.request().method() === 'DELETE',
+  );
+  await confirm.click();
+  expect((await removed).status()).toBe(204);
+  await expect(dialog).toBeHidden();
+  await expect(row).toHaveCount(0);
+  expect(deletes).toEqual([endpoint]);
+  expect((await page.request.get(endpoint)).status()).toBe(404);
   expect(corral.errors).toEqual([]);
 });
 

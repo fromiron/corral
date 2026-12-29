@@ -4,7 +4,7 @@ import { createTextAttachment } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { fileSourceKey, treeState, updateTreeState } from './fileTreeState.ts';
 import { dockMemoryKey } from './panel/dock.ts';
@@ -164,6 +164,50 @@ it('identifies the deletion target and counts only its unsent attachments before
   expect(view.remove).not.toHaveBeenCalled();
   expect(readComposerDraft('session').attachments).toEqual([attachment]);
   expect(readComposerDraft('other').text).toBe('Another conversation');
+});
+
+it('requires a new confirmation whenever the target draft changes after preview', async () => {
+  fixture.documents = {};
+  fixture.recoveries = [];
+  const view = await mount(summary());
+  const confirm = () => {
+    const button = view.button(messages.Sessions.deleteConfirm);
+    assert(button && !button.disabled);
+    return act(async () => button.click());
+  };
+  expect(view.dialog()?.textContent).not.toContain(messages.Sessions.deleteDraft);
+  for (const text of ['First paste', 'Replacement']) {
+    const attachment = createTextAttachment('notes.txt', 'text/plain', text);
+    writeComposerDraft('session', { text: '', references: [], attachments: [attachment] });
+    await confirm();
+    expect(view.remove).not.toHaveBeenCalled();
+    expect(view.dialog()?.querySelector('[role="alert"]')?.textContent).toContain('another tab');
+    expect(view.dialog()?.textContent).toContain('1 attachment');
+    expect(view.dialog()?.textContent).not.toContain(text);
+    expect(readComposerDraft('session').attachments).toEqual([attachment]);
+  }
+  writeComposerDraft('session', { text: 'Unsent edit', references: [] });
+  await confirm();
+  expect(view.remove).not.toHaveBeenCalled();
+  expect(view.dialog()?.textContent).toContain(messages.Sessions.deleteDraft);
+  expect(view.dialog()?.textContent).not.toContain('1 attachment');
+  writeComposerDraft('other', { text: 'Keep me', references: [] });
+  const button = view.button(messages.Sessions.deleteConfirm);
+  assert(button && !button.disabled);
+  const repeated = new KeyboardEvent('keydown', {
+    key: 'Enter',
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => button.dispatchEvent(repeated));
+  expect(repeated.defaultPrevented).toBe(true);
+  expect(view.remove).not.toHaveBeenCalled();
+  await confirm();
+  expect(view.remove).toHaveBeenCalledOnce();
+  expect(view.onDeleted).toHaveBeenCalledOnce();
+  expect(readComposerDraft('session').text).toBe('');
+  expect(readComposerDraft('other').text).toBe('Keep me');
 });
 
 it('lists what this session would lose and waits while a run is unfinished', async () => {

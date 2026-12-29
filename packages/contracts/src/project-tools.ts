@@ -66,7 +66,7 @@ export const WorkspaceConfiguration = z.union([
   WorkspaceSetup.extend({
     verifyCommands: z.never().optional(),
     expectedChecksRevision: z.never().optional(),
-    expectedBindingId: z.never().optional(),
+    expectedBindingId: Identifier.optional(),
   }),
 ]);
 export type WorkspaceConfiguration = z.infer<typeof WorkspaceConfiguration>;

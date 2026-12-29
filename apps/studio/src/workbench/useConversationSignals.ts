@@ -224,7 +224,14 @@ export function useSessionSettle(
           recordSettle(api, sessionId, { ...result, pinnedBefore: receipt?.pinnedBefore });
         return result;
       } catch (error) {
-        if (receipts.get(api)?.get(sessionId) === receipt) recordSettle(api, sessionId);
+        if (
+          error instanceof ApiError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          ['REVISION_CONFLICT', 'TARGET_NOT_FOUND', 'SCHEMA_INVALID'].includes(error.code) &&
+          receipts.get(api)?.get(sessionId) === receipt
+        )
+          recordSettle(api, sessionId);
         throw error;
       }
     },

@@ -12,14 +12,14 @@ import { projectName } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { documentStore } from './documents/store.ts';
 import { useSettingsNavigation } from './navigation.ts';
-import { hasDraftContent, readComposerDraft } from './sessionDraft.ts';
+import { hasDraftContent, readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 import { clearDeletedSessionLocal, sessionHandoffDraftCount } from './sessionLocal.ts';
 
 type Seen = {
   summary: SessionDeletionSummary;
   unsaved: string[];
   recoveries: string[];
-  composerDraft: boolean;
+  composerDraft: string | null;
   attachments: number;
   handoffDrafts: number;
 };
@@ -105,6 +105,12 @@ export function SessionDeletionDialog({
   };
   const remove = async () => {
     if (!seen || seen.summary.workingCopy?.lossConfirmation === null) return;
+    const current = draftLosses(sessionId);
+    if (current.composerDraft !== seen.composerDraft) {
+      setSeen({ ...seen, ...current });
+      setError(t('deleteDraftChanged'));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -227,6 +233,10 @@ export function SessionDeletionDialog({
             variant="primary"
             tone="destructive"
             disabled={busy || !seen || held || unfinished > 0 || plan?.lossConfirmation === null}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === 'Enter' || event.key === ' '))
+                event.preventDefault();
+            }}
             onClick={() => void remove()}
           >
             {t('deleteConfirm')}
@@ -284,6 +294,14 @@ function CopyLosses({
   );
 }
 
+function draftLosses(sessionId: string) {
+  const draft = readComposerDraft(sessionId);
+  return {
+    composerDraft: hasDraftContent(draft) ? serializeComposerDraft(draft) : null,
+    attachments: (draft.attachments?.length ?? 0) + (draft.images?.length ?? 0),
+  };
+}
+
 async function load(
   sessionDeletion: NonNullable<ReturnType<typeof useServices>['sessionDeletion']>,
   workspaces: ReturnType<typeof useServices>['workspaces'],
@@ -308,13 +326,11 @@ async function load(
           (draft) => draft.path,
         )
       : [];
-  const draft = readComposerDraft(sessionId);
   return {
     summary,
     unsaved,
     recoveries,
-    composerDraft: hasDraftContent(draft),
-    attachments: (draft.attachments?.length ?? 0) + (draft.images?.length ?? 0),
+    ...draftLosses(sessionId),
     handoffDrafts: sessionHandoffDraftCount(sessionId),
   };
 }

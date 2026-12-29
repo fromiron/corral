@@ -1612,6 +1612,7 @@
     "deleteApplied": "{count, plural, one {Changes applied to the source folder once stay there. Corral can no longer revert them.} other {Changes applied to the source folder # times stay there. Corral can no longer revert them.}}",
     "deleteSourceCheckpoints": "{count, plural, one {# source folder checkpoint. Corral can no longer restore the folder to it.} other {# source folder checkpoints. Corral can no longer restore the folder to them.}}",
     "deleteDraft": "Unsent input in this browser",
+    "deleteDraftChanged": "The unsent draft or its attachments changed in another tab. Review the updated list and confirm deletion again.",
     "deleteHandoffDraft": "{count, plural, one {# unsent handoff draft in this browser} other {# unsent handoff drafts in this browser}}",
     "deleteStop": "Stop unfinished runs",
     "deleteUnfinished": "{count, plural, one {# run is still going. Stop it before deleting.} other {# runs are still going. Stop them before deleting.}}",

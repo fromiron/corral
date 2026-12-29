@@ -9,7 +9,7 @@ import { useReading } from '../../workbench/reading.ts';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
-import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
+import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
@@ -28,12 +28,14 @@ export function ProjectToolSettings({
   projectId,
   config,
   refreshing = false,
+  stale = false,
   onChange,
 }: {
   api: HarnessApi;
   projectId: string;
   config: ProjectToolConfigRevision | null;
   refreshing?: boolean;
+  stale?: boolean;
   onChange(config: ProjectToolConfigRevision): void;
 }) {
   const target = useSettingsRowTarget();
@@ -41,6 +43,8 @@ export function ProjectToolSettings({
   const argvHint = useId();
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
+  const [openedConfig, setOpenedConfig] = useState<ProjectToolConfigRevision | null | undefined>();
+  const removeConfig = useRef<ProjectToolConfigRevision | null | undefined>(undefined);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const addLsp = useRef<HTMLButtonElement>(null);
@@ -62,18 +66,24 @@ export function ProjectToolSettings({
       setBusy(false);
     }
   }
-  async function save(servers: RegisteredLspServer[]) {
-    const saved = await api.saveProjectTools(projectId, config?.revision ?? 0, {
-      ...projectToolValues(config),
+  async function save(
+    servers: RegisteredLspServer[],
+    base: ProjectToolConfigRevision | null = config,
+  ) {
+    const saved = await api.saveProjectTools(projectId, base?.revision ?? 0, {
+      ...projectToolValues(base),
       lspServers: servers,
     });
     onChange(saved);
     setEditing(null);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setDraft(empty);
     setNotice(t('toolsSaved', { revision: saved.revision }));
   }
   async function saveDraft() {
     if (busy) return false;
+    const base = openedConfig === undefined ? config : openedConfig;
     return work(async () => {
       const parsed = RegisteredLspServer.safeParse({
         id: draft.id.trim(),
@@ -84,12 +94,12 @@ export function ProjectToolSettings({
         timeoutMs: Number(draft.seconds) * 1000,
       });
       if (!parsed.success) throw new Error(t('invalidLsp'));
-      if (!editing && config?.lspServers.some((server) => server.id === parsed.data.id))
+      if (!editing && base?.lspServers.some((server) => server.id === parsed.data.id))
         throw new Error(t('duplicateLsp'));
-      await save([
-        ...(config?.lspServers ?? []).filter((server) => server.id !== editing),
-        parsed.data,
-      ]);
+      await save(
+        [...(base?.lspServers ?? []).filter((server) => server.id !== editing), parsed.data],
+        base,
+      );
     });
   }
   async function submitDialog() {
@@ -98,6 +108,8 @@ export function ProjectToolSettings({
   function closeDialog() {
     setDialogOpen(false);
     setEditing(null);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setDraft(empty);
     setError('');
   }
@@ -130,6 +142,8 @@ export function ProjectToolSettings({
                     setError('');
                     setNotice('');
                     setEditing(null);
+                    setOpened(empty);
+                    setOpenedConfig(config);
                     setDraft(empty);
                     setDialogOpen(true);
                   }}
@@ -152,6 +166,7 @@ export function ProjectToolSettings({
                     id={tool.id}
                     revision={config?.revision ?? 0}
                     busy={busy || refreshing}
+                    stale={stale}
                     onRead={() => api.inspectProjectTool(projectId, kind, tool.id)}
                     {...(kind === 'lsp' && 'languageIds' in tool
                       ? {
@@ -168,15 +183,24 @@ export function ProjectToolSettings({
                               seconds: String(server.timeoutMs / 1000),
                             };
                             setOpened(values);
+                            setOpenedConfig(config);
                             setDraft(values);
                             setDialogOpen(true);
                           },
+                          onPrepareRemove: () => {
+                            removeConfig.current = config;
+                          },
+                          onCancelRemove: () => {
+                            removeConfig.current = undefined;
+                          },
                           onRemove: async () => {
+                            const base =
+                              removeConfig.current === undefined ? config : removeConfig.current;
+                            removeConfig.current = undefined;
                             const saved = await work(() =>
                               save(
-                                (config?.lspServers ?? []).filter(
-                                  (server) => server.id !== tool.id,
-                                ),
+                                (base?.lspServers ?? []).filter((server) => server.id !== tool.id),
+                                base,
                               ),
                             );
                             if (saved) addLsp.current?.focus();
@@ -274,16 +298,22 @@ function ToolRow({
   id,
   revision,
   busy,
+  stale,
   onRead,
   onEdit,
+  onPrepareRemove,
+  onCancelRemove,
   onRemove,
 }: {
   name: string;
   id: string;
   revision: number;
   busy: boolean;
+  stale: boolean;
   onRead: () => Promise<Launch>;
   onEdit?: () => void;
+  onPrepareRemove?: () => void;
+  onCancelRemove?: () => void;
   onRemove?: () => void;
 }) {
   const t = useTranslations('Harness');
@@ -291,12 +321,15 @@ function ToolRow({
   const [retry, setRetry] = useState(0);
   const open = detail?.open ?? false;
   const inspect = open || detail?.revision === revision;
-  const read = useReading(inspect ? String(revision) : '', String(retry), async () =>
-    inspect ? onRead() : null,
-  );
-  const launch = !busy && read.value?.configRevision === revision ? read.value : null;
+  const read = useReading(inspect ? String(revision) : '', String(retry), async () => {
+    if (!inspect) return null;
+    const result = await onRead();
+    if (result.configRevision > revision) readWorkspaceAgain();
+    return result;
+  });
+  const launch = !busy && !stale && read.value?.configRevision === revision ? read.value : null;
   const unread =
-    !busy && (read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
+    !busy && (stale || read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
   return (
     <SettingsRow
       name={name}
@@ -325,7 +358,10 @@ function ToolRow({
             variant="tertiary"
             size="compact"
             disabled={busy}
-            onClick={() => setRetry((n) => n + 1)}
+            onClick={() => {
+              readWorkspaceAgain();
+              setRetry((n) => n + 1);
+            }}
           >
             {t('readLaunchAgain')}
           </Button>
@@ -341,6 +377,8 @@ function ToolRow({
             title={t('removeToolTitle', { name })}
             cancelLabel={t('cancelLsp')}
             disabled={busy}
+            onOpen={onPrepareRemove}
+            onCancel={onCancelRemove}
             onConfirm={onRemove}
           />
         ) : null}
@@ -352,6 +390,7 @@ function ToolRow({
 export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
   const { harnesses: api } = useServices();
   const t = useTranslations('Harness');
+  const files = useTranslations('Files');
   const [config, setConfig] = useState<ProjectToolConfigRevision | null>(),
     [refreshing, setRefreshing] = useState(false),
     [error, setError] = useState('');
@@ -368,7 +407,11 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
           setRefreshing(false);
           setError('');
         },
-        () => request === latest && setError(t('loadFailed')),
+        () => {
+          if (request !== latest) return;
+          setRefreshing(false);
+          setError(t('loadFailed'));
+        },
       );
     };
     refresh();
@@ -378,15 +421,26 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
       window.removeEventListener(WORKSPACE_CHANGED, refresh);
     };
   }, [api, projectId, t]);
-  return error ? (
-    <p role="alert">{error}</p>
-  ) : api && config !== undefined && (!config || config.projectId === projectId) ? (
-    <ProjectToolSettings
-      api={api}
-      projectId={projectId}
-      config={config}
-      refreshing={refreshing}
-      onChange={setConfig}
-    />
+  const alert = error ? (
+    <div role="alert" className="flex items-center gap-2 text-body text-destructive">
+      <span>{error}</span>
+      <Button variant="tertiary" size="compact" disabled={refreshing} onClick={readWorkspaceAgain}>
+        {files('retry')}
+      </Button>
+    </div>
   ) : null;
+  if (!api || config === undefined || (config && config.projectId !== projectId)) return alert;
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      {alert}
+      <ProjectToolSettings
+        api={api}
+        projectId={projectId}
+        config={config}
+        refreshing={refreshing}
+        stale={Boolean(error)}
+        onChange={setConfig}
+      />
+    </div>
+  );
 }
