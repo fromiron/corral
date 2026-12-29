@@ -504,7 +504,10 @@ async function watchedMergeFixture() {
   let remote: () => Promise<GhResult> = async () => ({ code: 0, stdout: '[]' });
   const s = await fixture({
     clock,
-    gh: async (args) => (args[1] === 'list' ? remote() : { code: 1, stdout: '' }),
+    gh: async (args) => {
+      if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+      return args[1] === 'list' ? remote() : { code: 1, stdout: '' };
+    },
   });
   const [copy] = s.copies;
   assert(copy);
@@ -809,8 +812,12 @@ it('uses watched copy and head identity and actual merge time for PR settle evid
   let remote: unknown[] = [];
   const s = await fixture({
     clock,
-    gh: async (args) =>
-      args[1] === 'list' ? { code: 0, stdout: JSON.stringify(remote) } : { code: 1, stdout: '' },
+    gh: async (args) => {
+      if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+      return args[1] === 'list'
+        ? { code: 0, stdout: JSON.stringify(remote) }
+        : { code: 1, stdout: '' };
+    },
   });
   const [copy] = s.copies;
   assert(copy);
@@ -1915,6 +1922,9 @@ it('resumes only PR creation after push succeeded and the server restarts, using
     branch = '',
     head = '';
   const gh = async (args: string[]): Promise<GhResult> => {
+    if (args[1] === 'user') return { code: 0, stdout: 'viewer' };
+    if (args[1]?.includes('/commits/')) return { code: 0, stdout: head };
+    if (args[1]?.includes('/compare/')) return { code: 0, stdout: base };
     if (args[1] === 'create') {
       creates++;
       if (uncertain) return { code: 'timeout', stdout: '' };
@@ -1949,6 +1959,7 @@ it('resumes only PR creation after push succeeded and the server restarts, using
   };
   const f = await fixture({ clock: new FakeClock(), gh }, true),
     copy = f.copies[0]!;
+  const base = git(f.original, 'rev-parse', 'HEAD').toString().trim();
   const remote = join(f.root, 'ship.git');
   git(f.original, 'init', '--bare', '-q', remote);
   const ssh = join(f.root, 'ship-transport.sh');
@@ -2064,6 +2075,11 @@ it('resumes only PR creation after push succeeded and the server restarts, using
     const lost = { ...request, operationId: 'ship_lost' };
     expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
     expect((await (await retry(lost)).json()).error.code).toBe('REQUEST_OUTCOME_UNKNOWN');
+    expect((await retry({ ...lost, title: 'Changed' })).status).toBe(409);
+    open = true;
+    expect(await (await retry(lost)).json()).toMatchObject({ pr: { number: 29, headSha: head } });
+    open = false;
+    expect(await (await retry(lost)).json()).toMatchObject({ pr: { number: 29, headSha: head } });
     expect(creates).toBe(3);
     const outsider = await fetch(
       second.url + suffix.replace(copy.sessionId, f.copies[1]!.sessionId),

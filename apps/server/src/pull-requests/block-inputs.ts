@@ -14,24 +14,30 @@ import {
   type PrFileOrigin,
   type PrHowItRan,
   type ProofBriefView,
-  type ProofProvenance,
-  PrProofBrief,
+  type PrProofBrief,
   PrTesting,
   ResourcePath,
   type RunResultBundle,
   type RunStatus,
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
-import { type RunSnapshot, shareableVisuals, summarizeChecks } from '@corral/core';
+import { type RunSnapshot, summarizeChecks } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { groupFor } from '../attempt-groups/read.ts';
 import { readCheckQueue, readRunChecks } from '../background-checks/queue-read.ts';
 import { checksCompare } from '../proof-brief/assemble.ts';
 import { proofReports } from '../proof-brief/reports.ts';
-import { observedPair, proofCheck, type RecordedChecks, recordedTesting } from './evidence.ts';
+import {
+  CHECKS_KEPT,
+  proofBriefFact,
+  proofRows,
+  type RecordedChecks,
+  recordedTesting,
+} from './evidence.ts';
 
 export const FILES_KEPT = 2000;
-const CHECKS_KEPT = 200;
+export { proofBriefFact };
+
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type Opened = Pick<PrBlockInput, 'summaryOrigin'> & {
@@ -73,62 +79,6 @@ export function testingFact(
   return parsed.success
     ? { state: 'ready', value: parsed.data }
     : { state: 'missing', reason: 'unavailable' };
-}
-
-const status = (provenance: ProofProvenance, tree: string) =>
-  provenance.kind === 'unavailable'
-    ? { kind: provenance.kind, reason: provenance.reason }
-    : provenance.kind === 'observed' && provenance.tree !== tree
-      ? { kind: 'stale' as const }
-      : { kind: provenance.kind };
-
-export function proofBriefFact(view: ProofBriefView | null): Fact<PrProofBrief> {
-  if (!view) return { state: 'missing', reason: 'not_recorded' };
-  const { baseTree, headTree, criteriaMatrix, checksCompare } = view;
-  const visualCompare = shareableVisuals(view.visualCompare);
-  const count = (key: 'reviewFindings' | 'counterFindings') =>
-    criteriaMatrix.rows.reduce((sum, row) => sum + row[key].length, 0);
-  const parsed = PrProofBrief.safeParse({
-    brief: { baseTree, headTree },
-    comparison: { baseTree, headTree },
-    criteria: {
-      count: criteriaMatrix.rows.length,
-      reviewFindings: count('reviewFindings'),
-      counterFindings: count('counterFindings'),
-      status: status(criteriaMatrix.provenance, headTree),
-    },
-    checks: proofRows(checksCompare.rows, baseTree, headTree),
-    visual: {
-      status: status(visualCompare.provenance, headTree),
-      scenarios: (visualCompare.scenarioStatuses ?? []).map((scenario) => ({
-        scenarioId: scenario.scenarioId,
-        status: status(scenario.provenance, headTree),
-      })),
-      pairs: visualCompare.pairs.map((pair) => ({
-        scenarioId: pair.scenarioId,
-        scenarioRevision: pair.scenarioRevision,
-        width: pair.viewport.width,
-        height: pair.viewport.height,
-        theme: pair.theme,
-        observed: observedPair(pair, baseTree, headTree),
-      })),
-    },
-    captures: null,
-  });
-  return parsed.success
-    ? { state: 'ready', value: parsed.data }
-    : { state: 'missing', reason: 'unavailable' };
-}
-
-function proofRows(
-  rows: ProofBriefView['checksCompare']['rows'],
-  baseTree: string,
-  headTree: string,
-) {
-  return rows
-    .slice(0, CHECKS_KEPT)
-    .map((row) => proofCheck(row, baseTree, headTree))
-    .filter((row) => row.label);
 }
 
 const ORIGIN: Record<string, PrFileOrigin> = {

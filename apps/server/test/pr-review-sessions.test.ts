@@ -102,6 +102,7 @@ async function fixture(
   const workspace = join(root, 'workspace');
   const beforeObservation = vi.fn(async () => {});
   const viewFailure = vi.fn((): GhResult | undefined => undefined);
+  const viewer = vi.fn((): GhResult => ({ code: 0, stdout: '101' }));
   const agents = new ScriptedAgentAdapter({ turns: 1, ...(script ? { script } : {}) });
   const fake = script ? fakeOpenAI({ configDir: join(root, 'config'), codexLogin: {} }) : null;
   const server = await startCorralServer({
@@ -128,7 +129,7 @@ async function fixture(
     gh: async (args) => {
       await beforeObservation();
       calls.push(args);
-      if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: '101' };
+      if (args[0] === 'api' && args[1] === 'user') return viewer();
       if (list && (args[1] === 'list' || args[1] === 'graphql')) return list(args);
       const failure = args[1] === 'view' && viewFailure();
       if (failure) return failure;
@@ -198,6 +199,7 @@ async function fixture(
     previewEvents,
     beforeObservation,
     viewFailure,
+    viewer,
     git,
     api,
     automation,
@@ -214,6 +216,21 @@ async function fixture(
     linked,
   };
 }
+
+it('discards review observations on account changes and sign-out', async () => {
+  const f = await fixture();
+  const id = (await f.create()).body.session.sessionId;
+  expect(await f.api.pullRequest(id, true)).toMatchObject({ pr: { title: 'Review' } });
+  f.viewer.mockReturnValue({ code: 0, stdout: '202' });
+  f.pr.title = 'New account';
+  expect(await f.api.pullRequest(id, false)).toMatchObject({ pr: { title: 'New account' } });
+  f.viewer.mockReturnValue({ code: 4, stdout: '' });
+  expect(await f.api.pullRequest(id, true)).toMatchObject({ kind: 'gh_signed_out' });
+  expect(await f.api.pullRequest(id, false)).toMatchObject({ kind: 'gh_signed_out' });
+  f.viewer.mockReturnValue({ code: 0, stdout: '202' });
+  f.pr.title = 'Signed back in';
+  expect(await f.api.pullRequest(id, false)).toMatchObject({ pr: { title: 'Signed back in' } });
+});
 
 it('rejects a fork before reserving a worktree', async () => {
   const f = await fixture();
@@ -1362,7 +1379,12 @@ it('observes by number, marks remote or local drift, guards writes and refreshes
   expect(await read()).toMatchObject({ reviewObservation: { stale: true } });
   expect(f.db.prepare('SELECT count(*) FROM pull_request_watches').pluck().get()).toBe(0);
   expect(f.db.prepare('SELECT count(*) FROM pull_request_wake_events').pluck().get()).toBe(0);
-  expect(f.calls.every((args) => args.slice(0, 3).join(' ') === 'pr view 7')).toBe(true);
+  expect(
+    f.calls.every(
+      (args) =>
+        args.join(' ') === 'api user --jq .node_id' || args.slice(0, 3).join(' ') === 'pr view 7',
+    ),
+  ).toBe(true);
 }, 60_000);
 
 it('recovers the reserved detached copy after publication fails without running checkout filters', async () => {
@@ -1980,6 +2002,24 @@ it('denies the project PR list without a GitHub origin and rejects unknown filte
   expect(f.calls).toEqual([]);
 });
 
+it('redacts project titles and discards late observations after origin changes', async () => {
+  let move = () => {};
+  const row = { ...listRow(7), title: `Private /home/fixture/file ghp_${'a'.repeat(36)}` };
+  const f = await fixture(false, async () => {
+    move();
+    return { code: 0, stdout: JSON.stringify([row]) };
+  });
+  const list = () => f.automation.listProjectPullRequests('default', 'all');
+  const first = await list();
+  assert(first.kind === 'ready');
+  expect(first.items[0]?.title).toContain('Private');
+  expect(first.items[0]?.title).not.toMatch(/ghp_|\/home\/fixture/);
+  move = () => {
+    f.git('remote', 'set-url', 'origin', 'https://github.com/other/repo');
+  };
+  expect(await list()).toMatchObject({ kind: 'read_failed', lastObserved: null });
+});
+
 it('filters the project PR list in gh before the limit and only truncates on a 51st row', async () => {
   const rows = Array.from({ length: 51 }, (_, i) => listRow(i + 1));
   const f = await fixture(false, async () => ({ code: 0, stdout: JSON.stringify(rows) }));
@@ -2080,6 +2120,7 @@ it('only reports an empty personal filter when the repository PRs are readable',
     stderr: 'GraphQL: Could not resolve to a Repository',
   };
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2120,6 +2161,7 @@ it('merges concurrent project PR list reads and retains only the matching last o
   });
   let calls = 0;
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2171,6 +2213,7 @@ it('isolates pending and cached PRs across account switches and failed authentic
   let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(2)]) };
   let calls = 0;
   const service = new ProjectPullRequests({
+    project: async () => ({ ...project, originRepository: project.repository }),
     db,
     now: () => '2026-12-02T00:00:00Z',
     gh: async (args) => {
@@ -2230,6 +2273,7 @@ it.each([
     let viewer: GhResult = { code: 0, stdout: '101' };
     let listing: GhResult = { code: 0, stdout: JSON.stringify([listRow(7)]) };
     const service = new ProjectPullRequests({
+      project: async () => ({ ...project, originRepository: project.repository }),
       db: f.db,
       now: () => '2026-12-02T00:00:00Z',
       gh: async (args) => (args[0] === 'api' ? viewer : listing),

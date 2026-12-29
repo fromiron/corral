@@ -9,8 +9,8 @@ import {
   type CommandError,
   Identifier,
   MEETING_BOT_FACES,
-  type MeetingBot,
   MeetingConfig,
+  type MeetingJudge,
   type MeetingView,
   type ModelChoice,
   type ProposeRequest,
@@ -32,6 +32,7 @@ import {
 import type { Db, SqliteCorralRepository } from '@corral/storage-sqlite';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { botNames } from './assistant.ts';
 import type { Outcome, OutsideWork } from './outside-work.ts';
 
 const Accepted = z.strictObject({
@@ -68,6 +69,7 @@ interface ProposalDeps {
   bots: MeetingBots;
   meetings: Pick<MeetingService, 'send' | 'view'>;
   profile(): AssistantProfile | null;
+  canJudge(judge: MeetingJudge): Promise<boolean>;
   lastChoice(projectId: string, mode: 'mock' | 'live'): ModelChoice | null;
   run(runId: string): { projection: RunProjection; mode: 'mock' | 'live' } | null;
   artifact(runId: string, ref: string): string | null;
@@ -87,10 +89,6 @@ const UNSTARTED: Partial<Record<SessionEntryState, WorkState>> = {
   dismissed: 'cancelled',
 };
 const ENDED = new Set<WorkRow['state']>(['succeeded', 'failed', 'interrupted', 'cancelled']);
-
-const lower = (text: string) => text.toLowerCase();
-const callings = ({ name, aliases = [] }: Pick<MeetingBot, 'name' | 'aliases'>) =>
-  [name, ...aliases].map(lower);
 
 export class AssistantProposals {
   private readonly deps: ProposalDeps;
@@ -323,10 +321,10 @@ export class AssistantProposals {
         throw new ProposalRefusal('TARGET_NOT_FOUND', 'The project is no longer open.');
       return;
     }
-    const taken = new Set(this.deps.bots.list().bots.flatMap(callings));
+    const taken = new Set(this.deps.bots.list().bots.flatMap(botNames));
     const assistant = this.deps.profile()?.name;
-    if (assistant) taken.add(lower(assistant));
-    if (callings(proposal.draft).some((name) => taken.has(name)))
+    if (assistant) taken.add(assistant.toLowerCase());
+    if (botNames(proposal.draft).some((name) => taken.has(name)))
       throw new ProposalRefusal('REVISION_CONFLICT', 'Another bot already has this name.');
   }
 
@@ -353,19 +351,26 @@ export class AssistantProposals {
     if (proposal.kind === 'work') {
       const { projectId, request } = proposal;
       const client = this.deps.profile()?.name ?? 'Corral';
-      const started = await this.deps
-        .startWork({ commandId: operationId, client, text: request, projectId }, proposal, mode)
-        .catch((error: unknown) => {
-          this.write(key, null);
-          throw error;
-        });
+      const started = await this.deps.startWork(
+        { commandId: operationId, client, text: request, projectId },
+        proposal,
+        mode,
+      );
       if (!started.ok) {
-        this.write(key, null);
+        if (
+          started.error.code !== 'REQUEST_OUTCOME_UNKNOWN' &&
+          started.error.code !== 'STORAGE_UNAVAILABLE'
+        )
+          this.write(key, null);
         throw new ProposalRefusal(started.error.code, started.error.message);
       }
       return this.write(key, { ...record, targetId: started.sessionId, done: true });
     }
     const { projectId, title, meeting, question } = proposal;
+    if (!record.targetId && meeting.judge && !(await this.deps.canJudge(meeting.judge))) {
+      this.write(key, null);
+      throw new ProposalRefusal('SCHEMA_INVALID', 'Choose a connected meeting judge.');
+    }
     const made = await this.deps.sessions.createSession({ operationId, projectId, title, meeting });
     if (!made.ok) {
       this.write(key, null);

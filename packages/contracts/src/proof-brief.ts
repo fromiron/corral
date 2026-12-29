@@ -174,6 +174,18 @@ export const CriteriaMatrixBlock = z.strictObject({
   provenance: ProofProvenance,
 });
 export type CriteriaMatrixBlock = z.infer<typeof CriteriaMatrixBlock>;
+
+export const shownCriteria = <Row extends CriteriaMatrixBlock['rows'][number]>(
+  rows: readonly Row[],
+): Row[] =>
+  rows.filter(
+    (row) =>
+      !row.isDefault ||
+      row.reviewFindings.length ||
+      row.counterFindings.length ||
+      row.linkedChecks.length,
+  );
+
 const Side = z.strictObject({
   verdict: z.enum(['pass', 'fail', 'inconclusive', 'not_run']),
   reason: VerificationReason.optional(),

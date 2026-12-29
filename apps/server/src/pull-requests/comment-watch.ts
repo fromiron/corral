@@ -185,6 +185,13 @@ export class CommentWatches {
     this.save(row, state);
   }
 
+  headChanged(row: CommentTarget) {
+    const state = cursor(row);
+    if (!state?.enabled || !state.wakes) return;
+    state.wakes = 0;
+    this.save(row, state);
+  }
+
   failed(row: CommentTarget | null, progress = false) {
     const state = cursor(row);
     if (!row || row.ended_at || !state?.enabled) return;

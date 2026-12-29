@@ -206,6 +206,34 @@ it('only links a delegated attempt owned by the parent and reads its exact origi
   });
 });
 
+it('preflights editing mode and image profile for each comparison and keeps the chosen mode', async () => {
+  const s = await setup();
+  const path = `/sessions/${s.parent}/compare-launch`;
+  const input = {
+    commandId: 'compare_modes',
+    prompt: 'Compare',
+    mode: 'mock',
+    choices: ['model-a', 'model-b'].map((modelProfile) => ({ modelProfile })),
+  };
+  for (const settings of [
+    { editingMode: 'hashline', taskScope: 'review_only' },
+    { imageProfile: 'missing' },
+  ]) {
+    const response = await s.post(path, { ...input, ...settings });
+    expect(await response.json()).toMatchObject({ error: { code: 'CAPABILITY_DENIED' } });
+    expect(await attemptGroups(s, s.parent)).toEqual([]);
+  }
+  const result = await s.post(path, { ...input, editingMode: 'hashline' });
+  expect(result.status).toBe(201);
+  const { sides } = await result.json();
+  expect(
+    sides.map(
+      ({ runId }: { runId: string }) =>
+        s.server.coordinator.getRunSnapshot(runId)?.main.editingMode,
+    ),
+  ).toEqual(['hashline', 'hashline']);
+});
+
 it('starts two different model runs with one exact prompt, independent copies and stable receipt IDs', async () => {
   const s = await setup();
   await s.workspaces.createWorktree(s.parent);
