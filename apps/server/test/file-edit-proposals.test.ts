@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { rename } from 'node:fs/promises';
+import { link, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDatabase } from '@corral/storage-sqlite';
@@ -160,13 +160,13 @@ it('preflights every file and rejects stale targets or incomplete replacement se
 it('retains partial and uncertain outcomes, never replays after restart, and never rolls back external edits', async () => {
   let writes = 0;
   const s = await setup({
-    rename: async (from, to) => {
+    link: async (from, to) => {
       writes++;
       if (writes === 2) {
-        await rename(from, to);
+        await link(from, to);
         throw new Error('lost IO acknowledgement');
       }
-      return rename(from, to);
+      return link(from, to);
     },
   });
   const proposal = (await s.service.previewFileEdits('s1', s.preview)).proposals[0]!;
@@ -213,3 +213,31 @@ it('retains partial and uncertain outcomes, never replays after restart, and nev
     await s.service.reconcileFileEdits('s1', { target: s.target, operationId: 'receipt_lost' }),
   ).toMatchObject({ state: 'succeeded' });
 });
+
+it.each(['displace', 'install', 'open handle'])(
+  'retains a competing save at the proposal replacement boundary (%s)',
+  async (boundary) => {
+    let displaced = '';
+    const s = await setup({
+      rename: async (from, to) => {
+        if (boundary === 'displace') writeFileSync(from, 'concurrent terminal save\n');
+        await rename(from, to);
+        displaced = String(to);
+      },
+      link: async (from, to) => {
+        if (boundary === 'install') writeFileSync(to, 'concurrent terminal save\n');
+        await link(from, to);
+        if (boundary === 'open handle') writeFileSync(displaced, 'concurrent terminal save\n');
+      },
+    });
+    const proposal = (await s.service.previewFileEdits('s1', s.preview)).proposals[0]!;
+    const receipt = await s.service.applyFileEdits('s1', proposal.proposalId, {
+      target: s.target,
+      operationId: 'conflict',
+      proposalHash: proposal.hash,
+    });
+    expect(receipt.result.error?.code).toBe('REVISION_CONFLICT');
+    expect(readFileSync(join(s.path, 'a.ts'), 'utf8')).toBe('concurrent terminal save\n');
+    expect(readFileSync(join(s.path, 'b.ts'), 'utf8')).toContain('Old');
+  },
+);

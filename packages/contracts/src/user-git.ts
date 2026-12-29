@@ -127,6 +127,7 @@ export interface GitHead {
 }
 
 export interface GitStatusEntry {
+  workingHash?: string | null;
   kind: 'ordinary' | 'renamed' | 'unmerged' | 'untracked';
   path: string;
   originalPath?: string;
@@ -219,7 +220,11 @@ const RemoteName = z
   .max(100)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 export const GitWriteCommand = z.discriminatedUnion('kind', [
-  GitWriteBase.extend({ kind: z.literal('stage'), paths: GitPaths }),
+  GitWriteBase.extend({
+    kind: z.literal('stage'),
+    paths: GitPaths,
+    workingHashes: z.array(ContentHash.nullable()).min(1).max(2000).optional(),
+  }),
   GitWriteBase.extend({ kind: z.literal('unstage'), paths: GitPaths }),
   GitWriteBase.extend({
     kind: z.literal('commit'),

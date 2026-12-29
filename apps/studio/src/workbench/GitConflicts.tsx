@@ -165,6 +165,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
       protect();
       await onStage({
         kind: 'stage',
+        workingHashes: [fresh.currentHash],
         target: state.target,
         expect: { head: state.head, indexHash: state.indexHash },
         paths: [path],

@@ -51,6 +51,7 @@ interface Options {
 
 /** Deployment uses the task runtime and the human operation ledger; command exit is not publication evidence. */
 export class DeploymentTasks {
+  private readonly stopping = new Set<string>();
   private readonly pending = new Map<string, Promise<unknown>>();
   private readonly recovered = new Map<string, HostProcessReservation>();
   private readonly options: Options;
@@ -361,54 +362,66 @@ export class DeploymentTasks {
     raw: DeploymentAction,
   ): Promise<DeploymentView> {
     const { receipt, root, stored } = this.action(sessionId, operationId, raw);
-    if (receipt.state !== 'uncertain' || this.pending.has(operationId))
+    if (
+      receipt.state !== 'uncertain' ||
+      this.pending.has(operationId) ||
+      this.stopping.has(operationId) ||
+      this.options.operations.isLaunching(operationId)
+    )
       return this.get(sessionId, operationId);
     if (!stored.cleanupConfirmed)
       throw new ToolRefusal(
         'CAPABILITY_DENIED',
         'Stop and confirm local process cleanup before checking the deployment',
       );
-    return this.options.lease(root, async () => {
-      if (this.pending.has(operationId)) return this.get(sessionId, operationId);
-      const environment = this.environment(stored.plan.profile.envRefs);
-      const launch = await launchFingerprint(root, stored.plan.configRevision, {
-        ...stored.plan.profile,
-        argv: stored.plan.profile.readbackArgv,
-      });
-      if (
-        launch.fingerprint !== stored.readbackFingerprint ||
-        hash(environment) !== stored.environmentHash
-      )
-        throw new ToolRefusal(
-          'REVISION_CONFLICT',
-          'The reviewed readback command or credentials changed',
-        );
-      stored.attempt += 1;
-      stored.activeId = `deployment_check_${hash({ operationId, attempt: stored.attempt }).slice(0, 40)}`;
-      stored.phase = 'readback';
-      stored.cleanupConfirmed = false;
-      delete stored.processIdentity;
-      this.record(operationId, stored);
-      try {
-        await this.launch(
-          sessionId,
-          operationId,
-          stored,
-          root,
-          launch.executable,
-          stored.activeId,
-          environment,
-          true,
-        );
-      } catch {
-        stored.phase = 'settled';
-        stored.cleanupConfirmed = true;
-        stored.reason = 'readback_unavailable';
+    const reservation = this.options.operations.reserveLaunch(operationId);
+    try {
+      return await this.options.lease(root, async () => {
+        if (reservation.cancelled) return this.get(sessionId, operationId);
+        const environment = this.environment(stored.plan.profile.envRefs);
+        const launch = await launchFingerprint(root, stored.plan.configRevision, {
+          ...stored.plan.profile,
+          argv: stored.plan.profile.readbackArgv,
+        });
+        if (reservation.cancelled || this.receipt(sessionId, operationId).state !== 'uncertain')
+          return this.get(sessionId, operationId);
+        if (
+          launch.fingerprint !== stored.readbackFingerprint ||
+          hash(environment) !== stored.environmentHash
+        )
+          throw new ToolRefusal(
+            'REVISION_CONFLICT',
+            'The reviewed readback command or credentials changed',
+          );
+        stored.attempt += 1;
+        stored.activeId = `deployment_check_${hash({ operationId, attempt: stored.attempt }).slice(0, 40)}`;
+        stored.phase = 'readback';
+        stored.cleanupConfirmed = false;
+        delete stored.processIdentity;
         this.record(operationId, stored);
-      }
-      await this.pending.get(operationId);
-      return this.get(sessionId, operationId);
-    });
+        try {
+          await this.launch(
+            sessionId,
+            operationId,
+            stored,
+            root,
+            launch.executable,
+            stored.activeId,
+            environment,
+            true,
+          );
+        } catch {
+          stored.phase = 'settled';
+          stored.cleanupConfirmed = true;
+          stored.reason = 'readback_unavailable';
+          this.record(operationId, stored);
+        }
+        await this.pending.get(operationId);
+        return this.get(sessionId, operationId);
+      });
+    } finally {
+      reservation.finish();
+    }
   }
 
   async stop(
@@ -418,23 +431,30 @@ export class DeploymentTasks {
   ): Promise<DeploymentView> {
     const { receipt, stored } = this.action(sessionId, operationId, raw);
     if (!['running', 'uncertain'].includes(receipt.state)) return this.get(sessionId, operationId);
-    const report = await this.options.runtime.stop(stored.activeId);
-    await this.pending.get(operationId);
-    let cleaned = report?.cleanupConfirmed ?? stored.cleanupConfirmed;
-    if (!cleaned && stored.processIdentity)
-      cleaned = await cleanupPtySession(stored.processIdentity);
-    if (cleaned) {
-      if (stored.processIdentity) confirmOwnedProcessCleanup(stored.processIdentity.pid);
-      this.recovered.get(operationId)?.releaseConfirmed();
-      this.recovered.delete(operationId);
-      this.options.operations.reconcile(operationId, ['deployment'], 'cancelled', {
-        ...stored,
-        phase: 'settled',
-        cleanupConfirmed: true,
-        reason: 'stopped_remote_unknown',
-      });
+    this.stopping.add(operationId);
+    try {
+      const starting = this.options.operations.cancelLaunch(operationId);
+      const report = await this.options.runtime.stop(stored.activeId);
+      await starting;
+      await this.pending.get(operationId);
+      let cleaned = report?.cleanupConfirmed ?? stored.cleanupConfirmed;
+      if (!cleaned && stored.processIdentity)
+        cleaned = await cleanupPtySession(stored.processIdentity);
+      if (cleaned) {
+        if (stored.processIdentity) confirmOwnedProcessCleanup(stored.processIdentity.pid);
+        this.recovered.get(operationId)?.releaseConfirmed();
+        this.recovered.delete(operationId);
+        this.options.operations.reconcile(operationId, ['deployment'], 'cancelled', {
+          ...stored,
+          phase: 'settled',
+          cleanupConfirmed: true,
+          reason: 'stopped_remote_unknown',
+        });
+      }
+      return this.get(sessionId, operationId);
+    } finally {
+      this.stopping.delete(operationId);
     }
-    return this.get(sessionId, operationId);
   }
 
   dispose() {

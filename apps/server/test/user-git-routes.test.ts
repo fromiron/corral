@@ -1229,11 +1229,17 @@ it('stages through the client with a readable receipt, only in the addressed cop
   const { kind: _kind, ...target } = before.target;
   const command = {
     kind: 'stage' as const,
+    workingHashes: [before.entries.find((entry) => entry.path === 'a.txt')?.workingHash ?? null],
     operationId: 'http_stage',
     target,
     expect: { head: before.head.oid, indexHash: before.indexHash },
     paths: ['a.txt'],
   };
+  const { workingHashes: _hashes, ...legacy } = command;
+  expect(
+    await f.workspaces.gitChange(a.sessionId, { ...legacy, operationId: 'legacy_stage' }),
+  ).toMatchObject({ state: 'failed', result: { code: 'REVISION_CONFLICT' } });
+  expect(indexHash(a.path)).toBe(before.indexHash);
   const receipt = await f.workspaces.gitChange(a.sessionId, command);
   expect(receipt).toMatchObject({ kind: 'git.stage', state: 'succeeded' });
   expect(await f.workspaces.gitOperation(a.sessionId, 'http_stage')).toEqual(receipt);

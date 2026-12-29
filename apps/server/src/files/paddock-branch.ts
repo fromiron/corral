@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { git } from './git.ts';
+import { gitText } from './git.ts';
 
 export function paddockBranch(title: string, sessionId: string): string {
   const slug =
@@ -14,15 +14,16 @@ export function paddockBranch(title: string, sessionId: string): string {
   return `corral/${slug}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 6)}`;
 }
 
-const exists = (root: string, name: string) =>
-  git(root, ['show-ref', '--verify', '--quiet', `refs/heads/${name}`]).then(
-    () => true,
-    () => false,
-  );
-
 export async function freeBranch(root: string, name: string): Promise<string> {
+  const branches = (
+    await gitText(root, ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads'])
+  ).split('\n');
+  const base = branches.some((branch) => name.startsWith(branch + '/'))
+    ? name.replaceAll('/', '-')
+    : name;
   for (let n = 1; ; n++) {
-    const candidate = n === 1 ? name : `${name}-${n}`;
-    if (!(await exists(root, candidate))) return candidate;
+    const candidate = n === 1 ? base : base + '-' + n;
+    if (!branches.some((branch) => branch === candidate || branch.startsWith(candidate + '/')))
+      return candidate;
   }
 }

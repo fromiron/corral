@@ -152,3 +152,43 @@ it('never labels a fully unsupported request as a passing check', async () => {
     ),
   ).toMatchObject({ verdict: 'inconclusive', unsupported: 1, files: 0 });
 });
+
+it('fits sixteen fully escaped 1 MiB files into bounded helper frames and merges coverage', async () => {
+  const launch = () =>
+    spawn(
+      process.execPath,
+      [
+        '-e',
+        `
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      if (Buffer.byteLength(line)+1 > 16*1024*1024) process.exit(1);
+      const {op,id,files}=JSON.parse(line);
+      const items=files?.flatMap(({path})=>Array.from({length:40},()=>({file:path,line:1,column:0})));
+      console.log(JSON.stringify(op==='hello'?{id,protocol:1,parser:'corral-graph-1',languages:Array(31),rules:60}:
+        {id,items:items.slice(0,512),unsupported:[],truncated:items.length>512,rules:[],summary:{files:files.length,errors:[],matches:Math.min(512,items.length)}}));
+    });
+  `,
+      ],
+      { stdio: 'pipe' },
+    );
+  const engine = new CodeEngine({ helper: () => process.execPath, launch });
+  try {
+    const files = Array.from({ length: 16 }, (_, i) => ({
+      path: 'file' + i + '.ts',
+      text: '\u0001'.repeat(1024 * 1024),
+    }));
+    const reply = await engine.query(binding, { op: 'outline', files }, () => {});
+    expect(reply.summary).toEqual({ files: 16, errors: [], matches: 512 });
+    expect(reply.truncated).toBe(true);
+    expect(reply.items.at(-1)?.file).toBe('file12.ts');
+    await expect(
+      engine.query(
+        binding,
+        { op: 'outline', files: [{ path: 'large.ts', text: 'x'.repeat(1024 * 1024 + 1) }] },
+        () => {},
+      ),
+    ).rejects.toThrow(/input too large/i);
+  } finally {
+    await engine.close();
+  }
+});

@@ -143,6 +143,13 @@ fs.writeFileSync('deployment-result.json', JSON.stringify({
       const status = await workspaces.gitStatus(scope);
       return workspaces.gitChange(sessionId, {
         ...command,
+        ...(command.kind === 'stage'
+          ? {
+              workingHashes: command.paths.map(
+                (path) => status.entries.find((entry) => entry.path === path)?.workingHash ?? null,
+              ),
+            }
+          : {}),
         target,
         expect: { head: status.head.oid, indexHash: status.indexHash },
       });

@@ -18,7 +18,9 @@ import {
   checkoutEnv,
   contentHash,
   digest,
+  modeDetail,
   observeOriginal,
+  originalMode,
   recordIntegrationBaseline,
   sameImage,
 } from './integration-files.ts';
@@ -51,8 +53,9 @@ async function install(
   current: FileImage,
   desired: FileImage,
   bytes: Buffer | null,
-  admit: (before: Buffer | null) => void,
+  admit: (before: Buffer | null, permissions?: number) => void,
   boundary?: IntegrationIo['beforeMutation'],
+  restoreMode?: number,
 ) {
   const full = join(root, path);
   let temporary: string | undefined;
@@ -68,14 +71,17 @@ async function install(
         current.kind === 'file' ? await lstat(full).then((i) => i.mode & 0o777) : creationMode;
       await chmod(
         temporary,
-        (permission & 0o666) |
-          (desired.mode === '100755' ? 0o100 | ((permission & 0o044) >> 2) : 0),
+        restoreMode ??
+          (current.mode === desired.mode
+            ? permission
+            : (permission & 0o666) |
+              (desired.mode === '100755' ? 0o100 | ((permission & 0o044) >> 2) : 0)),
       );
     }
     await boundary?.(full);
     const checked = await observeOriginal(root, path);
     if (!sameImage(checked.image, current)) throw new FileChanged();
-    admit(checked.bytes);
+    admit(checked.bytes, checked.permissions);
     if (desired.kind === 'absent') await unlink(full);
     else if (temporary && current.kind === 'absent') {
       try {
@@ -168,7 +174,7 @@ export class RunIntegrations {
               ? 'pending'
               : 'unattempted'
             : (f.outcome as Outcome['outcome']),
-        reason: f.detail,
+        reason: f.outcome === 'applied' ? null : f.detail,
       }));
     return {
       operationId: id,
@@ -246,6 +252,7 @@ export class RunIntegrations {
             }
             for (const file of plan.files) {
               if (file.outcome !== 'apply') continue;
+              let permissions: number | undefined;
               let outcome: Outcome['outcome'] = 'applied',
                 reason: Outcome['reason'] = null;
               try {
@@ -264,8 +271,9 @@ export class RunIntegrations {
                   file.before,
                   file.after,
                   bytes,
-                  (pre) =>
+                  (pre, mode) =>
                     this.db.transaction(() => {
+                      permissions = mode;
                       this.db
                         .prepare('INSERT INTO run_integration_preimages VALUES(?,?,?)')
                         .run(id, file.path, pre);
@@ -289,7 +297,12 @@ export class RunIntegrations {
               }
               try {
                 this.db.transaction(() => {
-                  this.file(id, file.path, outcome, reason);
+                  this.file(
+                    id,
+                    file.path,
+                    outcome,
+                    outcome === 'applied' ? modeDetail(permissions) : reason,
+                  );
                   if (outcome === 'applied')
                     recordIntegrationBaseline(
                       this.db,
@@ -468,8 +481,8 @@ export class RunIntegrations {
             if (f.outcome !== 'unattempted') continue;
             const plan = actions.get(f.path) as WholeCopyPlanFile;
             const pre = this.db
-              .prepare<[string, string], { bytes: Buffer | null }>(
-                'SELECT bytes FROM run_integration_preimages WHERE integration_id=? AND path=?',
+              .prepare<[string, string], { bytes: Buffer | null; detail: string | null }>(
+                'SELECT bytes, detail FROM run_integration_preimages JOIN integration_files USING(integration_id,path) WHERE integration_id=? AND path=?',
               )
               .get(id, f.path);
             try {
@@ -486,6 +499,7 @@ export class RunIntegrations {
                   this.saveRevert(result);
                 },
                 this.io.beforeMutation,
+                originalMode(pre.detail),
               );
               f.outcome = 'reverted';
               f.reason = null;

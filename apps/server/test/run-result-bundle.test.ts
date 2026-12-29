@@ -11,6 +11,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -4545,4 +4546,18 @@ it('only offers exact root literals for registration while retaining manager-run
     { name: 'test', argv: ['npm', 'test'] },
     { name: 'typecheck', argv: ['pnpm', 'typecheck'] },
   ]);
+});
+
+it('restores owner-only permissions after whole-copy deletion and restart', async () => {
+  const s = await setup();
+  const path = join(s.original, 'base.txt');
+  chmodSync(path, 0o600);
+  const run = await s.finishRun(() => rmSync(join(s.copy, 'base.txt')));
+  const command = await s.command(run);
+  expect((await (await s.apply(command)).json()).state).toBe('applied');
+  expect(existsSync(path)).toBe(false);
+  const reopened = await s.reopen();
+  const result = await reopened('/integrations/' + command.operationId + '/revert', {});
+  expect((await result.json()).state).toBe('reverted');
+  expect(statSync(path).mode & 0o777).toBe(0o600);
 });

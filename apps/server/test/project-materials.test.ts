@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import Fastify from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
+import { spawnOwnedProcess } from '../src/processes/owned-process.ts';
 import { ProjectClones } from '../src/projects/clones.ts';
 import { ProjectMaterials } from '../src/projects/materials.ts';
 import { registerProjectRoutes } from '../src/projects/routes.ts';
@@ -297,3 +298,28 @@ it('cancellation confirms process cleanup before removing only its partial direc
   await store.removePartial(started.id);
   expect(existsSync(destination)).toBe(false);
 }, 30000);
+
+it('refuses checkout if a file appeared during clone transfer', async () => {
+  const root = temp();
+  const source = temp();
+  const destination = join(root, 'copy');
+  execFileSync('git', ['init', '-q'], { cwd: source });
+  writeFileSync(join(source, 'a.txt'), 'tracked');
+  execFileSync('git', ['add', '.'], { cwd: source });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'first'], {
+    cwd: source,
+  });
+  const store = new ProjectClones(root, {
+    spawn(...args) {
+      if (args[1]?.includes('read-tree')) writeFileSync(join(destination, 'a.txt'), 'unsaved');
+      return spawnOwnedProcess(...args);
+    },
+  });
+  try {
+    const started = store.start({ commandId: 'collision', source, destination });
+    expect((await store.wait(started.id)).state).toBe('failed');
+    expect(readFileSync(join(destination, 'a.txt'), 'utf8')).toBe('unsaved');
+  } finally {
+    await store.close();
+  }
+});

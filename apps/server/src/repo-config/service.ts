@@ -313,7 +313,10 @@ export class SharedConfig {
   }
   review(scope: ContentScope) {
     const view = this.view(scope);
-    if (scope.sessionId) view.executions = this.decisions.records({ sessionId: scope.sessionId });
+    if (scope.sessionId)
+      view.executions = this.decisions
+        .records({ sessionId: scope.sessionId })
+        .filter((record) => record.executionTrust != null);
     if (scope.sessionId && !scope.reviewOrigin && !view.previousEntries) {
       const source = this.projectScope(scope.projectId);
       if (source) view.previousEntries = this.decisions.active(source.key)?.snapshot.entries;
