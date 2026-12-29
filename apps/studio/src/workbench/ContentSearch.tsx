@@ -26,6 +26,14 @@ import { useVirtualRowFocus, virtualRows } from './virtualRows.ts';
 
 const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
 
+const sessionOpenEpoch = new Map<string, number>();
+
+const nextOpenEpoch = (sessionId: string) => {
+  const next = (sessionOpenEpoch.get(sessionId) ?? 0) + 1;
+  sessionOpenEpoch.set(sessionId, next);
+  return next;
+};
+
 const targetKey = (target: ContentSearchTarget) =>
   'kind' in target
     ? JSON.stringify(['project', target.id, target.bindingId])
@@ -79,7 +87,6 @@ export function ContentSearch({
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const epoch = useRef(0);
-  const openEpoch = useRef(0);
   const scope = `${targetKey(target)}:${JSON.stringify([query, caseSensitive])}`;
   const current = useRef(scope);
   current.current = scope;
@@ -245,9 +252,11 @@ export function ContentSearch({
   };
   const open = async (match: ContentSearchMatch) => {
     const revision = epoch.current;
-    const opening = ++openEpoch.current;
+    const opening = nextOpenEpoch(sessionId);
     const currentResult = () =>
-      opening === openEpoch.current && revision === epoch.current && current.current === scope;
+      opening === sessionOpenEpoch.get(sessionId) &&
+      revision === epoch.current &&
+      current.current === scope;
     setError(null);
     try {
       if (source) {
@@ -334,7 +343,7 @@ export function ContentSearch({
           if (activeMatch) void open(activeMatch);
           else if (!hasMatches) void search();
         }}
-        className="flex min-w-0 flex-col gap-2"
+        className="flex shrink-0 min-w-0 flex-col gap-2"
       >
         <div className={`flex min-w-0 flex-wrap items-center gap-2${targetLabel ? ' pr-8' : ''}`}>
           {modeControl}
@@ -409,7 +418,7 @@ export function ContentSearch({
       {!source &&
       edits &&
       ((result?.matches.length && canReplace) || (!targetLabel && hasHistory)) ? (
-        <details className="fill-group p-2 open:overflow-auto">
+        <details className="fill-group shrink-0 p-2">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
           {result?.matches.length && canReplace ? (
             <div className="mt-2 flex flex-col gap-2">
@@ -455,7 +464,7 @@ export function ContentSearch({
           id={itemId}
           role="listbox"
           data-inline-listbox
-          className="max-h-[50vh] min-h-0 overflow-auto overscroll-contain"
+          className="max-h-[50vh] min-h-14 flex-1 overflow-auto overscroll-contain"
           aria-label={t('contents')}
         >
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>

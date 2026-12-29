@@ -418,6 +418,34 @@ test('keyboard content matches stay above the open bottom dock', async ({
   expect(corral.errors).toEqual([]);
 });
 
+test('expanding Replace all with many matches keeps controls visible above the bottom dock', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await searchFiles(page, corral, batchFiles);
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  const details = summary.locator('..');
+  const replacement = details.getByRole('textbox', { name: 'Replace with' });
+  const review = details.getByRole('button', { name: 'Review replacement' });
+  await expect(replacement).toBeVisible();
+  await expect(review).toBeVisible();
+  const dock = await bottomDock(page).boundingBox();
+  const detailsBox = await details.boundingBox();
+  const inputBox = await replacement.boundingBox();
+  const buttonBox = await review.boundingBox();
+  assert(dock && detailsBox && inputBox && buttonBox);
+  expect(detailsBox.height).toBeGreaterThanOrEqual(150);
+  expect(inputBox.height).toBeGreaterThanOrEqual(24);
+  expect(buttonBox.height).toBeGreaterThanOrEqual(24);
+  expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(dock.y);
+  await expect(replacement).toBeInViewport({ ratio: 0.99 });
+  await expect(review).toBeInViewport({ ratio: 0.99 });
+  expect(corral.errors).toEqual([]);
+});
+
 test('a focused content match follows the selection after a short scroll', async ({
   page,
   corral,
@@ -580,13 +608,25 @@ test('the scrolled file tree has a visible Tab stop for arrow keys and Enter', a
   await expect(stop).toHaveAccessibleName('item-1.txt');
   await filter.press('Tab');
   await expect(stop).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowUp');
+  await expect(stop).toBeFocused();
   await tree.hover();
   await page.mouse.wheel(0, 125);
   await expect(stop).toHaveAccessibleName('item-5.txt');
   await expect(stop).toBeInViewport({ ratio: 0.99 });
   await expect(stop).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(filter).toBeFocused();
+  await page.mouse.wheel(0, 125);
+  await expect(filter).toBeFocused();
+  await filter.press('Tab');
+  await expect(stop).toBeFocused();
+  const scrolled = await stop.innerText();
+  expect(scrolled).not.toBe('item-1.txt');
+  expect(scrolled).not.toBe('item-5.txt');
   await page.keyboard.press('Enter');
-  await expect(panelTabNamed(page, 'item-5.txt, project source folder')).toHaveAttribute(
+  await expect(panelTabNamed(page, `${scrolled}, project source folder`)).toHaveAttribute(
     'aria-selected',
     'true',
   );

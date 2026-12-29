@@ -454,3 +454,24 @@ it('previews literal replacement before applying and refuses affected unsaved dr
   expect(f.edits.previewFileEdits).toHaveBeenCalledTimes(1);
   expect(f.entry.text).toBe('my draft');
 });
+
+it('ignores a slow document open from one search surface after another surface opens a file', async () => {
+  const first = await mount();
+  const second = await mount();
+  let resolveFirst!: (doc: FileDocument) => void;
+  first.api.readDocument.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolveFirst = done;
+      }),
+  );
+  await first.query('greet');
+  await first.search();
+  await second.query('greet');
+  await second.search();
+  await first.clickResult();
+  await second.clickResult();
+  expect(second.open).toHaveBeenCalledTimes(1);
+  await act(async () => resolveFirst(file));
+  expect(first.open).not.toHaveBeenCalled();
+});

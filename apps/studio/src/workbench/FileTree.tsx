@@ -6,6 +6,11 @@ import { useTranslations } from 'use-intl';
 import type { TreeRow } from './fileTree.ts';
 import { useVirtualRowFocus, virtualRows } from './virtualRows.ts';
 
+const findTreeRow = (container: HTMLElement | null, path: string) =>
+  [...(container?.querySelectorAll<HTMLElement>('[data-tree-path]') ?? [])].find(
+    (item) => item.dataset.treePath === path,
+  );
+
 /**
  * The Files tree (WAI-ARIA tree view). One row takes Tab; arrows move, Right/Left open and close
  * folders or step in and out, Home/End jump, Enter opens a file or toggles a folder. Rows are
@@ -57,9 +62,7 @@ export function FileTree({
   useEffect(() => {
     const path = pending.current;
     if (!path) return;
-    const row = [...(scroll.current?.querySelectorAll<HTMLElement>('[data-tree-path]') ?? [])].find(
-      (item) => item.dataset.treePath === path,
-    );
+    const row = findTreeRow(scroll.current, path);
     if (row) {
       pending.current = null;
       row.focus();
@@ -71,16 +74,29 @@ export function FileTree({
     const index = rows.findIndex((row) => row.path === reveal.path);
     if (index === -1) return;
     revealed.current = reveal.seq;
-    pending.current = reveal.path;
     setFocusPath(reveal.path);
     virtual.scrollToIndex?.(index, { align: 'auto' });
+    const row = findTreeRow(scroll.current, reveal.path);
+    if (row) {
+      pending.current = null;
+      row.focus();
+      return;
+    }
+    pending.current = reveal.path;
   }, [reveal, rows, virtual]);
   const move = (index: number) => {
-    const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
+    const targetIndex = Math.max(0, Math.min(rows.length - 1, index));
+    const row = rows[targetIndex];
     if (!row) return;
-    pending.current = row.path;
     setFocusPath(row.path);
-    virtual.scrollToIndex?.(rows.indexOf(row));
+    virtual.scrollToIndex?.(targetIndex);
+    const element = findTreeRow(scroll.current, row.path);
+    if (element) {
+      pending.current = null;
+      element.focus();
+      return;
+    }
+    pending.current = row.path;
   };
   const activate = (row: TreeRow) => {
     setFocusPath(row.path);
@@ -126,6 +142,10 @@ export function FileTree({
       ref={scroll}
       role="tree"
       aria-label={label}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && !event.currentTarget.contains(next)) pending.current = null;
+      }}
       className="max-h-[70dvh] min-h-44 flex-1 overflow-auto overscroll-contain"
     >
       <div role="none" style={{ height: virtual.getTotalSize(), position: 'relative' }}>
