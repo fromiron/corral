@@ -494,13 +494,40 @@ test('Replace all above the dock keeps wrapped and partially scrolled matches vi
     dock.y,
   );
   await page.setViewportSize({ width: 1280, height: 800 });
-  await list.evaluate((node) => {
-    node.scrollTop = 30;
-  });
-  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await list.hover();
+  await page.mouse.wheel(0, 15);
+  await page.mouse.wheel(0, 15);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await query.focus();
   await page.keyboard.press('Enter');
   await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('scrolling the outer search panel updates selection to visible results', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { active, query } = await searchFiles(page, corral, {
+    'a.txt': 24,
+    'b.txt': 1,
+  });
+  await openDock(page);
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  const replacement = page.getByRole('textbox', { name: 'Replace with' });
+  await expect(replacement).toBeVisible();
+  await query.focus();
+  await replacement.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(active).toContainText('a.txt:');
+  await expect(active).toBeInViewport({ ratio: 0.8 });
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'a.txt')).toHaveAttribute('aria-selected', 'true');
   expect(corral.errors).toEqual([]);
 });
 

@@ -7,7 +7,7 @@ import type {
   TextRange,
 } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
-import { useVirtualizer } from '@tanstack/react-virtual';
+import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -91,6 +91,7 @@ export function ContentSearch({
   const current = useRef(scope);
   current.current = scope;
   const scroll = useRef<HTMLDivElement>(null);
+  const pendingKey = useRef<number | null>(null);
   const focusVisibleRow = useVirtualRowFocus();
   const hasDraft = useSyncExternalStore(
     owner.subscribe,
@@ -102,34 +103,46 @@ export function ContentSearch({
       ),
     () => false,
   );
+  const syncSelection = (list: Virtualizer<HTMLDivElement, Element>) => {
+    if (
+      scroll.current &&
+      list.scrollRect &&
+      scroll.current.clientHeight > 0 &&
+      Math.abs(scroll.current.clientHeight - list.scrollRect.height) > 1
+    )
+      return;
+    const { visible } = virtualRows(list);
+    if (pendingKey.current !== null) {
+      if (visible.some((item) => item.index === pendingKey.current)) pendingKey.current = null;
+      return;
+    }
+    const first = visible[0];
+    if (first)
+      setSelected((index) => (visible.some((item) => item.index === index) ? index : first.index));
+  };
   const rows = useVirtualizer({
     count: result?.matches.length ?? 0,
     getScrollElement: () => scroll.current,
     estimateSize: () => 52,
     overscan: 6,
-    onChange: (list) => {
-      if (
-        scroll.current &&
-        list.scrollRect &&
-        scroll.current.clientHeight > 0 &&
-        Math.abs(scroll.current.clientHeight - list.scrollRect.height) > 1
-      )
-        return;
-      const { visible } = virtualRows(list);
-      const first = visible[0];
-      if (first)
-        setSelected((index) =>
-          visible.some((item) => item.index === index) ? index : first.index,
-        );
-    },
+    onChange: (list) => syncSelection(list),
   });
   const mounted = rows.getVirtualItems();
   const active = mounted.find((item) => item.index === selected);
-  const activeMatch = result?.matches[selected];
+  const resolveActiveMatch = () => {
+    if (!result) return undefined;
+    if (pendingKey.current !== null) return result.matches[pendingKey.current];
+    const { visible } = virtualRows(rows);
+    const chosen = visible.some((item) => item.index === selected)
+      ? selected
+      : (visible[0]?.index ?? selected);
+    return result.matches[chosen];
+  };
   const hasMatches = Boolean(result?.matches.length);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new host or search must cancel previous reads.
   useEffect(() => {
     ++epoch.current;
+    pendingKey.current = null;
     request.current?.abort();
     setResult(null);
     setProposal(null);
@@ -330,7 +343,8 @@ export function ContentSearch({
     }
     if (event.key === 'Enter' || (!input && event.key === ' ')) {
       event.preventDefault();
-      if (activeMatch) void open(activeMatch);
+      const targetMatch = resolveActiveMatch();
+      if (targetMatch) void open(targetMatch);
       else if (!hasMatches && phase !== 'searching') void search();
       return;
     }
@@ -338,17 +352,28 @@ export function ContentSearch({
     if (!count || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
     event.preventDefault();
     const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+    pendingKey.current = next;
     setSelected(next);
     scroll.current?.scrollIntoView?.({ block: 'nearest' });
     rows.scrollToIndex(next, { align: 'auto' });
   };
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto"
+      onWheel={() => {
+        pendingKey.current = null;
+      }}
+      onPointerDown={() => {
+        pendingKey.current = null;
+      }}
+      onScroll={() => syncSelection(rows)}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
           if (composing) return;
-          if (activeMatch) void open(activeMatch);
+          const targetMatch = resolveActiveMatch();
+          if (targetMatch) void open(targetMatch);
           else if (!hasMatches) void search();
         }}
         className="flex shrink-0 min-w-0 flex-col gap-2"
@@ -472,6 +497,7 @@ export function ContentSearch({
           id={itemId}
           role="listbox"
           data-inline-listbox
+          onScroll={() => syncSelection(rows)}
           className="max-h-[50vh] min-h-14 flex-1 overflow-auto overscroll-contain"
           aria-label={t('contents')}
         >
