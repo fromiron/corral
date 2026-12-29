@@ -4,7 +4,6 @@ import {
   cn,
   Elevated,
   focusRing,
-  focusRingInset,
   fontWeights,
   Input,
   Menu,
@@ -309,7 +308,7 @@ export function PointCard({ point, tools }: { point: PointEntry; tools: PanelToo
             className={cn(
               'group/option grid w-full min-w-0 grid-cols-[1.125rem_minmax(0,1fr)_auto] items-start gap-x-2 border-t border-border-subtle px-3.5 py-2 text-start transition-colors duration-(--duration-fast) enabled:hover:bg-hover disabled:text-muted-foreground',
               linked === card.cardId && 'bg-active',
-              focusRingInset,
+              focusRing,
             )}
             onClick={(event) => {
               if (!idle || event.detail > 1) return;

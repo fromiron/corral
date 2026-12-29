@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react';
 import { type ItemRect, useFluidHover } from '../../hooks/use-fluid-hover.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcon } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -30,6 +30,7 @@ import { spring, tween } from '../../lib/springs.ts';
 import { dropSlot, reorderIndex } from '../../lib/tab-drag.ts';
 import { cn } from '../../lib/utils.ts';
 import { useIsMac } from './command-menu.tsx';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { ContextMenu, ContextMenuPopup, ContextMenuTrigger } from './menu.tsx';
 import { Tooltip } from './tooltip.tsx';
 
@@ -148,11 +149,11 @@ const CHROME = PAD * 2 + ICON + GAP;
 const SELECTED_CHROME = PAD + ICON + GAP + CLOSE_GAP + CLOSE + SELECTED_END;
 /** The least an unselected name shrinks to before the tabs drop their names. */
 const MIN_LABEL = 40;
-/** The scroller's padding, which gives the 2px-outset focus ring room. */
+/** The scroller's padding, which its negative margins cancel. */
 const SCROLLER_PAD = 4;
 /** The cut edges' fade. */
 const FADE = 24;
-/** How far from the edges a selected or focused tab is scrolled: past the fade, ring included. */
+/** How far from the edges a selected or focused tab is scrolled: past the fade. */
 const REVEAL = FADE + 4;
 /** How long after a selection, hover or focus change its layer travels; a rect that changes
  *  later (a resize, a remeasure) is followed at once. */
@@ -297,7 +298,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
       },
       [reduce],
     );
-    // Clear of the faded edges, so a tab and its focus ring are never cut at the scroller's edge.
+    // Clear of the faded edges, so a tab is never cut at the scroller's edge.
     const reveal = useCallback(
       (tab: HTMLElement, { instantly = false } = {}) => {
         const scroller = scrollerRef.current;
@@ -782,7 +783,6 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
           ref={scrollerRef}
           data-slot="tabs-closable-scroller"
           className={cn(
-            // Negative margins and padding give the focus ring room inside the scroller.
             'scroll-fade-x scrollbar-hide relative -mx-1 -my-1 min-w-0 flex-initial overflow-x-auto overflow-y-hidden px-1 py-1 [--scroll-fade-size:24px]',
           )}
         >
@@ -902,29 +902,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                         />
                       ) : null}
                     </AnimatePresence>
-
-                    {/* Focus ring */}
-                    <AnimatePresence>
-                      {focusRect ? (
-                        <motion.div
-                          aria-hidden="true"
-                          data-slot="tabs-closable-focus-ring"
-                          className={cn(
-                            'pointer-events-none absolute z-20 border-2 border-focus-ring',
-                            shape.focusRing,
-                          )}
-                          initial={false}
-                          animate={{
-                            left: focusRect.left - 2,
-                            top: focusRect.top - 2,
-                            width: focusRect.width + 4,
-                            height: focusRect.height + 4,
-                          }}
-                          exit={{ opacity: 0, transition: spring.fast.exit }}
-                          transition={{ ...focusTravel, opacity: tween.fast }}
-                        />
-                      ) : null}
-                    </AnimatePresence>
+                    <FluidFocusRing rect={focusRect} transition={focusTravel} />
 
                     {tabs.map((tab, index) => {
                       const selected = tab.id === selectedId;
@@ -1236,7 +1214,7 @@ export const TabsClosable = forwardRef<TabsClosableHandle, TabsClosableProps>(
                       className={cn(
                         'absolute flex cursor-pointer items-center justify-center text-muted-foreground',
                         // Focus moved here by assistive technology still shows.
-                        focusRingInset,
+                        focusRing,
                         'focus-visible:pointer-events-auto focus-visible:opacity-100',
                         'transition-[color,background-color,opacity] duration-(--duration-fast) hover:bg-active hover:text-foreground',
                         shape.chip,

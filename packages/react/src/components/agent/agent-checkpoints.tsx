@@ -20,7 +20,7 @@ import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-
 import { useNow } from '../../hooks/use-now.ts';
 import { formatClock, formatCost } from '../../lib/agent-format.ts';
 import { Elevated } from '../../lib/elevated.tsx';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -288,7 +288,7 @@ function CheckpointRow({
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
       transition={spring.moderate}
-      className={cn('group relative z-10 flex items-center gap-2 pr-3.5', focusRingInset)}
+      className={cn('group relative z-10 flex items-center gap-2 pr-3.5', focusRing)}
       style={{ height: ROW, paddingLeft: GUTTER }}
     >
       <Rail first={isFirst} last={isLast} live={live} nextLive={nextLive} head={isHead} />

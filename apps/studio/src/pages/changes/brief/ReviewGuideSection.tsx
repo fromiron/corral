@@ -16,7 +16,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
-  focusRing,
+  focusRingOutside,
   fontWeights,
   Meter,
   shortTree,
@@ -42,7 +42,11 @@ const SourceCode = lazy(() =>
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const pathText = 'min-w-0 font-mono [overflow-wrap:anywhere]';
-const pathLink = cn(pathText, focusRing, 'block w-fit max-w-full py-1 text-caption underline');
+const pathLink = cn(
+  pathText,
+  focusRingOutside,
+  'block w-fit max-w-full py-1 text-caption underline',
+);
 
 export function useGuideTranslations() {
   const locale = useLocale();
@@ -271,7 +275,7 @@ export function ReviewGuideSection({
           id={headingId}
           ref={reveal}
           tabIndex={-1}
-          className={cn(inRow ? 'sr-only' : 'm-0 min-w-0 text-subtitle', focusRing)}
+          className={cn(inRow ? 'sr-only' : 'm-0 min-w-0 text-subtitle', focusRingOutside)}
           style={semibold}
         >
           {t('title')}

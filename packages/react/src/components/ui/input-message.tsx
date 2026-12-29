@@ -21,7 +21,7 @@ import {
   useState,
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
-import { focusRing, focusRingInset } from '../../lib/focus.ts';
+import { focusRing, focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
@@ -231,7 +231,7 @@ function FilePreviewTile({ file, onRemove, size }: FilePreviewTileProps) {
           // Solid foreground badge (inverts with the theme): it must read over arbitrary content.
           className={cn(
             'absolute top-1 right-1 w-5 h-5 rounded-full bg-foreground text-background opacity-0 group-hover/tile:opacity-100 transition-opacity duration-(--duration-fast) flex items-center justify-center cursor-pointer focus-visible:opacity-100',
-            focusRing,
+            focusRingOutside,
           )}
         >
           <XIcon size={12} strokeWidth={2.5} />
@@ -303,7 +303,7 @@ function QueuedRow({
         compactStep ? 'h-7 px-2 text-body-compact' : 'h-8 px-2.5 text-body',
         'text-foreground select-none',
         'cursor-grab active:cursor-grabbing',
-        focusRingInset,
+        focusRing,
       )}
       style={{ fontVariationSettings: fontWeights.normal }}
     >

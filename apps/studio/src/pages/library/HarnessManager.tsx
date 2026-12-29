@@ -16,7 +16,7 @@ import {
   cn,
   DisclosureChevron,
   EmptyView,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Input,
   Menu,

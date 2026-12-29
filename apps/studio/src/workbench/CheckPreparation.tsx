@@ -1,6 +1,6 @@
 import type { PreparationOutput, VerificationReport } from '@corral/contracts';
 import { FROZEN_INSTALL_COMMAND, useFailureText } from '@corral/react';
-import { Button, cn, focusRing } from '@corral/react/components';
+import { Button, cn, focusRingOutside } from '@corral/react/components';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -16,7 +16,7 @@ export const touchTarget = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 export const disclosure = cn(
   'min-h-6 cursor-pointer rounded-sm text-muted-foreground',
   touchTarget,
-  focusRing,
+  focusRingOutside,
 );
 
 export const shownSeconds = (ms: number) =>

@@ -6,7 +6,6 @@ export const shape = {
   input: 'rounded-lg',
   container: 'rounded-xl',
   chip: 'rounded-sm',
-  focusRing: 'rounded-[10px]',
   bgRadius: 8,
   containerRadius: 12,
   mergedRadius: 8,

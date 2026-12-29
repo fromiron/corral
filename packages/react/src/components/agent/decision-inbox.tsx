@@ -7,7 +7,7 @@
 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { forwardRef, type HTMLAttributes, type ReactNode, useState } from 'react';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -223,7 +223,7 @@ function DecisionRow({ decision, resolution, folded, onUnfold, onDecide }: Decis
         className={cn(
           sizeClasses.type.body,
           'block w-full truncate px-4 py-3.5 text-start text-muted-foreground transition-colors duration-(--duration-moderate) hover:bg-hover hover:text-foreground',
-          focusRingInset,
+          focusRing,
         )}
       >
         {decision.title}

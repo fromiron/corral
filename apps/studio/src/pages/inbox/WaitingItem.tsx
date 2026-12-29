@@ -17,6 +17,7 @@ import {
   callLine,
   cn,
   focusRing,
+  focusRingOutside,
   fontWeights,
   SafeMarkdown,
   TextAction,
@@ -87,7 +88,7 @@ export function WaitingItem({
           {destination && item.kind === 'decision' ? (
             <DestinationLink
               destination={destination}
-              className={cn('group/title rounded-sm', focusRing)}
+              className={cn('group/title rounded-sm', focusRingOutside)}
             >
               {item.sessionTitle}
               <ChevronRight

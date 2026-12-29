@@ -41,7 +41,7 @@ function viewportClasses({
   'scrollFade' | 'scrollFadePadding' | 'scrollbarGutter' | 'hideScrollbars' | 'chainVerticalScroll'
 >) {
   return cn(
-    'overscroll-contain focus-visible:outline-2 focus-visible:outline-focus-ring',
+    'overscroll-contain',
     chainVerticalScroll && 'overscroll-y-auto',
     scrollFade && 'scroll-fade focus-visible:mask-none',
     scrollFade && (scrollFadePadding ? 'scroll-p-6' : 'scroll-py-2 has-focus-visible:mask-none'),

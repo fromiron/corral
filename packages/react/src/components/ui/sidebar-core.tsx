@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { focusRing, focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -1079,7 +1079,7 @@ const SidebarRail = forwardRef<HTMLButtonElement, SidebarRailProps>(
             // touch-none: without it the browser claims a touch drag for
             // scrolling and pointercancels the resize mid-gesture.
             'absolute inset-y-0 z-20 w-2 cursor-col-resize touch-none outline-none',
-            focusRingInset,
+            focusRing,
             // Positioned from context (not group-data selectors) so variant
             // offsets passed via className can win the merge.
             side === 'left' ? 'right-0' : 'left-0',
@@ -1136,7 +1136,7 @@ const SidebarInput = forwardRef<HTMLInputElement, SidebarInputProps>(
         data-sidebar="input"
         className={cn(
           'w-full bg-transparent px-3 text-foreground placeholder:text-muted-foreground',
-          'ring-1 ring-transparent transition-[background-color,box-shadow] duration-(--duration-fast)',
+          'ring-1 ring-inset ring-transparent transition-[background-color,box-shadow] duration-(--duration-fast)',
           'hover:bg-muted/50 hover:ring-border',
           'focus:bg-card focus:ring-border',
           focusRing,
@@ -1254,8 +1254,8 @@ const SidebarGroup = forwardRef<HTMLDivElement, SidebarGroupProps>(
       return () => ro.disconnect();
     }, [collapsible]);
     const measured = contentHeight !== null;
-    // Clip only while animating; a permanent clip would shave the focus ring
-    // off the first and last rows.
+    // Clip only while animating; a permanent clip would shave
+    // whatever a row draws past its edge.
     const [settled, setSettled] = useState(open);
     if (!open && settled) setSettled(false);
 
@@ -1411,7 +1411,7 @@ const SidebarGroupLabel = forwardRef<HTMLDivElement, SidebarGroupLabelProps>(
               'flex h-8 w-full shrink-0 cursor-pointer select-none items-center gap-2 px-2 text-left text-muted-foreground',
               'transition-colors duration-(--duration-fast) hover:text-muted-foreground',
               group.actionsCount > 0 && 'pr-[var(--group-actions-pad)]',
-              focusRingInset,
+              focusRing,
               shape.item,
               typeClass('caption', sizeVariant),
               className,

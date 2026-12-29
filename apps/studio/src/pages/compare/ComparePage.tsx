@@ -17,7 +17,7 @@ import {
   type ComparedRunEvidence,
   type ComparisonView,
   EmptyView,
-  focusRing,
+  focusRingOutside,
   linkClass,
   RunComparison,
   ThinkingIndicator,
@@ -98,7 +98,7 @@ function externalModelOf(
   ]);
 }
 
-const resultLink = `inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRing}`;
+const resultLink = `inline-flex min-h-7 items-center gap-1 rounded-full text-caption text-muted-foreground hover:text-foreground pointer-coarse:min-h-11 ${focusRingOutside}`;
 
 function ApplyLink({
   bundle,
@@ -574,7 +574,7 @@ export function ComparePage() {
                     compare,
                   )}
                   aria-label={label}
-                  className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRing}`}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-full pointer-coarse:min-h-11 ${focusRingOutside}`}
                 >
                   {verdict}
                   <ChevronRight aria-hidden="true" className="size-3.5 text-muted-foreground" />

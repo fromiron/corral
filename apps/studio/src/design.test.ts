@@ -189,6 +189,21 @@ describe('design guard (Workbench polish P0)', () => {
     expect(found).toEqual([]);
   });
 
+  it("draws keyboard focus with the kit's ring, never by hand", () => {
+    // The composer keeps its quieter hairline; the splitter colors its own line.
+    const own = /(ComposerSurface|composer\/ComposerCard|ui\/splitter)\.tsx$/;
+    const found = [...text].flatMap(([path, body]) =>
+      own.test(where(path))
+        ? []
+        : [
+            ...body.matchAll(
+              /[^\s'"`]*focus[^\s'"`]*:(?:-?outline-(?!none)|ring-(?:\d|focus)|border-focus)[^\s'"`]*/g,
+            ),
+          ].map((m) => `${where(path)}: ${m[0]}`),
+    );
+    expect(found).toEqual([]);
+  });
+
   it('uses one select on the workbench screens, never a native one', () => {
     const workbench = [
       ...files(join(root, 'apps/studio/src/workbench'), /\.tsx$/),

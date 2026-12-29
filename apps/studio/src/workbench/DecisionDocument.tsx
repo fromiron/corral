@@ -1,5 +1,5 @@
 import type { MeetingDecisionContent, MeetingDecisionItemMeta } from '@corral/contracts';
-import { cn, focusRing, fontWeights } from '@corral/react/components';
+import { cn, focusRingOutside, fontWeights } from '@corral/react/components';
 import { useTranslations } from 'use-intl';
 
 type Field = Exclude<keyof MeetingDecisionContent, 'goal'>;
@@ -53,7 +53,10 @@ export function DecisionDocument({
                   ref={here ? lineRef : undefined}
                   tabIndex={here ? -1 : undefined}
                   aria-current={here ? 'true' : undefined}
-                  className={cn('wrap-anywhere', here && ['rounded-sm bg-active', focusRing])}
+                  className={cn(
+                    'wrap-anywhere',
+                    here && ['rounded-sm bg-active', focusRingOutside],
+                  )}
                 >
                   {text}
                 </li>

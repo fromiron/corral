@@ -11,7 +11,7 @@ import { useStore } from 'zustand';
 import { RefreshCw } from '../icons.ts';
 import type { RunSessionState, RunSessionStore } from '../run/session.ts';
 import { FailureNotice } from './FailureNotice.tsx';
-import { Button, cn, focusRing, fontWeights, Tooltip } from './index.ts';
+import { Button, cn, focusRingOutside, fontWeights, Tooltip } from './index.ts';
 import { StatusBadge, StatusDot } from './StatusBadge.tsx';
 
 /** A command these receipts settled: its result already shows where the person acted. */
@@ -369,7 +369,7 @@ function ReceiptLine({
           className={cn(
             'min-w-0',
             wraps ? 'line-clamp-3 [overflow-wrap:anywhere]' : 'truncate',
-            focusRing,
+            focusRingOutside,
           )}
         >
           {words.map((part, index) => (

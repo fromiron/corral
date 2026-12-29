@@ -5,7 +5,7 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import type { RunProjection, RuntimeTransport } from '@corral/core';
-import { focusRing, usePresenceWord } from '@corral/react/components';
+import { focusRingOutside, usePresenceWord } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -82,7 +82,7 @@ export function ComparedContinuation({
             params={{ sessionId }}
             search={{ panel: 'run', trace: true, run: id, ...(compare ? { compare } : {}) }}
             {...(compare ? compareInspectionLink(target, target, compare) : {})}
-            className={`min-w-0 break-words rounded-sm text-caption underline pointer-coarse:min-h-11 ${focusRing}`}
+            className={`min-w-0 break-words rounded-sm text-caption underline pointer-coarse:min-h-11 ${focusRingOutside}`}
           >
             {t('continuedStatus', { status: status(word) })}
           </Link>

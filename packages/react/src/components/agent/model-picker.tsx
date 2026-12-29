@@ -1001,7 +1001,7 @@ const ModelPickerBody = forwardRef<HTMLDivElement, Omit<ModelPickerProps, 'size'
           className={cn(
             'absolute inset-x-0 z-10 flex cursor-pointer items-center gap-2.5 px-2 py-1.5',
             browse && 'pr-10',
-            keyboard && isActive && 'ring-2 ring-inset ring-focus-ring',
+            keyboard && isActive && 'focus-ring',
             shape.item,
             (disabled || m.disabled) && 'cursor-not-allowed opacity-50',
           )}

@@ -1,6 +1,6 @@
 import type { RunResultBundle } from '@corral/contracts';
 import { useTranslations } from 'use-intl';
-import { focusRing } from './index.ts';
+import { focusRingOutside } from './index.ts';
 
 export function ComparisonEvidenceBasis({
   bundle,
@@ -16,7 +16,7 @@ export function ComparisonEvidenceBasis({
       data-evidence-run={bundle.runId}
       className="min-w-0 max-w-full text-caption text-muted-foreground"
     >
-      <summary className={`cursor-pointer break-words rounded-sm ${focusRing}`}>
+      <summary className={`cursor-pointer break-words rounded-sm ${focusRingOutside}`}>
         {changes.kind === 'snapshot'
           ? t('evidenceRange', { from: changes.from.slice(0, 7), to: changes.to.slice(0, 7) })
           : t('noRecord')}

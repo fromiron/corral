@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import type { CriteriaBoard as Board, BoardIssue, CriterionRef } from '../run/criteria.ts';
-import { cn, focusRing, fontWeights } from './index.ts';
+import { cn, focusRingOutside, fontWeights } from './index.ts';
 
 export function CriterionLabel({ criterion }: { criterion: CriterionRef }) {
   const t = useTranslations('Criteria');
@@ -41,7 +41,7 @@ function Issues({
                 className={cn(
                   'line-clamp-3 w-full rounded-sm text-left wrap-anywhere hover:underline',
                   issue.severity === 'required' ? 'text-warning' : 'text-muted-foreground',
-                  focusRing,
+                  focusRingOutside,
                 )}
               >
                 {text}

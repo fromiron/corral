@@ -25,7 +25,7 @@ import { useNow } from '../../hooks/use-now.ts';
 import { formatCost, formatCount, formatDuration } from '../../lib/agent-format.ts';
 import { agentLogos } from '../../lib/agent-logos.tsx';
 import { Elevated } from '../../lib/elevated.tsx';
-import { focusRing, focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -634,7 +634,7 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
           onClick={() => ctx.onSelect?.(node)}
           className={cn(
             'absolute inset-0 z-1 cursor-pointer rounded-[inherit] hover:bg-hover',
-            focusRingInset,
+            focusRing,
           )}
         />
       )}

@@ -3,7 +3,7 @@ export { useFluidHover, useRegisterFluidHoverItem } from '../hooks/use-fluid-hov
 export { useNow } from '../hooks/use-now.ts';
 export { formatClock, formatCost, formatTimeOfDay } from '../lib/agent-format.ts';
 export { Elevated } from '../lib/elevated.tsx';
-export { focusRing, focusRingInset } from '../lib/focus.ts';
+export { focusRing, focusRingOutside } from '../lib/focus.ts';
 export { fontWeights } from '../lib/font-weight.ts';
 export { useIcons } from '../lib/icon-context.tsx';
 export { shape } from '../lib/shape.ts';

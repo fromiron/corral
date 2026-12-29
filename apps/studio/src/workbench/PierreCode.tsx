@@ -1,5 +1,5 @@
 import type { ReviewCommentView } from '@corral/client';
-import { cn, focusRingInset } from '@corral/react/components';
+import { cn, focusRing } from '@corral/react/components';
 import {
   type CodeViewItem,
   type FileDiffMetadata,
@@ -203,7 +203,7 @@ export function SourceCode({
       <CodeView
         ref={revealRange ? reveal : null}
         containerRef={viewport}
-        className={cn(viewerClass, focusRingInset)}
+        className={cn(viewerClass, focusRing)}
         items={items}
         {...(revealRange ? { selectedLines: { id: path, range: revealRange } } : {})}
         options={{
@@ -381,7 +381,7 @@ function DiffView({
       containerRef={viewport}
       className={cn(
         'min-h-24 scroll-py-2 overflow-auto',
-        focusRingInset,
+        focusRing,
         className ?? 'max-h-[min(65vh,600px)] rounded-sm',
       )}
       items={items}

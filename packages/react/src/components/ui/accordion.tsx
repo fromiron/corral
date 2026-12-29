@@ -28,6 +28,7 @@ import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 
 // ─── Contexts ────────────────────────────────────────────────────────────────
@@ -375,27 +376,7 @@ const AccordionGroup = forwardRef<HTMLDivElement, AccordionGroupProps>((props, r
 
               {/* Hover background */}
               <FluidHoverHighlight hover={hover} className={shape.bg} />
-
-              {/* Focus ring */}
-              <AnimatePresence>
-                {focusRect && (
-                  <motion.div
-                    className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
-                    initial={false}
-                    animate={{
-                      left: focusRect.left - 2,
-                      top: focusRect.top - 2,
-                      width: focusRect.width + 4,
-                      height: focusRect.height + 4,
-                    }}
-                    exit={{ opacity: 0, transition: spring.fast.exit }}
-                    transition={{
-                      ...spring.fast,
-                      opacity: tween.fast,
-                    }}
-                  />
-                )}
-              </AnimatePresence>
+              <FluidFocusRing rect={focusRect} />
 
               {children}
             </div>

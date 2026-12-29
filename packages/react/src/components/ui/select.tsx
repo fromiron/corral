@@ -36,6 +36,7 @@ import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { exitFallbackMs, spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import { ScrollArea } from './scroll-area.tsx';
 
@@ -220,7 +221,7 @@ const triggerVariants = cva(
   [
     'group inline-flex items-center justify-between cursor-pointer',
     focusRing,
-    'transition-all duration-(--duration-fast)',
+    'transition-colors duration-(--duration-fast)',
     'disabled:opacity-50 disabled:pointer-events-none',
   ],
   {
@@ -524,29 +525,7 @@ const SelectContent = forwardRef<HTMLDivElement, SelectContentProps>(
 
                     {/* Hover background */}
                     <FluidHoverHighlight hover={hover} hidden={!open} className={shape.bg} />
-
-                    {/* Focus ring */}
-                    {open && (
-                      <AnimatePresence>
-                        {focusRect && (
-                          <motion.div
-                            className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
-                            initial={false}
-                            animate={{
-                              left: focusRect.left - 2,
-                              top: focusRect.top - 2,
-                              width: focusRect.width + 4,
-                              height: focusRect.height + 4,
-                            }}
-                            exit={{ opacity: 0, transition: spring.fast.exit }}
-                            transition={{
-                              ...spring.fast,
-                              opacity: tween.fast,
-                            }}
-                          />
-                        )}
-                      </AnimatePresence>
-                    )}
+                    <FluidFocusRing rect={open ? focusRect : null} />
 
                     {children}
                   </div>

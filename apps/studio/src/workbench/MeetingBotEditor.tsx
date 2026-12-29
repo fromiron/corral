@@ -525,7 +525,7 @@ export function FaceField({
                 title={label}
                 className={cn(
                   'pet-greets relative size-10 cursor-pointer rounded-full p-0.5 transition-opacity motion-reduce:transition-none',
-                  'has-focus-visible:outline-2 has-focus-visible:outline-focus-ring',
+                  'has-focus-visible:focus-ring-outside',
                   face === value ? 'ring-2 ring-foreground' : 'opacity-70 hover:opacity-100',
                 )}
               >

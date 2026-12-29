@@ -51,6 +51,7 @@ import {
   useReportSubmenu,
   useSubmenuHost,
 } from './dropdown-sub.tsx';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import {
   DropdownContext,
@@ -211,27 +212,7 @@ const Dropdown = forwardRef<HTMLDivElement, DropdownProps>(
 
           {/* Hover background */}
           <FluidHoverHighlight hover={hover} from={checkedRect} className={shape.bg} />
-
-          {/* Focus ring */}
-          <AnimatePresence>
-            {focusRect && (
-              <motion.div
-                className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
-                initial={false}
-                animate={{
-                  left: focusRect.left - 2,
-                  top: focusRect.top - 2,
-                  width: focusRect.width + 4,
-                  height: focusRect.height + 4,
-                }}
-                exit={{ opacity: 0, transition: spring.fast.exit }}
-                transition={{
-                  ...spring.fast,
-                  opacity: tween.fast,
-                }}
-              />
-            )}
-          </AnimatePresence>
+          <FluidFocusRing rect={focusRect} />
 
           {children}
         </Elevated>

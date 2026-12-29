@@ -51,7 +51,7 @@ import {
   type AgentMark,
   type AgentStatus,
   Button,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Popover,
   PopoverClose,
@@ -394,7 +394,7 @@ function ReportedDetail({ value }: { value: ExternalPreview['value'] }) {
         className="-mx-1 rounded-lg"
         viewportClassName={cn(
           'max-h-60 pr-3 pb-2 pl-1 focus-visible:mask-none! [&>div]:!min-w-0',
-          focusRingInset,
+          focusRing,
         )}
       >
         <dl className="grid gap-3 pt-2.5 pb-1">

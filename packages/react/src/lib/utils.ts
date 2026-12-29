@@ -5,7 +5,7 @@ import { extendTailwindMerge } from 'tailwind-merge';
 // tailwind-merge reads an unknown text-<word> as a color and an unknown shadow-<word> as a shadow
 // color, so cn("text-body", "text-muted-foreground") would silently drop the size.
 const typeRoles = ['display', 'title', 'subtitle', 'body', 'caption', 'micro'];
-const twMerge = extendTailwindMerge({
+const twMerge = extendTailwindMerge<'focus-ring'>({
   extend: {
     classGroups: {
       'font-size': [
@@ -14,6 +14,7 @@ const twMerge = extendTailwindMerge({
         'text-chat',
         'text-reader',
       ],
+      'focus-ring': ['focus-ring', 'focus-ring-outside'],
       shadow: [1, 2, 3, 4, 5, 6, 7, 8].map((level) => `shadow-surface-${level}`),
     },
   },

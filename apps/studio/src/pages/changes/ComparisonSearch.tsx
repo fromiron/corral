@@ -205,7 +205,7 @@ export function ComparisonSearch({
                             })
                           }
                           className={cn(
-                            'flex w-full min-w-0 flex-col rounded-sm px-1 py-0.5 text-left text-caption focus-visible:outline-2 focus-visible:outline-focus-ring',
+                            'flex w-full min-w-0 flex-col rounded-sm px-1 py-0.5 text-left text-caption',
                             current ? 'bg-active' : 'hover:bg-hover',
                           )}
                         >

@@ -609,7 +609,7 @@ const criteriaOf = (edit: CriteriaEdit | null, base: HandoffBase, view: MeetingV
   edit ? editedCriteria(edit, view) : base.criteria.join('\n');
 
 const inPlace =
-  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
+  '-mx-1 inline-flex w-[calc(100%+0.5rem)] rounded-lg transition-colors hover:bg-hover has-focus-visible:bg-hover has-focus-visible:focus-ring has-disabled:bg-transparent motion-reduce:transition-none [&_textarea]:min-h-0 [&_textarea]:max-h-none [&_textarea]:resize-none [&_textarea]:px-1 [&_textarea]:py-0.5 [&_textarea]:[font-size:inherit] [&_textarea]:[line-height:inherit]';
 
 const dot = (
   <span className="mt-1.5 ms-1.5 me-1 block size-1.5 rounded-full bg-muted-foreground/60" />

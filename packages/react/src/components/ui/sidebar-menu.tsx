@@ -32,6 +32,7 @@ import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
 import { resolveSlotTemplate, SlotElement } from './sidebar-core.tsx';
 
@@ -196,16 +197,7 @@ interface MenuScope {
   overlays: ReactNode;
 }
 
-interface MenuScopeOptions {
-  /** Draw the traveling keyboard focus ring. Off, keyboard focus moves the
-   *  hover background only. @default true */
-  focusRing?: boolean;
-}
-
-function useMenuScope(
-  containerRef: RefObject<HTMLElement | null>,
-  { focusRing = true }: MenuScopeOptions = {},
-): MenuScope {
+function useMenuScope(containerRef: RefObject<HTMLElement | null>): MenuScope {
   const {
     activeIndex,
     setActiveIndex,
@@ -464,7 +456,7 @@ function useMenuScope(
     if (rect) activeRects.push({ key: `${levelId}:${occurrence}`, rect, row });
   }
   const hoverRect = overlayRect(hoveredRowEl);
-  const focusRect = focusRing ? overlayRect(focusedRowEl) : null;
+  const focusRect = overlayRect(focusedRowEl);
 
   // Moving to a different row springs; the same row moving (e.g. a sub-tree
   // collapsing above it) snaps, or the overlay trails behind its row. Tracked
@@ -520,24 +512,7 @@ function useMenuScope(
         className={shape.bg}
         transition={hoverRowChanged ? undefined : false}
       />
-
-      {/* Focus ring */}
-      <AnimatePresence>
-        {focusRect && (
-          <motion.div
-            className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
-            initial={false}
-            animate={{
-              left: focusRect.left - 2,
-              top: focusRect.top - 2,
-              width: focusRect.width + 4,
-              height: focusRect.height + 4,
-            }}
-            exit={{ opacity: 0, transition: spring.fast.exit }}
-            transition={focusRowChanged ? { ...spring.fast, opacity: tween.fast } : { duration: 0 }}
-          />
-        )}
-      </AnimatePresence>
+      <FluidFocusRing rect={focusRect} transition={focusRowChanged ? undefined : false} />
     </>
   ) : null;
 
@@ -565,15 +540,12 @@ export interface SidebarMenuProps extends HTMLAttributes<HTMLUListElement> {
   /** Pins the menu's rows to one step of the size ladder. Omitted, they
    *  follow the surrounding SizeProvider. */
   size?: SizeVariant;
-  /** Draw the traveling keyboard focus ring. Off, keyboard focus moves the
-   *  hover background only. @default true */
-  focusRing?: boolean;
 }
 
 const SidebarMenu = forwardRef<HTMLUListElement, SidebarMenuProps>(
-  ({ className, size, focusRing, children, ...props }, ref) => {
+  ({ className, size, children, ...props }, ref) => {
     const containerRef = useRef<HTMLUListElement>(null);
-    const { value, containerProps, overlays } = useMenuScope(containerRef, { focusRing });
+    const { value, containerProps, overlays } = useMenuScope(containerRef);
 
     const content = (
       <MenuScopeContext.Provider value={value}>

@@ -6,7 +6,13 @@ import type {
   WholeCopyPlanFile,
 } from '@corral/contracts';
 import { useFailureText } from '@corral/react';
-import { Button, cn, DisclosureChevron, focusRing, TextAction } from '@corral/react/components';
+import {
+  Button,
+  cn,
+  DisclosureChevron,
+  focusRingOutside,
+  TextAction,
+} from '@corral/react/components';
 import { CircleAlert, CircleCheck, TriangleAlert, Undo2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { type ReactNode, useId, useState } from 'react';
@@ -615,7 +621,7 @@ function OutcomeRows({ sessionId, files }: { sessionId: string; files: readonly 
               to="/sessions/$sessionId"
               params={{ sessionId }}
               search={{ panel: 'document', file: file.path, target: 'original' }}
-              className={cn('flex min-w-0 max-w-full rounded-sm underline', focusRing)}
+              className={cn('flex min-w-0 max-w-full rounded-sm underline', focusRingOutside)}
             >
               <FilePath path={file.path} />
             </Link>

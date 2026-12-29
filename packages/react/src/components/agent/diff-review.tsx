@@ -25,7 +25,7 @@ import {
 } from 'react';
 import { useControllable } from '../../hooks/use-controllable.ts';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
@@ -405,7 +405,7 @@ function FoldRow({ lines, cols, onOpen }: { lines: DiffLine[]; cols: string; onO
       aria-label={labels.showUnchangedRange(lines.length, from, to)}
       className={cn(
         'group/fold grid w-full items-center bg-muted py-1 text-left font-sans text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground',
-        focusRingInset,
+        focusRing,
         size.type.caption,
       )}
       style={{ gridTemplateColumns: cols }}
@@ -560,7 +560,7 @@ function FileRow({
         className={cn(
           'flex w-full min-w-0 items-center gap-2 px-2 py-1 text-left',
           shape.bg,
-          focusRingInset,
+          focusRing,
           size.type.caption,
         )}
       >
@@ -838,7 +838,7 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
             className={cn(
               'absolute inset-0 transition-colors duration-(--duration-fast) hover:bg-hover',
               shape.bg,
-              focusRingInset,
+              focusRing,
             )}
           />
         )}
@@ -1050,7 +1050,7 @@ const DiffReviewBody = forwardRef<HTMLDivElement, Omit<DiffReviewProps, 'size' |
                 aria-labelledby={files.length > 1 ? `${uid}-tab-${activeIndex}` : undefined}
                 aria-label={files.length > 1 ? undefined : active.path}
                 tabIndex={0}
-                className={focusRingInset}
+                className={focusRing}
               >
                 <FileCode
                   file={active}
