@@ -16,13 +16,6 @@ vi.mock('./EditProposalReview.tsx', () => ({
   EditProposals: ({ proposal }: { proposal?: { title: string } }) =>
     proposal ? <div data-edit-review>{proposal.title}</div> : null,
 }));
-vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, index) => ({ index, start: index * 52, size: 52 })),
-    getTotalSize: () => count * 52,
-  }),
-}));
 const target: WorkspaceTarget = {
   hostId: 'host',
   projectId: 'project',
@@ -45,10 +38,13 @@ const file = {
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function mount(editing = false, dirty = false, matches = [match]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(240);
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(matches.length * 52);
   const api = {
     searchContents: vi.fn(
       async (
@@ -66,7 +62,7 @@ async function mount(editing = false, dirty = false, matches = [match]) {
         truncated: false,
       }),
     ),
-    readDocument: vi.fn(async () => file),
+    readDocument: vi.fn(async (_session: string, path: string) => ({ ...file, path })),
   };
   service.workspaces = api as unknown as WorkspacesApi;
   const edits = {
@@ -110,9 +106,14 @@ async function mount(editing = false, dirty = false, matches = [match]) {
     pendingSave: null,
     text: 'saved',
   };
+  const documents = { document: entry } as Record<string, typeof entry>;
   const owner = {
-    open: vi.fn(async () => 'document'),
-    getState: () => ({ documents: { document: entry } }),
+    open: vi.fn(async (_session: string, path: string) => {
+      if (path === entry.path) return entry.key;
+      documents[path] = { ...entry, key: path, path };
+      return path;
+    }),
+    getState: () => ({ documents }),
     subscribe: () => () => {},
   } as unknown as DocumentStore;
   const open = vi.fn(() => true);
@@ -158,7 +159,24 @@ async function mount(editing = false, dirty = false, matches = [match]) {
         .find((button) => button.textContent?.includes(match.path))
         ?.click();
     });
-  return { api, entry, owner, open, element, input, render, query, search, clickResult, edits };
+  const press = (key: string) =>
+    act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+  return {
+    api,
+    entry,
+    owner,
+    open,
+    element,
+    input,
+    render,
+    query,
+    search,
+    clickResult,
+    edits,
+    press,
+  };
 }
 it('says unsaved drafts are left out only while this copy has one', async () => {
   const f = await mount(false, true);
@@ -181,6 +199,88 @@ it('distinguishes matches on one line and opens the announced column', async () 
   expect(f.input.getAttribute('aria-activedescendant')).toBe(options[1]?.id);
   await f.search();
   expect(f.open).toHaveBeenCalledWith(expect.objectContaining({ path: match.path }), second.range);
+});
+
+const batch = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({
+    ...match,
+    path: index < count / 2 ? 'batch-other.md' : 'batch.md',
+    range: {
+      ...match.range,
+      startLine: (index % (count / 2)) + 1,
+      endLine: (index % (count / 2)) + 1,
+    },
+  }));
+
+it('keeps the requested result on a short list while the next scroll event is pending', async () => {
+  const matches = batch(10);
+  const f = await mount(false, false, matches);
+  await f.query('greet');
+  await f.search();
+  for (let i = 0; i < 5; i++) await f.press('ArrowDown');
+  await f.press('Enter');
+  expect(f.open).toHaveBeenCalledWith(
+    expect.objectContaining({ path: 'batch.md' }),
+    matches[5]?.range,
+  );
+});
+
+it('opens the last of 160 matches on ArrowUp then Enter before scrolling settles', async () => {
+  const matches = batch(160);
+  const f = await mount(false, false, matches);
+  await f.query('greet');
+  await f.search();
+  await f.press('ArrowUp');
+  await f.press('Enter');
+  expect(f.open).toHaveBeenCalledWith(
+    expect.objectContaining({ path: 'batch.md' }),
+    matches[159]?.range,
+  );
+});
+
+it('keeps a single Tab stop on the visible match when the focused option scrolls away', async () => {
+  const f = await mount(false, false, batch(20));
+  await f.query('greet');
+  await f.search();
+  const list = f.element.querySelector<HTMLElement>('[role="listbox"]');
+  const first = list?.querySelector<HTMLElement>('[role="option"]');
+  if (!list || !first) throw new Error('Content matches are missing');
+  await act(async () => first.focus());
+  await act(async () => {
+    list.scrollTop = 157;
+    list.dispatchEvent(new Event('scroll'));
+  });
+  expect(first.isConnected).toBe(true);
+  const active = list.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (!active) throw new Error('Selected match is missing');
+  expect(active.getAttribute('aria-label')).toBe('Open batch-other.md:5:3');
+  expect(f.input.getAttribute('aria-activedescendant')).toBe(active.id);
+  expect(document.activeElement).toBe(active);
+  expect([...list.querySelectorAll('button')].filter((button) => button.tabIndex === 0)).toEqual([
+    active,
+  ]);
+});
+
+it('ignores an earlier open that finishes after another match has opened', async () => {
+  const second = { ...match, path: 'other.ts' };
+  const f = await mount(false, false, [match, second]);
+  await f.query('greet');
+  await f.search();
+  const first = Promise.withResolvers<FileDocument>();
+  f.api.readDocument.mockReturnValueOnce(first.promise);
+  await f.clickResult();
+  await f.press('ArrowDown');
+  await f.press('Enter');
+  expect(f.open).toHaveBeenCalledWith(expect.objectContaining({ path: second.path }), second.range);
+  await act(async () => first.resolve(file));
+  expect(f.open).toHaveBeenCalledTimes(1);
+});
+
+it('exposes the entire location in a tooltip for paths that may truncate', async () => {
+  const f = await mount();
+  await f.query('greet');
+  await f.search();
+  expect(f.element.querySelector<HTMLElement>('[role="option"]')?.title).toBe(`${match.path}:2:3`);
 });
 
 it('lets focus leave inline results but keeps a popup in control of F6', async () => {

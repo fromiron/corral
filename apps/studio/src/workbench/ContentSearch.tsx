@@ -8,13 +8,21 @@ import type {
 } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';
 import { EditProposals } from './EditProposalReview.tsx';
 import type { SearchDocumentRequest } from './FilePanel.tsx';
 import { useWorkspaceSearch } from './searchData.ts';
-import { virtualRows } from './virtualRows.ts';
+import { useVirtualRowFocus, virtualRows } from './virtualRows.ts';
 
 const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
 
@@ -71,10 +79,12 @@ export function ContentSearch({
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const epoch = useRef(0);
+  const openEpoch = useRef(0);
   const scope = `${targetKey(target)}:${JSON.stringify([query, caseSensitive])}`;
   const current = useRef(scope);
   current.current = scope;
   const scroll = useRef<HTMLDivElement>(null);
+  const focusVisibleRow = useVirtualRowFocus();
   const hasDraft = useSyncExternalStore(
     owner.subscribe,
     () =>
@@ -90,10 +100,18 @@ export function ContentSearch({
     getScrollElement: () => scroll.current,
     estimateSize: () => 52,
     overscan: 6,
+    onChange: (list) => {
+      const { visible } = virtualRows(list);
+      const first = visible[0];
+      if (first)
+        setSelected((index) =>
+          visible.some((item) => item.index === index) ? index : first.index,
+        );
+    },
   });
-  const { mounted, visible } = virtualRows(rows);
-  const active = visible.find((item) => item.index === selected) ?? visible[0];
-  const activeMatch = active && result?.matches[active.index];
+  const mounted = rows.getVirtualItems();
+  const active = mounted.find((item) => item.index === selected);
+  const activeMatch = result?.matches[selected];
   const hasMatches = Boolean(result?.matches.length);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new host or search must cancel previous reads.
   useEffect(() => {
@@ -227,7 +245,9 @@ export function ContentSearch({
   };
   const open = async (match: ContentSearchMatch) => {
     const revision = epoch.current;
-    const currentResult = () => revision === epoch.current && current.current === scope;
+    const opening = ++openEpoch.current;
+    const currentResult = () =>
+      opening === openEpoch.current && revision === epoch.current && current.current === scope;
     setError(null);
     try {
       if (source) {
@@ -279,8 +299,34 @@ export function ContentSearch({
       if (currentResult()) setError(failure instanceof Error ? failure.message : t('openFailed'));
     }
   };
+  const handleResultKey = (event: KeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
+      if (event.key === 'Enter') event.preventDefault();
+      return;
+    }
+    const input = event.currentTarget instanceof HTMLInputElement;
+    if (input && event.key === 'Escape' && !targetLabel && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+      setQuery('');
+      return;
+    }
+    if (event.key === 'Enter' || (!input && event.key === ' ')) {
+      event.preventDefault();
+      if (activeMatch) void open(activeMatch);
+      else if (!hasMatches && phase !== 'searching') void search();
+      return;
+    }
+    const count = result?.matches.length ?? 0;
+    if (!count || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    event.preventDefault();
+    const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+    setSelected(next);
+    rows.scrollToIndex(next, { align: 'auto' });
+  };
   return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -307,31 +353,7 @@ export function ContentSearch({
               setQuery(event.currentTarget.value);
               setComposing(false);
             }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
-                if (event.key === 'Enter') event.preventDefault();
-                return;
-              }
-              if (event.key === 'Escape' && !targetLabel && query) {
-                event.preventDefault();
-                event.stopPropagation();
-                cancel();
-                setQuery('');
-                return;
-              }
-              const count = result?.matches.length ?? 0;
-              if (active && count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-                event.preventDefault();
-                const next = (active.index + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
-                setSelected(next);
-                rows.scrollToIndex?.(next, { align: 'auto' });
-              }
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                if (activeMatch) void open(activeMatch);
-                else if (!hasMatches && phase !== 'searching') void search();
-              }
-            }}
+            onKeyDown={handleResultKey}
             aria-label={t('placeholder')}
             placeholder={t('placeholder')}
             maxLength={200}
@@ -387,7 +409,7 @@ export function ContentSearch({
       {!source &&
       edits &&
       ((result?.matches.length && canReplace) || (!targetLabel && hasHistory)) ? (
-        <details className="fill-group p-2">
+        <details className="fill-group p-2 open:overflow-auto">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
           {result?.matches.length && canReplace ? (
             <div className="mt-2 flex flex-col gap-2">
@@ -433,21 +455,27 @@ export function ContentSearch({
           id={itemId}
           role="listbox"
           data-inline-listbox
-          className="max-h-[50vh] overflow-auto"
+          className="max-h-[50vh] min-h-0 overflow-auto overscroll-contain"
           aria-label={t('contents')}
         >
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
             {mounted.map((row) => {
               const match = result.matches[row.index];
               if (!match) return null;
+              const nameStart = match.path.lastIndexOf('/') + 1;
+              const isActive = selected === row.index;
               return (
                 <button
                   key={`${match.path}:${match.range.startLine}:${match.range.startColumn}`}
+                  ref={isActive ? focusVisibleRow : undefined}
                   type="button"
                   id={`${itemId}-${row.index}`}
                   role="option"
-                  aria-selected={active?.index === row.index}
+                  title={`${match.path}:${match.range.startLine}:${match.range.startColumn}`}
+                  tabIndex={isActive ? 0 : -1}
+                  aria-selected={isActive}
                   onFocus={() => setSelected(row.index)}
+                  onKeyDown={handleResultKey}
                   aria-label={t('open', {
                     path: match.path,
                     line: match.range.startLine,
@@ -464,7 +492,14 @@ export function ContentSearch({
                   className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card aria-selected:bg-hover"
                 >
                   <span className="flex w-full">
-                    <span className="truncate">{match.path}</span>
+                    <span className="flex min-w-0">
+                      {nameStart > 0 ? (
+                        <bdi className="truncate">{match.path.slice(0, nameStart)}</bdi>
+                      ) : null}
+                      <bdi className="max-w-full shrink-0 truncate">
+                        {match.path.slice(nameStart)}
+                      </bdi>
+                    </span>
                     <span className="shrink-0">
                       :{match.range.startLine}:{match.range.startColumn}
                     </span>

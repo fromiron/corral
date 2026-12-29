@@ -5083,6 +5083,7 @@
   "SessionPanel": {
     "label": "패널",
     "sourceFolderSuffix": "프로젝트 원본 폴더",
+    "worktreeSuffix": "워크트리",
     "opened": "{name} 열림",
     "tabs": "패널 탭",
     "toggle": "패널 여닫기",

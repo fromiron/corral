@@ -4,7 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { TreeRow } from './fileTree.ts';
-import { virtualRows } from './virtualRows.ts';
+import { useVirtualRowFocus, virtualRows } from './virtualRows.ts';
 
 /**
  * The Files tree (WAI-ARIA tree view). One row takes Tab; arrows move, Right/Left open and close
@@ -47,6 +47,7 @@ export function FileTree({
   useEffect(() => virtual.measure?.(), [row]);
   const [focusPath, setFocusPath] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
+  const focusVisibleRow = useVirtualRowFocus(pending);
   const { mounted, visible } = virtualRows(virtual);
   const stop =
     visible.find((item) => rows[item.index]?.path === focusPath) ??
@@ -136,6 +137,7 @@ export function FileTree({
           return (
             <button
               key={row.path}
+              ref={item.index === stop?.index ? focusVisibleRow : undefined}
               type="button"
               role="treeitem"
               data-tree-path={row.path}

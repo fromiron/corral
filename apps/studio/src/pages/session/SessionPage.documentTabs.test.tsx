@@ -397,6 +397,9 @@ it('사본의 README.md 탭이 열려 있다 → 원본 폴더의 README.md 탭�
   expect(tabNamedAt(2)?.getAttribute('aria-label')).toBe(
     `README.md, ${messages.SessionPanel.sourceFolderSuffix}`,
   );
+  const close = side()?.querySelectorAll<HTMLElement>('[data-slot="tabs-closable-close"]');
+  expect(close?.[1]?.getAttribute('aria-label')).toBe('Close README.md, worktree');
+  expect(close?.[2]?.getAttribute('aria-label')).toBe('Close README.md, project source folder');
   // Its sign is a file's, never the 파일 tab's folder: two folders side by side would mislead.
   expect(iconOf(tabNamedAt(1))).toBeTruthy();
   expect(iconOf(tabNamedAt(2))).not.toBe(iconOf(tabNamedAt(1)));
