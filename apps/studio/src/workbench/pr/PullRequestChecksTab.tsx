@@ -9,6 +9,8 @@ import {
   CopyTextButton,
   cn,
   DisclosureChevron,
+  linkClass,
+  rowClass,
   Tooltip,
 } from '@corral/react/components';
 import { ExternalLink, RefreshCw } from '@corral/react/icons';
@@ -23,8 +25,7 @@ type Check = PullRequestDetail['currentChecks'][number];
 type Log = Extract<PullRequestCheckLog, { lines: unknown }>;
 const PREREAD = 10;
 const GLYPH = { failed: 'failed', pending: 'running', passed: 'done' } as const;
-const ROW =
-  'focus-ring flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-body hover:bg-hover';
+const ROW = 'flex w-full min-w-0 items-start gap-2.5 rounded-lg px-2.5 py-2 text-left text-body';
 const labelOf = (check: Check) => [check.workflow, check.name].filter(Boolean).join(' · ');
 const logKey = (detail: PullRequestDetail, jobId: string) =>
   JSON.stringify([detail.headSha, jobId]);
@@ -68,12 +69,12 @@ function LinkedRow({ check, detail }: { check: Check; detail?: ReactNode }) {
   const title = labelOf(check);
   if (!check.url)
     return (
-      <div className={cn(ROW, 'hover:bg-transparent')}>
+      <div className={ROW}>
         <RowBody status={check.status} title={title} detail={detail} />
       </div>
     );
   return (
-    <a className={ROW} href={check.url} target="_blank" rel="noopener noreferrer">
+    <a className={cn(rowClass, ROW)} href={check.url} target="_blank" rel="noopener noreferrer">
       <RowBody
         status={check.status}
         title={title}
@@ -97,7 +98,7 @@ function LogLines({ log }: { log: Log }) {
       aria-label={log.step ? t('checkLog', { step: log.step }) : t('checkLogUnnamed')}
       // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll region takes keyboard focus
       tabIndex={0}
-      className="focus-ring relative max-h-72 overflow-y-auto rounded-lg bg-muted py-1.5 font-mono text-caption"
+      className="relative max-h-72 overflow-y-auto rounded-lg bg-muted py-1.5 font-mono text-caption"
     >
       {log.firstLine > 1 ? (
         <p className="py-1 pl-[3.25rem] font-sans text-muted-foreground">
@@ -204,7 +205,7 @@ function FailedCheck({
       <button
         type="button"
         aria-expanded={open}
-        className={ROW}
+        className={cn(rowClass, ROW)}
         onClick={() => {
           setAsked(true);
           onOpen(!open);
@@ -329,7 +330,7 @@ export function PullRequestChecksTab({
               <button
                 type="button"
                 aria-expanded={passedOpen}
-                className={ROW}
+                className={cn(rowClass, ROW)}
                 onClick={() => setPassedOpen(!passedOpen)}
               >
                 <RowBody
@@ -348,7 +349,7 @@ export function PullRequestChecksTab({
                     <li key={JSON.stringify(check)}>
                       {check.url ? (
                         <a
-                          className="focus-ring rounded-lg text-emphasis hover:underline"
+                          className={linkClass}
                           href={check.url}
                           target="_blank"
                           rel="noopener noreferrer"

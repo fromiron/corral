@@ -529,7 +529,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
           <div
             aria-hidden="true"
             data-slot="browser-progress"
-            className="pulse-soft absolute inset-x-0 bottom-0 h-0.5 bg-primary"
+            className="pulse-soft absolute inset-x-0 bottom-0 h-0.5 bg-foreground"
           />
         ) : null}
       </div>
@@ -645,7 +645,7 @@ export function BrowserTab({ tab, visible }: { tab: Tab; visible: boolean }) {
         </p>
       ) : null}
       {unsupported || screenshot === 'failed' ? (
-        <p role="alert" className="px-3 py-1 text-caption text-danger">
+        <p role="alert" className="px-3 py-1 text-caption text-destructive">
           {t(unsupported ? 'onlyWeb' : 'screenshotFailed')}
         </p>
       ) : null}

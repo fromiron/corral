@@ -170,7 +170,7 @@ function RecentOutput({ sessionId, output }: { sessionId: string; output: Previe
         <pre
           role="log"
           aria-label={t('output')}
-          className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2"
+          className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hover p-2"
         >
           {shown.text}
         </pre>

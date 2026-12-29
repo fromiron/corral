@@ -24,7 +24,7 @@ import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -229,7 +229,6 @@ const AccordionGroup = forwardRef<HTMLDivElement, AccordionGroupProps>((props, r
         );
 
   const isHoveringNonOpen = activeIndex !== null && !openItemRects.has(activeIndex);
-  const shape = useShape();
 
   const htmlProps = omit(rest as Record<string, unknown>, [
     'value',
@@ -381,7 +380,7 @@ const AccordionGroup = forwardRef<HTMLDivElement, AccordionGroupProps>((props, r
               <AnimatePresence>
                 {focusRect && (
                   <motion.div
-                    className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-[color:var(--focus-ring)]`}
+                    className={`absolute ${shape.focusRing} pointer-events-none z-20 border-2 border-focus-ring`}
                     initial={false}
                     animate={{
                       left: focusRect.left - 2,
@@ -541,7 +540,6 @@ const AccordionItem = forwardRef<HTMLDivElement, AccordionItemProps>(
     const internalRef = useRef<HTMLDivElement>(null);
     const groupCtx = useAccordionGroup();
     const standaloneOpen = useContext(StandaloneOpenContext);
-    const shape = useShape();
 
     const isOpen = groupCtx?.grouped ? groupCtx.openValues.has(value) : standaloneOpen.has(value);
 
@@ -623,7 +621,6 @@ const AccordionTrigger = forwardRef<HTMLButtonElement, AccordionTriggerProps>(
     const ChevronRight = icons['chevron-right'];
     const groupCtx = useAccordionGroup();
     const { index, isOpen, triggerRef, highlight } = useAccordionItemContext();
-    const shape = useShape();
     const sizeClasses = useSize();
     const [isHovered, setIsHovered] = useState(false);
 
@@ -654,7 +651,7 @@ const AccordionTrigger = forwardRef<HTMLButtonElement, AccordionTriggerProps>(
             </span>
             <span
               className={cn(
-                'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-80',
+                'col-start-1 row-start-1 transition-[color,font-variation-settings] duration-(--duration-fast)',
                 isOpen || isActive ? 'text-foreground' : 'text-muted-foreground',
               )}
               style={{
@@ -674,7 +671,7 @@ const AccordionTrigger = forwardRef<HTMLButtonElement, AccordionTriggerProps>(
               size={sizeClasses.icon}
               strokeWidth={isOpen || isActive ? 2 : 1.5}
               className={cn(
-                'transition-[color,stroke-width] duration-80',
+                'transition-[color,stroke-width] duration-(--duration-fast)',
                 isOpen || isActive ? 'text-foreground' : 'text-muted-foreground',
               )}
             />

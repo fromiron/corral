@@ -150,7 +150,7 @@ export function EarlierPinsDialog({
                 </section>
               ))}
               {read.state === 'failed' ? (
-                <p role="alert" className="px-2.5 text-danger">
+                <p role="alert" className="px-2.5 text-destructive">
                   {t('earlierPinsFailed')}
                 </p>
               ) : read.state === 'ready' && !meetings.length ? (

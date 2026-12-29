@@ -259,7 +259,7 @@ export function TerminalScreen({
               <div
                 data-testid="terminal-recovery-guidance"
                 role="alert"
-                className="space-y-1 text-danger"
+                className="space-y-1 text-destructive"
               >
                 {current.state === 'uncertain' ? <p>{recovery('manualVerification')}</p> : null}
                 <p>{t(`diagnosticReason.${current.diagnostic.code}`)}</p>
@@ -275,7 +275,7 @@ export function TerminalScreen({
                 </p>
               </div>
             ) : current.state === 'uncertain' ? (
-              <p role="alert" className="text-danger">
+              <p role="alert" className="text-destructive">
                 {recovery('manualVerification')} · {t('uncertain')} {reservation}
               </p>
             ) : null}
@@ -285,13 +285,13 @@ export function TerminalScreen({
               </p>
             ) : null}
             {entry.inputOverflow ? (
-              <p role="alert" className="text-danger">
+              <p role="alert" className="text-destructive">
                 {t('inputOverflow')}
               </p>
             ) : null}
             {entry.inputUnknown ? (
               <div className="space-y-2">
-                <p role="alert" className="text-danger">
+                <p role="alert" className="text-destructive">
                   {t('inputUnknown')}
                 </p>
                 <p className="text-muted-foreground">{t('inputRecoveryHint')}</p>
@@ -321,7 +321,7 @@ export function TerminalScreen({
               </div>
             ) : null}
             {captureError ? (
-              <p role="alert" className="text-danger">
+              <p role="alert" className="text-destructive">
                 {t(captureError)}
               </p>
             ) : null}
@@ -336,7 +336,7 @@ export function TerminalScreen({
               </p>
             ) : null}
             {(entry.error || current.error || actionError) && current.state !== 'uncertain' ? (
-              <p role="alert" className="text-danger">
+              <p role="alert" className="text-destructive">
                 {t('actionFailed')}
               </p>
             ) : null}

@@ -15,7 +15,7 @@ import {
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import type { IconComponent } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
@@ -118,7 +118,6 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
     const inputRef = useRef<HTMLElement | null>(null);
     const { registerItem, activeIndex } = useInputGroup();
     const [isFocused, setIsFocused] = useState(false);
-    const shape = useShape();
     const sizeClasses = useSize();
     const compact = sizeClasses.variant === 'compact';
 
@@ -217,7 +216,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
           className={cn(
             `flex items-center ${sizeClasses.gap} ${shape.input} ${
               compact ? 'px-2' : 'px-2.5'
-            } ${sizeClasses.control} ring-1 transition-all duration-80 has-focus-visible:ring-2 has-focus-visible:ring-focus-ring`,
+            } ${sizeClasses.control} ring-1 transition-all duration-(--duration-fast) has-focus-visible:ring-2 has-focus-visible:ring-focus-ring`,
             bgClass,
             ringClass,
           )}
@@ -227,7 +226,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
               size={sizeClasses.icon}
               strokeWidth={labelActive ? 2 : 1.5}
               className={cn(
-                'shrink-0 transition-[color,stroke-width] duration-80',
+                'shrink-0 transition-[color,stroke-width] duration-(--duration-fast)',
                 labelActive ? 'text-foreground' : 'text-muted-foreground',
               )}
             />
@@ -255,9 +254,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
             match
             className={cn(
               'text-destructive',
-              compact
-                ? 'text-[length:var(--fs-caption-compact,11px)] leading-[var(--lh-caption-compact,14px)] pl-2'
-                : 'text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] pl-2.5',
+              compact ? 'text-caption-compact pl-2' : 'text-caption pl-2.5',
             )}
             style={{ fontVariationSettings: fontWeights.normal }}
           >

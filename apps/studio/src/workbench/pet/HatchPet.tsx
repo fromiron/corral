@@ -45,10 +45,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 function Stage({ portrait, drawing }: { portrait: string | null; drawing: boolean }) {
   return (
     <div
-      className={cn(
-        'grid h-64 place-items-center rounded-xl bg-muted',
-        drawing && 'animate-pulse motion-reduce:animate-none',
-      )}
+      className={cn('grid h-64 place-items-center rounded-xl bg-muted', drawing && 'pulse-soft')}
     >
       {portrait ? <img src={portrait} alt="" className="h-52 max-w-full object-contain" /> : null}
     </div>
@@ -79,13 +76,13 @@ function Motions({
                   alt=""
                   className={cn(
                     'h-20 max-w-full object-contain opacity-25 grayscale',
-                    state === 'drawing' && 'animate-pulse motion-reduce:animate-none',
+                    state === 'drawing' && 'pulse-soft',
                   )}
                 />
               ) : null}
             </span>
             <span className="flex h-7 min-w-0 items-center justify-between gap-1 pl-1 text-caption">
-              <span className={cn('truncate', state === 'failed' && 'text-danger')}>
+              <span className={cn('truncate', state === 'failed' && 'text-destructive')}>
                 {name}
                 <span className="sr-only">, {t(`states.${state}`)}</span>
               </span>
@@ -239,7 +236,7 @@ export function HatchPetDialog({
               <Stage portrait={hatching.portrait} drawing={phase === 'sketching'} />
             )}
             {unsaved || problem ? (
-              <p role="alert" className="text-danger">
+              <p role="alert" className="text-destructive">
                 {unsaved
                   ? t('unsaved')
                   : problem === 'unreadable'

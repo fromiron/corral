@@ -193,7 +193,7 @@ export function MeetingJudgeEditor({
     <div className="mt-4 flex flex-col gap-2">
       {field}
       {failed ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('judge.saveFailed')}
         </p>
       ) : null}

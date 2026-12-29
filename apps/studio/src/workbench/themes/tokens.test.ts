@@ -56,8 +56,6 @@ describe('the one token function', () => {
     const tokens = paletteTokens(dark);
     expect(tokens['--surface-1']).toBe('#202020');
     expect(tokens['--foreground']).toBe('#f0f0f0');
-    expect(tokens['--card-foreground']).toBe('#f0f0f0');
-    expect(tokens['--accent-foreground']).toBe('#f0f0f0');
     expect(tokens['--muted-foreground']).toBe('#b0b0b0');
     expect(tokens['--emphasis']).toBe('#7aa2f7');
     expect(tokens['--focus-ring']).toBe('#7aa2f7');
@@ -240,6 +238,12 @@ describe('the one token function', () => {
       '--dm-ring-mid',
       '--dm-ring-high',
       '--dm-drop',
+      // The badge and tag hues, mixed into the theme's background where they are used.
+      '--hue-red',
+      '--hue-amber',
+      '--hue-green',
+      '--hue-blue',
+      '--hue-purple',
       // The color picker's alpha checkerboard.
       '--checker-a',
       '--checker-b',

@@ -1,3 +1,4 @@
+import { cn, linkClass } from '@corral/react/components';
 import { GitBranch } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
@@ -20,7 +21,11 @@ export function RunForkOrigin({
         <GitBranch aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{t(filesFromThen ? 'againLineThen' : 'againLine')}</span>
         <span className="text-muted-foreground">·</span>
-        <Link to="/runs/$runId" params={{ runId: originRunId }} className="shrink-0 underline">
+        <Link
+          to="/runs/$runId"
+          params={{ runId: originRunId }}
+          className={cn(linkClass, 'shrink-0')}
+        >
           {t('forkOrigin')}
         </Link>
       </span>

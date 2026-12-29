@@ -9,6 +9,7 @@ import {
   focusRing,
   fontWeights,
   MetaDot,
+  rowClass,
   TextAction,
   useUnconfirmedChecks,
 } from '@corral/react/components';
@@ -97,7 +98,7 @@ export function countsChangedFiles(result: ReturnType<typeof useRunResult>): boo
 const QUIET_ROW = 'flex min-w-0 flex-col text-caption';
 const OUTCOME_CARD = cn(
   QUIET_ROW,
-  'mb-1 rounded-xl border border-border/60 bg-background px-3.5 py-2',
+  'mb-1 rounded-xl border border-border-subtle bg-background px-3.5 py-2',
 );
 const ROW_LINE = 'flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1';
 const FOLD = { className: '-mx-1', innerClassName: 'px-1 pt-2 pb-1' };
@@ -908,8 +909,8 @@ function Criteria({
 }
 
 const recordRow = cn(
-  'flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded-sm py-0.5 text-left text-foreground no-underline hover:bg-muted',
-  focusRing,
+  rowClass,
+  'flex w-full min-w-0 items-baseline gap-2 rounded-sm py-0.5 text-foreground',
 );
 const NEEDS_HAND = new Set(['pending', 'partial', 'failed', 'conflict']);
 

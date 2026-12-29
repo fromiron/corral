@@ -224,7 +224,7 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
                         <span
                           className={
                             last.state === 'failed'
-                              ? 'shrink-0 text-danger'
+                              ? 'shrink-0 text-destructive'
                               : 'shrink-0 text-muted-foreground'
                           }
                         >
@@ -268,14 +268,14 @@ function Tasks({ sessionId, projectId }: { sessionId: string; projectId: string 
         <pre
           role="log"
           aria-label={t('output', { script: current.script })}
-          className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-subtle p-2 text-caption"
+          className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-hover p-2 text-caption"
         >
           {shown}
         </pre>
       ) : null}
       {error ? (
         <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption">
-          <p className="m-0 min-w-0 flex-1 basis-48 text-danger wrap-anywhere">{error.text}</p>
+          <p className="m-0 min-w-0 flex-1 basis-48 text-destructive wrap-anywhere">{error.text}</p>
           {error.terminal ? (
             <Button
               variant="tertiary"

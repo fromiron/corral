@@ -44,7 +44,7 @@ export function HandoffList({
   return (
     <>
       {receipts.length ? (
-        <ul className="flex min-w-0 flex-col divide-y divide-border/60 rounded-xl border border-border/60 bg-card">
+        <ul className="flex min-w-0 flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-card">
           {shown.map((receipt) => {
             const here = focus?.commandId === receipt.commandId ? focus : null;
             return (
@@ -76,7 +76,7 @@ export function HandoffList({
       ) : null}
       {readError ? (
         <div className="flex items-center gap-2">
-          <p role="alert" className="text-danger wrap-anywhere">
+          <p role="alert" className="text-destructive wrap-anywhere">
             {readError}
           </p>
           <Button variant="ghost" onClick={refreshHandoffs}>
@@ -85,7 +85,7 @@ export function HandoffList({
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="text-danger wrap-anywhere">
+        <p role="alert" className="text-destructive wrap-anywhere">
           {error}
         </p>
       ) : null}

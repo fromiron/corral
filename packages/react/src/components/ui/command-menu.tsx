@@ -29,7 +29,7 @@ import {
 } from '../../hooks/use-fluid-hover.ts';
 import { type IconComponent, useIcons } from '../../lib/icon-context.tsx';
 import { isDisabledRow } from '../../lib/popup.ts';
-import { shapeMap } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import {
   fieldTouchClass,
   SizeProvider,
@@ -41,6 +41,7 @@ import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './dialog.tsx';
 import { FluidHoverHighlight, type FluidHoverSource } from './fluid-hover-highlight.tsx';
+import { Kbd } from './kbd.tsx';
 import { ScrollArea } from './scroll-area.tsx';
 import { TabsSubtle, TabsSubtleItem } from './tabs-subtle.tsx';
 
@@ -85,7 +86,6 @@ interface CommandMenuSection {
 
 // Popup lists always use "rounded" radii: pill rows would break the hover
 // fill's concentric fit. The dialog shell still follows the global shape.
-const listShape = shapeMap.rounded;
 
 // -----------------------------------------------------------------------------
 // Shortcuts — one string syntax for both the trigger combo and the caps a row
@@ -771,7 +771,7 @@ const CommandMenuInput = forwardRef<HTMLInputElement, CommandMenuInputProps>(
           <Icon
             size={sizeClasses.icon}
             strokeWidth={1.5}
-            className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-80 group-focus-within/command-input:text-foreground group-focus-within/command-input:stroke-[2]"
+            className="shrink-0 text-muted-foreground transition-[color,stroke-width] duration-(--duration-fast) group-focus-within/command-input:text-foreground group-focus-within/command-input:stroke-[2]"
           />
         )}
         <input
@@ -797,9 +797,7 @@ const CommandMenuInput = forwardRef<HTMLInputElement, CommandMenuInputProps>(
           className={cn(
             'min-w-0 flex-1 rounded-none bg-transparent text-foreground placeholder:text-muted-foreground outline-none font-[inherit]',
             // One step above the rows' size; the leading keeps the caret in proportion.
-            compact
-              ? 'text-[length:var(--fs-subtitle-compact,13px)] leading-5'
-              : 'text-[length:var(--fs-subtitle,14px)] leading-6',
+            compact ? 'text-subtitle-compact leading-5' : 'text-subtitle leading-6',
             fieldTouchClass,
             className,
           )}
@@ -969,7 +967,7 @@ const CommandMenuList = forwardRef<HTMLDivElement, CommandMenuListProps>(
       // indefinite. scroll-divider draws both hairlines (so the footer draws
       // none); the bottom one is dropped when the list is the last child.
       <ScrollArea
-        className="scroll-divider flex min-h-0 flex-1 flex-col border-t border-border/60 [&::before]:!-top-px [&:last-child::after]:!hidden"
+        className="scroll-divider flex min-h-0 flex-1 flex-col border-t border-border-subtle [&::before]:!-top-px [&:last-child::after]:!hidden"
         viewportClassName="min-h-0 flex-1 [&>div[style]]:!block [&>div[style]]:!min-w-0 [--scroll-fade-size:32px] scroll-fade"
       >
         {/* biome-ignore lint/a11y/useKeyWithClickEvents: the input owns arrow and Enter keys for the list. */}
@@ -997,7 +995,7 @@ const CommandMenuList = forwardRef<HTMLDivElement, CommandMenuListProps>(
           )}
           {...props}
         >
-          {fill && <FluidHoverHighlight hover={fill} className={listShape.bg} />}
+          {fill && <FluidHoverHighlight hover={fill} className={shape.bg} />}
           {children}
           {sections.map((section, sectionIndex) => {
             // Positional ids: a heading with a space would split aria-labelledby.
@@ -1094,18 +1092,13 @@ const CommandMenuShortcut = forwardRef<HTMLElement, CommandMenuShortcutProps>(
         {...props}
       >
         {caps.map((cap, i) => (
-          <span
+          <Kbd
             // biome-ignore lint/suspicious/noArrayIndexKey: a shortcut may repeat a key cap.
             key={`${cap}-${i}`}
-            className={cn(
-              'flex items-center justify-center bg-hover text-muted-foreground',
-              listShape.chip,
-              compact ? 'h-4 min-w-4 px-1' : 'h-5 min-w-5 px-1',
-              typeClass('micro', compact ? 'compact' : 'default'),
-            )}
+            look="cap"
           >
             {cap}
-          </span>
+          </Kbd>
         ))}
       </kbd>
     );
@@ -1199,8 +1192,8 @@ const CommandMenuItem = memo(
             sizeClasses.gap,
             sizeClasses.itemPx,
             sizeClasses.text,
-            listShape.item,
-            'transition-[color] duration-80',
+            shape.item,
+            'transition-[color] duration-(--duration-fast)',
             isActive ? 'text-foreground' : 'text-muted-foreground',
             item.disabled && 'opacity-50 pointer-events-none',
             className,
@@ -1211,7 +1204,7 @@ const CommandMenuItem = memo(
             <Icon
               size={sizeClasses.icon}
               strokeWidth={isActive ? 2 : 1.5}
-              className="shrink-0 transition-[color,stroke-width] duration-80"
+              className="shrink-0 transition-[color,stroke-width] duration-(--duration-fast)"
             />
           )}
           {children ?? (

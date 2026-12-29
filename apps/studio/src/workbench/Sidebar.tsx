@@ -1226,7 +1226,7 @@ function ProjectsPane({
         </div>
       </SidebarHeader>
       {model.error ? (
-        <p role="alert" className="px-4 py-1 text-caption text-danger">
+        <p role="alert" className="px-4 py-1 text-caption text-destructive">
           {model.error}
         </p>
       ) : null}
@@ -1251,7 +1251,10 @@ function ProjectsPane({
                 render={<button type="button" />}
                 aria-label={tw('sidebarPinned')}
                 aria-expanded={!pinsFolded}
-                className={cn('w-full cursor-pointer border-t border-border/50', focusRingInset)}
+                className={cn(
+                  'w-full cursor-pointer border-t border-border-subtle',
+                  focusRingInset,
+                )}
                 onClick={() => setCollapsed({ ...collapsed, [PINNED_SECTION]: !pinsFolded })}
               >
                 <Pin className="size-3.5" />
@@ -1345,7 +1348,7 @@ function ProjectsPane({
                         <li
                           key={item.key}
                           style={position}
-                          className="border-t border-border/50 pt-2 [&_[data-sidebar=group-action]]:right-1.5"
+                          className="border-t border-border-subtle pt-2 [&_[data-sidebar=group-action]]:right-1.5"
                         >
                           {projectsHeader}
                         </li>
@@ -1495,13 +1498,13 @@ function ProjectsPane({
           <p className="truncate" title={archiveRefusal.title}>
             {archiveRefusal.title}
           </p>
-          <p role="alert" aria-label={archiveRefusal.title} className="text-danger">
+          <p role="alert" aria-label={archiveRefusal.title} className="text-destructive">
             {ts('archiveActive')}
           </p>
         </div>
       ) : null}
       {error && !editing ? (
-        <p role="alert" className="px-3 text-caption text-danger">
+        <p role="alert" className="px-3 text-caption text-destructive">
           {error}
         </p>
       ) : null}

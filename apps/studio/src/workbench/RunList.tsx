@@ -45,7 +45,7 @@ export function RunList({ runs, sessions }: { runs: RunSummary[]; sessions: Work
         return (
           <li
             key={run.runId}
-            className="col-span-full grid grid-cols-subgrid items-center border-b border-border/50 py-2 text-body last:border-b-0"
+            className="col-span-full grid grid-cols-subgrid items-center border-b border-border-subtle py-2 text-body last:border-b-0"
           >
             <span className="justify-self-start">
               <PresenceBadge presence={presence} target={`run:${run.runId}`} />

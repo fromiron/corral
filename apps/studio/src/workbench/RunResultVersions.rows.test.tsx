@@ -98,7 +98,9 @@ it('tells two same-named versions apart by the execution that made each', async 
 it('sets a name that is no longer kept as the other names are, its note as a second line', async () => {
   const container = await render();
   const button = row(container, 'v_part1').querySelector('button');
-  const size = [...(button?.classList ?? [])].find((name) => name.startsWith('text-[length:'));
+  const size = [...(button?.classList ?? [])].find((name) =>
+    /^text-(body|caption|micro)/.test(name),
+  );
   expect(size).toBeDefined();
   const [name, note] = [
     ...(row(container, 'v_part2').cells[0]?.querySelectorAll('span span') ?? []),

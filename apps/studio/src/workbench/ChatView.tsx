@@ -1082,7 +1082,7 @@ export function ChatView({
               <Button
                 variant="tertiary"
                 leadingIcon={Undo2}
-                className="pointer-events-auto rounded-full bg-(--chat-floor) shadow-sm"
+                className="pointer-events-auto rounded-full bg-(--chat-floor) shadow-surface-2"
                 onClick={() => {
                   place.current(back.id, back.offset);
                   timeline.current?.focus({ preventScroll: true });
@@ -1097,7 +1097,7 @@ export function ChatView({
                   aria-label={t(newBelow ? 'toLatestNew' : 'toLatest')}
                   size="icon"
                   variant="tertiary"
-                  className="pointer-events-auto relative rounded-full bg-(--chat-floor) shadow-sm"
+                  className="pointer-events-auto relative rounded-full bg-(--chat-floor) shadow-surface-2"
                   onClick={followEnd}
                 >
                   <ArrowDown />

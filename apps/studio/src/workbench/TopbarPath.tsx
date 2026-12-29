@@ -118,7 +118,7 @@ export function TopbarPath({
     <nav
       aria-label={n('location')}
       data-topbar-part="path"
-      className="flex min-w-0 items-center gap-1.5 text-ui"
+      className="flex min-w-0 items-center gap-1.5 text-body"
     >
       {projectCrumb}
       {pageTitle && !outside ? (

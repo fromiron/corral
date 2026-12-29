@@ -29,11 +29,11 @@ function Input({
   const searches = props.type === 'search' && !unstyled;
   const size = sizeProp ?? scope;
   const inputClassName = cn(
-    'w-full min-w-0 rounded-[inherit] px-3 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-base',
+    'w-full min-w-0 rounded-[inherit] px-3 text-body outline-none placeholder:text-muted-foreground pointer-coarse:text-field-touch',
     unstyled ? 'h-9' : 'h-[calc(var(--control-height)-2px)]',
     (size === 'compact' || size === 'sm') && [
       unstyled ? 'h-7' : 'h-[calc(var(--control-height-compact)-2px)]',
-      'px-2.5 text-[length:var(--fs-body-compact)] leading-[var(--lh-body-compact)] pointer-coarse:text-base',
+      'px-2.5 text-body-compact pointer-coarse:text-field-touch',
     ],
     props.type === 'search' &&
       '[&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none [&::-webkit-search-results-button]:appearance-none [&::-webkit-search-results-decoration]:appearance-none',
@@ -41,7 +41,7 @@ function Input({
     props.type === 'number' &&
       '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
     props.type === 'file' &&
-      'text-muted-foreground file:me-3 file:bg-transparent file:font-medium file:text-foreground file:text-sm',
+      'text-muted-foreground file:me-3 file:bg-transparent file:text-foreground file:text-body',
   );
   let inputElement: React.ReactElement;
 
@@ -74,7 +74,7 @@ function Input({
       className={
         cn(
           !unstyled &&
-            'relative inline-flex w-full rounded-[var(--shape-input-radius)] border border-border bg-transparent text-foreground transition-colors hover:border-border hover:bg-muted/50 has-focus-visible:border-border has-focus-visible:bg-card has-focus-visible:ring-2 has-focus-visible:ring-focus-ring has-aria-invalid:border-destructive has-disabled:opacity-50 motion-reduce:transition-none',
+            'relative inline-flex w-full rounded-lg border border-border bg-transparent text-foreground transition-colors hover:border-border hover:bg-muted/50 has-focus-visible:border-border has-focus-visible:bg-card has-focus-visible:ring-2 has-focus-visible:ring-focus-ring has-aria-invalid:border-destructive has-disabled:opacity-50 motion-reduce:transition-none',
           font === 'mono' && 'font-mono tabular-nums',
           className,
         ) || undefined

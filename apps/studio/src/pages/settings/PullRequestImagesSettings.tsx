@@ -186,7 +186,7 @@ export function PullRequestImagesSettings({
             </label>
           </div>
           {branchInvalid ? (
-            <p id={branchHint} className="text-caption text-danger">
+            <p id={branchHint} className="text-caption text-destructive">
               {t('branchInvalid')}
             </p>
           ) : null}
@@ -208,12 +208,12 @@ export function PullRequestImagesSettings({
           <div role="status" className="flex flex-col gap-1 empty:hidden">
             {busy ? <p>{t('checking')}</p> : null}
             {facts ? <p>{facts}</p> : null}
-            {refusal ? <p className="text-danger">{refusal}</p> : null}
+            {refusal ? <p className="text-destructive">{refusal}</p> : null}
           </div>
         </form>
       )}
       {error ? (
-        <p role="alert" className="w-full basis-full text-danger">
+        <p role="alert" className="w-full basis-full text-destructive">
           {error}
         </p>
       ) : null}

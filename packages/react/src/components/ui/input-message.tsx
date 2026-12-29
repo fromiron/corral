@@ -25,7 +25,7 @@ import { focusRing, focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { omit } from '../../lib/omit.ts';
-import { nestedRadius, useShape } from '../../lib/shape-context.tsx';
+import { nestedRadius, shape } from '../../lib/shape.ts';
 import {
   fieldTouchClass,
   SizeProvider,
@@ -39,6 +39,7 @@ import { cn } from '../../lib/utils.ts';
 import { Button } from './button.tsx';
 import { FileThumbnail } from './file-thumbnail.tsx';
 import { FluidHoverHighlight } from './fluid-hover-highlight.tsx';
+import { Kbd } from './kbd.tsx';
 import { Tooltip } from './tooltip.tsx';
 
 const useIsoLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
@@ -204,7 +205,6 @@ interface FilePreviewTileProps {
 function FilePreviewTile({ file, onRemove, size }: FilePreviewTileProps) {
   const icons = useIcons();
   const XIcon = icons.x;
-  const shape = useShape();
   // The tile sits 8px inside the composer's edge.
   const radius = nestedRadius(shape.containerRadius, 8);
 
@@ -230,7 +230,7 @@ function FilePreviewTile({ file, onRemove, size }: FilePreviewTileProps) {
           aria-label={`Remove ${file.name}`}
           // Solid foreground badge (inverts with the theme): it must read over arbitrary content.
           className={cn(
-            'absolute top-1 right-1 w-5 h-5 rounded-full bg-foreground text-background opacity-0 group-hover/tile:opacity-100 transition-opacity duration-80 flex items-center justify-center cursor-pointer focus-visible:opacity-100',
+            'absolute top-1 right-1 w-5 h-5 rounded-full bg-foreground text-background opacity-0 group-hover/tile:opacity-100 transition-opacity duration-(--duration-fast) flex items-center justify-center cursor-pointer focus-visible:opacity-100',
             focusRing,
           )}
         >
@@ -300,9 +300,7 @@ function QueuedRow({
       className={cn(
         // Fixed height so the label's text-box trim doesn't shrink the row.
         'group/qrow flex items-center gap-2 rounded-lg bg-muted',
-        compactStep
-          ? 'h-7 px-2 text-[length:var(--fs-body-compact,12px)] leading-[var(--lh-body-compact,18px)]'
-          : 'h-8 px-2.5 text-[length:var(--fs-body,13px)] leading-[var(--lh-body,20px)]',
+        compactStep ? 'h-7 px-2 text-body-compact' : 'h-8 px-2.5 text-body',
         'text-foreground select-none',
         'cursor-grab active:cursor-grabbing',
         focusRingInset,
@@ -333,7 +331,7 @@ function QueuedRow({
             isTouch
               ? 'opacity-100'
               : 'opacity-0 group-hover/qrow:opacity-100 focus-visible:opacity-100',
-            'transition-opacity duration-80 cursor-pointer',
+            'transition-opacity duration-(--duration-fast) cursor-pointer',
             focusRing,
           )}
         >
@@ -387,10 +385,8 @@ function SuggestionRow({
       className={cn(
         'relative flex cursor-pointer items-center gap-2',
         // Text matches the textarea; heights match QueuedRow.
-        compactStep
-          ? 'h-7 px-2 text-[length:var(--fs-subtitle-compact,13px)] leading-[var(--lh-subtitle-compact,18px)]'
-          : 'h-8 px-2.5 text-[length:var(--fs-subtitle,14px)] leading-[var(--lh-subtitle,20px)]',
-        'text-muted-foreground transition-colors duration-80',
+        compactStep ? 'h-7 px-2 text-subtitle-compact' : 'h-8 px-2.5 text-subtitle',
+        'text-muted-foreground transition-colors duration-(--duration-fast)',
         active && 'text-foreground',
       )}
       style={{ fontVariationSettings: fontWeights.normal }}
@@ -401,13 +397,13 @@ function SuggestionRow({
       {!active && keyHint ? (
         <ArrowDownIcon
           size={13}
-          className="shrink-0 text-muted-foreground transition-opacity duration-80"
+          className="shrink-0 text-muted-foreground transition-opacity duration-(--duration-fast)"
         />
       ) : (
         <EnterIcon
           size={13}
           className={cn(
-            'shrink-0 transition-opacity duration-80',
+            'shrink-0 transition-opacity duration-(--duration-fast)',
             active ? 'opacity-100' : 'opacity-0',
           )}
         />
@@ -460,7 +456,6 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
     },
     ref,
   ) => {
-    const shape = useShape();
     const compactStep = useSize(size).variant === 'compact';
     const icons = useIcons();
     const ArrowUpIcon = icons['arrow-up'];
@@ -971,9 +966,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
       className: cn(
         'w-full resize-none rounded-none bg-transparent outline-none',
         'text-foreground placeholder:text-muted-foreground',
-        compactStep
-          ? 'text-[length:var(--fs-subtitle-compact,13px)] leading-[var(--lh-subtitle-compact,18px)] px-1.5 py-1.5'
-          : 'text-[length:var(--fs-subtitle,14px)] leading-[var(--lh-subtitle,20px)] px-2 py-2',
+        compactStep ? 'text-subtitle-compact px-1.5 py-1.5' : 'text-subtitle px-2 py-2',
         fieldTouchClass,
         textareaClassName,
       ),
@@ -1005,7 +998,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
             className="flex items-center justify-center leading-none"
           >
             {buttonMode === 'stop' ? (
-              <span className="h-3 w-3 rounded-[3px] bg-current" />
+              <span className="h-3 w-3 rounded-xs bg-current" />
             ) : (
               // Larger than icon-sm's 14px; `size` matches the CSS so
               // the svg stays centered.
@@ -1028,7 +1021,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'flex flex-col gap-1 p-2 transition-[box-shadow,color] duration-80',
+          'flex flex-col gap-1 p-2 transition-[box-shadow,color] duration-(--duration-fast)',
           surfaceClasses(2, 2),
           shape.container,
           clickToFocus && !disabled && 'cursor-text',
@@ -1134,9 +1127,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                 className={cn(
                   'pointer-events-none absolute inset-0 overflow-hidden text-muted-foreground',
                   // Must mirror the textarea's typography exactly.
-                  compactStep
-                    ? 'text-[length:var(--fs-subtitle-compact,13px)] leading-[var(--lh-subtitle-compact,18px)] px-1.5 py-1.5'
-                    : 'text-[length:var(--fs-subtitle,14px)] leading-[var(--lh-subtitle,20px)] px-2 py-2',
+                  compactStep ? 'text-subtitle-compact px-1.5 py-1.5' : 'text-subtitle px-2 py-2',
                   fieldTouchClass,
                 )}
                 style={{ fontVariationSettings: fontWeights.normal }}
@@ -1144,17 +1135,9 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                 {/* One line: long text truncates and the Tab chip never gets cut. */}
                 <span className="flex max-w-full items-center gap-1.5">
                   <span className="min-w-0 truncate">{placeholderSuggestion}</span>
-                  <kbd
-                    className={cn(
-                      'inline-flex shrink-0 -translate-y-px items-center border border-border bg-background px-1 font-sans text-muted-foreground',
-                      compactStep
-                        ? 'h-4 text-[length:var(--fs-micro-compact,10px)] leading-[var(--lh-micro-compact,12px)]'
-                        : 'h-[18px] text-[length:var(--fs-micro,11px)] leading-[var(--lh-micro,14px)]',
-                      shape.chip,
-                    )}
-                  >
+                  <Kbd look="cap" className="-translate-y-px bg-background">
                     Tab
-                  </kbd>
+                  </Kbd>
                 </span>
               </div>
             )}
@@ -1177,7 +1160,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
               // consumer-authored) down to 24px. The model chip keeps 24px as its least
               // height: a name it cannot fit takes another line instead of being cut.
               compactStep
-                ? 'gap-1.5 [&_button:not([data-slot=model-picker-trigger])]:h-6 [&_[data-slot=model-picker-trigger]]:min-h-6 [&_button.w-7]:w-6 [&_button]:text-[length:var(--fs-caption-compact,11px)] [&_button]:leading-[var(--lh-caption-compact,14px)]'
+                ? 'gap-1.5 [&_button:not([data-slot=model-picker-trigger])]:h-6 [&_[data-slot=model-picker-trigger]]:min-h-6 [&_button.w-7]:w-6 [&_button]:text-caption-compact'
                 : 'gap-2',
             )}
           >
@@ -1228,7 +1211,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
                     onMouseMove={suggestionHandlers.onMouseMove}
                     onMouseLeave={suggestionHandlers.onMouseLeave}
                     onClick={suggestionHandlers.onClick}
-                    className="relative mt-2 flex flex-col border-t border-border/60 px-1.5 pt-1.5"
+                    className="relative mt-2 flex flex-col border-t border-border-subtle px-1.5 pt-1.5"
                   >
                     <FluidHoverHighlight hover={suggestionHover} className={shape.bg} />
                     {suggestionsArr.map((s, i) => (

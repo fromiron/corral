@@ -29,7 +29,7 @@ import { initials } from '../../lib/agent-format.ts';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { typeClass } from '../../lib/type-scale.ts';
@@ -161,7 +161,6 @@ export function ConnectionMark({
   logo?: AgentMark | undefined;
   size?: number;
 }) {
-  const shape = useShape();
   const Mark = resolveMark(logo);
   if (Mark)
     return (
@@ -224,7 +223,6 @@ interface RowProps {
 
 function ConnectionRow({ connection, index, open, hover, registerButton, onToggleOpen }: RowProps) {
   const size = useSize();
-  const shape = useShape();
   const id = useId();
   const headRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -441,7 +439,6 @@ const ConnectionsBody = forwardRef<HTMLDivElement, Omit<ConnectionsProps, 'size'
     ref,
   ) => {
     const size = useSize();
-    const shape = useShape();
     const icons = useIcons();
     const titleId = useId();
     const [expanded, setExpanded] = useControllable<string | null>(
@@ -797,7 +794,6 @@ export function ConnectionDirectory({
   footer,
 }: ConnectionDirectoryProps) {
   const size = useSize();
-  const shape = useShape();
   const icons = useIcons();
   const searchRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -909,7 +905,6 @@ function DirectoryRow({
   onPick: (entry: ConnectionDirectoryEntry) => void;
 }) {
   const size = useSize();
-  const shape = useShape();
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   return (
@@ -1032,7 +1027,7 @@ export function ConnectionDiscovery({
               animate={{ opacity: 1, y: 0 }}
               transition={{ ...spring.moderate, delay: reduce ? 0 : i * 0.04 }}
             >
-              <CircleCheck size={13} strokeWidth={1.6} className="text-[color:var(--success)]" />
+              <CircleCheck size={13} strokeWidth={1.6} className="text-success" />
               <span className="min-w-0 truncate text-foreground">{item.name}</span>
               {item.meta ? (
                 <span className="ml-auto shrink-0 tabular-nums">{item.meta}</span>

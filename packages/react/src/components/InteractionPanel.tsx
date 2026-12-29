@@ -938,7 +938,7 @@ function UserQuestionPrompt({
             {value.attachments?.map((file) => (
               <span
                 key={questionAttachmentKey(file)}
-                className="flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
+                className="flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-hover py-0.5 pr-0.5 pl-2 text-caption"
               >
                 <span className="truncate" title={file.name}>
                   {file.name}

@@ -561,7 +561,7 @@ function Row({
       <div id={id} hidden={!open} className="mt-1">
         {open ? (
           typeof body === 'string' ? (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-subtle p-3 font-sans text-muted-foreground">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-hover p-3 font-sans text-muted-foreground">
               {body}
             </pre>
           ) : (

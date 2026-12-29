@@ -8,7 +8,6 @@ import type {
 import {
   Badge,
   Button,
-  EmptyState,
   EmptyView,
   fontWeights,
   Input,
@@ -219,7 +218,7 @@ export function McpManager({
           ))}
         </LibraryGroup>
       ) : (
-        <EmptyState title={t('noMatches')} />
+        <EmptyView title={t('noMatches')} />
       )}
       {history.length ? (
         <section className="flex flex-col gap-3">
@@ -393,7 +392,7 @@ export function McpManager({
                     {records.state === 'failed' && !latest ? (
                       <div
                         role="alert"
-                        className="flex flex-wrap items-center gap-2 text-caption text-danger"
+                        className="flex flex-wrap items-center gap-2 text-caption text-destructive"
                       >
                         {addText('readFailed')}
                         <Button

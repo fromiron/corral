@@ -611,12 +611,12 @@ export function ModelProfilesEditor({
                 </Button>
               </div>
               {problem ? (
-                <p id={problemId} className="m-0 pt-1 text-caption text-danger">
+                <p id={problemId} className="m-0 pt-1 text-caption text-destructive">
                   {problem}
                 </p>
               ) : null}
               {rowErrors[row.uid] ? (
-                <p role="alert" className="m-0 pt-1 text-caption text-danger">
+                <p role="alert" className="m-0 pt-1 text-caption text-destructive">
                   {rowErrors[row.uid]}
                 </p>
               ) : null}
@@ -686,7 +686,9 @@ export function ModelProfilesEditor({
                     </p>
                   ) : null}
                   {resolution?.errors.length ? (
-                    <p className="m-0 text-caption text-danger">{resolution.errors.join(' ')}</p>
+                    <p className="m-0 text-caption text-destructive">
+                      {resolution.errors.join(' ')}
+                    </p>
                   ) : null}
                   <div className="flex items-center gap-1">
                     <Switch
@@ -725,7 +727,7 @@ export function ModelProfilesEditor({
           {conflict ? (
             <p
               role="alert"
-              className="m-0 mr-auto flex flex-wrap items-center gap-2 text-caption text-danger"
+              className="m-0 mr-auto flex flex-wrap items-center gap-2 text-caption text-destructive"
             >
               {t('conflict')}
               <Button variant="ghost" size="compact" onClick={reload}>
@@ -733,7 +735,7 @@ export function ModelProfilesEditor({
               </Button>
             </p>
           ) : error ? (
-            <p role="alert" className="m-0 mr-auto text-caption text-danger">
+            <p role="alert" className="m-0 mr-auto text-caption text-destructive">
               {error}
             </p>
           ) : (

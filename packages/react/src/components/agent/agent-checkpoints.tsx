@@ -23,7 +23,7 @@ import { Elevated } from '../../lib/elevated.tsx';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -124,7 +124,6 @@ const AgentCheckpointsBody = forwardRef<HTMLDivElement, Omit<AgentCheckpointsPro
     const labels = { ...defaultLabels, ...labelOverrides };
     const icons = useIcons();
     const size = useSize();
-    const shape = useShape();
     const titleId = useId();
     const headId = headProp ?? checkpoints[checkpoints.length - 1]?.id;
     const headIndex = Math.max(
@@ -260,7 +259,6 @@ function CheckpointRow({
   useRegisterFluidHoverItem(register, index, ref);
   const icons = useIcons();
   const size = useSize();
-  const shape = useShape();
   const FileIcon = icons.pencil;
   const canRewind = !isHead && onRewind !== undefined;
 
@@ -298,7 +296,7 @@ function CheckpointRow({
       <Elevated
         offset={1}
         aria-hidden
-        className={cn('-mr-px grid size-[18px] shrink-0 place-items-center', shape.chip, dimmed)}
+        className={cn('-mr-px grid size-4.5 shrink-0 place-items-center', shape.chip, dimmed)}
       >
         <AgentStatusIcon status={c.status} size={12} />
       </Elevated>
@@ -329,7 +327,7 @@ function CheckpointRow({
       <span
         className={cn(
           size.type.caption,
-          'ml-auto flex shrink-0 items-center gap-2.5 whitespace-nowrap text-muted-foreground tabular-nums transition-opacity duration-160',
+          'ml-auto flex shrink-0 items-center gap-2.5 whitespace-nowrap text-muted-foreground tabular-nums transition-opacity duration-(--duration-moderate)',
           canRewind && 'group-hover:opacity-0 group-focus-visible:opacity-0',
           !live && 'opacity-50',
         )}
@@ -345,7 +343,7 @@ function CheckpointRow({
       </span>
 
       {canRewind && (
-        <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 scale-95 opacity-0 transition-[opacity,transform] duration-160 group-hover:pointer-events-auto group-hover:scale-100 group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:scale-100 group-focus-visible:opacity-100">
+        <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 scale-95 opacity-0 transition-[opacity,transform] duration-(--duration-moderate) group-hover:pointer-events-auto group-hover:scale-100 group-hover:opacity-100 group-focus-visible:pointer-events-auto group-focus-visible:scale-100 group-focus-visible:opacity-100">
           <Button
             variant="secondary"
             size="compact"

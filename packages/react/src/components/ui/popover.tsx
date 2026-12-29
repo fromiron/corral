@@ -2,7 +2,8 @@
 
 import { Popover as Primitive } from '@base-ui/react/popover';
 import { Elevated } from '../../lib/elevated.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { fontWeights } from '../../lib/font-weight.ts';
+import { shape } from '../../lib/shape.ts';
 import { cn } from '../../lib/utils.ts';
 import { TOOLTIP_SURFACE } from './tooltip.tsx';
 
@@ -43,7 +44,6 @@ function PopoverPopup({
   anchor?: Primitive.Positioner.Props['anchor'];
   keepMounted?: boolean;
 }) {
-  const shape = useShape();
   return (
     <Primitive.Portal keepMounted={keepMounted}>
       <Primitive.Positioner
@@ -95,8 +95,9 @@ export function PopoverTitle({ className, ...props }: Primitive.Title.Props) {
   return (
     <Primitive.Title
       data-slot="popover-title"
-      className={cn('text-subtitle font-semibold', className)}
+      className={cn('text-subtitle', className)}
       {...props}
+      style={{ fontVariationSettings: fontWeights.semibold, ...props.style }}
     />
   );
 }

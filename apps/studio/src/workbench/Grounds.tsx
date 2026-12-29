@@ -84,7 +84,7 @@ export function Grounds({
       ? [
           [
             'broken',
-            <span key="broken" className="flex min-w-0 items-baseline gap-1 text-danger">
+            <span key="broken" className="flex min-w-0 items-baseline gap-1 text-destructive">
               <code className="min-w-0 truncate">
                 {targetOf(broken)?.split('\n')[0] ?? tt('tool.run_command')}
               </code>

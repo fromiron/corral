@@ -4,8 +4,9 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  focusRing,
   fontWeights,
+  linkClass,
+  rowClass,
   Table,
   TableBody,
   TableCell,
@@ -93,9 +94,9 @@ export function UsageReport({
                 aria-pressed={metric === id}
                 onClick={() => choose(id)}
                 className={cn(
-                  'flex min-w-0 cursor-pointer flex-col items-start rounded-lg px-2 py-1 text-left transition-colors hover:bg-hover motion-reduce:transition-none',
+                  rowClass,
+                  'flex min-w-0 flex-col items-start rounded-lg px-2 py-1',
                   metric === id ? 'text-foreground' : 'text-muted-foreground',
-                  focusRing,
                 )}
               >
                 <span
@@ -304,7 +305,7 @@ function Breakdown({ summary, metric, names, sessions }: ReportProps) {
                 <Link
                   to="/sessions/$sessionId"
                   params={{ sessionId: c.sessionId }}
-                  className="text-emphasis hover:underline"
+                  className={linkClass}
                   aria-label={t('openConversation', { title })}
                 >
                   {title}

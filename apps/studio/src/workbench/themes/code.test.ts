@@ -66,10 +66,10 @@ describe('editor (Monaco) theme', () => {
           'editor.foreground': editorColors.foreground,
           'editorLineNumber.foreground': editorColors['muted-foreground'],
           'editorLineNumber.activeForeground': editorColors.foreground,
-          'editorCursor.foreground': editorColors.primary,
+          'editorCursor.foreground': editorColors.foreground,
           'editorWidget.background': editorColors.card,
           'editorWidget.border': editorColors.border,
-          'editorError.foreground': editorColors.danger,
+          'editorError.foreground': editorColors.destructive,
           'editorWarning.foreground': editorColors.warning,
           focusBorder: editorColors['focus-ring'],
         },
@@ -112,7 +112,7 @@ describe('terminal (xterm) theme', () => {
     expect(terminalTheme(colors, null)).toEqual({
       background: colors.background,
       foreground: colors.foreground,
-      cursor: colors.primary,
+      cursor: colors.foreground,
       cursorAccent: colors.background,
     });
   });
@@ -140,7 +140,7 @@ describe('terminal (xterm) theme', () => {
     expect(theme.selectionBackground).toBe(monokai.ui.selection);
     expect(theme.background).toBe(colors.background);
     expect(theme.foreground).toBe(colors.foreground);
-    expect(theme.cursor).toBe(colors.primary);
+    expect(theme.cursor).toBe(colors.foreground);
   });
 });
 

@@ -290,7 +290,7 @@ export function ComposerActivity({
       data-line={line.kind}
       className={
         barLine || paused || queue
-          ? 'mx-1 -mb-3 rounded-t-xl bg-subtle pb-3 @sm/composer-surface:mx-5'
+          ? 'mx-1 -mb-3 rounded-t-xl bg-hover pb-3 @sm/composer-surface:mx-5'
           : undefined
       }
     >

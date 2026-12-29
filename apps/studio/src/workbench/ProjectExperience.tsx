@@ -129,7 +129,7 @@ export function ProjectExperience({ projectId }: { projectId: string }) {
       </h4>
       {candidates.state === 'failed' ? (
         <div role="alert">
-          <span className="text-danger">{candidates.message}</span>
+          <span className="text-destructive">{candidates.message}</span>
           <Button variant="ghost" onClick={() => refresh((n) => n + 1)}>
             {t('retry')}
           </Button>
@@ -145,7 +145,7 @@ export function ProjectExperience({ projectId }: { projectId: string }) {
         </details>
       ) : null}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

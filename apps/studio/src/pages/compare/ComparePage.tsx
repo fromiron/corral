@@ -18,6 +18,7 @@ import {
   type ComparisonView,
   EmptyView,
   focusRing,
+  linkClass,
   RunComparison,
   ThinkingIndicator,
 } from '@corral/react/components';
@@ -506,7 +507,7 @@ export function ComparePage() {
               const runId = run.projection.runId;
               if (!sessionId)
                 return (
-                  <Link to="/runs/$runId" params={{ runId }} className="underline">
+                  <Link to="/runs/$runId" params={{ runId }} className={linkClass}>
                     {name}
                   </Link>
                 );
@@ -517,7 +518,7 @@ export function ComparePage() {
                   params={{ sessionId }}
                   search={{ panel: 'run', run: runId, trace: true, compare }}
                   {...compareInspectionLink(target, target, compare)}
-                  className="underline"
+                  className={linkClass}
                 >
                   {name}
                 </Link>

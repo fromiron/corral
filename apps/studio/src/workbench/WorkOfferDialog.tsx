@@ -117,7 +117,7 @@ export function WorkOfferDialog({
           </ScrollArea>
           <div>
             {problem ? (
-              <p role="alert" className="m-0 mt-4 text-danger wrap-anywhere">
+              <p role="alert" className="m-0 mt-4 text-destructive wrap-anywhere">
                 {problem}
               </p>
             ) : null}

@@ -206,7 +206,7 @@ export function TextAttachmentPicker({
           ))}
       </div>
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t(error)}
         </p>
       ) : null}
@@ -282,7 +282,7 @@ export function QuoteChip({
   const t = useTranslations('Composer');
   const { text, opening } = quoteWords(item);
   return (
-    <li className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption">
+    <li className="flex max-w-full items-center gap-1 rounded-lg bg-hover py-0.5 pr-0.5 pl-2 text-caption">
       <Quote className="size-3 shrink-0 text-muted-foreground" />
       <span aria-hidden="true" className="truncate" title={text}>
         {opening}

@@ -4,7 +4,7 @@ import { BUILTIN_SKILLS } from '@corral/core';
 import {
   Badge,
   Button,
-  EmptyState,
+  EmptyView,
   Input,
   Menu,
   MenuItem,
@@ -372,7 +372,7 @@ export function SkillManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLE
           {l('loading')}
         </p>
       ) : !filtered.length ? (
-        <EmptyState
+        <EmptyView
           title={t(!entries.length ? 'emptySkills' : query ? 'noMatches' : 'onlyArchived')}
         />
       ) : (

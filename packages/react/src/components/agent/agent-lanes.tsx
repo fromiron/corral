@@ -24,7 +24,7 @@ import { agentLogos } from '../../lib/agent-logos.tsx';
 import { Elevated } from '../../lib/elevated.tsx';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { SURFACE_BG } from '../../lib/surface-classes.ts';
@@ -310,7 +310,6 @@ const AgentLanes = forwardRef<HTMLDivElement, AgentLanesProps>(
     ref,
   ) => {
     const uid = useId();
-    const shape = useShape();
     // Hand-offs are drawn in pixels, so their corners and offsets keep their shape at any width.
     const spansRef = useRef<HTMLDivElement>(null);
     const [laneWidth, setLaneWidth] = useState(1000);
@@ -856,7 +855,6 @@ function LaneBlock({
   height: number;
   captionWidth: number;
 }) {
-  const shape = useShape();
   const size = useSize();
   const tone = blockTone[task.status];
   const live = isLive(task.status);
@@ -888,9 +886,9 @@ function LaneBlock({
   return (
     <li
       className={cn(
-        'absolute hover:z-[3] has-focus-visible:z-[3]',
+        'absolute hover:z-3 has-focus-visible:z-3',
         !live && 'min-w-1.5',
-        task.status === 'waiting' && 'z-[2]',
+        task.status === 'waiting' && 'z-2',
       )}
       style={{ left: `${left}%`, width: `${width}%`, top, height }}
     >
@@ -949,7 +947,7 @@ function LaneBlock({
                 'pointer-events-none absolute inset-y-0 min-w-0 overflow-hidden',
                 isNamed &&
                   !captionWidth &&
-                  'transition-[min-width,box-shadow] duration-160 ease-[var(--ease-out-soft)] group-hover:min-w-[var(--lane-open)] group-hover:shadow-md group-focus-visible:min-w-[var(--lane-open)] motion-reduce:transition-none',
+                  'transition-[min-width,box-shadow] duration-(--duration-moderate) ease-(--ease-out-soft) group-hover:min-w-[var(--lane-open)] group-hover:shadow-surface-3 group-focus-visible:min-w-[var(--lane-open)] motion-reduce:transition-none',
               )}
               style={{
                 ...(isNamed && ({ '--lane-open': `${nameWidth}px` } as CSSProperties)),
@@ -1059,7 +1057,6 @@ function LanePopover({
   onOpenTask?: (taskId: string) => void;
   labels: AgentLanesLabels;
 }) {
-  const shape = useShape();
   const size = useSize();
   const ask = task.status === 'waiting' ? task.ask : undefined;
   const width = ask ? 280 : 240;
@@ -1068,7 +1065,7 @@ function LanePopover({
       id={id}
       role={ask ? 'dialog' : 'group'}
       aria-label={`${agent.name}: ${task.label}`}
-      className="absolute z-[5]"
+      className="absolute z-5"
       style={{
         left: `min(${left}%, calc(100% - ${width}px))`,
         top: up ? top + 10 : top + rowHeight - 6,

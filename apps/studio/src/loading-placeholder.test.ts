@@ -29,7 +29,7 @@ describe('the loading placeholder', () => {
       'surface-1',
     );
     const [lightText, darkText] = pair(
-      readFileSync(join(react, 'theme.css'), 'utf8'),
+      readFileSync(join(react, 'tokens.css'), 'utf8'),
       'muted-foreground',
     );
     const dark = `{background:${darkBackground};color:${darkText}}`;

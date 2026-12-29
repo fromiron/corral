@@ -368,7 +368,7 @@ function ProposalReview({
           <DialogTitle>{detail ? titled(detail) : t('history')}</DialogTitle>
           <DialogDescription>{t('hint')}</DialogDescription>
           {error || operation?.result.error ? (
-            <p role="alert" className="text-body text-danger">
+            <p role="alert" className="text-body text-destructive">
               {error || failureText(operation?.result.error, t('failed'))}
             </p>
           ) : null}

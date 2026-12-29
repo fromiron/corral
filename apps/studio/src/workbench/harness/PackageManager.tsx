@@ -12,6 +12,7 @@ import {
   focusRingInset,
   fontWeights,
   Input,
+  linkClass,
   ScrollArea,
   SectionLabel,
   Select,
@@ -230,13 +231,13 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
       {notice ? (
         <p role="status" className="text-body">
           {notice}{' '}
-          <Link {...navigation.link('mcp')} className="underline">
+          <Link {...navigation.link('mcp')} className={linkClass}>
             {t('mcpSettings')}
           </Link>
         </p>
       ) : null}
       {error && !adding ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -334,7 +335,7 @@ export function PackageManager({ api, onChanged }: { api: HarnessApi; onChanged:
               </ScrollArea>
               <div>
                 {error ? (
-                  <p role="alert" className="mt-4 text-body text-danger">
+                  <p role="alert" className="mt-4 text-body text-destructive">
                     {error}
                   </p>
                 ) : null}

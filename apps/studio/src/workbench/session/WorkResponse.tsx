@@ -16,11 +16,11 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  focusRing,
   fontWeights,
   nextResponseTarget,
   RequestCardHead,
   RunReason,
+  rowClass,
   Tooltip,
   useUnconfirmedChecks,
 } from '@corral/react/components';
@@ -546,10 +546,7 @@ export function useWorkOutcome({
   };
 }
 
-const outcomeRow = cn(
-  'flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-hover',
-  focusRing,
-);
+const outcomeRow = cn(rowClass, 'flex w-full min-w-0 items-center gap-2 rounded-lg px-1.5 py-1.5');
 
 function ReviewRow({
   work,

@@ -8,7 +8,7 @@ import {
   useState,
 } from 'react';
 import { Maximize2, Minus, Plus } from '../icons.ts';
-import { useShape } from '../lib/shape-context.tsx';
+import { shape } from '../lib/shape.ts';
 import { Button } from './index.ts';
 
 // The initial view fits the canvas. Wheel zoom follows the pointer, dragging empty space pans.
@@ -262,7 +262,6 @@ export function ZoomControls({
   onFit: () => void;
   className?: string;
 }) {
-  const shape = useShape();
   return (
     <div className={`${shape.bg} ${className}`}>
       <Button

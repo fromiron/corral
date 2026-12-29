@@ -160,7 +160,7 @@ export function SubmenuChevron({ lit }: { lit: boolean }) {
         size={sizeClasses.icon}
         strokeWidth={lit ? 2 : 1.5}
         className={cn(
-          'transition-[color,stroke-width] duration-80',
+          'transition-[color,stroke-width] duration-(--duration-fast)',
           lit ? 'text-foreground' : 'text-muted-foreground',
         )}
       />

@@ -537,7 +537,10 @@ export function usePullRequestDialog(sessionId: string, onChanged: () => void) {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <p
                   role="alert"
-                  className={cn('text-caption', dialog.recheck ? 'text-warning' : 'text-danger')}
+                  className={cn(
+                    'text-caption',
+                    dialog.recheck ? 'text-warning' : 'text-destructive',
+                  )}
                 >
                   {dialog.error}
                 </p>

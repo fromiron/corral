@@ -6,6 +6,7 @@ import {
 import {
   Badge,
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -13,6 +14,7 @@ import {
   DialogTitle,
   fontWeights,
   Input,
+  rowClass,
   Switch,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
@@ -115,7 +117,7 @@ function SearchResult({
             : {}
       }
       onClick={onNavigate}
-      className="block rounded-lg fill-group p-2 hover:bg-subtle"
+      className={cn(rowClass, 'block rounded-lg fill-group p-2')}
     >
       {content}
     </Link>
@@ -328,7 +330,7 @@ function OpenSessionSearch({
             </Button>
           </div>
           {error ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {error}
             </p>
           ) : null}

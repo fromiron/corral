@@ -196,7 +196,7 @@ export function ModelImportPanel({ onTyped }: { onTyped?: (typed: boolean) => vo
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="m-0 text-body text-danger">
+        <p role="alert" className="m-0 text-body text-destructive">
           {error}
         </p>
       ) : null}

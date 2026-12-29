@@ -1,5 +1,5 @@
 import type { ProviderHandoffMetadata } from '@corral/contracts';
-import { Badge, Button, fontWeights } from '@corral/react/components';
+import { Badge, Button, fontWeights, linkClass } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { type MouseEvent, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
@@ -104,7 +104,7 @@ export function ProviderHandoff({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {record.sourceRunId ? (
           <Link
-            className="underline underline-offset-2"
+            className={linkClass}
             to="/sessions/$sessionId"
             params={{ sessionId: record.sourceSessionId }}
             search={{ panel: 'run', run: record.sourceRunId, view: 'run' }}
@@ -114,7 +114,7 @@ export function ProviderHandoff({
           </Link>
         ) : (
           <Link
-            className="underline underline-offset-2"
+            className={linkClass}
             to="/sessions/$sessionId"
             params={{ sessionId: record.sourceSessionId }}
             search={{ compose: true, message: IMPORTED_HISTORY_ROW }}
@@ -127,7 +127,7 @@ export function ProviderHandoff({
         )}
         {omitted?.firstRunId && omitted.firstRunId !== record.sourceRunId ? (
           <Link
-            className="underline underline-offset-2"
+            className={linkClass}
             to="/runs/$runId"
             params={{ runId: omitted.firstRunId }}
             search={{ view: 'run' }}

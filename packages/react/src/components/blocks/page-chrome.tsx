@@ -6,7 +6,7 @@
 
 import type { ReactNode } from 'react';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
@@ -131,7 +131,6 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   const size = useSize();
-  const shape = useShape();
   return (
     <div
       data-slot="empty-state"

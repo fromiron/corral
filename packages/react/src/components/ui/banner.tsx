@@ -25,7 +25,7 @@ import {
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -358,7 +358,6 @@ const Banner = forwardRef<HTMLDivElement, BannerProps>(
     },
     ref,
   ) => {
-    const shape = useShape();
     const sizeClasses = useSize(size);
     const compact = sizeClasses.variant === 'compact';
     const icons = useIcons();
@@ -416,7 +415,7 @@ const Banner = forwardRef<HTMLDivElement, BannerProps>(
           aria-hidden="true"
           className={cn(
             'col-start-1 row-start-1 flex items-center justify-center text-[color:var(--banner-tone)]',
-            compact ? 'mr-2.5 h-[18px]' : 'mr-3 h-5',
+            compact ? 'mr-2.5 h-4.5' : 'mr-3 h-5',
           )}
         >
           {OutlineIcon ? (
@@ -434,7 +433,7 @@ const Banner = forwardRef<HTMLDivElement, BannerProps>(
             onClick={handleDismiss}
             aria-label={dismissLabel}
             className={cn(
-              'col-start-4 row-start-1 flex size-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors duration-80 hover:bg-hover hover:text-foreground',
+              'col-start-4 row-start-1 flex size-7 cursor-pointer items-center justify-center text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-hover hover:text-foreground',
               focusRing,
               // Pulled into the padding so the glyph, not the 28px box, sits
               // on the title line and the inset edge.

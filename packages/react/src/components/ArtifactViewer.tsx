@@ -287,7 +287,7 @@ export function GeneratedImage({
   return (
     <figure className="flex min-w-0 flex-col gap-4" data-testid="generated-image">
       {failed ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t('imageUnavailable')}
         </p>
       ) : (

@@ -1,4 +1,4 @@
-import { Button, cn, Select, SidebarProvider, Tooltip, useShape } from '@corral/react/components';
+import { Button, cn, Select, SidebarProvider, shape, Tooltip } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useState } from 'react';
@@ -112,7 +112,6 @@ export function SettingsScreen({
   const n = useTranslations('Navigation');
   const p = useTranslations('Projects');
   const label = useSettingsSectionLabel();
-  const shape = useShape();
   const [generalVisit, setGeneralVisit] = useState(0);
   const [query, setQuery] = useState('');
   const leave = () => navigation.close?.();
@@ -159,10 +158,7 @@ export function SettingsScreen({
           data-focus-region="page"
           className={cn(
             'app-main relative overflow-hidden bg-background',
-            !narrow && [
-              'm-2 ml-0 bg-surface-2 shadow-surface-2',
-              shape.bgRadius >= 20 ? 'rounded-3xl' : 'rounded-xl',
-            ],
+            !narrow && ['m-2 ml-0 bg-surface-2 shadow-surface-2', 'rounded-xl'],
           )}
         >
           {narrow ? (

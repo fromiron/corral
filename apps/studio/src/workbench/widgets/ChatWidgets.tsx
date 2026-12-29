@@ -112,7 +112,7 @@ function CompactRequest({
   const phase =
     compaction.phase === 'queued' || compaction.phase === 'started' ? compaction.phase : null;
   return (
-    <div className="space-y-1 border-t border-border/60 pt-3">
+    <div className="space-y-1 border-t border-border-subtle pt-3">
       {compaction.reason ? (
         <p className="text-caption text-muted-foreground">{t(compaction.reason)}</p>
       ) : (
@@ -140,7 +140,7 @@ function CompactRequest({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {error}
         </p>
       ) : null}
@@ -171,11 +171,11 @@ export function ContextDetail({
           ? t('noPercent')
           : null;
   return (
-    <div data-testid="context-inspector" className="flex flex-col gap-4 text-ui">
+    <div data-testid="context-inspector" className="flex flex-col gap-4 text-body">
       <div>
         <div className="flex items-center justify-between gap-3">
           <DetailTitle>{t('context')}</DetailTitle>
-          <span className="rounded-lg bg-subtle px-2 py-0.5 text-micro text-muted-foreground">
+          <span className="rounded-lg bg-hover px-2 py-0.5 text-micro text-muted-foreground">
             {measurementWord(context, t)}
           </span>
         </div>
@@ -236,7 +236,7 @@ export function ContextDetail({
       {context.providerInput != null ||
       context.providerCacheRead != null ||
       context.providerOutput != null ? (
-        <section className="grid gap-1 border-t border-border/60 pt-3 text-caption">
+        <section className="grid gap-1 border-t border-border-subtle pt-3 text-caption">
           <h3 className="text-muted-foreground">
             {t(
               context.certainty === 'reported' && !model.simulated
@@ -262,7 +262,7 @@ export function ContextDetail({
       context.unmeasuredExecutions ||
       context.omissions?.length ||
       model.readState === 'error' ? (
-        <div className="space-y-1 rounded-lg bg-subtle px-3 py-2 text-caption text-muted-foreground">
+        <div className="space-y-1 rounded-lg bg-hover px-3 py-2 text-caption text-muted-foreground">
           {model.simulated ? <p>{t('simulatedNote')}</p> : null}
           {context.awaitingRefresh ? <p>{t('contextRefresh')}</p> : null}
           {measurementNote ? <p>{measurementNote}</p> : null}
@@ -290,7 +290,7 @@ export function ContextDetail({
       {model.compaction ? <CompactRequest compaction={model.compaction} /> : null}
       <RunLink
         model={model}
-        className="flex items-center justify-between gap-2 border-t border-border/60 pt-3 text-caption text-muted-foreground hover:text-foreground"
+        className="flex items-center justify-between gap-2 border-t border-border-subtle pt-3 text-caption text-muted-foreground hover:text-foreground"
       >
         {t('contextDetails')}
         <ArrowRight size={14} />
@@ -394,7 +394,7 @@ function ContextParts({ context }: { context: ChatWidgetModel['context'] }) {
           );
         })}
         {context.freeTokens != null ? (
-          <li className="mt-1 flex justify-between gap-3 border-t border-border/60 pt-2 text-muted-foreground">
+          <li className="mt-1 flex justify-between gap-3 border-t border-border-subtle pt-2 text-muted-foreground">
             <span>{t(context.freeTokens < 0 ? 'estimatedOverage' : 'estimatedRemaining')}</span>
             <span className={`tabular-nums ${context.freeTokens < 0 ? 'text-warning' : ''}`}>
               {number(Math.abs(context.freeTokens))}
@@ -427,7 +427,7 @@ export function ContextGauge({ percent, size = 16 }: { percent: number | null; s
           cy="10"
           r={radius}
           fill="none"
-          className={percent >= 90 ? 'stroke-warning' : 'stroke-primary'}
+          className={percent >= 90 ? 'stroke-warning' : 'stroke-foreground'}
           strokeWidth="2.5"
           strokeDasharray={length}
           strokeDashoffset={length * (1 - Math.min(100, Math.max(0, percent)) / 100)}
@@ -449,7 +449,10 @@ export function SegmentBar({
   if (!sum) return null;
   const denominator = Math.max(sum, total ?? 0);
   return (
-    <div className="flex h-2 gap-px overflow-hidden rounded-full bg-border/60" aria-hidden="true">
+    <div
+      className="flex h-2 gap-px overflow-hidden rounded-full bg-border-subtle"
+      aria-hidden="true"
+    >
       {parts
         .filter((part) => part.tokens > 0)
         .map((part) => (
@@ -490,7 +493,7 @@ export function AgentsDetail({ model }: { model: ChatWidgetModel }) {
       ) : null}
       <RunLink
         model={model}
-        className="mt-3 flex items-center justify-between border-t border-border/60 pt-3 text-caption text-muted-foreground hover:text-foreground"
+        className="mt-3 flex items-center justify-between border-t border-border-subtle pt-3 text-caption text-muted-foreground hover:text-foreground"
       >
         {t('allAgents')}
         <ArrowRight size={14} />
@@ -599,7 +602,7 @@ function RunFilePicker({
         {children}
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" width="lg" padding="compact">
-        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-2 pt-1 pb-1.5">
+        <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-2 pt-1 pb-1.5">
           <PopoverTitle className="text-caption text-muted-foreground">
             {t('changesProvisional')}
           </PopoverTitle>

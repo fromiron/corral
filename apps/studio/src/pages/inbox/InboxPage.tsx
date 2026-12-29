@@ -1,6 +1,6 @@
 import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type { ProjectSummary } from '@corral/core';
-import { AgentStatusIcon, Button, cn, EmptyState, focusRing, Page } from '@corral/react/components';
+import { AgentStatusIcon, Button, cn, EmptyView, focusRing, Page } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -264,7 +264,7 @@ export function InboxPage() {
             {ts('reviewLoadFailed')}
           </p>
         ) : null}
-        {settled && entries.length === 0 && !failed ? <EmptyState title={t('empty')} /> : null}
+        {settled && entries.length === 0 && !failed ? <EmptyView title={t('empty')} /> : null}
         {!settled && !failed && entries.length === 0 ? (
           <p role="status" className="m-0 text-body text-muted-foreground">
             {t('loading')}

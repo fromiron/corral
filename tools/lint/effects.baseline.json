@@ -53,7 +53,6 @@
     "packages/react/src/hooks/use-merge-split.tsx": 3,
     "packages/react/src/hooks/use-now.ts": 1,
     "packages/react/src/hooks/use-touch-primary.tsx": 1,
-    "packages/react/src/lib/shape-context.tsx": 1,
     "packages/react/src/run/cancel-confirmation.ts": 1,
     "packages/react/src/run/work-plan-snapshot.ts": 1
   },

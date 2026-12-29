@@ -313,7 +313,7 @@ export function PreviewFeedback({
         </p>
       ) : null}
       {!review && error ? (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="text-destructive">
           {error}
         </p>
       ) : null}
@@ -364,7 +364,7 @@ export function PreviewFeedback({
                 </pre>
               </details>
               {error ? (
-                <p role="alert" className="text-caption text-danger">
+                <p role="alert" className="text-caption text-destructive">
                   {error}
                 </p>
               ) : null}

@@ -28,6 +28,7 @@ import {
   DropdownTrigger,
   DropdownMenu as KitMenu,
 } from './dropdown.tsx';
+import { Kbd } from './kbd.tsx';
 import {
   DropdownContext,
   DropdownItem as KitMenuItem,
@@ -377,14 +378,8 @@ function MenuGroupLabel({
 
 const MenuSeparator = DropdownSeparator;
 
-function MenuShortcut({ className, ...props }: ComponentProps<'kbd'>) {
-  return (
-    <kbd
-      className={cn('ms-auto text-micro text-muted-foreground', className)}
-      data-slot="menu-shortcut"
-      {...props}
-    />
-  );
+function MenuShortcut({ children }: { children: ReactNode }) {
+  return <Kbd className="ms-auto text-muted-foreground">{children}</Kbd>;
 }
 
 function MenuSubTrigger({

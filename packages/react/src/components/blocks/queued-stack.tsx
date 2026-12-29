@@ -12,7 +12,7 @@ import {
 import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { nestedRadius, useShape } from '../../lib/shape-context.tsx';
+import { nestedRadius, shape } from '../../lib/shape.ts';
 import { typeClass, useSizeVariant } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { FileThumbnail } from '../ui/file-thumbnail.tsx';
@@ -115,7 +115,6 @@ export function QueuedStack({
 }: QueuedStackProps) {
   const labels = { ...defaultLabels, ...labelOverrides };
   const reorderable = onQueueChange !== undefined;
-  const shape = useShape();
   const compactStep = useSizeVariant() === 'compact';
   const cardH = useQueueCardHeight();
   // Previews inset 8px (compact ~7px), so their radius nests concentrically.
@@ -277,7 +276,7 @@ export function QueuedStack({
                         animate={{ opacity: 1, scale: 1 }}
                         exit={{ opacity: 0, scale: 0.6 }}
                         transition={spring.fast}
-                        className="pointer-events-none text-[length:var(--fs-micro-compact,10px)] leading-none tabular-nums text-muted-foreground"
+                        className="pointer-events-none text-micro-compact leading-none tabular-nums text-muted-foreground"
                         style={{ fontVariationSettings: fontWeights.semibold }}
                       >
                         {stackCount}
@@ -371,7 +370,7 @@ export function QueuedStack({
                         ))}
                         {item.files.length > 3 && (
                           <span
-                            className={`flex ${compactStep ? 'h-6 w-6' : 'h-7 w-7'} items-center justify-center bg-background/40 text-[length:var(--fs-micro,11px)] leading-[var(--lh-micro,14px)] tabular-nums text-foreground`}
+                            className={`flex ${compactStep ? 'h-6 w-6' : 'h-7 w-7'} items-center justify-center bg-background/40 text-micro tabular-nums text-foreground`}
                             style={{ borderRadius: attachmentRadius }}
                           >
                             +{item.files.length - 3}

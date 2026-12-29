@@ -17,6 +17,17 @@ The source of [tokens.css](../tokens.css) was `design_kit/styles/tokens.css` (SH
 `c227a3aad1d7e861ea6993e4f39d8acfcb10cde3a15bd710fda840fa68febcfd`).
 Keep React Flow's own light and dark classes from changing the workspace theme when refreshing those tokens.
 
+## Changes to carry over
+
+A refresh from the original must keep these changes:
+
+- `tokens.css` holds Corral's values directly. The Markdown styles moved to [typeset.css](../typeset.css) and the
+  keyframes to [effects.css](../effects.css). Each color has one name, so `primary`, `popover`, `sidebar`, `ring`,
+  `input` and the extra `-foreground` colors are gone.
+- [shape.ts](../lib/shape.ts) replaces `shape-context.tsx`. The pill mode is gone and small fixtures use 4px corners.
+- Badge offers six colors, read from the `--hue-*` tokens.
+- Classes name type, motion and color tokens instead of spelling out their variables or values.
+
 | Original kit file | Local file | Source SHA-256 |
 | --- | --- | --- |
 | `components/agent/agent-lanes.tsx` | `components/agent/agent-lanes.tsx` | `0f256ec0fb2d352280178e083a2e2166c51ec728b81b83ee7a39424498f03268` |

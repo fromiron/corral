@@ -14,7 +14,9 @@ import { modelProfileLabel } from '@corral/core';
 import {
   Button,
   Checkbox,
+  cn,
   fontWeights,
+  linkClass,
   ModelSelect,
   profileChoices,
   Select,
@@ -255,7 +257,7 @@ export function SkillQualityPanel({
         ) : null}
         {!entry.resource.trustedAt ? <p className="text-body">{t('trustFirst')}</p> : null}
         {error ? (
-          <p role="alert" className="text-body text-danger">
+          <p role="alert" className="text-body text-destructive">
             {error}
           </p>
         ) : null}
@@ -562,7 +564,7 @@ export function SkillQualityPanel({
         />
         {!target?.binding ? (
           <Link
-            className="text-body underline"
+            className={cn(linkClass, 'text-body')}
             {...(scope.startsWith('project:')
               ? navigation.link('project', scope.slice('project:'.length), 'row:default:project')
               : navigation.link('harness'))}

@@ -49,7 +49,7 @@ export function MeetingJudgeSettings({
         {field}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {state === 'failed' ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {t('defaultFailed')}
             </p>
           ) : null}

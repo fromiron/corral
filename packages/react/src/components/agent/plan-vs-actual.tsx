@@ -18,7 +18,7 @@ import { useNow } from '../../hooks/use-now.ts';
 import { formatClock, formatCost, formatDuration } from '../../lib/agent-format.ts';
 import { focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 import { Badge } from '../ui/badge.tsx';
@@ -134,7 +134,6 @@ const PlanVsActualInner = forwardRef<HTMLDivElement, Omit<PlanVsActualProps, 'si
     ref,
   ) => {
     const size = useSize();
-    const shape = useShape();
     const titleId = useId();
     const labels = { ...defaultLabels, ...labelOverrides };
     const listRef = useRef<HTMLDivElement>(null);
@@ -385,7 +384,7 @@ const PlanVsActualInner = forwardRef<HTMLDivElement, Omit<PlanVsActualProps, 'si
                     type="button"
                     aria-label={label}
                     aria-pressed={selected}
-                    className={cn('absolute inset-0 z-[1]', focusRingInset)}
+                    className={cn('absolute inset-0 z-1', focusRingInset)}
                     onClick={() => onSelectStep?.(s.id)}
                   />
                 )}
@@ -434,7 +433,7 @@ const PlanVsActualInner = forwardRef<HTMLDivElement, Omit<PlanVsActualProps, 'si
                   )}
                   {planned && (
                     <span
-                      className="absolute top-[calc(50%-7px)] h-3.5 rounded border border-dashed border-muted-foreground"
+                      className="absolute top-[calc(50%-7px)] h-3.5 rounded-sm border border-dashed border-muted-foreground"
                       style={{
                         left: pct(planStart(s), range),
                         width: pct(planDuration(s), range),
@@ -445,7 +444,7 @@ const PlanVsActualInner = forwardRef<HTMLDivElement, Omit<PlanVsActualProps, 'si
                     <span
                       className={cn(
                         size.type.caption,
-                        'absolute top-[calc(50%-9px)] flex h-[18px] items-center gap-1 px-1 whitespace-nowrap tabular-nums',
+                        'absolute top-[calc(50%-9px)] flex h-4.5 items-center gap-1 px-1 whitespace-nowrap tabular-nums',
                         s.status === 'queued' ? 'text-muted-foreground' : 'text-foreground',
                       )}
                       style={{ left: `calc(${pct(tagAt, range)} + 3px)` }}
@@ -564,7 +563,7 @@ function Bar({
 }) {
   return (
     <span
-      className={cn('absolute top-[calc(50%-7px)] h-3.5 rounded', flatLeft && 'rounded-l-none')}
+      className={cn('absolute top-[calc(50%-7px)] h-3.5 rounded-sm', flatLeft && 'rounded-l-none')}
       style={{
         left: pct(from, range),
         width: `max(2px, ${pct(Math.max(0, to - from), range)})`,
@@ -590,7 +589,7 @@ function Key({
 }) {
   return (
     <span className="flex items-center gap-1.5">
-      <span className={cn('h-2 w-3.5 rounded-[2.5px]', className)} style={style} />
+      <span className={cn('h-2 w-3.5 rounded-xs', className)} style={style} />
       {children}
     </span>
   );

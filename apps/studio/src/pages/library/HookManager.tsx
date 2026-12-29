@@ -4,7 +4,6 @@ import type { HarnessEntryView } from '@corral/contracts';
 import {
   Badge,
   Button,
-  EmptyState,
   EmptyView,
   Input,
   Menu,
@@ -186,7 +185,7 @@ export function HookManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLEl
           {shelf(t('extensionGroup'), extensions)}
         </>
       ) : (
-        <EmptyState title={t(search ? 'noMatches' : archived ? 'noArchived' : 'onlyArchived')} />
+        <EmptyView title={t(search ? 'noMatches' : archived ? 'noArchived' : 'onlyArchived')} />
       )}
       <PackageManager api={api} onChanged={() => refresh((n) => n + 1)} />
     </div>
@@ -226,7 +225,7 @@ export function HookManager({ api, toolbar }: { api: HarnessApi; toolbar: HTMLEl
           )
         : null}
       {error ? (
-        <p role="alert" className="text-body text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}

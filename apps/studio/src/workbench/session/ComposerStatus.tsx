@@ -60,7 +60,7 @@ export function ComposerStatus({
         </div>
       ) : null}
       {error ? (
-        <p role="alert" className="px-4 pt-1 text-caption text-danger">
+        <p role="alert" className="px-4 pt-1 text-caption text-destructive">
           {error}
         </p>
       ) : null}

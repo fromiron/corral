@@ -6,7 +6,7 @@ export { Elevated } from '../lib/elevated.tsx';
 export { focusRing, focusRingInset } from '../lib/focus.ts';
 export { fontWeights } from '../lib/font-weight.ts';
 export { useIcons } from '../lib/icon-context.tsx';
-export { useShape } from '../lib/shape-context.tsx';
+export { shape } from '../lib/shape.ts';
 export { SizeProvider, useSize } from '../lib/size-context.tsx';
 export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
@@ -69,7 +69,6 @@ export {
   DisclosureChevron,
   DrawnCheck,
   type DrawnCheckProps,
-  Keycap,
   LiveDot,
   MetaDot,
   Meter,
@@ -172,7 +171,6 @@ export { executionAgentStatus, runAgentStatus } from './agentStatus.ts';
 export { type AnswerHost, AnswerHostContext } from './answerHost.ts';
 export { BusyStatus } from './BusyStatus.tsx';
 export {
-  EmptyState,
   Page,
   PathBar,
   type PathBarLabels,
@@ -206,6 +204,7 @@ export {
   answeredExtensionNotices,
   InteractionPanel,
 } from './InteractionPanel.tsx';
+export { linkClass, rowClass } from './interactive.ts';
 export { MessageBody } from './MessageBody.tsx';
 export {
   ModelSelect,
@@ -386,6 +385,7 @@ export * from './ui/side-panel-frame.tsx';
 export * from './ui/sidebar.tsx';
 export * from './ui/skeleton.tsx';
 export { Slider, type SliderProps } from './ui/slider.tsx';
+export { Spinner } from './ui/spinner.tsx';
 export * from './ui/splitter.tsx';
 export { Switch } from './ui/switch.tsx';
 export * from './ui/tab-strip.ts';

@@ -456,7 +456,7 @@ it('breaks a span where its execution waited on another agent, keeping one selec
   expect(named).toBe(pieces[1]);
   expect(named?.className).toContain('group-hover:min-w-[var(--lane-open)]');
   // It opens with the kit's moderate transition rather than jumping.
-  expect(named?.className).toContain('duration-160');
+  expect(named?.className).toContain('duration-(--duration-moderate)');
   // Every block has an opaque base, so hand-off lines never show through it.
   for (const piece of pieces) expect(piece.className).toMatch(/\bbg-(surface-\d|background)\b/);
   expect(container.querySelectorAll('[data-execution-id="exec_lead"]')).toHaveLength(1);

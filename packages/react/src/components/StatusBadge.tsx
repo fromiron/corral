@@ -1,11 +1,10 @@
 import { useTranslations } from 'use-intl';
 import { Badge } from './index.ts';
+import { type Tone, toneBadgeColor, toneDotClass } from './tone.ts';
 
 // Status is never conveyed by colour alone: every badge has a dot and text. These are the words of
 // Tasks, instruction delivery, receipts and questions; a Run's or execution's state is its
 // presence (PresenceBadge, docs/specs/features/presence.md).
-
-type Tone = 'neutral' | 'active' | 'success' | 'warning' | 'danger';
 
 const TONE: Record<string, Tone> = {
   // A check's or a terminal's, never a Run's.
@@ -26,22 +25,6 @@ const TONE: Record<string, Tone> = {
   timed_out: 'warning',
 };
 
-const DOT: Record<Tone, string> = {
-  neutral: 'bg-muted-foreground/60',
-  active: 'bg-primary animate-pulse',
-  success: 'bg-success',
-  warning: 'bg-warning',
-  danger: 'bg-danger',
-};
-
-const COLOR = {
-  neutral: 'gray',
-  active: 'gray',
-  success: 'green',
-  warning: 'amber',
-  danger: 'red',
-} as const;
-
 export function statusTone(status: string): Tone {
   return TONE[status] ?? 'neutral';
 }
@@ -51,7 +34,7 @@ export function statusTone(status: string): Tone {
  * (sidebar rows), so colour is never the only signal.
  */
 export function StatusDot({ status, label }: { status: string; label?: string }) {
-  const className = `inline-block size-2 shrink-0 rounded-full ${DOT[statusTone(status)]}`;
+  const className = `inline-block size-2 shrink-0 rounded-full ${toneDotClass[statusTone(status)]}`;
   return label ? (
     <span role="img" aria-label={label} title={label} data-status={status} className={className} />
   ) : (
@@ -62,7 +45,7 @@ export function StatusDot({ status, label }: { status: string; label?: string })
 export function StatusBadge({ status, label }: { status: string; label?: string }) {
   const t = useTranslations('Status');
   return (
-    <Badge variant="dot" color={COLOR[statusTone(status)]} data-status={status}>
+    <Badge variant="dot" color={toneBadgeColor[statusTone(status)]} data-status={status}>
       {label ?? (t.has(status) ? t(status) : status)}
     </Badge>
   );

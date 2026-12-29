@@ -2,7 +2,7 @@ import type { ProjectSummary } from '@corral/core';
 
 import {
   Button,
-  EmptyState,
+  EmptyView,
   Page,
   Select,
   TabItem,
@@ -116,7 +116,7 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
     ) : view === 'bots' ? (
       <LibraryBots toolbar={toolbar} />
     ) : !harnesses ? (
-      <EmptyState title={t('localOnly')} />
+      <EmptyView title={t('localOnly')} />
     ) : view === 'hooks' ? (
       <HookManager key={opened} api={harnesses} toolbar={toolbar} />
     ) : data.state === 'failed' ? (

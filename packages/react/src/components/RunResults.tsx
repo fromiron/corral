@@ -319,7 +319,7 @@ export function ResultReader({
     ) : text === undefined ? (
       <p className="text-body text-muted-foreground">{failed ? t('unavailable') : ta('loading')}</p>
     ) : format === 'source' ? (
-      <pre className="mx-auto max-w-4xl whitespace-pre-wrap break-words font-mono text-ui">
+      <pre className="mx-auto max-w-4xl whitespace-pre-wrap break-words font-mono text-body">
         {text}
       </pre>
     ) : format === 'preview' ? (

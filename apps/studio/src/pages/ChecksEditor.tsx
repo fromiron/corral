@@ -200,7 +200,7 @@ export function ChecksEditor({
         className="font-mono"
       />
       {errors ? (
-        <div role="alert" id={errorId} className="text-caption text-danger">
+        <div role="alert" id={errorId} className="text-caption text-destructive">
           <p>
             {errors.lines.length
               ? t('checkErrors.heading', { count: errors.lines.length })

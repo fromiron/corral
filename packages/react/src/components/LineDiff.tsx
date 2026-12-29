@@ -61,7 +61,7 @@ export function LineDiff({
             className={cn(
               'block no-underline',
               line.kind === 'added' && 'bg-success/15',
-              line.kind === 'removed' && 'bg-danger/15',
+              line.kind === 'removed' && 'bg-destructive/15',
             )}
           >
             {SIGN[line.kind]}

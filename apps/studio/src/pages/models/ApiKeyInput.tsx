@@ -75,7 +75,7 @@ export function ApiKeyInput({
         </Button>
       </div>
       {error ? (
-        <p id={`${id}-error`} className="m-0 pl-2.5 text-caption text-danger">
+        <p id={`${id}-error`} className="m-0 pl-2.5 text-caption text-destructive">
           {error}
         </p>
       ) : null}

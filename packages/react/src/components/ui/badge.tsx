@@ -2,34 +2,22 @@
 
 import { cva, type VariantProps } from 'class-variance-authority';
 import { forwardRef, type HTMLAttributes } from 'react';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { useSizeVariant } from '../../lib/size-context.tsx';
 import { cn } from '../../lib/utils.ts';
 
 // Badge variants: `solid` (a light tint behind foreground text) and `dot`
 // (neutral outline; only the dot is colored). The tint is mixed against the
-// page background at render time, so one hex works in both themes.
+// page background at render time, so one hue works in both themes.
 
-// Tailwind's 500 step for each hue (400 for gray). Text stays on the
-// foreground color to keep its contrast.
+// The hue only tints the fill or colors the dot; the text stays on the foreground color.
 const badgeColors = {
-  gray: '#a3a3a3',
-  red: '#ef4444',
-  orange: '#f97316',
-  amber: '#f59e0b',
-  yellow: '#eab308',
-  lime: '#84cc16',
-  green: '#22c55e',
-  emerald: '#10b981',
-  teal: '#14b8a6',
-  cyan: '#06b6d4',
-  blue: '#3b82f6',
-  indigo: '#6366f1',
-  violet: '#8b5cf6',
-  purple: '#a855f7',
-  fuchsia: '#d946ef',
-  pink: '#ec4899',
-  rose: '#f43f5e',
+  gray: 'var(--muted-foreground)',
+  red: 'var(--hue-red)',
+  amber: 'var(--hue-amber)',
+  green: 'var(--hue-green)',
+  blue: 'var(--hue-blue)',
+  purple: 'var(--hue-purple)',
 } as const;
 
 type BadgeColor = keyof typeof badgeColors;
@@ -42,10 +30,8 @@ const badgeVariants = cva('inline-flex items-center whitespace-nowrap', {
     },
     // 24px / 20px compact. Fixed height so the trimmed label can't shrink it.
     size: {
-      default:
-        'h-6 px-2.5 text-[length:var(--fs-caption,12px)] leading-[var(--lh-caption,16px)] gap-1.5',
-      compact:
-        'h-5 px-2 text-[length:var(--fs-caption-compact,11px)] leading-[var(--lh-caption-compact,14px)] gap-1',
+      default: 'h-6 px-2.5 text-caption gap-1.5',
+      compact: 'h-5 px-2 text-caption-compact gap-1',
     },
   },
   defaultVariants: {
@@ -69,7 +55,6 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
     { className, variant = 'solid', size: sizeProp, color = 'gray', children, style, ...props },
     ref,
   ) => {
-    const shape = useShape();
     const contextSize = useSizeVariant();
     const size: BadgeSize = sizeProp ? sizeProp : contextSize === 'compact' ? 'compact' : 'default';
     const colorValue = badgeColors[color];
@@ -87,9 +72,6 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
           }
       : {};
 
-    // Gray uses the muted text color so the dot stays visible in both themes.
-    const dotColor = color === 'gray' ? 'var(--muted-foreground)' : colorValue;
-
     return (
       <span
         ref={ref}
@@ -104,7 +86,7 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
             style={{
               width: dotSize,
               height: dotSize,
-              backgroundColor: dotColor,
+              backgroundColor: colorValue,
             }}
           />
         )}

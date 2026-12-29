@@ -142,12 +142,12 @@ export function ProblemsPanel({ sessionId }: { sessionId: string }) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {openError ? (
-          <p role="alert" className="mb-2 px-1 text-caption text-danger">
+          <p role="alert" className="mb-2 px-1 text-caption text-destructive">
             {openError}
           </p>
         ) : null}
         {failed ? (
-          <p role="alert" className="text-caption text-danger">
+          <p role="alert" className="text-caption text-destructive">
             {t('unavailable')}
           </p>
         ) : sources.length ? (
@@ -179,7 +179,7 @@ export function ProblemsPanel({ sessionId }: { sessionId: string }) {
                       >
                         <span
                           aria-hidden
-                          className={`size-1.5 shrink-0 self-center rounded-full ${problem.severity === 'warning' ? 'bg-warning' : problem.severity === 'error' ? 'bg-danger' : 'bg-muted'}`}
+                          className={`size-1.5 shrink-0 self-center rounded-full ${problem.severity === 'warning' ? 'bg-warning' : problem.severity === 'error' ? 'bg-destructive' : 'bg-muted'}`}
                         />
                         <span className="sr-only">{t(`severity.${problem.severity}`)}</span>
                         <span className="shrink-0 font-mono">{location}</span>

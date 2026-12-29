@@ -28,7 +28,7 @@ import { Elevated } from '../../lib/elevated.tsx';
 import { focusRing, focusRingInset } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -487,7 +487,7 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
                   className={cn('grid', wide ? 'justify-items-center' : 'justify-items-stretch')}
                 >
                   <div
-                    className="relative z-[1]"
+                    className="relative z-1"
                     style={wide && rootOpen ? { marginRight: indent } : undefined}
                   >
                     <NodeCard node={root} depth={0} />
@@ -498,7 +498,7 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
                         key="level"
                         ref={levelRef}
                         className={cn(
-                          'relative z-[1] w-full',
+                          'relative z-1 w-full',
                           wide ? 'mt-10 flex items-start justify-center gap-2' : 'mt-3 grid gap-3',
                         )}
                         style={wide ? undefined : { paddingLeft: step }}
@@ -518,7 +518,7 @@ const AgentTree = forwardRef<HTMLDivElement, AgentTreeProps>(
                 </li>
               </ul>
               <svg
-                className="pointer-events-none absolute top-0 left-0 z-[2] overflow-visible"
+                className="pointer-events-none absolute top-0 left-0 z-2 overflow-visible"
                 width={geo.w}
                 height={geo.h}
                 aria-hidden
@@ -591,7 +591,6 @@ function Hang({ node, depth }: { node: AgentTreeNode; depth: number }) {
 function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
   const ctx = useTree();
   const size = useSize();
-  const shape = useShape();
   const icons = useIcons();
   const Chevron = icons['chevron-down'];
   const kids = node.children ?? [];
@@ -634,7 +633,7 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
           aria-pressed={selected}
           onClick={() => ctx.onSelect?.(node)}
           className={cn(
-            'absolute inset-0 z-[1] cursor-pointer rounded-[inherit] hover:bg-hover',
+            'absolute inset-0 z-1 cursor-pointer rounded-[inherit] hover:bg-hover',
             focusRingInset,
           )}
         />
@@ -711,7 +710,7 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
         <div
           className={cn(
             size.type.caption,
-            'pointer-events-none relative z-[2] grid min-w-0 gap-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto',
+            'pointer-events-none relative z-2 grid min-w-0 gap-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto',
           )}
         >
           {node.detail}
@@ -754,7 +753,7 @@ function NodeCard({ node, depth }: { node: AgentTreeNode; depth: number }) {
             className={cn(
               size.type.caption,
               shape.bg,
-              'relative z-[2] inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 pr-1 pl-1.5 tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground pointer-coarse:h-8 pointer-coarse:pr-2 pointer-coarse:pl-2.5',
+              'relative z-2 inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 pr-1 pl-1.5 tabular-nums text-muted-foreground hover:bg-hover hover:text-foreground pointer-coarse:h-8 pointer-coarse:pr-2 pointer-coarse:pl-2.5',
               focusRing,
             )}
             style={{ fontVariationSettings: fontWeights.semibold }}
@@ -790,7 +789,6 @@ function SummaryBar({
 }) {
   const { labels, showCost } = useTree();
   const size = useSize();
-  const shape = useShape();
   const icons = useIcons();
   const Chevron = icons['chevron-down'];
   const Spark = agentLogos.spark;
@@ -852,7 +850,7 @@ function SummaryBar({
   );
 
   return (
-    <header ref={barRef} className="relative z-[3] flex min-w-0 items-center gap-2">
+    <header ref={barRef} className="relative z-3 flex min-w-0 items-center gap-2">
       <span className="grid w-4 shrink-0 place-items-center" style={{ color: 'var(--emphasis)' }}>
         <Spark size={14} />
       </span>
@@ -893,7 +891,7 @@ function SummaryBar({
             id={popId}
             role="dialog"
             aria-label={open === 'waiting' ? labels.needsYouList : labels.failedList}
-            className="absolute top-full right-0 z-[5] mt-2 w-[300px] max-w-full origin-top-right"
+            className="absolute top-full right-0 z-5 mt-2 w-[300px] max-w-full origin-top-right"
             initial={{ opacity: 0, y: -4, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.98, transition: spring.moderate.exit }}

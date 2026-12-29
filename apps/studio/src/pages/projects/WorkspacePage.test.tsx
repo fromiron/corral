@@ -389,7 +389,7 @@ it('shows one empty state holding the start when the project has no sessions', a
   };
   const { container, router } = await render();
   const panel = container.querySelector<HTMLElement>('[role="tabpanel"]') as HTMLElement;
-  expect(panel.querySelectorAll('.border-dashed')).toHaveLength(1);
+  expect(panel.querySelectorAll('[data-slot="empty-state"]')).toHaveLength(1);
   const box = emptyBox(container) as HTMLElement;
   expect(box.textContent).toContain(messages.Sessions.emptyTitle);
   // The old getting-started card and its separate sentence are gone.

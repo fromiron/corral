@@ -116,7 +116,7 @@ export function DockDocumentPanel({
     <>
       {stale || state.error ? (
         <div role="alert" className="flex min-w-0 flex-wrap items-center gap-2 text-caption">
-          <p className="min-w-0 flex-1 break-words text-danger">
+          <p className="min-w-0 flex-1 break-words text-destructive">
             {stale ? t('staleDock') : state.error}
           </p>
           <Button
@@ -221,7 +221,7 @@ export function DockDocumentPanel({
           </section>
         ))}
       {recoveryError ? (
-        <p role="alert" className="px-3 pb-3 text-caption text-danger">
+        <p role="alert" className="px-3 pb-3 text-caption text-destructive">
           {t('recoveryReadFailed')}
         </p>
       ) : null}

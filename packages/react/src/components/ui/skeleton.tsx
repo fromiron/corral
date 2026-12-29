@@ -2,11 +2,11 @@ import { cva, type VariantProps } from 'class-variance-authority';
 
 import { cn } from '../../lib/utils.ts';
 
-const skeletonVariants = cva('bg-(--tint) motion-safe:animate-skeleton', {
+const skeletonVariants = cva('bg-tint pulse-soft', {
   variants: {
     shape: {
-      block: 'rounded-[var(--shape-input-radius)]',
-      card: 'rounded-[var(--shape-panel-radius)]',
+      block: 'rounded-lg',
+      card: 'rounded-xl',
       pill: 'rounded-full',
     },
   },

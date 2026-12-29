@@ -200,7 +200,7 @@ export function McpSavedAdd({
       {error === 'folder' ? (
         <HarnessRefusal refusal={{ text: t('folder'), recovery: 'review_repository_trust' }} />
       ) : error ? (
-        <p role="alert" className="text-caption text-danger">
+        <p role="alert" className="text-caption text-destructive">
           {t(error)}
         </p>
       ) : null}

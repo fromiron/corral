@@ -158,7 +158,7 @@ export function AssistantSetup() {
             onChange={change}
           />
           {problem ? (
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-destructive">
               {tb(problem)}
             </p>
           ) : null}

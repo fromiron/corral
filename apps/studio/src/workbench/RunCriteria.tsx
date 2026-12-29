@@ -1,6 +1,11 @@
 import type { MeetingHandoffReceipt, ReviewSubmission } from '@corral/contracts';
 import { CriteriaBoard, criteriaBoard, type RunSessionStore, useRunDisplay } from '@corral/react';
-import { AccordionContent, AccordionItem, AccordionTrigger } from '@corral/react/components';
+import {
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  linkClass,
+} from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -71,7 +76,7 @@ export function RunCriteria({
               <Link
                 to="/sessions/$sessionId"
                 params={{ sessionId: from.sourceSessionId }}
-                className="underline"
+                className={linkClass}
               >
                 {label}
               </Link>

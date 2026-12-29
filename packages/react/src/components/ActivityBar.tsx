@@ -256,7 +256,7 @@ export function ActivityBar({
           {line ? (
             <span
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-1.5 text-ui transition-none',
+                'flex min-w-0 flex-1 items-center gap-1.5 text-body transition-none',
                 line.warning ? 'text-warning' : 'text-foreground',
               )}
             >
@@ -389,7 +389,7 @@ function RoleRow({ role, shows }: { role: ActivityBarRole; shows: boolean }) {
   return (
     <li
       data-activity-role={role.id}
-      className="col-span-full grid min-h-8 grid-cols-subgrid items-center text-ui"
+      className="col-span-full grid min-h-8 grid-cols-subgrid items-center text-body"
     >
       <span className="flex min-w-0 items-center gap-2 overflow-hidden">
         <Mark glyph={role.glyph} tone={role.tone} />

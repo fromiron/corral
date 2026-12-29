@@ -76,7 +76,7 @@ export function HarnessDefaultRow({ projectId }: { projectId: string }) {
       <div>
         <h3>{t('newConversations')}</h3>
         {failed || read.state === 'failed' ? (
-          <p role="alert" className="text-danger">
+          <p role="alert" className="text-destructive">
             {t(failed ? 'error' : 'loadFailed')}
           </p>
         ) : null}

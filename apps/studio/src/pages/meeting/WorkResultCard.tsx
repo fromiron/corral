@@ -81,7 +81,7 @@ export function WorkResultCard({
     <section
       aria-label={t('workResult')}
       data-meeting-work-result
-      className="mb-1 w-full max-w-md rounded-xl border border-border/60 bg-card text-body"
+      className="mb-1 w-full max-w-md rounded-xl border border-border-subtle bg-card text-body"
     >
       <div className="flex items-start gap-2.5 py-2 ps-3 pe-1.5">
         <span className="grid h-5 shrink-0 place-items-center">

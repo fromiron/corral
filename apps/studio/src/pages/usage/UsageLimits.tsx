@@ -137,7 +137,7 @@ function Provider({
           {q('checking')}
         </p>
       ) : !snapshot || snapshot.status === 'failed' ? (
-        <p role="alert" className="flex flex-wrap items-center gap-2 text-caption text-danger">
+        <p role="alert" className="flex flex-wrap items-center gap-2 text-caption text-destructive">
           {q('failed')}
           <Button variant="tertiary" size="compact" onClick={() => setRevision((v) => v + 1)}>
             {t('retry')}

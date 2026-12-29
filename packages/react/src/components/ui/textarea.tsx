@@ -22,7 +22,7 @@ function Textarea({ className, size: sizeProp, unstyled = false, ...props }: Tex
       className={
         cn(
           !unstyled &&
-            'relative inline-flex w-full rounded-[var(--shape-input-radius)] border border-border bg-transparent text-body text-foreground transition-colors hover:border-border hover:bg-muted/50 has-focus-visible:border-border has-focus-visible:bg-card has-focus-visible:ring-2 has-focus-visible:ring-focus-ring has-aria-invalid:border-destructive has-disabled:opacity-50 motion-reduce:transition-none',
+            'relative inline-flex w-full rounded-lg border border-border bg-transparent text-body text-foreground transition-colors hover:border-border hover:bg-muted/50 has-focus-visible:border-border has-focus-visible:bg-card has-focus-visible:ring-2 has-focus-visible:ring-focus-ring has-aria-invalid:border-destructive has-disabled:opacity-50 motion-reduce:transition-none',
           className,
         ) || undefined
       }
@@ -33,9 +33,9 @@ function Textarea({ className, size: sizeProp, unstyled = false, ...props }: Tex
         render={(defaultProps) => (
           <textarea
             className={cn(
-              'field-sizing-content min-h-20 max-h-64 w-full rounded-[inherit] px-3 py-2 text-body outline-none wrap-anywhere placeholder:text-muted-foreground pointer-coarse:text-base',
+              'field-sizing-content min-h-20 max-h-64 w-full rounded-[inherit] px-3 py-2 text-body outline-none wrap-anywhere placeholder:text-muted-foreground pointer-coarse:text-field-touch',
               (size === 'sm' || size === 'compact') &&
-                'min-h-16 px-2.5 py-1.5 text-[length:var(--fs-body-compact)] leading-[var(--lh-body-compact)] pointer-coarse:text-base',
+                'min-h-16 px-2.5 py-1.5 text-body-compact pointer-coarse:text-field-touch',
               size === 'lg' && 'min-h-24 py-2',
             )}
             data-slot="textarea"

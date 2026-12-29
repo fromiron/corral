@@ -617,7 +617,7 @@ export function ApprovalPanel({
           <FirstRow action={headingAction}>
             <h3
               id={headingId}
-              className={compact ? 'sr-only' : 'text-ui'}
+              className={compact ? 'sr-only' : 'text-body'}
               style={{ fontVariationSettings: fontWeights.semibold }}
             >
               {t('heading')}

@@ -113,7 +113,9 @@ export function DocumentTab({
       <div className="flex min-w-0 flex-col gap-2 px-3 py-2">
         <p
           role={failed ? 'alert' : 'status'}
-          className={failed ? 'text-caption text-danger' : 'text-caption text-muted-foreground'}
+          className={
+            failed ? 'text-caption text-destructive' : 'text-caption text-muted-foreground'
+          }
         >
           {failed ?? t('loading')}
         </p>

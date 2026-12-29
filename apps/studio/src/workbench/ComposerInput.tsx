@@ -383,7 +383,7 @@ export function ComposerInput({
                 if (event.button === 1) event.preventDefault();
               }}
               style={placement}
-              className="dropdown-glass z-[130] overflow-auto rounded-xl p-1 shadow-popup"
+              className="dropdown-glass z-130 overflow-auto rounded-xl p-1 shadow-surface-4"
             >
               {count === 0 &&
               (kind === 'mention' || current || (kind === 'slash' && !skillOnly)) ? (
@@ -401,7 +401,7 @@ export function ComposerInput({
                 // biome-ignore lint/a11y/useSemanticElements: a listbox's option groups are ARIA groups
                 <div key={group.title} role="group" aria-label={group.title}>
                   <p
-                    className="px-2 pt-1.5 pb-0.5 text-2xs text-muted-foreground"
+                    className="px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground"
                     style={{ fontVariationSettings: fontWeights.semibold }}
                   >
                     {group.title}
@@ -453,7 +453,7 @@ export function ComposerInput({
                         onClick={(event) => {
                           if (event.button === 0) choose(row);
                         }}
-                        className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-subtle' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
+                        className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === at ? 'bg-hover' : ''} ${row.kind === 'command' && row.command.disabled ? 'opacity-50' : ''}`}
                       >
                         <Icon
                           className="size-4 shrink-0 text-muted-foreground"
@@ -490,7 +490,7 @@ export function ComposerInput({
                   onClick={(event) => {
                     if (event.button === 0) choose(retry);
                   }}
-                  className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-subtle' : ''}`}
+                  className={`flex w-full cursor-pointer text-start items-center gap-2 rounded-lg px-2 py-1.5 text-caption ${selected === count - 1 ? 'bg-hover' : ''}`}
                 >
                   <RefreshCw className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">

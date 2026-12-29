@@ -47,7 +47,7 @@ export const tween = {
 // Loops: ambient motion for live things (a breathing dot, a running bar).
 // Spread into a Motion `transition`; pair each with a reduced-motion check
 // (useReducedMotion) that renders the resting state instead. CSS loops for
-// the same jobs live in tokens.css: .shimmer-text, .sheen, .flow-dash,
+// the same jobs live in effects.css: .shimmer-text, .sheen, .flow-dash,
 // .pulse-soft.
 export const loop = {
   pulse: { duration: 1.8, ease: 'easeInOut' as const, repeat: Infinity },
@@ -58,7 +58,7 @@ export const loop = {
 
 /** CSS-transition tiers as literal Tailwind classes (pairs with the springs). */
 export const transitionClass = {
-  fast: 'duration-80',
-  moderate: 'duration-160',
-  slow: 'duration-240',
+  fast: 'duration-(--duration-fast)',
+  moderate: 'duration-(--duration-moderate)',
+  slow: 'duration-(--duration-slow)',
 } as const;

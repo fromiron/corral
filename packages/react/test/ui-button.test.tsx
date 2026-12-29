@@ -60,11 +60,9 @@ describe('design kit Button composition', () => {
       '[--foreground:var(--destructive)]',
     );
     expect(screen.getByRole('button', { name: 'Remove' }).className).toContain(
-      'hover:text-destructive-foreground',
+      'hover:text-destructive',
     );
-    expect(screen.getByRole('button', { name: 'Retry' }).className).toContain(
-      'text-warning-foreground',
-    );
+    expect(screen.getByRole('button', { name: 'Retry' }).className).toContain('text-warning');
   });
 
   it('follows the surrounding density, an icon button included', () => {

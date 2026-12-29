@@ -86,7 +86,7 @@ export function RenameSessionDialog({
           />
         </DialogPanel>
         {error || conflict ? (
-          <p role="alert" className="px-6 text-body text-danger">
+          <p role="alert" className="px-6 text-body text-destructive">
             {error || t('renameConflict', { title: conflict?.title ?? '' })}
           </p>
         ) : null}

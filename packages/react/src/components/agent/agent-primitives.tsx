@@ -25,7 +25,7 @@ import { type AgentLogoName, agentLogos, isAgentLogoName } from '../../lib/agent
 import { Elevated } from '../../lib/elevated.tsx';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, type IconComponentProps, useIcons } from '../../lib/icon-context.tsx';
-import { useShape } from '../../lib/shape-context.tsx';
+import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, typeClass, useSize } from '../../lib/size-context.tsx';
 import { loop, spring, tween } from '../../lib/springs.ts';
 import { SURFACE_BG } from '../../lib/surface-classes.ts';
@@ -72,20 +72,10 @@ const agentStatusBadgeColor: Record<AgentStatus, BadgeColor> = {
 /** Named hues the agent components accept for categories (lanes, findings, tools). */
 type AgentTone = 'gray' | 'blue' | 'green' | 'amber' | 'red' | 'purple';
 
-/** A tone as a CSS color, from the Badge palette. */
+/** A tone as a CSS color: the Badge palette (`--hue-*`). */
 function toneColor(tone: AgentTone): string {
-  return tone === 'gray'
-    ? 'var(--muted-foreground)'
-    : `var(--agent-tone-${tone}, ${TONE_HEX[tone]})`;
+  return tone === 'gray' ? 'var(--muted-foreground)' : `var(--hue-${tone})`;
 }
-
-const TONE_HEX: Record<Exclude<AgentTone, 'gray'>, string> = {
-  blue: '#3b82f6',
-  green: '#22c55e',
-  amber: '#f59e0b',
-  red: '#ef4444',
-  purple: '#a855f7',
-};
 
 /** A tone mixed into the background: a quiet fill that works in both themes. */
 function toneFill(tone: AgentTone, amount = 14): string {
@@ -304,11 +294,10 @@ const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
     { name, logo, face, pose, round, size, status, decorative = true, className, style, ...props },
     ref,
   ) => {
-    const shape = useShape();
     const sizeClasses = useSize();
     const px = size ?? (sizeClasses.variant === 'compact' ? 24 : 28);
     const Mark = resolveMark(logo);
-    const radius = round || shape.variant === 'pill' ? px / 2 : Math.round(px / 4);
+    const radius = round ? px / 2 : Math.round(px / 4);
     return (
       // biome-ignore lint/a11y/useAriaPropsSupportedByRole: the label is set only with role="img".
       <span
@@ -342,7 +331,7 @@ const AgentAvatar = forwardRef<HTMLSpanElement, AgentAvatarProps>(
         )}
         {status && (
           <span
-            className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-[var(--background)]"
+            className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-background"
             style={{ backgroundColor: agentStatusColor[status] }}
           />
         )}
@@ -451,7 +440,6 @@ interface AgentCardProps extends HTMLAttributes<HTMLDivElement> {
 /** The raised container every agent component sits in. */
 const AgentCard = forwardRef<HTMLDivElement, AgentCardProps>(
   ({ offset = 2, className, ...props }, ref) => {
-    const shape = useShape();
     return (
       <Elevated
         ref={ref}
@@ -864,22 +852,6 @@ function LiveDot({
   );
 }
 
-/** A keyboard key cap on the micro role. */
-function Keycap({ children, className }: { children: ReactNode; className?: string }) {
-  const shape = useShape();
-  return (
-    <kbd
-      className={cn(
-        typeClass('micro'),
-        shape.chip,
-        'inline-flex h-[18px] min-w-[18px] items-center justify-center border border-border px-1 font-sans text-muted-foreground',
-      )}
-    >
-      <span className={className}>{children}</span>
-    </kbd>
-  );
-}
-
 /**
  * Pins a component's subtree to one size step when `size` is passed, and
  * follows the surrounding SizeProvider otherwise. Agent components wrap
@@ -930,7 +902,6 @@ export {
   Collapse,
   DisclosureChevron,
   DrawnCheck,
-  Keycap,
   LiveDot,
   MetaDot,
   Meter,

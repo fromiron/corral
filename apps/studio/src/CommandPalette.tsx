@@ -19,7 +19,6 @@ import {
   DialogTitle,
   fontWeights,
   Kbd,
-  Keycap,
   usePresenceWord,
 } from '@corral/react/components';
 import { GitPullRequest } from '@corral/react/icons';
@@ -852,9 +851,9 @@ export function Palette({
                   ) : null}
                 </span>
                 {command?.disabled && command.hint ? (
-                  <span className="shrink-0 text-2xs text-muted-foreground">{command.hint}</span>
+                  <span className="shrink-0 text-micro text-muted-foreground">{command.hint}</span>
                 ) : command?.slash ? (
-                  <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                  <span className="shrink-0 font-mono text-micro text-muted-foreground">
                     /{command.slash}
                   </span>
                 ) : null}
@@ -868,7 +867,7 @@ export function Palette({
         {reviewOpening?.failure && prNumber && Number(prNumber) === reviewOpening.number ? (
           <p
             role="alert"
-            className="shrink-0 border-t border-border/60 px-4 py-2 text-ui text-danger"
+            className="shrink-0 border-t border-border-subtle px-4 py-2 text-body text-destructive"
           >
             {reviewOpening.failure}
           </p>
@@ -876,7 +875,7 @@ export function Palette({
         {selectedRun ? (
           <details
             key={selectedRun.runId}
-            className="shrink-0 border-t border-border/60 px-4 py-2 text-caption text-muted-foreground"
+            className="shrink-0 border-t border-border-subtle px-4 py-2 text-caption text-muted-foreground"
           >
             <summary>{ti('details')}</summary>
             <code className="select-text break-all">{selectedRun.runId}</code>
@@ -894,7 +893,7 @@ function ShortcutKeys({ label }: { label: string }) {
       {keys.map((key, index) => (
         <Fragment key={key}>
           {index ? joiner : null}
-          <Keycap>{key}</Keycap>
+          <Kbd look="cap">{key}</Kbd>
         </Fragment>
       ))}
     </span>
@@ -1045,7 +1044,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
     <div className="flex flex-col gap-5">
       {editable ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-ui text-muted-foreground">{t('editHint')}</p>
+          <p className="text-body text-muted-foreground">{t('editHint')}</p>
           {changed ? (
             <Button variant="ghost" size="compact" onClick={() => setResetting(true)}>
               {t('reset')}
@@ -1083,7 +1082,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
         </DialogContent>
       </Dialog>
       {error ? (
-        <p role="alert" className="text-ui text-danger">
+        <p role="alert" className="text-body text-destructive">
           {error}
         </p>
       ) : null}
@@ -1105,7 +1104,7 @@ export function ShortcutTable({ editable = false }: { editable?: boolean }) {
                   editable && 'min-h-11 py-1.5 ps-4 pe-1.5',
                 )}
               >
-                <dt className="text-ui">{what}</dt>
+                <dt className="text-body">{what}</dt>
                 <dd className="flex items-center justify-end gap-1">
                   {editable && id && keys ? (
                     <Button

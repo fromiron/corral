@@ -4,9 +4,9 @@ import {
   AgentStatusIcon,
   Button,
   cn,
-  focusRingInset,
   fontWeights,
   presenceTextClass,
+  rowClass,
   useSize,
 } from '@corral/react/components';
 import { ChevronDown, ChevronRight } from '@corral/react/icons';
@@ -101,11 +101,7 @@ export function WorkRows({ rows, foot }: { rows: readonly WorkRow[]; foot?: Reac
               <Link
                 {...placeOf(row)}
                 data-work-state={row.state}
-                className={cn(
-                  'flex min-w-0 items-center transition-colors hover:bg-hover motion-reduce:transition-none',
-                  ROW_INSET[variant],
-                  focusRingInset,
-                )}
+                className={cn(rowClass, 'flex min-w-0 items-center', ROW_INSET[variant])}
               >
                 <AgentStatusIcon status={icon} size={16} />
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">

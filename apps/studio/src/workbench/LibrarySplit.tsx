@@ -212,7 +212,7 @@ export function LibraryTile({ className, ref, ...props }: ComponentProps<'button
           else if (ref) ref.current = element;
         }}
         className={cn(
-          'relative z-2 flex size-full min-w-0 cursor-pointer items-center rounded-xl border border-border/60 text-left',
+          'relative z-2 flex size-full min-w-0 cursor-pointer items-center rounded-xl border border-border-subtle text-left',
           compact ? 'gap-2.5 p-2.5' : 'gap-3 p-3',
           'transition-colors duration-(--duration-fast) aria-pressed:border-border aria-pressed:bg-active motion-reduce:transition-none',
           focusRing,
@@ -263,7 +263,7 @@ export function LibraryItem({
     <LibraryTile data-library-item={id} aria-pressed={chosen} {...props}>
       <span
         aria-hidden
-        className="grid size-9 shrink-0 place-items-center rounded-lg bg-subtle text-muted-foreground [&_svg]:size-4.5"
+        className="grid size-9 shrink-0 place-items-center rounded-lg bg-hover text-muted-foreground [&_svg]:size-4.5"
       >
         {tile}
       </span>

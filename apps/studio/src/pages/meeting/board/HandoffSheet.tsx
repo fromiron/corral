@@ -556,7 +556,7 @@ export function HandoffSheet({
             </p>
           ) : null}
           {error || why ? (
-            <p role="alert" className="text-danger wrap-anywhere">
+            <p role="alert" className="text-destructive wrap-anywhere">
               {error || why}
             </p>
           ) : null}

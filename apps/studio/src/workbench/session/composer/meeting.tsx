@@ -562,7 +562,9 @@ export function MeetingSend({
                 <p
                   role="status"
                   className={
-                    over > 0 ? 'text-caption text-danger' : 'text-caption text-muted-foreground'
+                    over > 0
+                      ? 'text-caption text-destructive'
+                      : 'text-caption text-muted-foreground'
                   }
                 >
                   {tc(over > 0 ? 'textOver' : 'textCount', {
@@ -668,7 +670,7 @@ export function MeetingSend({
         />
       </div>
       {error ? (
-        <p role="alert" className="px-4 pt-1 text-caption text-danger wrap-anywhere">
+        <p role="alert" className="px-4 pt-1 text-caption text-destructive wrap-anywhere">
           {error}
         </p>
       ) : null}
@@ -743,7 +745,7 @@ function EvidenceChips({
         ) : (
           <li
             key={textAttachmentKey(item)}
-            className="flex max-w-full items-center gap-1 rounded-lg bg-subtle py-0.5 pr-0.5 pl-2 text-caption"
+            className="flex max-w-full items-center gap-1 rounded-lg bg-hover py-0.5 pr-0.5 pl-2 text-caption"
           >
             <FileText size={12} aria-hidden className="shrink-0 text-muted-foreground" />
             <span className="truncate" title={item.name}>

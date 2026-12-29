@@ -173,7 +173,7 @@ export function ProjectMcpAdd({
             />
           )}
           {text && 'problem' in parsed ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {t(parsed.problem)}
             </p>
           ) : null}
@@ -199,11 +199,11 @@ export function ProjectMcpAdd({
           {folder ? (
             <HarnessRefusal refusal={{ text: t('folder'), recovery: 'review_repository_trust' }} />
           ) : line ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {t(line)}
             </p>
           ) : preview.state === 'failed' || origin.state === 'failed' ? (
-            <div role="alert" className="flex items-center gap-1 text-caption text-danger">
+            <div role="alert" className="flex items-center gap-1 text-caption text-destructive">
               {t('failed')}
               <Button
                 type="button"

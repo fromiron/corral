@@ -248,7 +248,7 @@ function Conflicts({ api, owner, state, writable, disabled, onStage }: Props) {
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-caption text-danger">
+            <p role="alert" className="text-caption text-destructive">
               {error}
             </p>
           ) : null}
