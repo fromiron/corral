@@ -101,7 +101,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
   );
   const [conflicted, setConflicted] = useState(false);
   const candidates = useCheckCandidates(projectId, binding);
-  const [setup, setSetup] = useState<string | null>(null);
+  const [setup, setSetup] = useState<{ draft: string; revision: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const target = useSettingsRowTarget();
@@ -291,9 +291,10 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                   disabled={setup === null}
                   onClick={() =>
                     void act(async () => {
+                      if (!setup) return;
                       await workspaces.configure(projectId, {
-                        setupCommand: setup?.trim() ? setup : null,
-                        setupRevision: binding.setupRevision,
+                        setupCommand: setup.draft.trim() ? setup.draft : null,
+                        setupRevision: setup.revision,
                       });
                       setSetup((current) => (current === setup ? null : current));
                     })
@@ -305,11 +306,16 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             >
               <Textarea
                 rows={3}
-                value={setup ?? binding.setupCommand ?? ''}
+                value={setup?.draft ?? binding.setupCommand ?? ''}
                 placeholder={
                   'npm ci --prefer-offline\ncp "$CORRAL_SOURCE_DIR/settings.example.json" settings.local.json'
                 }
-                onChange={(e) => setSetup(e.target.value)}
+                onChange={(e) =>
+                  setSetup((current) => ({
+                    draft: e.target.value,
+                    revision: current?.revision ?? binding.setupRevision,
+                  }))
+                }
                 spellCheck={false}
                 aria-label={t('setupHeading')}
                 className="font-mono"
@@ -328,14 +334,15 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                     variant="tertiary"
                     disabled={
                       pending ||
-                      (setup ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)
+                      (setup?.draft ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)
                     }
                     onClick={() =>
-                      setSetup((current) =>
-                        [(current ?? binding.setupCommand ?? '').trimEnd(), command]
+                      setSetup((current) => ({
+                        draft: [(current?.draft ?? binding.setupCommand ?? '').trimEnd(), command]
                           .filter(Boolean)
                           .join('\n'),
-                      )
+                        revision: current?.revision ?? binding.setupRevision,
+                      }))
                     }
                   >
                     {t('addSetupCommand', { command: name })}

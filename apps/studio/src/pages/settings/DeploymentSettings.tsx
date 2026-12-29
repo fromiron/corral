@@ -38,6 +38,7 @@ export function DeploymentSettings({
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
   const [openedConfig, setOpenedConfig] = useState<ProjectToolConfigRevision | null | undefined>();
+  const removeConfig = useRef<ProjectToolConfigRevision | null | undefined>(undefined);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
@@ -160,9 +161,20 @@ export function DeploymentSettings({
                 setDraft(values);
                 setDialogOpen(true);
               }}
+              onPrepareRemove={() => {
+                removeConfig.current = config;
+              }}
+              onCancelRemove={() => {
+                removeConfig.current = undefined;
+              }}
               onRemove={async () => {
+                const base = removeConfig.current === undefined ? config : removeConfig.current;
+                removeConfig.current = undefined;
                 const saved = await work(() =>
-                  save(deployments.filter((item) => item.id !== profile.id)),
+                  save(
+                    (base?.deployments ?? []).filter((item) => item.id !== profile.id),
+                    base,
+                  ),
                 );
                 if (saved) add.current?.focus();
               }}
@@ -250,11 +262,15 @@ function DeploymentRow({
   profile,
   busy,
   onEdit,
+  onPrepareRemove,
+  onCancelRemove,
   onRemove,
 }: {
   profile: RegisteredDeployment;
   busy: boolean;
   onEdit: () => void;
+  onPrepareRemove?: () => void;
+  onCancelRemove?: () => void;
   onRemove: () => void;
 }) {
   const t = useTranslations('Deployment');
@@ -285,6 +301,8 @@ function DeploymentRow({
           title={t('removeTitle', { name: profile.name })}
           cancelLabel={t('cancel')}
           disabled={busy}
+          onOpen={onPrepareRemove}
+          onCancel={onCancelRemove}
           onConfirm={onRemove}
         />
       </SettingsRowActions>

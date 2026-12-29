@@ -28,12 +28,14 @@ export function ProjectToolSettings({
   projectId,
   config,
   refreshing = false,
+  stale = false,
   onChange,
 }: {
   api: HarnessApi;
   projectId: string;
   config: ProjectToolConfigRevision | null;
   refreshing?: boolean;
+  stale?: boolean;
   onChange(config: ProjectToolConfigRevision): void;
 }) {
   const target = useSettingsRowTarget();
@@ -42,6 +44,7 @@ export function ProjectToolSettings({
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
   const [openedConfig, setOpenedConfig] = useState<ProjectToolConfigRevision | null | undefined>();
+  const removeConfig = useRef<ProjectToolConfigRevision | null | undefined>(undefined);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const addLsp = useRef<HTMLButtonElement>(null);
@@ -163,6 +166,7 @@ export function ProjectToolSettings({
                     id={tool.id}
                     revision={config?.revision ?? 0}
                     busy={busy || refreshing}
+                    stale={stale}
                     onRead={() => api.inspectProjectTool(projectId, kind, tool.id)}
                     {...(kind === 'lsp' && 'languageIds' in tool
                       ? {
@@ -183,12 +187,20 @@ export function ProjectToolSettings({
                             setDraft(values);
                             setDialogOpen(true);
                           },
+                          onPrepareRemove: () => {
+                            removeConfig.current = config;
+                          },
+                          onCancelRemove: () => {
+                            removeConfig.current = undefined;
+                          },
                           onRemove: async () => {
+                            const base =
+                              removeConfig.current === undefined ? config : removeConfig.current;
+                            removeConfig.current = undefined;
                             const saved = await work(() =>
                               save(
-                                (config?.lspServers ?? []).filter(
-                                  (server) => server.id !== tool.id,
-                                ),
+                                (base?.lspServers ?? []).filter((server) => server.id !== tool.id),
+                                base,
                               ),
                             );
                             if (saved) addLsp.current?.focus();
@@ -286,16 +298,22 @@ function ToolRow({
   id,
   revision,
   busy,
+  stale,
   onRead,
   onEdit,
+  onPrepareRemove,
+  onCancelRemove,
   onRemove,
 }: {
   name: string;
   id: string;
   revision: number;
   busy: boolean;
+  stale: boolean;
   onRead: () => Promise<Launch>;
   onEdit?: () => void;
+  onPrepareRemove?: () => void;
+  onCancelRemove?: () => void;
   onRemove?: () => void;
 }) {
   const t = useTranslations('Harness');
@@ -309,9 +327,9 @@ function ToolRow({
     if (result.configRevision > revision) readWorkspaceAgain();
     return result;
   });
-  const launch = !busy && read.value?.configRevision === revision ? read.value : null;
+  const launch = !busy && !stale && read.value?.configRevision === revision ? read.value : null;
   const unread =
-    !busy && (read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
+    !busy && (stale || read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
   return (
     <SettingsRow
       name={name}
@@ -359,6 +377,8 @@ function ToolRow({
             title={t('removeToolTitle', { name })}
             cancelLabel={t('cancelLsp')}
             disabled={busy}
+            onOpen={onPrepareRemove}
+            onCancel={onCancelRemove}
             onConfirm={onRemove}
           />
         ) : null}
@@ -418,6 +438,7 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
         projectId={projectId}
         config={config}
         refreshing={refreshing}
+        stale={Boolean(error)}
         onChange={setConfig}
       />
     </div>

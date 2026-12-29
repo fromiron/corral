@@ -586,3 +586,190 @@ it('refreshes the parent configuration when Read again is pressed on a check rem
   await clickNamed(container, 'Harness.readLaunchAgain');
   expect(container.querySelector('ul[aria-label="Harness.projectChecks"]')).toBeNull();
 });
+
+it('keeps an open setup draft bound to its opening setupRevision across automatic refresh', async () => {
+  const { container, root } = mount();
+  let revision = 1;
+  let setupRevision = 0;
+  let setupCommand: string | null = 'echo initial';
+  const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+  const configure = vi.fn(async () => {});
+  services.current = {
+    mode: 'server',
+    workspaces: {
+      binding: async () => ({
+        bindingId: 'binding_1',
+        projectId: 'project',
+        path: '/folder',
+        isGit: true,
+        checksRevision: revision,
+        verifyCommands: [check],
+        setupCommand,
+        setupRevision,
+      }),
+      configure,
+    },
+    harnesses: {
+      projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
+      inspectProjectTool: async () => ({
+        command: check,
+        configRevision: revision,
+        fingerprint: String(revision).repeat(64),
+        trustedAt: null,
+      }),
+    },
+  };
+  await act(async () =>
+    root.render(
+      <>
+        <WorkFolderSection projectId="project" />
+        <WorkspaceToolSettings projectId="project" />
+      </>,
+    ),
+  );
+  await fill(container, 'Files.setupHeading', 'echo window-a');
+  revision = 2;
+  setupRevision = 1;
+  setupCommand = 'echo window-b';
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  assert(checkToggle);
+  await act(async () => checkToggle.click());
+  await clickNamed(container, 'Files.saveSetup');
+  expect(configure).toHaveBeenCalledWith('project', {
+    setupCommand: 'echo window-a',
+    setupRevision: 0,
+  });
+});
+
+it('binds open LSP and deployment removal confirmations to their opening revision', async () => {
+  const { container, root } = mount();
+  let revision = 2;
+  const deployment = {
+    id: 'prod',
+    name: 'Prod',
+    environment: 'production',
+    argv: ['deploy', '--v1'],
+    readbackArgv: ['status'],
+    envRefs: [],
+    timeoutMs: 30000,
+  };
+  const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+  const inspectDeferred = Promise.withResolvers<{
+    command: typeof check;
+    configRevision: number;
+    fingerprint: string;
+    trustedAt: null;
+  }>();
+  const saveProjectTools = vi.fn(async (_project: string, expectedRevision: number) => {
+    if (expectedRevision !== revision) throw new ApiError(409, 'REVISION_CONFLICT', 'stale');
+    return { ...toolConfig([]), revision: revision + 1, checks: [check] };
+  });
+  services.current = {
+    mode: 'server',
+    harnesses: {
+      projectTools: async () => ({
+        ...toolConfig([languageServer]),
+        deployments: [deployment],
+        revision,
+        checks: [check],
+      }),
+      inspectProjectTool: vi.fn(async (_project: string, kind: string) => {
+        if (kind === 'check') return inspectDeferred.promise;
+        return {
+          command: languageServer,
+          configRevision: revision,
+          fingerprint: 'a'.repeat(64),
+          trustedAt: null,
+        };
+      }),
+      saveProjectTools,
+    },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  const lspToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectLsp"] button[aria-expanded]',
+  );
+  assert(checkToggle && lspToggle);
+  await act(async () => checkToggle.click());
+  await act(async () => lspToggle.click());
+  await clickNamed(container, 'Harness.removeTool');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog);
+  revision = 3;
+  await act(async () =>
+    inspectDeferred.resolve({
+      command: check,
+      configRevision: 3,
+      fingerprint: 'b'.repeat(64),
+      trustedAt: null,
+    }),
+  );
+  await clickNamed(dialog, 'Harness.removeTool');
+  expect(saveProjectTools).toHaveBeenCalledWith('project', 2, expect.any(Object));
+});
+
+it('suppresses outdated check commands and fingerprints when automatic refresh fails', async () => {
+  const { container, root } = mount();
+  let revision = 7;
+  let argv = ['node', '--version'];
+  let failTools = false;
+  const check = () => ({ id: 'check_1', name: 'Unit', argv, timeoutMs: 30000 });
+  services.current = {
+    mode: 'server',
+    workspaces: {
+      binding: async () => ({
+        bindingId: 'binding_1',
+        projectId: 'project',
+        path: '/folder',
+        isGit: true,
+        checksRevision: revision,
+        verifyCommands: [check()],
+      }),
+      configure: async () => {
+        revision = 8;
+        argv = ['node', '--help'];
+      },
+    },
+    harnesses: {
+      projectTools: async () => {
+        if (failTools) throw new Error('refresh failed');
+        return { ...toolConfig([]), revision, checks: [check()] };
+      },
+      inspectProjectTool: async () => ({
+        command: check(),
+        configRevision: revision,
+        fingerprint: String(revision).repeat(64),
+        trustedAt: null,
+      }),
+    },
+  };
+  await act(async () =>
+    root.render(
+      <>
+        <WorkFolderSection projectId="project" />
+        <WorkspaceToolSettings projectId="project" />
+      </>,
+    ),
+  );
+  const row = container.querySelector<HTMLElement>('ul[aria-label="Harness.projectChecks"] li');
+  const control = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  assert(row && control);
+  await act(async () => control.click());
+  expect(row.textContent).toContain('node --version');
+  expect(row.textContent).toContain('7'.repeat(64));
+  await fill(container, 'Files.checksHeading', 'Unit = node --help');
+  failTools = true;
+  await clickNamed(container, 'Files.saveChecks');
+  expect(row.textContent).not.toContain('node --version');
+  expect(row.textContent).not.toContain('7'.repeat(64));
+  expect(row.textContent).toContain('Harness.launchUnread');
+  failTools = false;
+  await clickNamed(container, 'Files.retry');
+  expect(row.textContent).toContain('node --help');
+  expect(row.textContent).toContain('8'.repeat(64));
+});
