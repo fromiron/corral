@@ -22,7 +22,7 @@ import {
 import { useNow } from '../../hooks/use-now.ts';
 import { formatDuration, formatLatency } from '../../lib/agent-format.ts';
 import { agentLogos, isAgentLogoName } from '../../lib/agent-logos.tsx';
-import { focusRing, focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, type IconName, useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';

@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { usePositionTransition } from '../../hooks/use-position-transition.ts';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRingOutside } from '../../lib/focus.ts';
 import { omit } from '../../lib/omit.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring } from '../../lib/springs.ts';
@@ -266,7 +266,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
             'relative shrink-0 rounded-full cursor-pointer',
             'forced-colors:before:absolute forced-colors:before:inset-0 forced-colors:before:rounded-full forced-colors:before:border forced-colors:before:border-[ButtonText]',
             'transition-colors duration-(--duration-fast)',
-            focusRing,
+            focusRingOutside,
           )}
           style={{
             width: m.trackWidth,

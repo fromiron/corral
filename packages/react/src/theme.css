@@ -50,6 +50,22 @@
   --color-syntax-keyword: var(--syntax-keyword);
 }
 
+/* The focus ring. It stays inside the control's own box, because whatever scrolls or clips around a
+   control would cut a ring drawn past its edge. Only what has no room inside wears it outside. */
+@utility focus-ring {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+
+  @media (forced-colors: active) {
+    outline-color: Highlight;
+  }
+}
+
+@utility focus-ring-outside {
+  @apply focus-ring;
+  outline-offset: 2px;
+}
+
 /* A one-line label's box is its cap height, so equal padding looks equal. The truncating form
    keeps room for descenders and accents inside its clip. */
 @utility trim-label {
@@ -184,19 +200,11 @@
     outline-offset: -2px;
   }
 
+  /* Fields that show focus by their caret or their surface alone. */
   [data-slot="input-control"]:has(:focus-visible),
   [data-slot="textarea-control"]:has(:focus-visible),
-  [data-slot="select-trigger"]:focus-visible,
-  [data-slot="model-picker-trigger"]:focus-visible,
-  [data-slot="model-picker-popup"] [role="combobox"]:focus-visible,
-  [data-slot="menu-trigger"]:focus-visible,
-  [data-slot="button"]:focus-visible {
-    outline: 2px solid Highlight;
-  }
-
-  [data-slot="input-control"]:has(:focus-visible),
-  [data-slot="textarea-control"]:has(:focus-visible) {
-    outline-offset: 2px;
+  [data-slot="model-picker-popup"] [role="combobox"]:focus-visible {
+    @apply focus-ring;
   }
 }
 
@@ -228,12 +236,13 @@
   }
 
   :focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: 2px;
+    @apply focus-ring;
     border-radius: var(--radius-lg);
   }
 
-  a:focus-visible {
+  /* Bare text has no padding to draw in. */
+  :is(a, summary, p, h1, h2, h3, h4, h5, h6):focus-visible {
+    @apply focus-ring-outside;
     border-radius: var(--radius-xs);
   }
 

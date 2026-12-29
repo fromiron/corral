@@ -16,7 +16,7 @@ import {
 } from 'react';
 import { useNow } from '../../hooks/use-now.ts';
 import { formatDuration, formatLatency } from '../../lib/agent-format.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -435,9 +435,7 @@ const AgentSteeringBody = forwardRef<HTMLDivElement, Omit<AgentSteeringProps, 's
             aria-label={labels.activity}
             tabIndex={activityMaxHeight ? 0 : undefined}
             className={
-              activityMaxHeight
-                ? cn('overflow-y-auto overscroll-contain', focusRingInset)
-                : undefined
+              activityMaxHeight ? cn('overflow-y-auto overscroll-contain', focusRing) : undefined
             }
             style={activityMaxHeight ? { maxHeight: activityMaxHeight } : undefined}
           >

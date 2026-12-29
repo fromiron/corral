@@ -81,7 +81,7 @@ function EditorActions({
           size="compact"
           disabled={!choices.value}
           aria-disabled={busy || undefined}
-          className="rounded-r-none focus-visible:z-10"
+          className="rounded-r-none"
           onClick={() =>
             void act(
               preferred
@@ -99,7 +99,7 @@ function EditorActions({
                 variant="secondary"
                 size="icon-compact"
                 aria-label={t('choose')}
-                className="rounded-l-none focus-visible:z-10"
+                className="rounded-l-none"
               />
             }
           >

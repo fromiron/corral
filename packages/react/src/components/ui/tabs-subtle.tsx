@@ -20,6 +20,7 @@ import { shape } from '../../lib/shape.ts';
 import { SizeProvider, type SizeVariant, useSize } from '../../lib/size-context.tsx';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 
 interface TabsSubtleContextValue {
   registerTab: (index: number, element: HTMLElement | null) => void;
@@ -158,10 +159,7 @@ const TabsSubtle = forwardRef<HTMLDivElement, TabsSubtleProps>(
                 setHoveredIndex(null);
               }}
               className={cn(
-                // Negative margin + padding give the 2px-outset focus ring room
-                // inside overflow-x-auto; max-width adds back the 8px the
-                // margins remove so the edge tabs' rings aren't clipped.
-                'relative flex items-center select-none overflow-x-auto max-w-[calc(100%_+_8px)] scrollbar-hide -mx-1 px-1 -my-1 py-1',
+                'relative flex items-center select-none overflow-x-auto max-w-full scrollbar-hide',
                 className,
               )}
               {...props}
@@ -223,30 +221,7 @@ const TabsSubtle = forwardRef<HTMLDivElement, TabsSubtleProps>(
                   />
                 )}
               </AnimatePresence>
-
-              {/* Focus ring */}
-              <AnimatePresence>
-                {focusRect && (
-                  <motion.div
-                    className={cn(
-                      'absolute pointer-events-none z-20 border-2 border-focus-ring',
-                      shape.focusRing,
-                    )}
-                    initial={false}
-                    animate={{
-                      left: focusRect.left - 2,
-                      top: focusRect.top - 2,
-                      width: focusRect.width + 4,
-                      height: focusRect.height + 4,
-                    }}
-                    exit={{ opacity: 0, transition: spring.fast.exit }}
-                    transition={{
-                      ...spring.fast,
-                      opacity: tween.fast,
-                    }}
-                  />
-                )}
-              </AnimatePresence>
+              <FluidFocusRing rect={focusRect} />
 
               {children}
             </Tabs.List>

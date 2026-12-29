@@ -383,7 +383,7 @@ export const EdgeFocus: Story = {
     await waitFor(() => expect(scroller.scrollWidth).toBeGreaterThan(scroller.clientWidth));
     const ringInView = () =>
       waitFor(() => {
-        const ring = canvasElement.querySelector('[data-slot="tabs-closable-focus-ring"]');
+        const ring = canvasElement.querySelector('[data-slot="fluid-focus-ring"]');
         if (!ring) throw new Error('Missing the focus ring');
         const box = ring.getBoundingClientRect();
         const view = scroller.getBoundingClientRect();
@@ -730,8 +730,7 @@ export const ReorderKeyboard: Story = {
     const canvas = within(canvasElement);
     const changes = canvas.getByRole('tab', { name: '변경' });
     const announcer = canvasElement.querySelector('[data-slot="tabs-closable-announcer"]');
-    const ring = () =>
-      canvasElement.querySelector<HTMLElement>('[data-slot="tabs-closable-focus-ring"]');
+    const ring = () => canvasElement.querySelector<HTMLElement>('[data-slot="fluid-focus-ring"]');
     await userEvent.tab();
     await userEvent.keyboard('{ArrowRight}');
     await expect(changes).toHaveFocus();
@@ -747,7 +746,7 @@ export const ReorderKeyboard: Story = {
       await expect(announcer).toHaveTextContent(said);
       // The ring follows the tab to its new place.
       await waitFor(() =>
-        expect(Math.round((ring() as HTMLElement).getBoundingClientRect().left + 2)).toBe(
+        expect(Math.round((ring() as HTMLElement).getBoundingClientRect().left)).toBe(
           Math.round(changes.getBoundingClientRect().left),
         ),
       );

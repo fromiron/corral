@@ -110,7 +110,7 @@ export function SettingsNavigation({
           {SETTINGS_GROUPS.map((group) => (
             <SidebarGroup key={group.id} aria-label={t(group.id)}>
               <SidebarGroupLabel>{t(group.id)}</SidebarGroupLabel>
-              <SidebarMenu focusRing={false}>
+              <SidebarMenu>
                 {group.items.map((key) =>
                   row(
                     key,
@@ -126,7 +126,7 @@ export function SettingsNavigation({
           {projects.length ? (
             <SidebarGroup aria-label={t('project')}>
               <SidebarGroupLabel>{t('project')}</SidebarGroupLabel>
-              <SidebarMenu focusRing={false}>
+              <SidebarMenu>
                 {projects.map((project) =>
                   row(
                     project.projectId,

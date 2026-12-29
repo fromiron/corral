@@ -6,7 +6,7 @@ import {
   cn,
   FileChangeRow,
   focusRing,
-  focusRingInset,
+  focusRingOutside,
   fontWeights,
   Meter,
   Popover,
@@ -613,7 +613,7 @@ function RunFilePicker({
             onClick={() => setOpen(false)}
             className={cn(
               'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-lg text-caption text-foreground hover:underline pointer-coarse:min-h-11',
-              focusRing,
+              focusRingOutside,
             )}
           >
             {t('reviewAll')}
@@ -626,7 +626,7 @@ function RunFilePicker({
           className="-mx-1 mt-1"
           viewportClassName={cn(
             'max-h-72 focus-visible:mask-none! has-focus-visible:mask-none!',
-            focusRingInset,
+            focusRing,
           )}
         >
           <ul className="m-0 list-none p-1">

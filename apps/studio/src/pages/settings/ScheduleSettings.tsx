@@ -9,7 +9,7 @@ import type {
 import {
   Button,
   cn,
-  focusRing,
+  focusRingOutside,
   Input,
   ModelSelect,
   profileChoices,
@@ -437,7 +437,7 @@ function Occurrence({ occurrence }: { occurrence: ScheduledOccurrence }) {
       : null;
   const linkClass = cn(
     'ml-auto rounded-sm text-muted-foreground underline underline-offset-2 hover:text-foreground',
-    focusRing,
+    focusRingOutside,
   );
   return (
     <li className="flex flex-col gap-0.5 text-caption">

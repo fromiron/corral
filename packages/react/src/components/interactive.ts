@@ -1,5 +1,5 @@
-import { focusRingInset } from '../lib/focus.ts';
+import { focusRing } from '../lib/focus.ts';
 
-export const rowClass = `cursor-pointer text-left transition-colors duration-(--duration-fast) hover:bg-hover aria-pressed:bg-active ${focusRingInset}`;
+export const rowClass = `cursor-pointer text-left transition-colors duration-(--duration-fast) hover:bg-hover aria-pressed:bg-active ${focusRing}`;
 
 export const linkClass = 'rounded-xs underline underline-offset-2';

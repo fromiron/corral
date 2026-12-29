@@ -18,7 +18,7 @@ import {
   Dialog,
   DialogContent,
   DialogTitle,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Sidebar as KitSidebar,
   Menu,
@@ -1060,7 +1060,7 @@ function ProjectsPane({
   const projectsHeader = (
     <>
       <SidebarGroupLabel
-        className={cn('hover:text-foreground', focusRingInset)}
+        className={cn('hover:text-foreground', focusRing)}
         render={
           <Link
             to="/projects"
@@ -1251,10 +1251,7 @@ function ProjectsPane({
                 render={<button type="button" />}
                 aria-label={tw('sidebarPinned')}
                 aria-expanded={!pinsFolded}
-                className={cn(
-                  'w-full cursor-pointer border-t border-border-subtle',
-                  focusRingInset,
-                )}
+                className={cn('w-full cursor-pointer border-t border-border-subtle', focusRing)}
                 onClick={() => setCollapsed({ ...collapsed, [PINNED_SECTION]: !pinsFolded })}
               >
                 <Pin className="size-3.5" />

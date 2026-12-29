@@ -15,7 +15,7 @@ import {
   useState,
 } from 'react';
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { shape } from '../../lib/shape.ts';
 import { spring } from '../../lib/springs.ts';
@@ -312,7 +312,7 @@ function PreviewCard({
         className={cn(
           'flex min-w-0 cursor-pointer flex-col gap-1.5 p-1 aria-disabled:cursor-not-allowed',
           shape.container,
-          focusRing,
+          focusRingOutside,
         )}
       >
         <div className="relative">
@@ -387,7 +387,7 @@ function PreviewCardButton({ index, label, icon, className, ...props }: PreviewC
       className={cn(
         'group/preview relative z-10 flex min-w-0 cursor-pointer flex-col gap-1.5 p-1 text-left aria-disabled:cursor-not-allowed',
         shape.container,
-        focusRing,
+        focusRingOutside,
         className,
       )}
     >

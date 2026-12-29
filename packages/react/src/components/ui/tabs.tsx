@@ -25,6 +25,7 @@ import { spring, tween } from '../../lib/springs.ts';
 import { surfaceClasses } from '../../lib/surface-classes.ts';
 import { useSurface } from '../../lib/surface-context.tsx';
 import { cn } from '../../lib/utils.ts';
+import { FluidFocusRing } from './fluid-focus-ring.tsx';
 
 // -----------------------------------------------------------------------------
 // Tabs is a segmented control. The selected pill, hover pill and focus ring
@@ -355,31 +356,7 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
               />
             )}
           </AnimatePresence>
-
-          {/* Focus ring */}
-          <AnimatePresence>
-            {/* One shared ring, 2px outside the focused tab. */}
-            {focusRect && (
-              <motion.div
-                className={cn(
-                  'absolute pointer-events-none z-20 border-2 border-focus-ring',
-                  shape.focusRing,
-                )}
-                initial={false}
-                animate={{
-                  left: focusRect.left - 2,
-                  top: focusRect.top - 2,
-                  width: focusRect.width + 4,
-                  height: focusRect.height + 4,
-                }}
-                exit={{ opacity: 0, transition: spring.fast.exit }}
-                transition={{
-                  ...spring.fast,
-                  opacity: tween.fast,
-                }}
-              />
-            )}
-          </AnimatePresence>
+          <FluidFocusRing rect={focusRect} />
 
           {indexedChildren}
         </TabsPrimitive.List>

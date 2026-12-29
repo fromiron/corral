@@ -26,7 +26,7 @@ import {
   useRegisterFluidHoverItem,
 } from '../../hooks/use-fluid-hover.ts';
 import { initials } from '../../lib/agent-format.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { type IconComponent, useIcons } from '../../lib/icon-context.tsx';
 import { shape } from '../../lib/shape.ts';
@@ -315,7 +315,7 @@ function ConnectionRow({ connection, index, open, hover, registerButton, onToggl
             setOpening(!open);
             onToggleOpen();
           }}
-          className={cn('absolute inset-0 cursor-pointer', shape.bg, focusRingInset)}
+          className={cn('absolute inset-0 cursor-pointer', shape.bg, focusRing)}
         />
         <span className="pointer-events-none">
           <ConnectionMark name={connection.name} logo={connection.logo} size={compact ? 18 : 20} />
@@ -917,7 +917,7 @@ function DirectoryRow({
       className={cn(
         'relative z-10 flex w-full min-w-0 cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left',
         shape.bg,
-        focusRingInset,
+        focusRing,
       )}
     >
       <span className="grid size-5 shrink-0 place-items-center">

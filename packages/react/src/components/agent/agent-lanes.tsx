@@ -22,7 +22,7 @@ import {
 import { useNow } from '../../hooks/use-now.ts';
 import { agentLogos } from '../../lib/agent-logos.tsx';
 import { Elevated } from '../../lib/elevated.tsx';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
@@ -899,7 +899,7 @@ function LaneBlock({
           size.type.caption,
           shape.bg,
           'group relative block size-full whitespace-nowrap',
-          focusRingInset,
+          focusRing,
           !tone && 'text-muted-foreground',
           open && 'brightness-[0.97]',
         )}

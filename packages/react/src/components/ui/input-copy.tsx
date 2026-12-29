@@ -432,7 +432,7 @@ const InputCopy = forwardRef<HTMLDivElement, InputCopyProps>(
         }
         aria-labelledby={label ? `${buttonId} ${labelId}` : undefined}
         className={cn(
-          'group flex items-center w-full cursor-pointer transition-all duration-(--duration-fast)',
+          'group flex items-center w-full cursor-pointer transition-colors duration-(--duration-fast)',
           focusRing,
           shape.input,
         )}

@@ -6,7 +6,7 @@ import {
   cn,
   DisclosureChevron,
   FileChangeRow,
-  focusRing,
+  focusRingOutside,
   fontWeights,
   MetaDot,
   rowClass,
@@ -382,7 +382,7 @@ export function RunResult({
                   className={cn(
                     'inline-flex min-w-0 items-center gap-1.5 rounded-sm text-muted-foreground no-underline hover:text-foreground',
                     touchTarget,
-                    focusRing,
+                    focusRingOutside,
                   )}
                 >
                   <Settings aria-hidden size={12} />

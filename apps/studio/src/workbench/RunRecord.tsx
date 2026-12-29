@@ -18,6 +18,7 @@ import {
   Button,
   cn,
   focusRing,
+  focusRingOutside,
   fontWeights,
   PresenceLabel,
   rowClass,
@@ -434,7 +435,7 @@ export function RunRecord({
                   <summary
                     className={cn(
                       'cursor-pointer rounded-lg py-1 text-muted-foreground',
-                      focusRing,
+                      focusRingOutside,
                     )}
                   >
                     {t('previousAttempts', { count: attempts.length - 1 })}

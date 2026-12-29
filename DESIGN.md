@@ -97,7 +97,7 @@ Keep ligatures off where exact code characters matter.
 | An empty list or view | [EmptyView](packages/react/src/components/EmptyView.tsx) with at most one next step |
 | A row that is one button or link | [`rowClass`](packages/react/src/components/interactive.ts) for pointer, press and focus; the caller adds layout and radius |
 | A link in text or beside a value | [`linkClass`](packages/react/src/components/interactive.ts): underlined, in the color of its text. A record's own title underlines on hover instead. |
-| Keyboard focus | The base rule draws it. Add [`focusRingInset`](packages/react/src/lib/focus.ts) where a scroller would clip it. |
+| Keyboard focus | The base rule draws one 2px ring just inside the control's edge, so no scroller or clipped container can cut it. Use [`focusRing`](packages/react/src/lib/focus.ts) to beat an outline utility, `has-focus-visible:focus-ring` on a box around its field and [`FluidFocusRing`](packages/react/src/components/ui/fluid-focus-ring.tsx) for a list that shares one ring. Use `focusRingOutside` only where nothing inside has room, such as bare text, a switch or a color swatch, and keep 4px clear around it. A filled surface leaves a gap to the ring. Never draw a ring by hand. |
 
 ## Terminology and hints
 

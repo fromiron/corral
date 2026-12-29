@@ -48,7 +48,7 @@ export function AssistantPage() {
     <main
       id="studio-main"
       tabIndex={-1}
-      className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-10 focus-visible:-outline-offset-2 sm:px-6"
+      className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-10 sm:px-6"
     >
       {first && usable && !navigation.overlay ? <AssistantSetup /> : null}
       <div

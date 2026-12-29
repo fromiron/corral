@@ -269,11 +269,7 @@ function useCurrentCopy(sessionId: string) {
 
 function SessionMain({ children }: { children: ReactNode }) {
   return (
-    <main
-      id="studio-main"
-      tabIndex={-1}
-      className="flex h-full min-h-0 flex-col focus-visible:-outline-offset-2"
-    >
+    <main id="studio-main" tabIndex={-1} className="flex h-full min-h-0 flex-col">
       {children}
     </main>
   );

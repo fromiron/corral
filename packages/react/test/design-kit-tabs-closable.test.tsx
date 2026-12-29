@@ -440,7 +440,7 @@ it('lets a focused close control show itself and its ring', () => {
   const control = screen.getByRole('button', { name: '변경 닫기' });
   expect(control).not.toHaveClass('outline-none');
   expect(control).toHaveClass('focus-visible:opacity-100');
-  expect(control.className).toContain('focus-visible:outline-focus-ring');
+  expect(control.className).toContain('focus-visible:focus-ring');
 });
 
 // session-panel.md "탭": a run tab carries its state mark in the icon's place, at every stage, and

@@ -16,7 +16,7 @@ import {
 import { useFluidHover, useRegisterFluidHoverItem } from '../../hooks/use-fluid-hover.ts';
 import { useNow } from '../../hooks/use-now.ts';
 import { formatClock, formatCost, formatDuration } from '../../lib/agent-format.ts';
-import { focusRingInset } from '../../lib/focus.ts';
+import { focusRing } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { shape } from '../../lib/shape.ts';
 import { type SizeVariant, useSize } from '../../lib/size-context.tsx';
@@ -384,7 +384,7 @@ const PlanVsActualInner = forwardRef<HTMLDivElement, Omit<PlanVsActualProps, 'si
                     type="button"
                     aria-label={label}
                     aria-pressed={selected}
-                    className={cn('absolute inset-0 z-1', focusRingInset)}
+                    className={cn('absolute inset-0 z-1', focusRing)}
                     onClick={() => onSelectStep?.(s.id)}
                   />
                 )}
@@ -531,7 +531,7 @@ function StepRow({
       data-fluid-hover-index={index}
       className={cn(
         'relative grid h-8 grid-cols-[188px_minmax(0,1fr)] gap-x-3.5 px-4',
-        focusable && focusRingInset,
+        focusable && focusRing,
       )}
       {...props}
     >

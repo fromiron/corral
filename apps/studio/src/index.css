@@ -75,8 +75,7 @@
     padding-block: 16px;
   }
   [data-settings-match] {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
+    @apply focus-ring;
   }
   .settings-row:last-child {
     border-bottom: 0;
@@ -165,8 +164,7 @@
     border: 1px solid FieldText;
 
     &:has(textarea:focus-visible) {
-      outline: 2px solid Highlight;
-      outline-offset: 2px;
+      @apply focus-ring;
     }
 
     &[data-dropping] {

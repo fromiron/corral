@@ -216,7 +216,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
           className={cn(
             `flex items-center ${sizeClasses.gap} ${shape.input} ${
               compact ? 'px-2' : 'px-2.5'
-            } ${sizeClasses.control} ring-1 transition-all duration-(--duration-fast) has-focus-visible:ring-2 has-focus-visible:ring-focus-ring`,
+            } ${sizeClasses.control} ring-1 ring-inset transition-[background-color,box-shadow] duration-(--duration-fast) has-focus-visible:focus-ring`,
             bgClass,
             ringClass,
           )}

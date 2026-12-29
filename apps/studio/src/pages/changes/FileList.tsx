@@ -3,7 +3,7 @@ import {
   Button,
   cn,
   FileChangeRow,
-  focusRingInset,
+  focusRing,
   fontWeights,
   Input,
   Menu,
@@ -385,7 +385,7 @@ const FoldingFile = memo(function FoldingFile({
             unmarked={unmarked}
             onChoose={() => onRow(rowKey, 'toggle')}
             data-review-file={file.path}
-            className={cn('min-w-0 flex-1 rounded-none pl-1', focusRingInset)}
+            className={cn('min-w-0 flex-1 rounded-none pl-1', focusRing)}
           />
           {open ? <div ref={setTools} className="flex shrink-0 items-center empty:hidden" /> : null}
           <Tooltip content={t('changeReviewNote')}>

@@ -4,7 +4,7 @@ import {
   Collapse,
   cn,
   DisclosureChevron,
-  focusRingInset,
+  focusRing,
   fontWeights,
   SafeMarkdown,
   Switch,

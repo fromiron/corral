@@ -29,7 +29,7 @@ const LAGS = [0, 310, 640, 170, 490, 790, 370];
 const HOVER_INTENT = 120;
 const CROWD = 6;
 const FOCUS_ARCH =
-  'outline-none after:pointer-events-none after:absolute after:inset-x-0 after:top-0 after:-bottom-3 after:rounded-lg focus-visible:after:border-2 focus-visible:after:border-focus-ring';
+  'outline-none after:pointer-events-none after:absolute after:inset-x-0 after:top-0 after:-bottom-3 after:rounded-lg focus-visible:after:focus-ring';
 
 const ACTING: Record<Exclude<PetActivity, 'rest'>, { pose: PetPose; rise: number }> = {
   working: { pose: 'running', rise: 0.97 },

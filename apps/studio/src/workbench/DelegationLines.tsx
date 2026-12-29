@@ -5,7 +5,7 @@ import {
   Button,
   cn,
   FailureNotice,
-  focusRing,
+  focusRingOutside,
   fontWeights,
   Tooltip,
 } from '@corral/react/components';
@@ -126,7 +126,7 @@ export function DelegationLines({
                   execution: delegation.executionId,
                 }}
                 aria-label={name}
-                className={cn(LINE, 'group', focusRing)}
+                className={cn(LINE, 'group', focusRingOutside)}
                 data-delegation-focus
               >
                 <PresenceMark presence={presence} named={false} />
@@ -155,7 +155,11 @@ export function DelegationLines({
                   search={{ compose: true }}
                   onClick={remember}
                   aria-label={t('delegatedSessionNamed', { title: child.title })}
-                  className={cn(LINE, 'text-muted-foreground hover:text-foreground', focusRing)}
+                  className={cn(
+                    LINE,
+                    'text-muted-foreground hover:text-foreground',
+                    focusRingOutside,
+                  )}
                 >
                   {children.length > 1 ? (
                     <span className="max-w-24 truncate">{child.title}</span>
@@ -174,7 +178,7 @@ export function DelegationLines({
                     className={cn(
                       LINE,
                       'text-warning underline-offset-2 hover:underline',
-                      focusRing,
+                      focusRingOutside,
                     )}
                   >
                     {t('delegatedNeedsResponse')}
@@ -221,7 +225,7 @@ export function DelegationLines({
             to="/sessions/$sessionId"
             params={{ sessionId }}
             search={{ panel: 'run' as const, run: runId, view: 'run' }}
-            className={cn(LINE, 'text-muted-foreground hover:text-foreground', focusRing)}
+            className={cn(LINE, 'text-muted-foreground hover:text-foreground', focusRingOutside)}
           >
             <PresenceMark presence={null} />
             {t('delegationsMore', { count: rest })}

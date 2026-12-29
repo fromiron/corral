@@ -1,5 +1,5 @@
 import type { RunProjection } from '@corral/core';
-import { Button, cn, focusRing } from '@corral/react/components';
+import { Button, cn, focusRingOutside } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -20,7 +20,7 @@ export function RecoveryRunLink({
   const text = t(direction === 'previous' ? 'openPrevious' : 'openContinued');
   const className = cn(
     'rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
-    focusRing,
+    focusRingOutside,
   );
   return sessionId ? (
     <Link
@@ -62,7 +62,7 @@ export function ScheduledOrigin({ scheduleId }: { scheduleId: string }) {
       {...navigation.link('project', undefined, `schedule:${scheduleId}`)}
       className={cn(
         'rounded-sm text-caption text-muted-foreground underline underline-offset-2 hover:text-foreground',
-        focusRing,
+        focusRingOutside,
       )}
     >
       {t('scheduled')}

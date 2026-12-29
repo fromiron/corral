@@ -4,7 +4,7 @@ import {
   Button,
   Collapse,
   DisclosureChevron,
-  focusRing,
+  focusRingOutside,
   SafeMarkdown,
   Tooltip,
   useUnconfirmedChecks,
@@ -92,7 +92,7 @@ export function WorkResultCard({
             <Link
               to="/sessions/$sessionId"
               params={{ sessionId: targetSessionId }}
-              className={`truncate rounded-sm hover:underline ${focusRing}`}
+              className={`truncate rounded-sm hover:underline ${focusRingOutside}`}
               style={semibold}
             >
               {title}

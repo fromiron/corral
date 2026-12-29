@@ -17,7 +17,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { focusRing } from '../../lib/focus.ts';
+import { focusRing, focusRingOutside } from '../../lib/focus.ts';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { useIcons } from '../../lib/icon-context.tsx';
 import { nestedRadius, shape } from '../../lib/shape.ts';
@@ -538,7 +538,7 @@ function HexInput({
       <div
         className={cn(
           // Touch screens use 16px digits; halve the inset to fit them.
-          'flex select-none items-center bg-transparent px-2 transition-colors duration-(--duration-fast) hover:bg-hover focus-within:outline-2 focus-within:outline-focus-ring focus-within:outline-offset-2 focus-within:outline-solid active:bg-active pointer-coarse:px-1',
+          'flex select-none items-center bg-transparent px-2 transition-colors duration-(--duration-fast) hover:bg-hover focus-within:focus-ring active:bg-active pointer-coarse:px-1',
           invalid && 'shadow-[inset_0_0_0_1px_var(--destructive)]',
           sizeClasses.control,
           shape.input,
@@ -708,7 +708,7 @@ const ColorSwatch = forwardRef<HTMLButtonElement, ColorSwatchProps>(
         aria-pressed={selected ?? false}
         className={cn(
           'relative shrink-0 cursor-pointer overflow-hidden transition-shadow duration-(--duration-fast)',
-          focusRing,
+          focusRingOutside,
           shape.bg,
           className,
         )}
