@@ -372,7 +372,14 @@ export function SessionPanelSide({
           selectedId={state.selected}
           onSelect={(id) => onSelect(id as TabKey)}
           onClose={(id) => onClose(id as TabKey)}
-          closeLabel={(tab) => t('close', { name: tab.label })}
+          closeLabel={(tab) => {
+            const shared =
+              documentNames.has(tab.id as TabKey) &&
+              [...documentNames].some(([key, label]) => key !== tab.id && label === tab.label);
+            return t('close', {
+              name: shared ? `${tab.label}, ${tab.nameSuffix ?? t('worktreeSuffix')}` : tab.label,
+            });
+          }}
           tabMenu={(tab) =>
             tabCloseItems({
               t,

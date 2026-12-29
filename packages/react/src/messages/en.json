@@ -5083,6 +5083,7 @@
   "SessionPanel": {
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",
+    "worktreeSuffix": "worktree",
     "opened": "Opened {name}",
     "tabs": "Panel tabs",
     "toggle": "Show or hide the panel",

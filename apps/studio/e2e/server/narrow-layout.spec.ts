@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { Locator, Page } from '@playwright/test';
 import {
+  bottomDock,
   dockToggle,
   maximizePanel,
   newConversation,
@@ -365,21 +366,329 @@ async function openContents(page: Page) {
   return page.getByRole('combobox', { name: 'Find text in files', exact: true });
 }
 
-test('scrolling content matches across files keeps Enter on the visible selection', async ({
-  page,
-  corral,
-}) => {
+const batchFiles = { 'batch-other.md': 80, 'batch.md': 80 };
+
+async function searchFiles(page: Page, corral: Harness, files: Record<string, number | string>) {
   const { sessionId, copy } = await fixture(page, corral);
-  for (const file of ['batch-other.md', 'batch.md'])
-    writeFileSync(join(copy, file), 'batch marker\n'.repeat(80));
-  writeFileSync(join(copy, 'sample.txt'), 'same column test same\n');
-  await page.setViewportSize({ width: 670, height: 860 });
+  for (const [file, content] of Object.entries(files)) {
+    const path = join(copy, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, typeof content === 'number' ? 'batch marker\n'.repeat(content) : content);
+  }
   await page.goto(`${corral.server.url}/sessions/${sessionId}`);
   await openPanelTab(page, 'Files');
   const query = await openContents(page);
   await query.fill('batch marker');
   const list = page.getByRole('listbox', { name: 'Contents' });
   const active = list.getByRole('option', { selected: true });
+  await expect(active).toBeVisible();
+  return { query, list, active };
+}
+
+async function tabToMatch(page: Page, match: Locator) {
+  // From the search field, past Match case and Replace all.
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+  await expect(match).toBeFocused();
+}
+
+test('keyboard content matches stay above the open bottom dock', async ({
+  page,
+  corral,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { query, list, active } = await searchFiles(page, corral, {
+    'alpha.txt': 5,
+    'beta.txt': 20,
+  });
+  await openDock(page);
+  await query.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await expect(active).toHaveAccessibleName('Open beta.txt:1:1');
+  await page.screenshot({ path: testInfo.outputPath('search-above-dock.png') });
+  const dock = await bottomDock(page).boundingBox();
+  assert(dock);
+  for (const element of [active, list]) {
+    await expect(element).toBeInViewport({ ratio: 0.99 });
+    expect(
+      await element.evaluate((node) => node.getBoundingClientRect().bottom),
+    ).toBeLessThanOrEqual(dock.y);
+  }
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'beta.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('expanding Replace all with many matches keeps controls visible above the bottom dock', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await searchFiles(page, corral, batchFiles);
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  const details = summary.locator('..');
+  const replacement = details.getByRole('textbox', { name: 'Replace with' });
+  const review = details.getByRole('button', { name: 'Review replacement' });
+  await expect(replacement).toBeVisible();
+  await expect(review).toBeVisible();
+  const dock = await bottomDock(page).boundingBox();
+  const detailsBox = await details.boundingBox();
+  const inputBox = await replacement.boundingBox();
+  const buttonBox = await review.boundingBox();
+  assert(dock && detailsBox && inputBox && buttonBox);
+  expect(detailsBox.height).toBeGreaterThanOrEqual(150);
+  expect(inputBox.height).toBeGreaterThanOrEqual(24);
+  expect(buttonBox.height).toBeGreaterThanOrEqual(24);
+  expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(dock.y);
+  await expect(replacement).toBeInViewport({ ratio: 0.99 });
+  await expect(review).toBeInViewport({ ratio: 0.99 });
+  expect(corral.errors).toEqual([]);
+});
+
+test('collapsing Replace all and closing the dock keep the selected last match', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { active, query } = await searchFiles(page, corral, {
+    'a.txt': 24,
+    'b.txt': 1,
+  });
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await summary.click();
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await page.getByRole('button', { name: 'Bottom dock', exact: true }).click();
+  await expect(bottomDock(page)).toBeHidden();
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  await query.focus();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('Replace all above the dock keeps wrapped and partially scrolled matches visible', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { active, list, query } = await searchFiles(page, corral, {
+    'a.txt': 1,
+    'b.txt': 24,
+  });
+  await openDock(page);
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:24:1');
+  const dock = await bottomDock(page).boundingBox();
+  assert(dock);
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  expect(await active.evaluate((node) => node.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    dock.y,
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await list.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await expect(active).toHaveAccessibleName('Open a.txt:1:1');
+  await list.hover();
+  await page.mouse.wheel(0, 15);
+  await page.mouse.wheel(0, 15);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await query.focus();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('PageDown and End after visible arrow movement keep selection and focus on visible results', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const { active, list, query } = await searchFiles(page, corral, {
+    'a.txt': 1,
+    'b.txt': 159,
+  });
+  await openDock(page);
+  await query.focus();
+  await tabToMatch(page, list.getByRole('option', { name: 'Open a.txt:1:1' }));
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open a.txt:1:1');
+  await page.keyboard.press('PageDown');
+  await expect(active).toContainText('b.txt:');
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(active).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'b.txt')).toHaveAttribute('aria-selected', 'true');
+  await showTree(page);
+  await query.focus();
+  await tabToMatch(page, active);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('End');
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(active).toBeFocused();
+  expect(corral.errors).toEqual([]);
+});
+
+test('scrolling the outer search panel updates selection to visible results', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { active, query } = await searchFiles(page, corral, {
+    'a.txt': 24,
+    'b.txt': 1,
+  });
+  await openDock(page);
+  await query.focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open b.txt:1:1');
+  const summary = page.getByText('Replace all', { exact: true });
+  await summary.click();
+  const replacement = page.getByRole('textbox', { name: 'Replace with' });
+  await expect(replacement).toBeVisible();
+  await query.focus();
+  await replacement.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(active).toContainText('a.txt:');
+  await expect(active).toBeInViewport({ ratio: 0.8 });
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'a.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('a focused content match follows the selection after a short scroll', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 670, height: 860 });
+  const { query, list, active } = await searchFiles(page, corral, {
+    'alpha.txt': 1,
+    'beta.txt': 20,
+  });
+  const first = list.getByRole('option', { name: 'Open alpha.txt:1:1' });
+  await tabToMatch(page, first);
+  await list.hover();
+  await page.mouse.wheel(0, 157);
+  await expect(active).toHaveAccessibleName('Open beta.txt:4:1');
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  const id = await active.getAttribute('id');
+  assert(id);
+  await expect(query).toHaveAttribute('aria-activedescendant', id);
+  await expect(active).toBeFocused();
+  await expect(list.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'beta.txt')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+test('Space opens the selected match after arrow navigation moves focus past mounted rows', async ({
+  page,
+  corral,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  await page.setViewportSize({ width: 670, height: 860 });
+  const { active } = await searchFiles(page, corral, batchFiles);
+  await tabToMatch(page, active);
+  await page.keyboard.press('ArrowUp');
+  await expect(active).toHaveAccessibleName('Open batch.md:80:1');
+  await expect(active).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(panelTabNamed(page, 'batch.md')).toHaveAttribute('aria-selected', 'true');
+  expect(corral.errors).toEqual([]);
+});
+
+for (const from of ['input', 'option']) {
+  test(`Enter immediately after wrapping from the ${from} opens the last content match`, async ({
+    page,
+    corral,
+  }) => {
+    await page.setViewportSize({ width: 670, height: 860 });
+    const { active, query } = await searchFiles(page, corral, batchFiles);
+    await expect(active).toHaveAccessibleName('Open batch-other.md:1:1');
+    if (from === 'option') await tabToMatch(page, active);
+    else await expect(query).toBeFocused();
+    await Promise.all([page.keyboard.press('ArrowUp'), page.keyboard.press('Enter')]);
+    await expect(panelTabNamed(page, 'batch.md')).toHaveAttribute('aria-selected', 'true');
+    await expect(panelTabNamed(page, 'batch-other.md')).toHaveCount(0);
+    expect(corral.errors).toEqual([]);
+  });
+}
+
+test('a delayed content match cannot replace the file opened after it', async ({
+  page,
+  corral,
+}) => {
+  const { list } = await searchFiles(page, corral, { 'alpha.txt': 1, 'beta.txt': 1 });
+  const delay = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const url = '**/worktree/document?path=alpha.txt';
+  await page.route(
+    url,
+    async (route) => {
+      const response = await route.fetch();
+      held.resolve();
+      await delay.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  const first = page.waitForResponse(url);
+  const second = panelTabNamed(page, 'beta.txt');
+  try {
+    await list.getByRole('option', { name: 'Open alpha.txt:1:1' }).click();
+    await held.promise;
+    await list.getByRole('option', { name: 'Open beta.txt:1:1' }).click();
+    await expect(second).toHaveAttribute('aria-selected', 'true');
+  } finally {
+    delay.resolve();
+  }
+  await (await first).finished();
+  await expect(page.getByTestId('dock-document-panel').locator('.monaco-editor')).toBeVisible();
+  await expect(second).toHaveAttribute('aria-selected', 'true');
+  await expect(panelTabNamed(page, 'alpha.txt')).toHaveCount(0);
+  expect(corral.errors).toEqual([]);
+});
+
+test('content matches preserve filenames after a long shared directory', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 670, height: 860 });
+  await page.emulateMedia({ forcedColors: 'active' });
+  const directory = 'shared-'.repeat(18);
+  const names = ['alpha.txt', 'beta.txt', '한글.txt', 'ملف.txt'];
+  const files = Object.fromEntries(names.map((name) => [`${directory}/${name}`, 1]));
+  const { list } = await searchFiles(page, corral, files);
+  for (const name of names) {
+    const location = `${directory}/${name}:1:1`;
+    const result = list.getByRole('option', { name: `Open ${location}`, exact: true });
+    await expect(result).toHaveAttribute('title', location);
+    const filename = result.getByText(name, { exact: true });
+    await expect(filename).toBeInViewport({ ratio: 0.99 });
+    expect(await filename.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  expect(corral.errors).toEqual([]);
+});
+
+test('scrolling content matches across files keeps Enter on the visible selection', async ({
+  page,
+  corral,
+}) => {
+  await page.setViewportSize({ width: 670, height: 860 });
+  const { list, query, active } = await searchFiles(page, corral, {
+    ...batchFiles,
+    'sample.txt': 'same column test same\n',
+  });
   await expect(active).toHaveAccessibleName(/^Open batch-other\.md:1\b/);
   await list.hover();
   await page.mouse.wheel(0, 5900);
@@ -419,12 +728,38 @@ test('the scrolled file tree has a visible Tab stop for arrow keys and Enter', a
   await expect(stop).toHaveAccessibleName('item-1.txt');
   await filter.press('Tab');
   await expect(stop).toBeFocused();
+  await page.keyboard.press('Home');
+  await page.keyboard.press('ArrowUp');
+  await expect(stop).toBeFocused();
+  await tree.hover();
+  await page.mouse.wheel(0, 125);
+  await expect(stop).toHaveAccessibleName('item-5.txt');
+  await expect(stop).toBeInViewport({ ratio: 0.99 });
+  await expect(stop).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(filter).toBeFocused();
+  await page.mouse.wheel(0, 125);
+  await expect(filter).toBeFocused();
+  await filter.press('Tab');
+  await expect(stop).toBeFocused();
+  const scrolled = await stop.innerText();
+  expect(scrolled).not.toBe('item-1.txt');
+  expect(scrolled).not.toBe('item-5.txt');
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, `${scrolled}, project source folder`)).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await showTree(page);
+  await filter.press('Tab');
+  await expect(stop).toBeFocused();
   for (const distance of [2650, 5000]) {
     const previous = await stop.innerText();
     await tree.hover();
     await page.mouse.wheel(0, distance);
     await expect(tree.getByRole('treeitem', { name: previous, exact: true })).toHaveCount(0);
     await expect(stop).toBeInViewport({ ratio: 0.99 });
+    await expect(stop).toBeFocused();
     await filter.press('Tab');
     await expect(stop).toBeFocused();
     const position = Number(await stop.getAttribute('aria-posinset'));
@@ -481,6 +816,32 @@ test('inline content results allow region navigation and search consumes only th
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Escape');
   await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
+  expect(corral.errors).toEqual([]);
+});
+
+test('same-path document close buttons identify the worktree and project source folder', async ({
+  page,
+  corral,
+}) => {
+  const { sessionId } = await fixture(page, corral);
+  await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=files`);
+  const readme = page.getByRole('treeitem', { name: 'README.md', exact: true });
+  await readme.click();
+  await expect(panelTabNamed(page, 'README.md')).toHaveAttribute('aria-selected', 'true');
+  await showTree(page);
+  await page.getByRole('combobox', { name: 'File source' }).click();
+  await page.getByRole('option', { name: 'Project source folder' }).click();
+  await readme.click();
+  const source = panelTabNamed(page, 'README.md, project source folder');
+  await expect(source).toHaveAttribute('aria-selected', 'true');
+  await expect(
+    page.getByRole('button', { name: 'Close README.md, worktree', exact: true }),
+  ).toHaveCount(1);
+  await page
+    .getByRole('button', { name: 'Close README.md, project source folder', exact: true })
+    .click();
+  await expect(source).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Close README.md', exact: true })).toHaveCount(1);
   expect(corral.errors).toEqual([]);
 });
 
