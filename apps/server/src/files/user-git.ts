@@ -242,7 +242,11 @@ export async function readUserGitStatus(
     gitText(root, ['rev-parse', '--is-shallow-repository'], env),
   ]);
   const [branches, remoteList] = await Promise.all([
-    gitText(root, ['for-each-ref', '--count=200', '--format=%(refname:short)', 'refs/heads'], env),
+    gitText(
+      root,
+      ['for-each-ref', '--count=200', '--format=%(refname:strip=2)', 'refs/heads'],
+      env,
+    ),
     localGitText(root, ['remote'], env),
   ]);
   const lines = (text: string) => text.split('\n').filter(Boolean);
@@ -298,14 +302,15 @@ export async function readUserGitDiff(
   const firstIndex = await indexHash(root, env);
   const observed = await status(root, env);
   if (request.indexHash !== firstIndex || request.head !== observed.head.oid) throw conflict();
-  const entry = observed.entries.find(({ value }) => value.path === request.path);
-  if (
-    !entry ||
-    (request.side === 'untracked'
-      ? entry.value.kind !== 'untracked'
-      : entry.value.kind === 'untracked' ||
-        (request.side === 'staged' ? entry.value.indexStatus : entry.value.worktreeStatus) === '.')
-  ) {
+  const entry = observed.entries.find(
+    ({ value }) =>
+      value.path === request.path &&
+      (request.side === 'untracked'
+        ? value.kind === 'untracked'
+        : value.kind !== 'untracked' &&
+          (request.side === 'staged' ? value.indexStatus : value.worktreeStatus) !== '.'),
+  );
+  if (!entry) {
     throw new ToolRefusal('REVISION_CONFLICT', 'The selected Git change is no longer available');
   }
   const common = {

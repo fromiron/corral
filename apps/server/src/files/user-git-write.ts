@@ -278,7 +278,7 @@ export function planGitWrite(
     hooks,
   });
   if (command.kind === 'branch') return plain(['switch', '-c', command.name]);
-  if (command.kind === 'switch') return plain(['switch', command.branch]);
+  if (command.kind === 'switch') return plain(['switch', '--no-overwrite-ignore', command.branch]);
   if (command.kind === 'fetch') return plain(['fetch', command.remote]);
   if (command.kind === 'pull')
     return plain(['pull', '--ff-only', '--no-rebase', command.remote, command.branch]);
@@ -339,12 +339,13 @@ export function planGitWrite(
       signing: false,
       hooks: false,
     };
-  return planGitCommit(command, identity);
+  return planGitCommit(command, identity, 'whitespace');
 }
 
 export function planGitCommit(
   command: { message: string; runHooks: boolean; author?: GitAuthor },
   identity: Record<string, string>,
+  cleanup: 'strip' | 'whitespace' = 'strip',
 ): GitWritePlan {
   const name = command.author?.name ?? identity['user.name'];
   const email = command.author?.email ?? identity['user.email'];
@@ -367,7 +368,7 @@ export function planGitCommit(
     args: [
       'commit',
       '-q',
-      '--cleanup=strip',
+      '--cleanup=' + cleanup,
       '-F',
       '-',
       ...(command.runHooks ? [] : ['--no-verify']),

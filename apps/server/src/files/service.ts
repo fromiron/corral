@@ -8,6 +8,7 @@ import {
   open,
   opendir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -268,6 +269,7 @@ import { ProjectGitAuthors } from './user-git-author.ts';
 import { stagedCommitPrompt } from './user-git-commit-message.ts';
 import { comparisonPatch, comparisonTrees, gitCommits } from './user-git-history.ts';
 import { applyGitHunks, readGitHunks } from './user-git-hunks.ts';
+import { prepareGitIndex } from './user-git-index.ts';
 import {
   type LastCorralRebase,
   leaseDenied,
@@ -699,6 +701,27 @@ async function plainFileSize(root: string, rel: string): Promise<number | 'missi
 async function assertPlainPath(root: string, rel: string) {
   const size = await plainFileSize(root, rel);
   return typeof size === 'number' ? 'file' : size;
+}
+
+async function gitWorkingHash(root: string, path: string, submodule: boolean) {
+  const file = join(root, safeRelative(path));
+  const info = await lstat(file, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+    throw error;
+  });
+  if (!info) return null;
+  if ((await realpath(dirname(file))) !== dirname(file))
+    throw new ToolRefusal('REVISION_CONFLICT', 'The working file moved');
+  if (info.isSymbolicLink()) return sha256('link\0' + (await readlink(file)));
+  if (info.isDirectory() && submodule)
+    return sha256(await gitText(file, ['rev-parse', '--verify', 'HEAD']));
+  if (!info.isFile())
+    throw new ToolRefusal('CAPABILITY_DENIED', 'Select individual files to stage');
+  if (info.size > MAX_TEXT)
+    return sha256([info.dev, info.ino, info.mode, info.size, info.mtimeNs, info.ctimeNs].join(':'));
+  const { bytes } = await boundedFile(root, path);
+  if (!bytes) throw new ToolRefusal('REVISION_CONFLICT', 'The working file changed');
+  return sha256(bytes);
 }
 
 function decodeText(bytes: Buffer, preserveBom = false): string | null {
@@ -2852,8 +2875,16 @@ export class WorkspaceService implements FileTools {
               ...(lossConfirmation ? ['--force'] : []),
               row.worktree_path,
             ]);
+          } else {
+            const records = await git(binding.root_path, ['worktree', 'list', '--porcelain', '-z']);
+            if (
+              records.stdout
+                .toString()
+                .split('\0')
+                .includes('worktree ' + row.worktree_path)
+            )
+              await git(binding.root_path, ['worktree', 'remove', row.worktree_path]);
           }
-          await git(binding.root_path, ['worktree', 'prune']).catch(() => undefined);
         }
         // A partly deleted copy is not recorded as removed; the person sees it as missing.
         if (existsSync(row.worktree_path))
@@ -3629,13 +3660,71 @@ export class WorkspaceService implements FileTools {
       await expectFile(root, path, baseHash);
       beforeReplace();
       if (baseHash === null) await this.io.link(temporary, source);
-      else await this.io.rename(temporary, source);
+      else
+        await this.replaceDocument(root, path, temporary, baseHash, sha256(bytes), beforeReplace);
       const saved = await textBytes(root, path);
       if (sha256(saved) !== sha256(bytes))
         throw new ToolRefusal('REVISION_CONFLICT', 'the document changed during save');
       return saved;
     } finally {
       await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private async replaceDocument(
+    root: string,
+    path: string,
+    temporary: string,
+    baseHash: string,
+    submittedHash: string,
+    beforeInstall: () => void,
+  ) {
+    const source = join(root, path);
+    const journal = temporary + '.recovery';
+    const backup = join(journal, 'before');
+    const installed = join(journal, 'installed');
+    const conflict = () => new ToolRefusal('REVISION_CONFLICT', 'The document changed during save');
+    const matches = (name: string, hash: string) =>
+      expectFile(journal, name, hash).then(
+        () => true,
+        () => false,
+      );
+    await mkdir(journal, { mode: 0o700 });
+    let discard = false;
+    try {
+      await this.io.rename(source, backup);
+      if (!(await matches('before', baseHash))) throw conflict();
+      await expectFile(root, path, null);
+      beforeInstall();
+      await this.io.link(temporary, source);
+      if (!(await matches('before', baseHash))) {
+        const staged = await lstat(temporary, { bigint: true });
+        const ours = async (name: string) => {
+          const info = await lstat(name, { bigint: true });
+          return info.dev === staged.dev && info.ino === staged.ino;
+        };
+        if (await ours(source)) {
+          await rename(source, installed);
+          if (!(await ours(installed)) || !(await matches('installed', submittedHash)))
+            await link(installed, source);
+        }
+        throw conflict();
+      }
+      discard = true;
+    } catch (error) {
+      try {
+        await link(backup, source);
+        discard = true;
+      } catch (recovery) {
+        discard =
+          (recovery as NodeJS.ErrnoException).code === 'EEXIST' &&
+          !existsSync(installed) &&
+          (await matches('before', baseHash));
+      }
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw conflict();
+      throw error;
+    } finally {
+      if (discard) await rm(journal, { recursive: true, force: true });
     }
   }
 
@@ -4080,7 +4169,7 @@ export class WorkspaceService implements FileTools {
       );
     const manifest = CheckpointManifest.parse({
       ...draft,
-      tree: input.tree ?? (await this.snapshotTree(row.worktree_path)),
+      tree: input.tree ?? (await this.checkpointTree(row.worktree_path)),
     });
     const body = canonicalJson(manifest),
       hash = sha256(Buffer.from(body));
@@ -4153,15 +4242,15 @@ export class WorkspaceService implements FileTools {
           Date.parse(checkpoint.createdAt) >= cutoff
         )
           continue;
-        this.db
-          .prepare("UPDATE file_checkpoints SET state='expired' WHERE id=?")
-          .run(checkpoint.checkpointId);
         const objects = checkpoint.direct ? this.directStore(sessionId).directory : root;
         await git(objects, [
           'update-ref',
           '-d',
           this.checkpointRef(sessionId, checkpoint.checkpointId),
         ]);
+        this.db
+          .prepare("UPDATE file_checkpoints SET state='expired' WHERE id=?")
+          .run(checkpoint.checkpointId);
         expired.push(checkpoint.checkpointId);
       }
       const objects = this.directStore(sessionId).directory;
@@ -4178,6 +4267,30 @@ export class WorkspaceService implements FileTools {
         )
         .all(sessionId) as { result_json: string }[]
     ).map((row) => JSON.parse(row.result_json));
+  }
+
+  private restoreIdentity(sessionId: string, root: string) {
+    const copy = this.availableWorktree(sessionId);
+    if (!copy || copy.worktree_path !== root)
+      throw new WorkspaceError('REVISION_CONFLICT', 'The working copy changed');
+    return { generation: copy.copy_generation, copy_identity: this.folderIdentity(root) };
+  }
+
+  private restoreExpectation(sessionId: string, root: string, point: FileCheckpoint, tree: string) {
+    if (point.target === 'original') return tree;
+    const current = this.restoreIdentity(sessionId, root);
+    const captured = this.db
+      .prepare<[string], { generation: number; copy_identity: string }>(
+        'SELECT generation,copy_identity FROM result_checkpoint_targets WHERE checkpoint_id=?',
+      )
+      .get(point.checkpointId);
+    if (
+      captured?.generation === current.generation &&
+      captured.copy_identity === current.copy_identity
+    )
+      return tree;
+    if (point.hunk) throw new WorkspaceError('REVISION_CONFLICT', 'The hunk target changed');
+    return sha256(canonicalJson({ sessionId, checkpointId: point.checkpointId, tree, ...current }));
   }
 
   async planCheckpointRestore(
@@ -4208,7 +4321,13 @@ export class WorkspaceService implements FileTools {
           target: 'original',
           ...(await this.directRestorePlan(checkpoint, row.worktree_path)),
         };
-      const expectedTree = await this.snapshotTree(row.worktree_path);
+      const currentTree = await this.checkpointTree(row.worktree_path);
+      const expectedTree = this.restoreExpectation(
+        sessionId,
+        row.worktree_path,
+        checkpoint,
+        currentTree,
+      );
       if (checkpoint.hunk && checkpoint.hunk.expectedTree !== expectedTree)
         throw new WorkspaceError('REVISION_CONFLICT', 'hunk target changed since preview');
       return {
@@ -4216,8 +4335,9 @@ export class WorkspaceService implements FileTools {
         manifestHash,
         target: checkpoint.target ?? 'working_copy',
         expectedTree,
+        currentTree,
         targetTree: checkpoint.tree,
-        files: await this.changedPaths(row.worktree_path, expectedTree, checkpoint.tree),
+        files: await this.changedPaths(row.worktree_path, currentTree, checkpoint.tree),
       };
     });
   }
@@ -4271,14 +4391,18 @@ export class WorkspaceService implements FileTools {
       const scoped = manifest.direct
         ? await this.directRestorePlan(selected!, row.worktree_path)
         : undefined;
-      const currentTree = scoped?.currentTree ?? request.expectedTree;
+      const currentTree = scoped?.currentTree ?? (await this.checkpointTree(row.worktree_path));
       const targetTree = scoped?.targetTree ?? manifest.tree;
       const snapshot = async () => {
-        if (!store) return this.snapshotTree(row.worktree_path);
+        if (!store) return this.checkpointTree(row.worktree_path);
         const isGit = this.bindingOfSession(sessionId)?.is_git === 1;
         return (await store.capture(row.worktree_path, isGit, boundedFile)).tree;
       };
-      if ((scoped?.expectedTree ?? (await snapshot())) !== request.expectedTree)
+      if (
+        (scoped?.expectedTree ??
+          this.restoreExpectation(sessionId, row.worktree_path, selected!, currentTree)) !==
+        request.expectedTree
+      )
         throw new WorkspaceError(
           'REVISION_CONFLICT',
           'working copy changed since the restore was prepared',
@@ -4345,9 +4469,7 @@ export class WorkspaceService implements FileTools {
       }
       const index = join(tmpdir(), `corral-restore-${randomUUID()}`);
       const env = {
-        ...(hasReviewOrigin(this.db, sessionId)
-          ? await checkGitEnvironment(row.worktree_path)
-          : {}),
+        ...(store ? {} : await this.checkpointEnvironment(row.worktree_path)),
         GIT_INDEX_FILE: index,
       };
       const writer = { kind: 'user' as const, id: 'restore_' + requestHash };
@@ -4394,17 +4516,19 @@ export class WorkspaceService implements FileTools {
           );
           result.state = applied ? 'applied' : 'partial';
         } else {
-          await git(row.worktree_path, ['read-tree', request.expectedTree], { env });
+          await git(row.worktree_path, ['read-tree', currentTree], { env });
           await git(row.worktree_path, ['update-index', '--refresh'], { env });
-          await git(
-            row.worktree_path,
-            ['read-tree', '-u', '-m', request.expectedTree, manifest.tree],
-            { env },
-          );
+          if (
+            this.restoreExpectation(sessionId, row.worktree_path, selected!, currentTree) !==
+            request.expectedTree
+          )
+            throw new Error('restore target changed');
+          await git(row.worktree_path, ['read-tree', '-u', '-m', currentTree, manifest.tree], {
+            env,
+          });
           if (manifest.hunk)
             await expectFile(row.worktree_path, manifest.hunk.path, manifest.hunk.afterHash);
-          result.state =
-            (await this.snapshotTree(row.worktree_path)) === manifest.tree ? 'applied' : 'partial';
+          result.state = (await snapshot()) === manifest.tree ? 'applied' : 'partial';
         }
       } catch (error) {
         const current = await snapshot().catch(() => null);
@@ -4523,10 +4647,28 @@ export class WorkspaceService implements FileTools {
     return { ...(await checkGitEnvironment(path)), ...ceiling };
   }
 
+  private async checkpointEnvironment(root: string) {
+    const env = await checkGitEnvironment(root);
+    const count = Number(env.GIT_CONFIG_COUNT);
+    env.GIT_CONFIG_COUNT = String(count + 1);
+    env['GIT_CONFIG_KEY_' + count] = 'core.autocrlf';
+    env['GIT_CONFIG_VALUE_' + count] = 'false';
+    env.GIT_ATTR_SOURCE = await gitText(root, ['mktree'], env);
+    return env;
+  }
+
+  private async checkpointTree(root: string) {
+    return this.snapshotTree(root, undefined, {
+      env: await this.checkpointEnvironment(root),
+      excluded: [],
+      raw: true,
+    });
+  }
+
   private async snapshotTree(
     worktree: string,
     isolation?: 'linux-bwrap',
-    draft?: { env: Record<string, string>; excluded: string[] },
+    draft?: { env: Record<string, string>; excluded: string[]; raw?: boolean },
   ): Promise<string> {
     const index = join(tmpdir(), `corral-index-${randomUUID()}`);
     const env = {
@@ -4536,7 +4678,7 @@ export class WorkspaceService implements FileTools {
       GIT_INDEX_FILE: index,
     };
     try {
-      if (isolation) {
+      if (isolation || draft?.raw) {
         const entries = await git(worktree, ['ls-files', '--stage', '-z'], {
           env: await checkGitEnvironment(worktree),
         });
@@ -5881,6 +6023,17 @@ export class WorkspaceService implements FileTools {
     const { status, record } = await this.lease(root, async () => {
       this.userGitTarget(scope, target);
       const status = await readUserGitStatus(root, { pushRemotes: true });
+      if (target.kind === 'session') {
+        const dirty = status.entries.filter((entry) => entry.worktreeStatus !== '.');
+        for (let i = 0; i < dirty.length; i += 12)
+          await Promise.all(
+            dirty.slice(i, i + 12).map(async (entry) => {
+              entry.workingHash = await gitWorkingHash(root, entry.path, entry.submodule).catch(
+                () => undefined,
+              );
+            }),
+          );
+      }
       this.userGitTarget(scope, target);
       if ((await this.userGitRoot(scope)) !== root)
         throw new WorkspaceError('REVISION_CONFLICT', 'the Git folder changed');
@@ -6555,6 +6708,7 @@ export class WorkspaceService implements FileTools {
     requestHash: string,
     ownProcessGone = false,
     destinationUrl?: string,
+    exitedSuccessfully = false,
   ): Promise<
     { kind: 'applied'; result: GitWriteResult } | { kind: 'unchanged' } | { kind: 'unknown' }
   > {
@@ -6617,7 +6771,8 @@ export class WorkspaceService implements FileTools {
         : { kind: 'unknown' };
     }
     if (intent.kind === 'pull') {
-      if (status.head.oid === intent.expect.head) return { kind: 'unchanged' };
+      if (status.head.oid === intent.expect.head)
+        return exitedSuccessfully ? applied() : { kind: 'unchanged' };
       if (!status.head.oid || !intent.expect.head) return { kind: 'unknown' };
       const ancestor = await git(root, [
         'merge-base',
@@ -6711,6 +6866,7 @@ export class WorkspaceService implements FileTools {
       };
       let attempted = false;
       let cleaned = true;
+      let prepared: Awaited<ReturnType<typeof prepareGitIndex>> | undefined;
       try {
         const status = await readUserGitStatus(root);
         let identity: Record<string, string> = {};
@@ -6722,7 +6878,49 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'Git HEAD or index changed; refresh the Git view',
           );
+        const checkWorkingFiles = async () => {
+          if (command.kind !== 'stage') return;
+          const visible = new Map(
+            status.entries
+              .filter((entry) => entry.worktreeStatus !== '.')
+              .map((entry) => [entry.path, entry]),
+          );
+          if (command.workingHashes?.length !== paths.length)
+            throw new ToolRefusal(
+              'REVISION_CONFLICT',
+              'Refresh the Git view to confirm the working files before staging',
+            );
+          for (const [i, path] of paths.entries()) {
+            const entry = visible.get(path);
+            if (
+              !entry ||
+              command.workingHashes[i] !== (await gitWorkingHash(root, path, entry.submodule))
+            )
+              throw new ToolRefusal(
+                'REVISION_CONFLICT',
+                'A selected working file changed; review it again',
+              );
+          }
+        };
+        if (command.kind === 'stage') {
+          command.paths = paths;
+          await checkWorkingFiles();
+        }
+        if (command.kind === 'unstage') {
+          const selected = new Set(paths);
+          for (const entry of status.entries) {
+            if (entry.indexStatus === 'R' && entry.originalPath && selected.has(entry.path))
+              selected.add(safeRelative(entry.originalPath));
+          }
+          command.paths = intent.paths = [...selected];
+          this.workbenchOperations.updateRunning(command.operationId, { kind: 'pending', intent });
+        }
         if (command.kind === 'commit') {
+          if (status.truncated)
+            throw new ToolRefusal(
+              'REVISION_CONFLICT',
+              'Review the complete staged selection before committing',
+            );
           if (status.entries.some((entry) => entry.kind === 'unmerged'))
             throw new ToolRefusal(
               'CAPABILITY_DENIED',
@@ -6800,7 +6998,14 @@ export class WorkspaceService implements FileTools {
           recordPush();
         }
         const plan = planGitWrite(command, identity, status.head, push.destinationUrl);
-        if (command.kind === 'commit') setCommitReflogAction(plan, requestHash);
+        if (command.kind === 'commit') {
+          setCommitReflogAction(plan, requestHash);
+          await assertGitRevision(root, command.expect);
+        }
+        if (command.kind === 'stage' || command.kind === 'unstage') {
+          prepared = await prepareGitIndex(root, command);
+          plan.env = { GIT_INDEX_FILE: prepared.path };
+        }
         this.documentTarget(sessionId, command.target, true);
         const live = startGitWrite(
           root,
@@ -6821,7 +7026,7 @@ export class WorkspaceService implements FileTools {
               }
             : undefined,
         );
-        attempted = true;
+        attempted = !prepared;
         cleaned = false;
         this.liveGit.set(command.operationId, live);
         const outcome = await live.done.finally(() => this.liveGit.delete(command.operationId));
@@ -6847,10 +7052,18 @@ export class WorkspaceService implements FileTools {
         }
         const failure = gitWriteFailure(outcome, plan);
         if (failure) throw failure;
+        if (prepared) {
+          if (!cleaned)
+            throw new ToolRefusal('STORAGE_UNAVAILABLE', 'Git process cleanup is unconfirmed');
+          await prepared.publish(checkWorkingFiles, () =>
+            this.documentTarget(sessionId, command.target, true),
+          );
+          attempted = true;
+        }
         const judged =
           command.kind === 'fetch'
             ? await this.judgeGit(root, intent, requestHash, false)
-            : await this.judgeGit(root, intent, requestHash, cleaned, push.destinationUrl);
+            : await this.judgeGit(root, intent, requestHash, cleaned, push.destinationUrl, true);
         if (judged.kind !== 'applied')
           throw new ToolRefusal('REVISION_CONFLICT', 'Git did not record the expected change');
         if (command.kind === 'switch')
@@ -6955,6 +7168,8 @@ export class WorkspaceService implements FileTools {
           );
         }
         return this.gitOperation(sessionId, command.operationId);
+      } finally {
+        await prepared?.cleanup();
       }
     });
   }
@@ -7488,7 +7703,7 @@ export class WorkspaceService implements FileTools {
       .prepare('SELECT evidence_json FROM registered_launch_records WHERE record_id=?')
       .pluck()
       .get(id) as string | undefined;
-    return data ? { executionTrust: JSON.parse(data) } : {};
+    return data && data !== 'null' ? { executionTrust: JSON.parse(data) } : {};
   }
 
   verifications(sessionId: string, currentTree: string | null): VerificationView[] {
@@ -8636,6 +8851,12 @@ export class WorkspaceService implements FileTools {
             'operationId' in content.owner ? content.owner.operationId : null,
             { ...content.evidence, tree, commandId: command.id, owner: content.owner },
           );
+        else if (owner.kind === 'manual' && 'operationId' in content.owner)
+          this.db
+            .prepare(
+              "INSERT INTO registered_launch_records(record_id,session_id,operation_id,scope_key,evidence_json) VALUES(?,?,?,?,'null')",
+            )
+            .run(id, sessionId, content.owner.operationId, content.scope.key);
       })
       .immediate();
     return this.trackCheck(
@@ -10286,21 +10507,33 @@ export class WorkspaceService implements FileTools {
         packageManager: candidates.packageManager,
       };
     }
-    this.workbenchOperations.admit(
+    const admission = this.workbenchOperations.admit(
       { operationId: input.operationId, target: input.target, kind: 'task', requestHash },
       row.worktree_path,
       base,
     );
+    if (!admission.admitted) return this.taskView(admission.receipt);
+    const launch = this.workbenchOperations.reserveLaunch(input.operationId);
+    const cancelled = () =>
+      this.taskView(
+        this.workbenchOperations.finish(input.operationId, 'cancelled', {
+          ...base,
+          cleanupConfirmed: true,
+        }),
+      );
     let started: ReturnType<CommandRuntime<UserTaskOwner>['startService']>;
     try {
+      const command = base.packageManager
+        ? { executable: base.packageManager, args: ['run', base.script] }
+        : await resolveShellCommand(base.command);
+      if (launch.cancelled || this.disposing) return cancelled();
+      this.documentTarget(sessionId, input.target, true);
       started = this.taskRuntime.startService(
         {
           operationId: input.operationId,
           owner: { kind: 'user', hostId: this.hostId, sessionId, operationId: input.operationId },
           directory: row.worktree_path,
-          command: base.packageManager
-            ? { executable: base.packageManager, args: ['run', base.script] }
-            : await resolveShellCommand(base.command),
+          command,
           // The runtime's longest bound; a dev server is restarted explicitly after it.
           timeoutMs: 3_600_000,
         },
@@ -10314,11 +10547,14 @@ export class WorkspaceService implements FileTools {
           }),
       );
     } catch (error) {
+      if (launch.cancelled) return cancelled();
       this.workbenchOperations.finish(input.operationId, 'failed', {
         ...base,
         error: error instanceof Error ? error.message : String(error),
       });
       throw error;
+    } finally {
+      launch.finish();
     }
     let pid: number | undefined;
     void started.completion.then((report) => {
@@ -10391,7 +10627,10 @@ export class WorkspaceService implements FileTools {
   /** Stops the task's process group and waits for its cleanup to be confirmed. */
   async stopTask(sessionId: string, operationId: string): Promise<UserTaskView> {
     this.taskReceipt(sessionId, operationId);
-    await this.taskRuntime.stop(operationId);
+    await Promise.all([
+      this.workbenchOperations.cancelLaunch(operationId),
+      this.taskRuntime.stop(operationId),
+    ]);
     return this.taskView(this.taskReceipt(sessionId, operationId));
   }
 

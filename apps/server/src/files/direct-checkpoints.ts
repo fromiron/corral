@@ -153,9 +153,10 @@ export class DirectCheckpointStore {
               path,
               size: info.size,
               mode: info.mode,
-              ...(verification
-                ? { dev: info.dev, ino: info.ino, mtime: info.mtimeMs, ctime: info.ctimeMs }
-                : {}),
+              dev: info.dev,
+              ino: info.ino,
+              mtime: info.mtimeMs,
+              ctime: info.ctimeMs,
             };
           }),
         );
@@ -205,7 +206,7 @@ export class DirectCheckpointStore {
         entries.push(item.value);
       }
     }
-    if (verification && JSON.stringify(await inspect()) !== JSON.stringify(regular))
+    if (JSON.stringify(await inspect()) !== JSON.stringify(regular))
       throw new ToolRefusal(
         'REVISION_CONFLICT',
         'Files changed while Corral was capturing the snapshot. Try again.',

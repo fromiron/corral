@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { rename, writeFile } from 'node:fs/promises';
+import { link, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DocumentCommand, WorkspaceTarget } from '@corral/contracts';
@@ -239,9 +239,9 @@ it('releases an unchanged failed write but retains an applied write whose IO ack
   expect(unchanged.service.hasUnsafeWorktreeOwner('s1')).toBe(false);
   let writes = 0;
   const lost = await setup({
-    rename: async (from, to) => {
+    link: async (from, to) => {
       writes++;
-      await rename(from, to);
+      await link(from, to);
       throw new Error('injected lost acknowledgement');
     },
   });

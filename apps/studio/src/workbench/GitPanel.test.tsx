@@ -52,6 +52,7 @@ function status(): GitStatus {
       { kind: 'ordinary', path, indexStatus: 'M', worktreeStatus: 'M', submodule: false },
       {
         kind: 'untracked',
+        workingHash: 'c'.repeat(64),
         path: 'new\nfile.ts',
         indexStatus: '?',
         worktreeStatus: '?',
@@ -324,6 +325,7 @@ it('a trusted copy stages a row and commits the confirmed staged list with one r
   await act(async () => stage.at(-1)?.click());
   expect(gitChange).toHaveBeenLastCalledWith('session', {
     kind: 'stage',
+    workingHashes: ['c'.repeat(64)],
     operationId: expect.stringMatching(/^git_/),
     target: copy,
     expect: { head: 'a'.repeat(40), indexHash: 'b'.repeat(64) },

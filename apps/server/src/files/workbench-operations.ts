@@ -35,6 +35,38 @@ export class WorkbenchOperations {
     this.access = new WorkspaceAccessStore(db, shares);
   }
 
+  private readonly launching = new Map<string, { cancelled: boolean; done: Promise<void> }>();
+
+  isLaunching(operationId: string) {
+    return this.launching.has(operationId);
+  }
+
+  reserveLaunch(operationId: string) {
+    if (this.launching.has(operationId))
+      throw new ToolRefusal('RUN_ALREADY_ACTIVE', 'The operation is starting');
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const launch = { cancelled: false, done };
+    this.launching.set(operationId, launch);
+    return {
+      get cancelled() {
+        return launch.cancelled;
+      },
+      finish: () => {
+        this.launching.delete(operationId);
+        finish();
+      },
+    };
+  }
+
+  cancelLaunch(operationId: string) {
+    const launch = this.launching.get(operationId);
+    if (launch) launch.cancelled = true;
+    return launch?.done;
+  }
+
   get(operationId: string): WorkbenchOperation | undefined {
     const row = this.db
       .prepare('SELECT * FROM workbench_operations WHERE operation_id=?')

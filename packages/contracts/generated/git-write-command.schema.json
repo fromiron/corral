@@ -81,6 +81,22 @@
             "minLength": 1,
             "maxLength": 4096
           }
+        },
+        "workingHashes": {
+          "minItems": 1,
+          "maxItems": 2000,
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
         }
       },
       "required": [

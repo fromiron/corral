@@ -10,6 +10,7 @@ import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceService } from '../src/files/service.ts';
+import { changeProject, projectTasks } from '../src/project-lifecycle.ts';
 import { checkVersion } from './fixtures/workspace-checks.ts';
 
 // Real child processes share CI workers; this is a runaway limit, not a latency assertion.
@@ -97,6 +98,7 @@ async function setup(scripts: Record<string, string> = {}) {
       // The old service is abandoned with its child running, as after a host crash.
       service = make();
     },
+    db,
     root,
     copy,
     port,
@@ -378,4 +380,48 @@ it('reads only bounded project scripts, without launching a manager or changing 
     packageManager: 'npm',
     scripts: expect.arrayContaining([{ name: 'test', command: 'echo original' }]),
   });
+});
+
+it('cancels an admitted task while resolving its shell', async () => {
+  const s = await setup();
+  const command = {
+    type: 'define_task' as const,
+    commandId: 'project_task',
+    name: 'create',
+    command: 'echo ran > marker',
+    expectedRevision: projectTasks(s.db, 'default')!.revision,
+  };
+  expect(changeProject(s.db, new FakeClock(), 'default', command).ok).toBe(true);
+  const operationId = 'early_stop';
+  const start = s.service.startTask('s1', {
+    operationId,
+    script: command.name,
+    target: s.target,
+    projectTaskId: command.commandId,
+  });
+  const stop = await s.service.stopTask('s1', operationId);
+  await start;
+  await s.service.previewProcessCompletion(operationId, 's1', 'task');
+  expect(stop).toMatchObject({ state: 'cancelled', cleanupConfirmed: true });
+  expect(existsSync(join(s.copy, 'marker'))).toBe(false);
+});
+
+it('replays manual system checks and refuses another command with the same operation ID', async () => {
+  const s = await setup();
+  s.service.configureProjectTools('default', 0, {
+    checks: ['one', 'two'].map((id) => ({
+      id,
+      name: id,
+      argv: [process.execPath, '--version'],
+      timeoutMs: 5000,
+    })),
+    lspServers: [],
+  });
+  const verify = (command: string) => s.service.verify('s1', 'default', command, 'manual_check');
+  const first = await verify('one');
+  await s.service.waitVerification(first);
+  expect(await verify('one')).toBe(first);
+  await expect(verify('two')).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(s.service.verifications('s1', null)).toHaveLength(1);
+  expect(s.service.verifications('s1', null)[0]).not.toHaveProperty('executionTrust');
 });

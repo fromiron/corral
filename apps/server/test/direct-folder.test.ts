@@ -1463,3 +1463,19 @@ it.each([false, true])(
     }
   },
 );
+
+it('rejects mixed file versions during ordinary direct checkpoint capture', async () => {
+  const root = temp();
+  const store = new DirectCheckpointStore(join(temp(), 'checkpoint.git'));
+  for (let i = 0; i < 13; i++) writeFileSync(join(root, 'p' + String(i).padStart(2, '0')), 'old');
+  await expect(
+    store.capture(root, false, async (dir, path) => {
+      if (path === 'p12') {
+        writeFileSync(join(dir, 'p00'), 'new');
+        writeFileSync(join(dir, 'p12'), 'new');
+      }
+      const bytes = readFileSync(join(dir, path));
+      return { bytes, size: bytes.length };
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});

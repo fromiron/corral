@@ -94,7 +94,13 @@ async function setup() {
   /** A commit made in the copy itself, through the P13 path. */
   const commitFile = async (name: string, text: string) => {
     writeFileSync(join(copy, name), text);
-    await run({ kind: 'stage', paths: [name] });
+    await run({
+      kind: 'stage',
+      paths: [name],
+      workingHashes: [
+        (await status()).entries.find((entry) => entry.path === name)?.workingHash ?? null,
+      ],
+    });
     return run({ kind: 'commit', message: `edit ${name}`, staged: [name], runHooks: false });
   };
   /** Someone else pushes to the remote. */

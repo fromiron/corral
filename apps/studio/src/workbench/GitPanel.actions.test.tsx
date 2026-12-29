@@ -1082,3 +1082,22 @@ it('drops a successful late response when a refresh observes a different index',
   expect(v.container.textContent).toContain(t('stateChanged'));
   expect(model.gitChange).not.toHaveBeenCalled();
 });
+
+it('blocks a truncated commit and unstages both paths of a rename', async () => {
+  const gitChange = vi.fn(async (_session: string, command: Command) => applied(command));
+  const view = await mount({
+    gitStatus: async () => ({
+      ...status(),
+      truncated: true,
+      entries: [{ ...stagedFile, kind: 'renamed', indexStatus: 'R', originalPath: 'old.ts' }],
+    }),
+    gitChange,
+  });
+  await view.type(t('commitMessage'), 'confirmed');
+  expect(view.buttons(t('commit', { count: 1 }))[0]?.disabled).toBe(true);
+  await view.press(t('unstage', { path: stagedFile.path }));
+  expect(gitChange.mock.calls[0]?.[1]).toMatchObject({
+    kind: 'unstage',
+    paths: [stagedFile.path, 'old.ts'],
+  });
+});

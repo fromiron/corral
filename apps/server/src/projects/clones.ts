@@ -245,7 +245,7 @@ export class ProjectClones {
       const checkedOut = await this.phase(
         op,
         owner,
-        ['-C', op.destination, 'read-tree', ...(hasRefs ? ['--reset', '-u', 'HEAD'] : ['--empty'])],
+        ['-C', op.destination, 'read-tree', ...(hasRefs ? ['-m', '-u', 'HEAD'] : ['--empty'])],
         'checkout',
       );
       if (checkedOut && !owner.stop) {

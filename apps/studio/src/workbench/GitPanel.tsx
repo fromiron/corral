@@ -58,6 +58,15 @@ const belongs = (entry: GitStatusEntry, side: Side) =>
       entry.kind !== 'unmerged' &&
       changed(side === 'staged' ? entry.indexStatus : entry.worktreeStatus);
 
+function changePaths(entries: GitStatusEntry[], side: Side) {
+  const paths = entries.map((entry) => entry.path);
+  if (side !== 'staged') return paths;
+  const renamed = entries.flatMap((entry) =>
+    entry.indexStatus === 'R' && entry.originalPath ? [entry.originalPath] : [],
+  );
+  return paths.length + renamed.length > 2000 ? paths : [...new Set([...paths, ...renamed])];
+}
+
 type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 type GitInput = WithoutId<GitWriteCommand>;
 type AdvancedInput = WithoutId<GitAdvancedCommand>;
@@ -786,8 +795,21 @@ export function GitPanel({
     }
     if (status?.target.kind !== 'session' || !workspaces?.gitChange || busy || unconfirmed) return;
     const { kind: _kind, ...target } = status.target;
+    const hashes =
+      body.kind === 'stage'
+        ? new Map(
+            status.entries
+              .filter((entry) => entry.worktreeStatus !== '.')
+              .map((entry) => [entry.path, entry.workingHash]),
+          )
+        : null;
     const command = {
       ...body,
+      ...(body.kind === 'stage' &&
+      hashes &&
+      body.paths.every((path) => hashes.get(path) !== undefined)
+        ? { workingHashes: body.paths.map((path) => hashes.get(path) ?? null) }
+        : {}),
       target,
       expect: { head: status.head.oid, indexHash: status.indexHash },
     } as GitInput;
@@ -797,7 +819,14 @@ export function GitPanel({
   const latestExecute = useRef(execute);
   latestExecute.current = execute;
   const commit = async () => {
-    if (!shown || stopped || author.blocked || !staged.length || status?.target.kind !== 'session')
+    if (
+      !shown ||
+      stopped ||
+      author.blocked ||
+      !staged.length ||
+      status?.truncated ||
+      status?.target.kind !== 'session'
+    )
       return;
     const { kind: _kind, ...target } = status.target;
     const expect = { head: status.head.oid, indexHash: status.indexHash };
@@ -1126,6 +1155,7 @@ export function GitPanel({
                     <Button
                       type="submit"
                       disabled={
+                        status.truncated ||
                         (!message.trim() && !status.commitMessageModelReady) ||
                         proposalState === 'writing' ||
                         author.blocked ||
@@ -1339,7 +1369,7 @@ export function GitPanel({
                       onClick={() =>
                         void change({
                           kind: side === 'staged' ? 'unstage' : 'stage',
-                          paths: entries.map((entry) => entry.path),
+                          paths: changePaths(entries, side),
                         })
                       }
                     >
@@ -1380,7 +1410,7 @@ export function GitPanel({
                           onClick={() =>
                             void change({
                               kind: side === 'staged' ? 'unstage' : 'stage',
-                              paths: [entry.path],
+                              paths: changePaths([entry], side),
                             })
                           }
                         >

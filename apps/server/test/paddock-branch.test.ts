@@ -118,3 +118,17 @@ it('does not move a branch of the same name that the person made', async () => {
     s.db.close();
   }
 });
+
+it('chooses a free flat branch when the namespace and a descendant are occupied', async () => {
+  const s = await setup('Plan');
+  try {
+    const flat = 'corral-plan-' + short('session_1');
+    s.git(s.original, 'branch', 'corral');
+    s.git(s.original, 'branch', flat + '/other');
+    await s.service.createWorktree('session_1', 'default');
+    expect(s.branchOf()).toBe(flat + '-2');
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
+});

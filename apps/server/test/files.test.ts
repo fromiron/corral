@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -1795,7 +1796,16 @@ describe('file broker', () => {
         s.clock.advance(1);
       }
       s.clock.advance(31 * 86400_000);
+      const ref = s.service.checkpointRef('session_1', 'checkpoint_gc1');
+      const lock = join(s.original, '.git', ref + '.lock');
+      writeFileSync(lock, 'busy');
+      await expect(s.service.pruneCheckpoints('session_1')).rejects.toThrow();
+      expect(
+        s.service.checkpoints('session_1').find((p) => p.checkpointId === 'checkpoint_gc1')?.state,
+      ).toBe('ready');
+      rmSync(lock);
       expect((await s.service.pruneCheckpoints('session_1')).expired).toEqual(['checkpoint_gc1']);
+      expect(existsSync(join(s.original, '.git', ref))).toBe(false);
       expect(
         s.service.checkpoints('session_1').find((item) => item.checkpointId === 'checkpoint_gc0')
           ?.state,
@@ -4443,5 +4453,133 @@ it('binds frozen preparation to reviewed input, consumes one grant and refuses a
   } finally {
     await service.dispose();
     db.close();
+  }
+});
+
+it('binds a reusable decision and a restore preview to the original copy generation', async () => {
+  const s = await setup();
+  try {
+    const id = 'session_1';
+    const copy = s.service.copyOf(id)!;
+    const review = new ReviewService({ db: s.db, clock: s.clock, files: s.service });
+    writeFileSync(join(copy.worktree, 'a.txt'), 'approved');
+    const point = await s.service.captureCheckpoint(id, {
+      checkpointId: 'generation',
+      label: 'Generation',
+    });
+    const request = {
+      from: copy.baseTree,
+      to: point.tree!,
+      decision: 'approved' as const,
+      note: '',
+      expectedCopyGeneration: copy.copyGeneration,
+    };
+    const decision = review.decide(id, request);
+    expect.soft(review.decide(id, request)).toBe(decision);
+    expect(await review.plan(id, decision)).toHaveLength(1);
+    writeFileSync(join(copy.worktree, 'a.txt'), 'one\n');
+    const plan = await s.service.planCheckpointRestore(id, point.checkpointId, point.manifestHash!);
+    await s.service.removeWorktree(id, copy.copyGeneration);
+    await s.service.createWorktree(id, 'default');
+    await expect(
+      s.service.restoreCheckpoint(id, {
+        operationId: 'stale_restore',
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+        expectedTree: plan.expectedTree,
+      }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(readFileSync(join(copy.worktree, 'a.txt'), 'utf8')).toBe('one\n');
+    await s.service.removeWorktree(id);
+    const other = join(s.original, 'unrelated.txt');
+    writeFileSync(other, 'my new work');
+    execFileSync('git', ['add', '.'], { cwd: s.original });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'new original'],
+      { cwd: s.original },
+    );
+    await s.service.createWorktree(id, 'default');
+    await expect(review.plan(id, decision)).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    await expect(review.integrate(id, decision)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+    expect(readFileSync(other, 'utf8')).toBe('my new work');
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
+});
+
+it('preserves executable permissions through decision apply and revert', async () => {
+  const s = await setup(undefined, undefined, undefined, (root) =>
+    chmodSync(join(root, 'a.txt'), 0o755),
+  );
+  try {
+    const id = 'session_1';
+    const copy = s.service.copyOf(id)!;
+    const review = new ReviewService({ db: s.db, clock: s.clock, files: s.service });
+    writeFileSync(join(copy.worktree, 'a.txt'), 'approved');
+    const decision = review.decide(id, {
+      from: copy.baseTree,
+      to: (await s.service.latestTree(id))!,
+      decision: 'approved',
+      note: '',
+    });
+    const receipt = await review.integrate(id, decision);
+    const path = join(s.original, 'a.txt');
+    expect(readFileSync(path, 'utf8')).toBe('approved');
+    expect.soft(statSync(path).mode & 0o777).toBe(0o755);
+    expect((await review.revert(id, receipt.integrationId)).state).toBe('reverted');
+    expect(statSync(path).mode & 0o777).toBe(0o755);
+  } finally {
+    await s.service.dispose();
+    s.db.close();
+  }
+});
+
+it('restores raw CRLF and force-added ignored files without changing the real index', async () => {
+  const s = await setup(undefined, undefined, undefined, (root) => {
+    writeFileSync(join(root, '.gitattributes'), '*.txt text eol=lf\n');
+    writeFileSync(join(root, '.gitignore'), 'added.txt\n');
+  });
+  try {
+    const id = 'session_1';
+    const root = s.service.copyOf(id)!.worktree;
+    const file = join(root, 'a.txt');
+    const added = join(root, 'added.txt');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+    writeFileSync(file, 'edited\r\n');
+    writeFileSync(added, 'forced');
+    git('add', '-f', 'added.txt');
+    const point = await s.service.captureCheckpoint(id, {
+      checkpointId: 'raw',
+      label: 'Raw bytes',
+    });
+    const plan = () => s.service.planCheckpointRestore(id, point.checkpointId, point.manifestHash!);
+    const restore = (operationId: string, expectedTree: string) =>
+      s.service.restoreCheckpoint(id, {
+        operationId,
+        checkpointId: point.checkpointId,
+        manifestHash: point.manifestHash,
+        expectedTree,
+      });
+    writeFileSync(file, 'later\n');
+    writeFileSync(added, 'changed');
+    const preview = await plan();
+    expect.soft(preview.files.map((f) => f.path)).toContain('added.txt');
+    writeFileSync(file, 'later\r\n');
+    await expect(restore('expired_preview', preview.expectedTree)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+    const result = await restore('current_preview', (await plan()).expectedTree);
+    expect(result.state).toBe('applied');
+    expect(git('show', result.from + ':a.txt')).toBe('later\r\n');
+    expect(readFileSync(file, 'utf8')).toBe('edited\r\n');
+    expect(readFileSync(added, 'utf8')).toBe('forced');
+    expect(git('show', ':added.txt')).toBe('forced');
+  } finally {
+    await s.service.dispose();
+    s.db.close();
   }
 });

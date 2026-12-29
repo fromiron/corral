@@ -17,7 +17,7 @@ const unsupported: FileImage = { kind: 'unsupported', hash: null, mode: null };
 export async function observeOriginal(
   root: string,
   path: string,
-): Promise<{ image: FileImage; bytes: Buffer | null; entry?: string }> {
+): Promise<{ image: FileImage; bytes: Buffer | null; entry?: string; permissions?: number }> {
   try {
     if (safeRelative(path) !== path) return { image: unsupported, bytes: null };
     const parts = path.split('/');
@@ -44,6 +44,7 @@ export async function observeOriginal(
             mode: after.mode & 0o100 ? '100755' : '100644',
           },
           bytes,
+          permissions: after.mode & 0o777,
           entry: `${after.dev}:${after.ino}`,
         };
       }
@@ -53,6 +54,11 @@ export async function observeOriginal(
   }
   return { image: unsupported, bytes: null };
 }
+export const modeDetail = (mode?: number) =>
+  mode === undefined ? null : 'mode:' + mode.toString(8);
+export const originalMode = (detail: string | null) =>
+  detail && /^mode:[0-7]{1,3}$/.test(detail) ? Number.parseInt(detail.slice(5), 8) : undefined;
+
 type Entry = { mode: string; oid: string };
 export const treeEnv = {
   GIT_NO_LAZY_FETCH: '1',

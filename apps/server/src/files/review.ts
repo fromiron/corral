@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   type Clock,
@@ -9,7 +9,13 @@ import {
 import { type Db, ownsSessionRun, publishedWorkSessions } from '@corral/storage-sqlite';
 import { SHOWN_VERIFICATION } from '../background-checks/queue-read.ts';
 import { effectiveReviewDecisions } from './effective-review-decisions.ts';
-import { digest, observeOriginal, recordIntegrationBaseline } from './integration-files.ts';
+import {
+  digest,
+  modeDetail,
+  observeOriginal,
+  originalMode,
+  recordIntegrationBaseline,
+} from './integration-files.ts';
 import { ResultRefusal } from './run-result-bundle.ts';
 import { safeRelative, WorkspaceError, type WorkspaceService } from './service.ts';
 
@@ -127,7 +133,7 @@ ORDER BY s.pinned DESC, s.updated_at DESC, s.id`;
 async function originalState(
   root: string,
   rel: string,
-): Promise<{ kind: 'absent' } | { kind: 'file'; hash: string } | { kind: 'other' }> {
+): Promise<{ kind: 'absent' } | { kind: 'file'; hash: string; mode: number } | { kind: 'other' }> {
   const parts = rel.split('/');
   let current = root;
   for (const [index, part] of parts.entries()) {
@@ -141,18 +147,29 @@ async function originalState(
     if (info.isSymbolicLink()) return { kind: 'other' };
     if (index === parts.length - 1)
       return info.isFile()
-        ? { kind: 'file', hash: sha256(await readFile(current)) }
+        ? { kind: 'file', hash: sha256(await readFile(current)), mode: info.mode & 0o777 }
         : { kind: 'other' };
     if (!info.isDirectory()) return { kind: 'other' };
   }
   return { kind: 'absent' };
 }
 
-async function writeAtomically(full: string, bytes: Buffer) {
+async function writeAtomically(
+  full: string,
+  bytes: Buffer,
+  mode: number | undefined,
+  guard: () => void,
+) {
   await mkdir(dirname(full), { recursive: true });
   const temporary = join(dirname(full), `.${basename(full)}.corral-${randomUUID().slice(0, 8)}`);
-  await writeFile(temporary, bytes);
-  await rename(temporary, full);
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx', mode: mode ?? 0o644 });
+    if (mode !== undefined) await chmod(temporary, mode);
+    guard();
+    await rename(temporary, full);
+  } finally {
+    await rm(temporary, { force: true });
+  }
 }
 
 export class ReviewService {
@@ -418,6 +435,16 @@ export class ReviewService {
     };
   }
 
+  private approvalTarget(sessionId: string) {
+    const copy = this.copy(sessionId);
+    return digest({
+      target: this.files.workspaceTarget(sessionId),
+      base: copy.baseTree,
+      source: this.files.folderIdentity(copy.worktree),
+      original: this.files.folderIdentity(copy.root),
+    });
+  }
+
   decide(sessionId: string, input: ReviewDecisionRequest): string {
     const copy = this.copy(sessionId);
     const { expectedCopyGeneration, expectedComparison } = input;
@@ -437,23 +464,47 @@ export class ReviewService {
         'REVISION_CONFLICT',
         'The displayed Proof Brief comparison changed.',
       );
-    const id = `decision_${randomUUID().slice(0, 8)}`;
-    this.db
-      .prepare(
-        `INSERT INTO review_decisions (id, session_id, from_tree, to_tree, decision, note, created_at, review_copy_generation)
+    const target = this.approvalTarget(sessionId);
+    return this.db
+      .transaction(() => {
+        if (!input.runId && input.decision === 'approved') {
+          const latest = this.db
+            .prepare<
+              [string, string, string, number],
+              { id: string; decision: string; note: string }
+            >(
+              `SELECT id, decision, note FROM ${effectiveReviewDecisions}
+           WHERE session_id=? AND from_tree=? AND to_tree=? AND review_copy_generation=?
+           AND id NOT IN (SELECT decision_id FROM run_integration_decisions)
+           ORDER BY rowid DESC LIMIT 1`,
+            )
+            .get(sessionId, input.from, input.to, copy.copyGeneration);
+          if (
+            latest?.decision === 'approved' &&
+            latest.note === input.note &&
+            latest.id.endsWith('_' + target)
+          )
+            return latest.id;
+        }
+        const id = `decision_${randomUUID()}_${target}`;
+        this.db
+          .prepare(
+            `INSERT INTO review_decisions (id, session_id, from_tree, to_tree, decision, note, created_at, review_copy_generation)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        sessionId,
-        input.from,
-        input.to,
-        input.decision,
-        input.note.slice(0, 2000),
-        now(this.clock),
-        copy.pinnedHeadTree ? copy.copyGeneration : null,
-      );
-    return id;
+          )
+          .run(
+            id,
+            sessionId,
+            input.from,
+            input.to,
+            input.decision,
+            input.note.slice(0, 2000),
+            now(this.clock),
+            copy.copyGeneration,
+          );
+        return id;
+      })
+      .immediate();
   }
 
   private decision(sessionId: string, decisionId: string) {
@@ -467,6 +518,16 @@ export class ReviewService {
       throw new ResultRefusal('REVISION_CONFLICT', 'scope_mismatch');
     if (row.decision !== 'approved')
       throw new WorkspaceError('CAPABILITY_DENIED', 'only approved changes are applied');
+    const copy = this.copy(sessionId);
+    if (
+      Number(row.review_copy_generation) !== copy.copyGeneration ||
+      row.from_tree !== copy.baseTree ||
+      !decisionId.endsWith('_' + this.approvalTarget(sessionId))
+    )
+      throw new WorkspaceError(
+        'REVISION_CONFLICT',
+        'The approved working copy or original has changed.',
+      );
     return row;
   }
 
@@ -485,7 +546,7 @@ export class ReviewService {
     // The whole session's change: from the copy's starting point to the approved tree.
     const changed = await this.files.changedFileHashes(
       copy.worktree,
-      copy.baseTree,
+      String(decision.from_tree),
       String(decision.to_tree),
     );
     const plan: { file: PlanFile; expected: string | null; after: string | null }[] = [];
@@ -508,6 +569,7 @@ export class ReviewService {
         };
       plan.push({ file, expected, after });
     }
+    this.decision(sessionId, decisionId);
     return plan;
   }
 
@@ -557,6 +619,10 @@ export class ReviewService {
             continue;
           }
           record.run(id, file.path, file.action, expected, after, 'planned', null);
+          let mode: number | undefined;
+          const guard = () => {
+            this.decision(sessionId, decisionId);
+          };
           try {
             const target =
               file.action === 'write'
@@ -570,11 +636,13 @@ export class ReviewService {
               continue;
             }
             const full = join(copy.root, file.path);
+            mode = state.kind === 'file' ? state.mode : undefined;
+            guard();
             if (file.action === 'delete') await unlink(full);
             else {
               if (!target || sha256(target) !== after)
                 throw new Error('The approved file is unavailable.');
-              await writeAtomically(full, target);
+              await writeAtomically(full, target, mode, guard);
             }
           } catch (error) {
             settle.run(
@@ -587,7 +655,7 @@ export class ReviewService {
           }
           const { image } = await observeOriginal(copy.root, file.path);
           this.db.transaction(() => {
-            settle.run('applied', null, id, file.path);
+            settle.run('applied', modeDetail(mode), id, file.path);
             if (image.kind !== 'unsupported' && image.hash === after)
               recordIntegrationBaseline(
                 this.db,
@@ -657,7 +725,7 @@ export class ReviewService {
               ? 'pending'
               : 'unattempted'
             : outcome,
-        detail,
+        detail: outcome === 'applied' ? null : detail,
       })),
     };
   }
@@ -697,7 +765,17 @@ export class ReviewService {
         try {
           const base = await this.files.blob(copy.worktree, String(row.from_tree), file.path);
           const full = join(copy.root, file.path);
-          if (base) await writeAtomically(full, base);
+          const guard = () => {
+            this.decision(sessionId, String(row.decision_id));
+          };
+          guard();
+          if (base)
+            await writeAtomically(
+              full,
+              base,
+              originalMode(file.detail) ?? (state.kind === 'file' ? state.mode : undefined),
+              guard,
+            );
           else await unlink(full);
         } catch (error) {
           settle.run(
