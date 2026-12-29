@@ -72,7 +72,14 @@ vi.mock('./navigation.ts', () => ({
 }));
 // Every row renders: jsdom has no layout for the virtualizer to measure.
 vi.mock('@tanstack/react-virtual', () => ({
-  useVirtualizer: ({ count }: { count: number }) => ({
+  useVirtualizer: ({
+    count,
+    getScrollElement,
+  }: {
+    count: number;
+    getScrollElement: () => HTMLElement | null;
+  }) => ({
+    scrollOffset: getScrollElement()?.scrollTop ?? 0,
     getVirtualItems: () =>
       Array.from({ length: count }, (_, index) => ({
         index,
@@ -189,6 +196,35 @@ it('arrow keys, Home and End move through visible rows; Enter opens a file', asy
   });
   // A complete listing already holds every folder: expanding reads nothing more.
   expect(fixture.listFiles).not.toHaveBeenCalled();
+});
+
+it('moves focus with the tree Tab stop on a short scroll only while a row has focus', async () => {
+  fixture.files = {
+    ...fixture.files,
+    list: {
+      files: Array.from({ length: 24 }, (_, i) => file(`item-${i + 1}.txt`)),
+      truncated: false,
+    },
+  };
+  const { container, render } = await panel();
+  const list = tree(container);
+  const first = list?.querySelector<HTMLElement>('[role="treeitem"]');
+  if (!list || !first) throw new Error('File tree is missing');
+  await act(async () => first.focus());
+  list.scrollTop = 100;
+  await render();
+  expect(first.isConnected).toBe(true);
+  expect(focused()).toBe('item-5.txt');
+  expect(document.activeElement?.getAttribute('tabindex')).toBe('0');
+  const filter = container.querySelector<HTMLInputElement>(
+    `input[aria-label="${messages.Desktop.filterFiles}"]`,
+  );
+  if (!filter) throw new Error('File filter is missing');
+  await act(async () => filter.focus());
+  expect(document.activeElement).toBe(filter);
+  list.scrollTop = 200;
+  await render();
+  expect(document.activeElement).toBe(filter);
 });
 
 it('a truncated listing reads a folder only when it is expanded, and marks what was cut', async () => {

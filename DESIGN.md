@@ -84,6 +84,7 @@ Keep ligatures off where exact code characters matter.
   and `rounded-full` for dots, avatars and composer chips.
 - Take elevation from `shadow-surface-1` to `shadow-surface-8`, paired with the surface of the same number.
 - Respect system colors. Keep input boundaries, selected states and focus visible in forced colors.
+  They drop shadows, so mark a selection with a border or an outline.
   Input hints must leave the draft and controls unobstructed.
 
 ## Components
@@ -117,6 +118,7 @@ Keep the description available to screen readers even while closed. Escape dismi
 Keep the kit's motion tiers: `duration-(--duration-fast)`, `-moderate` and `-slow` with `ease-(--ease-out-soft)`,
 and the matching [springs](packages/react/src/lib/springs.ts). Loops use the classes in
 [effects.css](packages/react/src/effects.css), such as `pulse-soft`. The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
+Read the setting with the kit's [hook](packages/react/src/hooks/use-reduced-motion.ts), which also follows a change on an open screen.
 Switches and sliders track the pointer during drag and settle immediately with reduced motion.
 Preserve keyboard alternatives, IME composition and recovery paths. Recheck focus, contrast and reflow in the actual UI,
 including dark and forced colors. Use observable interactions for regression tests.

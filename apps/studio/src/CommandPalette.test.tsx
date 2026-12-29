@@ -453,7 +453,8 @@ it('lists shortcuts with a keycap per key, and names a key button by the keys it
   const stash = [...container.querySelectorAll('dt')].find(
     (term) => term.textContent === 'Stash or restore the draft',
   );
-  expect(stash?.closest('section')?.querySelector('h3')?.textContent).toBe('Request input');
+  // On the settings page the groups come straight under the page's h1.
+  expect(stash?.closest('section')?.querySelector('h2')?.textContent).toBe('Request input');
   expect(stash?.nextElementSibling?.textContent).toBe('Ctrl+S');
   expect(stash?.nextElementSibling?.querySelector('button')).toBeNull();
 });

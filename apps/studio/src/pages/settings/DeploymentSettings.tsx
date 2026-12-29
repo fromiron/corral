@@ -37,6 +37,8 @@ export function DeploymentSettings({
   const t = useTranslations('Deployment');
   const [draft, setDraft] = useState(empty);
   const [opened, setOpened] = useState(empty);
+  const [openedConfig, setOpenedConfig] = useState<ProjectToolConfigRevision | null | undefined>();
+  const removeConfig = useRef<ProjectToolConfigRevision | null | undefined>(undefined);
   const [editing, setEditing] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const add = useRef<HTMLButtonElement>(null);
@@ -59,17 +61,23 @@ export function DeploymentSettings({
       setBusy(false);
     }
   }
-  async function save(deployments: RegisteredDeployment[]) {
-    const next = await api.saveProjectTools(projectId, config?.revision ?? 0, {
-      ...projectToolValues(config),
+  async function save(
+    deployments: RegisteredDeployment[],
+    base: ProjectToolConfigRevision | null = config,
+  ) {
+    const next = await api.saveProjectTools(projectId, base?.revision ?? 0, {
+      ...projectToolValues(base),
       deployments,
     });
     onChange(next);
     setDraft(empty);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setEditing(null);
     setNotice(t('saved'));
   }
   async function saveDraft() {
+    const base = openedConfig === undefined ? config : openedConfig;
     return work(async () => {
       const parsed = RegisteredDeployment.safeParse({
         id: draft.id.trim(),
@@ -81,12 +89,12 @@ export function DeploymentSettings({
         timeoutMs: Number(draft.seconds) * 1000,
       });
       if (!parsed.success) throw new Error(t('invalid'));
-      if (!editing && config?.deployments?.some((item) => item.id === parsed.data.id))
+      if (!editing && base?.deployments?.some((item) => item.id === parsed.data.id))
         throw new Error(t('duplicate'));
-      await save([
-        ...(config?.deployments ?? []).filter((item) => item.id !== editing),
-        parsed.data,
-      ]);
+      await save(
+        [...(base?.deployments ?? []).filter((item) => item.id !== editing), parsed.data],
+        base,
+      );
     });
   }
   async function submitDialog() {
@@ -95,6 +103,8 @@ export function DeploymentSettings({
   function closeDialog() {
     setDialogOpen(false);
     setDraft(empty);
+    setOpened(empty);
+    setOpenedConfig(undefined);
     setEditing(null);
     setError('');
   }
@@ -113,6 +123,8 @@ export function DeploymentSettings({
             setError('');
             setNotice('');
             setEditing(null);
+            setOpened(empty);
+            setOpenedConfig(config);
             setDraft(empty);
             setDialogOpen(true);
           }}
@@ -145,12 +157,24 @@ export function DeploymentSettings({
                   seconds: String(profile.timeoutMs / 1000),
                 };
                 setOpened(values);
+                setOpenedConfig(config);
                 setDraft(values);
                 setDialogOpen(true);
               }}
+              onPrepareRemove={() => {
+                removeConfig.current = config;
+              }}
+              onCancelRemove={() => {
+                removeConfig.current = undefined;
+              }}
               onRemove={async () => {
+                const base = removeConfig.current === undefined ? config : removeConfig.current;
+                removeConfig.current = undefined;
                 const saved = await work(() =>
-                  save(deployments.filter((item) => item.id !== profile.id)),
+                  save(
+                    (base?.deployments ?? []).filter((item) => item.id !== profile.id),
+                    base,
+                  ),
                 );
                 if (saved) add.current?.focus();
               }}
@@ -238,11 +262,15 @@ function DeploymentRow({
   profile,
   busy,
   onEdit,
+  onPrepareRemove,
+  onCancelRemove,
   onRemove,
 }: {
   profile: RegisteredDeployment;
   busy: boolean;
   onEdit: () => void;
+  onPrepareRemove?: () => void;
+  onCancelRemove?: () => void;
   onRemove: () => void;
 }) {
   const t = useTranslations('Deployment');
@@ -273,6 +301,8 @@ function DeploymentRow({
           title={t('removeTitle', { name: profile.name })}
           cancelLabel={t('cancel')}
           disabled={busy}
+          onOpen={onPrepareRemove}
+          onCancel={onCancelRemove}
           onConfirm={onRemove}
         />
       </SettingsRowActions>

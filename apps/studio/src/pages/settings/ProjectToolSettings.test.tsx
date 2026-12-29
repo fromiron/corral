@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
-import type { HarnessApi } from '@corral/client';
+import { ApiError, type HarnessApi } from '@corral/client';
 import type { ProjectToolConfig, ProjectToolConfigRevision } from '@corral/contracts';
-import { act } from 'react';
+import { act, useCallback } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it, vi } from 'vitest';
-import { ProjectToolSettings } from './ProjectToolSettings.tsx';
+import { afterEach, assert, expect, it, vi } from 'vitest';
+import { WorkFolderSection } from '../FilesViews.tsx';
+import { ProjectToolSettings, WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 
 // What the screen tells the unsaved-changes guard: the guard itself needs the settings frame.
 const forms = vi.hoisted(() => ({ dirty: [] as boolean[] }));
 vi.mock('use-intl', () => ({
-  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+  useTranslations: (namespace: string) =>
+    useCallback((key: string) => `${namespace}.${key}`, [namespace]),
 }));
-vi.mock('../../services.tsx', () => ({ useServices: () => ({}) }));
-vi.mock('../FilesViews.tsx', () => ({ WORKSPACE_CHANGED: 'corral:workspace-changed' }));
+const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsForm: (form: { dirty: boolean }) => {
     forms.dirty.push(form.dirty);
@@ -57,6 +59,7 @@ it('editing language tools preserves deployment configuration with the same revi
   );
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
@@ -137,9 +140,10 @@ const toolConfig = (lspServers: (typeof languageServer)[]) => ({
 const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const unmount of unmounts.splice(0)) await unmount();
+  services.current = {};
   vi.unstubAllGlobals();
 });
-async function show(config: ReturnType<typeof toolConfig>, api: Partial<HarnessApi>) {
+function mount() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
@@ -153,31 +157,44 @@ async function show(config: ReturnType<typeof toolConfig>, api: Partial<HarnessA
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () =>
-    root.render(
-      <ProjectToolSettings
-        api={api as HarnessApi}
-        projectId="project"
-        config={config as unknown as ProjectToolConfigRevision}
-        onChange={() => {}}
-      />,
-    ),
-  );
-  return container;
+  return { container, root };
+}
+async function show(config: ProjectToolConfigRevision, api: Partial<HarnessApi>) {
+  const { container, root } = mount();
+  const render = (next: ProjectToolConfigRevision) =>
+    act(async () =>
+      root.render(
+        <ProjectToolSettings
+          api={api as HarnessApi}
+          projectId={next.projectId}
+          config={next}
+          onChange={() => {}}
+        />,
+      ),
+    );
+  await render(config);
+  return { container, render };
 }
 const buttonNamed = (within: ParentNode, name: string) =>
   [...within.querySelectorAll<HTMLButtonElement>('button')].find(
     (button) => button.textContent === name,
   );
+const clickNamed = (within: ParentNode, name: string) => {
+  const button = buttonNamed(within, name);
+  assert(button, name);
+  return act(async () => button.click());
+};
 /** The controls a person can reach in a row as it stands: nothing inside a closed fold. */
 const reachable = (row: Element) =>
   [...row.querySelectorAll<HTMLButtonElement>('button')]
     .filter((button) => !button.closest('[inert]') && !button.hasAttribute('aria-expanded'))
     .map((button) => button.textContent);
 async function fill(within: ParentNode, label: string, value: string) {
-  const field = [...within.querySelectorAll('label')]
-    .find((candidate) => candidate.textContent?.startsWith(label))
-    ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+  const field =
+    within.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`) ??
+    [...within.querySelectorAll('label')]
+      .find((candidate) => candidate.textContent?.startsWith(label))
+      ?.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
   if (!field) throw new Error(`No field ${label}`);
   const prototype =
     field instanceof HTMLTextAreaElement
@@ -198,7 +215,7 @@ it('opens no empty language server form, and adds a server from the dialog the l
       revision: 4,
     }),
   );
-  const container = await show(config, { saveProjectTools } as Partial<HarnessApi>);
+  const { container } = await show(config, { saveProjectTools } as Partial<HarnessApi>);
   expect(document.body.textContent).not.toContain('Harness.lspId');
   await act(async () => buttonNamed(container, 'Harness.addLsp')?.click());
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -218,13 +235,165 @@ it('opens no empty language server form, and adds a server from the dialog the l
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
+async function registeredCheck() {
+  const { container, root } = mount();
+  let revision = 7;
+  let check = { id: 'check_1', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 42000 };
+  const replace = () => {
+    revision++;
+    check = { ...check, argv: ['pnpm', 'lint'] };
+  };
+  const inspect = vi.fn(async () => ({
+    command: check,
+    configRevision: revision,
+    fingerprint: String(revision).repeat(64),
+    trustedAt: null,
+  }));
+  const configure = vi.fn(async () => replace());
+  const waitForBinding = vi.fn<() => Promise<void>>();
+  const binding = async () => {
+    await waitForBinding();
+    return {
+      bindingId: 'binding_1',
+      projectId: 'project',
+      path: '/folder',
+      isGit: true,
+      checksRevision: revision,
+      verifyCommands: [check],
+    };
+  };
+  services.current = {
+    mode: 'server',
+    workspaces: { binding, configure },
+    harnesses: {
+      projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
+      inspectProjectTool: inspect,
+    },
+  };
+  await act(async () =>
+    root.render(
+      <>
+        <WorkFolderSection projectId="project" />
+        <WorkspaceToolSettings projectId="project" />
+      </>,
+    ),
+  );
+  const row = container.querySelector<HTMLElement>('ul[aria-label="Harness.projectChecks"] li');
+  const control = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  const field = container.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Files.checksHeading"]',
+  );
+  assert(row && control && field);
+  const toggle = () => act(async () => control.click());
+  const edit = (value: string) => fill(container, 'Files.checksHeading', value);
+  const save = () => clickNamed(container, 'Files.saveChecks');
+  const discard = () => clickNamed(container, 'Files.checkConflict.discard');
+  return { field, edit, save, discard, row, toggle, replace, configure, waitForBinding, inspect };
+}
+
+it('hides the previous fingerprint while the saved binding is still loading', async () => {
+  const { field, edit, save, row, toggle, waitForBinding } = await registeredCheck();
+  await toggle();
+  expect(row.textContent).toContain('7'.repeat(64));
+  await edit('Unit = pnpm lint');
+  const held = Promise.withResolvers<void>();
+  waitForBinding.mockReturnValueOnce(held.promise);
+  try {
+    await save();
+    expect(field.matches(':disabled')).toBe(true);
+    expect(row.textContent).not.toContain('7'.repeat(64));
+    expect(row.textContent).not.toContain('pnpm test');
+  } finally {
+    await act(async () => held.resolve());
+  }
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.textContent).toContain('pnpm lint');
+});
+
+it('refreshes an expanded command and fingerprint when discarding a conflicting draft', async () => {
+  const { field, edit, save, discard, row, toggle, replace, configure } = await registeredCheck();
+  await toggle();
+  expect(row.textContent).toContain('7'.repeat(64));
+  await edit('Unit = pnpm build');
+  replace();
+  configure.mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'changed'));
+  await save();
+  await discard();
+  expect(field.value).toBe('Unit = pnpm lint');
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.textContent).not.toContain('7'.repeat(64));
+});
+
+it('refreshes the parent when inspection finds a newer tool revision', async () => {
+  const { row, toggle, replace } = await registeredCheck();
+  replace();
+  await toggle();
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
+  expect(row.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('recovers when Read again finds a newer revision after an inspection failure', async () => {
+  const { row, toggle, replace, inspect } = await registeredCheck();
+  inspect.mockRejectedValueOnce(new Error('offline'));
+  await toggle();
+  expect(row.querySelector('[role="alert"]')?.textContent).toBe('Harness.launchUnread');
+  replace();
+  await clickNamed(row, 'Harness.readLaunchAgain');
+  expect(row.textContent).toContain('pnpm lint');
+  expect(row.textContent).toContain('8'.repeat(64));
+});
+
+it('ignores a late inspection after the same check changes and never reuses it across projects', async () => {
+  const config = (projectId: string, revision: number, flag: string) => ({
+    ...toolConfig([]),
+    projectId,
+    revision,
+    checks: [{ id: 'unit', name: 'Unit', argv: ['node', flag], timeoutMs: 1000 }],
+  });
+  const initial = config('first', 1, '--version');
+  const saved = config('first', 2, '--help');
+  const other = config('other', 2, '--check');
+  const launch = (value: ProjectToolConfigRevision, fingerprint: string) => ({
+    command: value.checks[0]!,
+    configRevision: value.revision,
+    fingerprint: fingerprint.repeat(64),
+    trustedAt: null,
+  });
+  const pending = Promise.withResolvers<ReturnType<typeof launch>>();
+  const inspectProjectTool = vi
+    .fn<HarnessApi['inspectProjectTool']>()
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(launch(saved, 'b'))
+    .mockResolvedValueOnce(launch(other, 'c'));
+  const { container, render } = await show(initial, { inspectProjectTool });
+  const toggle = () =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>('li button[aria-expanded]')!.click(),
+    );
+  await toggle();
+  await render(saved);
+  await act(async () => pending.resolve(launch(initial, 'a')));
+  expect(container.textContent).toContain('node --help');
+  expect(container.textContent).toContain('b'.repeat(64));
+  expect(container.textContent).not.toContain('a'.repeat(64));
+  await toggle();
+  await render(other);
+  await toggle();
+  expect(container.textContent).toContain('node --check');
+  expect(container.textContent).toContain('c'.repeat(64));
+  expect(container.textContent).not.toContain('b'.repeat(64));
+});
+
 it("reads a tool's command when its row first opens, and keeps edit and remove in the details", async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
-  const container = await show(toolConfig([languageServer]), {
+  const { container } = await show(toolConfig([languageServer]), {
     inspectProjectTool,
   } as unknown as Partial<HarnessApi>);
   const row = container.querySelector('li');
@@ -246,10 +415,11 @@ it("reads a tool's command when its row first opens, and keeps edit and remove i
 it('opening a saved language server to edit it is not an unsaved change until a field changes', async () => {
   const inspectProjectTool = vi.fn(async () => ({
     command: { argv: ['typescript-language-server', '--stdio'] },
+    configRevision: 3,
     fingerprint: 'f'.repeat(64),
     trustedAt: null,
   }));
-  const container = await show(toolConfig([languageServer]), {
+  const { container } = await show(toolConfig([languageServer]), {
     inspectProjectTool,
   } as unknown as Partial<HarnessApi>);
   const toggle = container.querySelector<HTMLButtonElement>('li button[aria-expanded]');
@@ -261,4 +431,354 @@ it('opening a saved language server to edit it is not an unsaved change until a 
   expect(forms.dirty).not.toContain(true);
   await fill(dialog, 'Harness.lspName', 'Renamed');
   expect(forms.dirty).toContain(true);
+});
+
+it('keeps an open language server edit bound to its opening revision across automatic refreshes', async () => {
+  const { container, root } = mount();
+  let revision = 2;
+  let servers = [{ ...languageServer, argv: ['node', '--version'] }];
+  const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+  const inspectDeferred = Promise.withResolvers<{
+    command: typeof check;
+    configRevision: number;
+    fingerprint: string;
+    trustedAt: null;
+  }>();
+  const saveProjectTools = vi.fn(async (_project: string, expectedRevision: number) => {
+    if (expectedRevision !== revision) throw new ApiError(409, 'REVISION_CONFLICT', 'stale');
+    return { ...toolConfig(servers), revision: revision + 1, checks: [check] };
+  });
+  services.current = {
+    mode: 'server',
+    harnesses: {
+      projectTools: async () => ({
+        ...toolConfig(servers),
+        revision,
+        checks: [check],
+      }),
+      inspectProjectTool: vi.fn(async (_project: string, kind: string) => {
+        if (kind === 'check') return inspectDeferred.promise;
+        const [server] = servers;
+        assert(server);
+        return {
+          command: server,
+          configRevision: revision,
+          fingerprint: 'a'.repeat(64),
+          trustedAt: null,
+        };
+      }),
+      saveProjectTools,
+    },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  const lspToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectLsp"] button[aria-expanded]',
+  );
+  assert(checkToggle && lspToggle);
+  await act(async () => checkToggle.click());
+  await act(async () => lspToggle.click());
+  await clickNamed(container, 'Harness.editTool');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog);
+  await fill(dialog, 'Harness.lspName', 'Renamed');
+  revision = 3;
+  servers = [{ ...languageServer, argv: ['node', '--help'] }];
+  await act(async () =>
+    inspectDeferred.resolve({
+      command: check,
+      configRevision: 3,
+      fingerprint: 'b'.repeat(64),
+      trustedAt: null,
+    }),
+  );
+  await clickNamed(dialog, 'Harness.saveLsp');
+  expect(saveProjectTools).toHaveBeenCalledWith(
+    'project',
+    2,
+    expect.objectContaining({
+      lspServers: [expect.objectContaining({ name: 'Renamed', argv: ['node', '--version'] })],
+    }),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('stale');
+});
+
+it('preserves an open language server draft and offers retry when automatic refresh fails', async () => {
+  const { container, root } = mount();
+  let revision = 2;
+  let failRefresh = false;
+  const projectTools = vi.fn(async () => {
+    if (failRefresh) throw new Error('network failed');
+    return {
+      ...toolConfig([languageServer]),
+      revision,
+      checks: [{ id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 }],
+    };
+  });
+  const inspectProjectTool = vi.fn(async (_project: string, kind: string) => ({
+    command:
+      kind === 'check'
+        ? { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 }
+        : languageServer,
+    configRevision: revision,
+    fingerprint: 'a'.repeat(64),
+    trustedAt: null,
+  }));
+  services.current = {
+    mode: 'server',
+    harnesses: { projectTools, inspectProjectTool },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const lspToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectLsp"] button[aria-expanded]',
+  );
+  assert(lspToggle);
+  await act(async () => lspToggle.click());
+  await clickNamed(container, 'Harness.editTool');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog);
+  await fill(dialog, 'Harness.lspName', 'Unsaved draft name');
+  revision = 3;
+  failRefresh = true;
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  assert(checkToggle);
+  await act(async () => checkToggle.click());
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  const nameField = [...dialog.querySelectorAll('label')]
+    .find((candidate) => candidate.textContent?.startsWith('Harness.lspName'))
+    ?.querySelector<HTMLInputElement>('input');
+  expect(nameField?.value).toBe('Unsaved draft name');
+  expect(container.textContent).toContain('Harness.loadFailed');
+  failRefresh = false;
+  await clickNamed(container, 'Files.retry');
+  expect(container.textContent).not.toContain('Harness.loadFailed');
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(nameField?.value).toBe('Unsaved draft name');
+});
+
+it('refreshes the parent configuration when Read again is pressed on a check removed elsewhere', async () => {
+  const { container, root } = mount();
+  let checks = [{ id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 }];
+  services.current = {
+    mode: 'server',
+    harnesses: {
+      projectTools: vi.fn(async () => ({
+        ...toolConfig([]),
+        revision: checks.length ? 2 : 3,
+        checks,
+      })),
+      inspectProjectTool: vi.fn(async () => {
+        throw new ApiError(400, 'TARGET_NOT_FOUND', 'missing');
+      }),
+    },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  assert(checkToggle);
+  await act(async () => checkToggle.click());
+  checks = [];
+  await clickNamed(container, 'Harness.readLaunchAgain');
+  expect(container.querySelector('ul[aria-label="Harness.projectChecks"]')).toBeNull();
+});
+
+it('keeps an open setup draft bound to its opening binding and setupRevision across automatic refresh', async () => {
+  for (const scenario of [
+    { nextBindingId: 'binding_1', startSetupRevision: 0, nextSetupRevision: 1 },
+    { nextBindingId: 'binding_2', startSetupRevision: 1, nextSetupRevision: 1 },
+  ]) {
+    const { container, root } = mount();
+    let bindingId = 'binding_1';
+    let revision = 1;
+    let setupRevision = scenario.startSetupRevision;
+    let setupCommand: string | null = 'echo initial';
+    const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+    const configure = vi.fn(async () => {});
+    services.current = {
+      mode: 'server',
+      workspaces: {
+        binding: async () => ({
+          bindingId,
+          projectId: 'project',
+          path: '/folder',
+          isGit: true,
+          checksRevision: revision,
+          verifyCommands: [check],
+          setupCommand,
+          setupRevision,
+        }),
+        configure,
+      },
+      harnesses: {
+        projectTools: async () => ({ ...toolConfig([]), revision, checks: [check] }),
+        inspectProjectTool: async () => ({
+          command: check,
+          configRevision: revision,
+          fingerprint: String(revision).repeat(64),
+          trustedAt: null,
+        }),
+      },
+    };
+    await act(async () =>
+      root.render(
+        <>
+          <WorkFolderSection projectId="project" />
+          <WorkspaceToolSettings projectId="project" />
+        </>,
+      ),
+    );
+    await fill(container, 'Files.setupHeading', 'echo window-a');
+    bindingId = scenario.nextBindingId;
+    revision = 2;
+    setupRevision = scenario.nextSetupRevision;
+    setupCommand = 'echo window-b';
+    const checkToggle = container.querySelector<HTMLButtonElement>(
+      'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+    );
+    assert(checkToggle);
+    await act(async () => checkToggle.click());
+    await clickNamed(container, 'Files.saveSetup');
+    expect(configure).toHaveBeenCalledWith('project', {
+      setupCommand: 'echo window-a',
+      setupRevision: scenario.startSetupRevision,
+      expectedBindingId: 'binding_1',
+    });
+    await act(async () => root.unmount());
+  }
+});
+
+it('binds open LSP and deployment removal confirmations to their opening revision', async () => {
+  const { container, root } = mount();
+  let revision = 2;
+  const deployment = {
+    id: 'prod',
+    name: 'Prod',
+    environment: 'production',
+    argv: ['deploy', '--v1'],
+    readbackArgv: ['status'],
+    envRefs: [],
+    timeoutMs: 30000,
+  };
+  const check = { id: 'check_1', name: 'Unit', argv: ['node', '--version'], timeoutMs: 30000 };
+  const inspectDeferred = Promise.withResolvers<{
+    command: typeof check;
+    configRevision: number;
+    fingerprint: string;
+    trustedAt: null;
+  }>();
+  const saveProjectTools = vi.fn(async (_project: string, expectedRevision: number) => {
+    if (expectedRevision !== revision) throw new ApiError(409, 'REVISION_CONFLICT', 'stale');
+    return { ...toolConfig([]), revision: revision + 1, checks: [check] };
+  });
+  services.current = {
+    mode: 'server',
+    harnesses: {
+      projectTools: async () => ({
+        ...toolConfig([languageServer]),
+        deployments: [deployment],
+        revision,
+        checks: [check],
+      }),
+      inspectProjectTool: vi.fn(async (_project: string, kind: string) => {
+        if (kind === 'check') return inspectDeferred.promise;
+        return {
+          command: languageServer,
+          configRevision: revision,
+          fingerprint: 'a'.repeat(64),
+          trustedAt: null,
+        };
+      }),
+      saveProjectTools,
+    },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const checkToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectChecks"] button[aria-expanded]',
+  );
+  const lspToggle = container.querySelector<HTMLButtonElement>(
+    'ul[aria-label="Harness.projectLsp"] button[aria-expanded]',
+  );
+  assert(checkToggle && lspToggle);
+  await act(async () => checkToggle.click());
+  await act(async () => lspToggle.click());
+  await clickNamed(container, 'Harness.removeTool');
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog);
+  revision = 3;
+  await act(async () =>
+    inspectDeferred.resolve({
+      command: check,
+      configRevision: 3,
+      fingerprint: 'b'.repeat(64),
+      trustedAt: null,
+    }),
+  );
+  await clickNamed(dialog, 'Harness.removeTool');
+  expect(saveProjectTools).toHaveBeenCalledWith('project', 2, expect.any(Object));
+});
+
+it('suppresses outdated check commands and fingerprints when automatic refresh fails', async () => {
+  const { container, root } = mount();
+  let revision = 7;
+  let argv = ['node', '--version'];
+  let failTools = false;
+  const check = () => ({ id: 'check_1', name: 'Unit', argv, timeoutMs: 30000 });
+  services.current = {
+    mode: 'server',
+    workspaces: {
+      binding: async () => ({
+        bindingId: 'binding_1',
+        projectId: 'project',
+        path: '/folder',
+        isGit: true,
+        checksRevision: revision,
+        verifyCommands: [check()],
+      }),
+      configure: async () => {
+        revision = 8;
+        argv = ['node', '--help'];
+      },
+    },
+    harnesses: {
+      projectTools: async () => {
+        if (failTools) throw new Error('refresh failed');
+        return { ...toolConfig([]), revision, checks: [check()] };
+      },
+      inspectProjectTool: async () => ({
+        command: check(),
+        configRevision: revision,
+        fingerprint: String(revision).repeat(64),
+        trustedAt: null,
+      }),
+    },
+  };
+  await act(async () =>
+    root.render(
+      <>
+        <WorkFolderSection projectId="project" />
+        <WorkspaceToolSettings projectId="project" />
+      </>,
+    ),
+  );
+  const row = container.querySelector<HTMLElement>('ul[aria-label="Harness.projectChecks"] li');
+  const control = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  assert(row && control);
+  await act(async () => control.click());
+  expect(row.textContent).toContain('node --version');
+  expect(row.textContent).toContain('7'.repeat(64));
+  await fill(container, 'Files.checksHeading', 'Unit = node --help');
+  failTools = true;
+  await clickNamed(container, 'Files.saveChecks');
+  expect(row.textContent).not.toContain('node --version');
+  expect(row.textContent).not.toContain('7'.repeat(64));
+  expect(row.textContent).toContain('Harness.launchUnread');
+  failTools = false;
+  await clickNamed(container, 'Files.retry');
+  expect(row.textContent).toContain('node --help');
+  expect(row.textContent).toContain('8'.repeat(64));
 });

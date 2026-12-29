@@ -141,7 +141,11 @@ export function useMeetingAnswersRead(
   }, [repository, sessionId, markRead]);
 }
 
-type SettleReceipt = UndoneSettle & { undoRevision?: number; pinnedBefore?: boolean };
+type SettleReceipt = UndoneSettle & {
+  undoRevision?: number;
+  pinnedBefore?: boolean;
+  titleOnly?: boolean;
+};
 const receipts = new WeakMap<SettleApi, Map<string, SettleReceipt>>();
 const listeners = new Set<() => void>();
 const subscribeUndo = (listener: () => void) => {
@@ -160,27 +164,36 @@ function recordSettle(api: SettleApi, id: string, receipt?: SettleReceipt) {
 }
 
 export function useSessionSettleReceipts(api: SettleApi | null) {
-  return useSyncExternalStore(
+  const rows = useSyncExternalStore(
     subscribeUndo,
     () => (api ? receipts.get(api) : undefined),
     () => undefined,
   );
+  return useMemo(
+    () => rows && new Map([...rows].filter(([, receipt]) => !receipt.titleOnly)),
+    [rows],
+  );
 }
 
 export function useSessionSettle(
-  api: SettleApi,
+  api: SettleApi | null,
   sessionId: string,
   revision: number,
   pinnedBefore?: boolean,
+  origin: 'sidebar' | 'title' = 'sidebar',
 ) {
   const receipt = useSyncExternalStore(
     subscribeUndo,
-    () => receipts.get(api)?.get(sessionId),
+    () => {
+      const row = api ? receipts.get(api)?.get(sessionId) : undefined;
+      return origin === 'sidebar' && row?.titleOnly ? undefined : row;
+    },
     () => undefined,
   );
   const token = receipt?.undoRevision;
   const undoRevision = token !== undefined && revision <= token ? token : null;
   const set = async (settled: boolean) => {
+    if (!api) return;
     const expectedRevision = Math.max(revision, receipt?.revision ?? 0);
     const result = await api.settleSession(sessionId, {
       settled,
@@ -193,15 +206,17 @@ export function useSessionSettle(
         triage,
         undoRevision: newToken,
         pinnedBefore,
+        titleOnly: settled && origin === 'title',
       });
     return result;
   };
   return {
     undoRevision,
+    settled: receipt && receipt.revision > revision ? Boolean(receipt.triage?.settled) : undefined,
     settle: () => set(true),
     activate: () => set(false),
     async undo() {
-      if (undoRevision === null)
+      if (!api || undoRevision === null)
         throw new ApiError(409, 'REVISION_CONFLICT', 'Settle undo is no longer available');
       try {
         const result = await api.undoSessionSettle(sessionId, undoRevision);
@@ -209,7 +224,14 @@ export function useSessionSettle(
           recordSettle(api, sessionId, { ...result, pinnedBefore: receipt?.pinnedBefore });
         return result;
       } catch (error) {
-        if (receipts.get(api)?.get(sessionId) === receipt) recordSettle(api, sessionId);
+        if (
+          error instanceof ApiError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          ['REVISION_CONFLICT', 'TARGET_NOT_FOUND', 'SCHEMA_INVALID'].includes(error.code) &&
+          receipts.get(api)?.get(sessionId) === receipt
+        )
+          recordSettle(api, sessionId);
         throw error;
       }
     },

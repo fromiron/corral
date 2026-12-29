@@ -1612,6 +1612,7 @@
     "deleteApplied": "원본 폴더에 {count, plural, other {#번}} 반영한 변경은 폴더에 남습니다. Corral에서 더는 되돌릴 수 없습니다.",
     "deleteSourceCheckpoints": "원본 폴더 체크포인트 {count, plural, other {#개}}. Corral에서 원본 폴더를 그 시점으로 복원할 수 없게 됩니다.",
     "deleteDraft": "이 브라우저의 보내지 않은 입력",
+    "deleteDraftChanged": "다른 탭에서 보내지 않은 초안이나 첨부가 바뀌었습니다. 바뀐 목록을 확인한 뒤 삭제하려면 ‘대화 삭제’를 다시 누르세요.",
     "deleteHandoffDraft": "이 브라우저의 보내지 않은 인계 초안 {count, plural, other {#개}}",
     "deleteStop": "끝나지 않은 실행 멈추기",
     "deleteUnfinished": "끝나지 않은 실행이 {count, plural, other {#개}} 있습니다. 지우기 전에 멈추세요.",
@@ -2359,6 +2360,7 @@
   },
   "Workbench": {
     "sidebar": "프로젝트와 대화",
+    "sidebarArea": "사이드바",
     "collapseSidebar": "사이드바 숨기기",
     "expandSidebar": "사이드바 보이기",
     "skipToMain": "본문으로 건너뛰기",
@@ -2484,6 +2486,7 @@
     "tabNavigation": "탭 이동",
     "localFirst": "로컬 프로젝트. 내가 고른 모델. 내 작업.",
     "releases": "릴리스 확인",
+    "releasesOnGitHub": "GitHub 릴리스 확인",
     "activity": "작업 기록",
     "result": "결과",
     "sessionDetails": "대화 정보",
@@ -5081,6 +5084,7 @@
   "SessionPanel": {
     "label": "패널",
     "sourceFolderSuffix": "프로젝트 원본 폴더",
+    "worktreeSuffix": "워크트리",
     "opened": "{name} 열림",
     "tabs": "패널 탭",
     "toggle": "패널 여닫기",
@@ -5625,7 +5629,7 @@
     "draft": "이 파일에 미저장 초안이 있습니다. 저장하거나 버린 뒤 검색 결과로 이동하세요.",
     "unavailable": "검색을 완료하지 못했습니다.",
     "openFailed": "검색 결과를 열지 못했습니다.",
-    "open": "{path}:{line} 열기",
+    "open": "{path}:{line}:{column} 열기",
     "needsCopyPreparation": "파일 내용을 검색하려면 먼저 워크트리를 준비하세요.",
     "prepareCopy": "워크트리 준비",
     "selectCopy": "워크트리 선택"

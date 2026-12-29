@@ -55,6 +55,7 @@ export function useBinding(projectId: string | null) {
     failed: string | null;
   } | null>(null);
   const latest = useRef(0);
+  const pending = useRef<Promise<void> | null>(null);
   const reload = useCallback(async () => {
     const request = ++latest.current;
     let binding: WorkspaceBindingView | null | undefined = null;
@@ -70,9 +71,11 @@ export function useBinding(projectId: string | null) {
     if (request === latest.current) setRead({ projectId, binding, failed });
   }, [workspaces, projectId]);
   useEffect(() => {
-    void reload();
     // Linking, unlinking or trusting elsewhere (settings overlay) changes what this shows.
-    const changed = () => void reload();
+    const changed = () => {
+      pending.current = reload();
+    };
+    changed();
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => {
       window.removeEventListener(WORKSPACE_CHANGED, changed);
@@ -80,21 +83,27 @@ export function useBinding(projectId: string | null) {
     };
   }, [reload]);
   const current = read && read.projectId === projectId ? read : null;
-  return { binding: current?.binding, failed: current?.failed ?? null, reload };
+  const refreshWorkspace = async () => {
+    readWorkspaceAgain();
+    await pending.current;
+  };
+  return { binding: current?.binding, failed: current?.failed ?? null, refreshWorkspace };
 }
 
 /** The project's linked folder and its checks (project page). */
 export function WorkFolderSection({ projectId }: { projectId: string }) {
   const t = useTranslations('Files');
   const { workspaces, mode } = useServices();
-  const { binding, failed, reload } = useBinding(projectId);
+  const { binding, failed, refreshWorkspace } = useBinding(projectId);
   const [path, setPath] = useState(mode === 'browser' ? 'demo://example-repo' : '');
   const [checks, setChecks] = useState<{ draft: string; binding: WorkspaceBindingView } | null>(
     null,
   );
   const [conflicted, setConflicted] = useState(false);
   const candidates = useCheckCandidates(projectId, binding);
-  const [setup, setSetup] = useState<string | null>(null);
+  const [setup, setSetup] = useState<{ draft: string; bindingId: string; revision: number } | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const target = useSettingsRowTarget();
@@ -127,8 +136,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
     setError(null);
     try {
       await runSettingsTask(work);
-      await reload();
-      window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+      await refreshWorkspace();
     } catch (failure) {
       setError(await explain(failure));
     } finally {
@@ -266,7 +274,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 },
                 (failure) =>
                   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT'
-                    ? reload().then(() => {
+                    ? refreshWorkspace().then(() => {
                         setConflicted(true);
                         return null;
                       })
@@ -285,9 +293,11 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                   disabled={setup === null}
                   onClick={() =>
                     void act(async () => {
+                      if (!setup) return;
                       await workspaces.configure(projectId, {
-                        setupCommand: setup?.trim() ? setup : null,
-                        setupRevision: binding.setupRevision,
+                        setupCommand: setup.draft.trim() ? setup.draft : null,
+                        setupRevision: setup.revision,
+                        expectedBindingId: setup.bindingId,
                       });
                       setSetup((current) => (current === setup ? null : current));
                     })
@@ -299,11 +309,17 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             >
               <Textarea
                 rows={3}
-                value={setup ?? binding.setupCommand ?? ''}
+                value={setup?.draft ?? binding.setupCommand ?? ''}
                 placeholder={
                   'npm ci --prefer-offline\ncp "$CORRAL_SOURCE_DIR/settings.example.json" settings.local.json'
                 }
-                onChange={(e) => setSetup(e.target.value)}
+                onChange={(e) =>
+                  setSetup((current) => ({
+                    draft: e.target.value,
+                    bindingId: current?.bindingId ?? binding.bindingId,
+                    revision: current?.revision ?? binding.setupRevision,
+                  }))
+                }
                 spellCheck={false}
                 aria-label={t('setupHeading')}
                 className="font-mono"
@@ -322,14 +338,16 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                     variant="tertiary"
                     disabled={
                       pending ||
-                      (setup ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)
+                      (setup?.draft ?? binding.setupCommand ?? '').split(/\r?\n/).includes(command)
                     }
                     onClick={() =>
-                      setSetup((current) =>
-                        [(current ?? binding.setupCommand ?? '').trimEnd(), command]
+                      setSetup((current) => ({
+                        draft: [(current?.draft ?? binding.setupCommand ?? '').trimEnd(), command]
                           .filter(Boolean)
                           .join('\n'),
-                      )
+                        bindingId: current?.bindingId ?? binding.bindingId,
+                        revision: current?.revision ?? binding.setupRevision,
+                      }))
                     }
                   >
                     {t('addSetupCommand', { command: name })}

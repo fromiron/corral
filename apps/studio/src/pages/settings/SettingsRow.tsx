@@ -86,6 +86,8 @@ export function SettingsRowRemove({
   description,
   cancelLabel,
   disabled,
+  onOpen,
+  onCancel,
   onConfirm,
 }: {
   label: string;
@@ -93,13 +95,21 @@ export function SettingsRowRemove({
   description?: string;
   cancelLabel: string;
   disabled: boolean;
+  onOpen?: () => void;
+  onCancel?: () => void;
   onConfirm: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && open) onCancel?.();
+        setOpen(next);
+      }}
+    >
       <Button
         ref={trigger}
         variant="tertiary"
@@ -108,7 +118,11 @@ export function SettingsRowRemove({
         className="ml-auto aria-disabled:opacity-50"
         aria-disabled={disabled}
         aria-haspopup="dialog"
-        onClick={() => !disabled && setOpen(true)}
+        onClick={() => {
+          if (disabled) return;
+          onOpen?.();
+          setOpen(true);
+        }}
       >
         <Trash2 aria-hidden />
         {label}
@@ -122,7 +136,14 @@ export function SettingsRowRemove({
         <DialogTitle>{title}</DialogTitle>
         {description ? <DialogDescription>{description}</DialogDescription> : null}
         <div className="flex justify-end gap-2">
-          <Button ref={cancel} variant="tertiary" onClick={() => setOpen(false)}>
+          <Button
+            ref={cancel}
+            variant="tertiary"
+            onClick={() => {
+              onCancel?.();
+              setOpen(false);
+            }}
+          >
             {cancelLabel}
           </Button>
           <Button

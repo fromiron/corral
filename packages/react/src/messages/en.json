@@ -1612,6 +1612,7 @@
     "deleteApplied": "{count, plural, one {Changes applied to the source folder once stay there. Corral can no longer revert them.} other {Changes applied to the source folder # times stay there. Corral can no longer revert them.}}",
     "deleteSourceCheckpoints": "{count, plural, one {# source folder checkpoint. Corral can no longer restore the folder to it.} other {# source folder checkpoints. Corral can no longer restore the folder to them.}}",
     "deleteDraft": "Unsent input in this browser",
+    "deleteDraftChanged": "The unsent draft or its attachments changed in another tab. Review the updated list and confirm deletion again.",
     "deleteHandoffDraft": "{count, plural, one {# unsent handoff draft in this browser} other {# unsent handoff drafts in this browser}}",
     "deleteStop": "Stop unfinished runs",
     "deleteUnfinished": "{count, plural, one {# run is still going. Stop it before deleting.} other {# runs are still going. Stop them before deleting.}}",
@@ -2359,6 +2360,7 @@
   },
   "Workbench": {
     "sidebar": "Projects and conversations",
+    "sidebarArea": "Sidebar",
     "collapseSidebar": "Hide the sidebar",
     "expandSidebar": "Show the sidebar",
     "skipToMain": "Skip to main content",
@@ -2484,6 +2486,7 @@
     "tabNavigation": "Switch tabs",
     "localFirst": "Local projects. Your models. Your work.",
     "releases": "Check releases",
+    "releasesOnGitHub": "GitHub releases",
     "activity": "Work log",
     "result": "Result",
     "sessionDetails": "Conversation details",
@@ -5081,6 +5084,7 @@
   "SessionPanel": {
     "label": "Panel",
     "sourceFolderSuffix": "project source folder",
+    "worktreeSuffix": "worktree",
     "opened": "Opened {name}",
     "tabs": "Panel tabs",
     "toggle": "Show or hide the panel",
@@ -5625,7 +5629,7 @@
     "draft": "This file has an unsaved draft. Save or discard it before jumping to a saved-file result.",
     "unavailable": "Search could not be completed.",
     "openFailed": "This result could not be opened.",
-    "open": "Open {path}:{line}",
+    "open": "Open {path}:{line}:{column}",
     "needsCopyPreparation": "Prepare a worktree before searching file contents.",
     "prepareCopy": "Prepare a worktree",
     "selectCopy": "Select a worktree"

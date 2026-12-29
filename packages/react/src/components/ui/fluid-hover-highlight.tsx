@@ -1,7 +1,8 @@
 'use client';
 
-import { AnimatePresence, motion, type Transition, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, type Transition } from 'motion/react';
 import type { ItemRect, UseFluidHoverReturn } from '../../hooks/use-fluid-hover.ts';
+import { useReducedMotion } from '../../hooks/use-reduced-motion.ts';
 import { spring, tween } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
 
@@ -98,7 +99,7 @@ export function FluidHoverHighlight(props: FluidHoverHighlightProps) {
   const { rect, session } = resolveHighlightSource(props);
   // Reads the OS media query directly, so reduced motion works without a
   // MotionConfig wrapper.
-  const reduceMotion = useReducedMotion() ?? false;
+  const reduceMotion = useReducedMotion();
   return (
     <AnimatePresence>
       {rect && (

@@ -933,10 +933,12 @@ async function createCorralServer(
     images,
     workspace.policy.maxArtifactBytes,
   );
+  let restartClosing = false;
   const continuations = new RunContinuations(
     db,
     (id) => corrals.session(id),
     protectedRuns,
+    () => !restartClosing,
     options.recoveryJobs?.dispatch ??
       ((job) => {
         void job.run().catch(() => {});
@@ -1185,7 +1187,6 @@ async function createCorralServer(
     clientErrorHandler,
   });
   resources.defer(() => app.close());
-  let restartClosing = false;
   const mutations = new Set<FastifyRequest>();
   const handling = new WeakSet<FastifyRequest>();
   app.addHook('onResponse', async (request) => {
@@ -6472,6 +6473,11 @@ async function createCorralServer(
     resources.defer(studioRuntime.close);
   }
 
+  const close = async () => {
+    continuations.close();
+    for (const endStream of [...streams]) endStream();
+    await closeResources();
+  };
   return {
     url,
     bootstrapUrl: `${url}/#bootstrap=${token}`,
@@ -6531,11 +6537,11 @@ async function createCorralServer(
           restartClosing = false;
           schedules.service.start();
           backgroundChecks.resume();
+          coordinator.resumeInterruptedWork();
           throw error;
         }
       }
-      for (const close of [...streams]) close();
-      await closeResources();
+      await close();
       return true;
     },
     async prepareEvaluation(target) {
@@ -6551,10 +6557,7 @@ async function createCorralServer(
       );
       return { sessionId: created.session.sessionId, baseCommit: copy.baseCommit };
     },
-    async close() {
-      for (const close of [...streams]) close();
-      await closeResources();
-    },
+    close,
   };
 }
 

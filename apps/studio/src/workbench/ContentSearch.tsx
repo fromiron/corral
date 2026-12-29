@@ -7,15 +7,32 @@ import type {
   TextRange,
 } from '@corral/contracts';
 import { Button, Input, Switch } from '@corral/react/components';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useTranslations } from 'use-intl';
 import type { DocumentStore } from './documents/store.ts';
 import { EditProposals } from './EditProposalReview.tsx';
 import type { SearchDocumentRequest } from './FilePanel.tsx';
 import { useWorkspaceSearch } from './searchData.ts';
+import { useVirtualRowFocus, virtualRows } from './virtualRows.ts';
 
 const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
+
+const sessionOpenEpoch = new Map<string, number>();
+
+const nextOpenEpoch = (sessionId: string) => {
+  const next = (sessionOpenEpoch.get(sessionId) ?? 0) + 1;
+  sessionOpenEpoch.set(sessionId, next);
+  return next;
+};
 
 const targetKey = (target: ContentSearchTarget) =>
   'kind' in target
@@ -74,6 +91,8 @@ export function ContentSearch({
   const current = useRef(scope);
   current.current = scope;
   const scroll = useRef<HTMLDivElement>(null);
+  const pendingKey = useRef<number | null>(null);
+  const focusVisibleRow = useVirtualRowFocus();
   const hasDraft = useSyncExternalStore(
     owner.subscribe,
     () =>
@@ -84,15 +103,46 @@ export function ContentSearch({
       ),
     () => false,
   );
+  const syncSelection = (list: Virtualizer<HTMLDivElement, Element>) => {
+    if (
+      scroll.current &&
+      list.scrollRect &&
+      scroll.current.clientHeight > 0 &&
+      Math.abs(scroll.current.clientHeight - list.scrollRect.height) > 1
+    )
+      return;
+    const { visible } = virtualRows(list);
+    if (pendingKey.current !== null) {
+      if (visible.some((item) => item.index === pendingKey.current)) pendingKey.current = null;
+      return;
+    }
+    const first = visible[0];
+    if (first)
+      setSelected((index) => (visible.some((item) => item.index === index) ? index : first.index));
+  };
   const rows = useVirtualizer({
     count: result?.matches.length ?? 0,
     getScrollElement: () => scroll.current,
     estimateSize: () => 52,
     overscan: 6,
+    onChange: (list) => syncSelection(list),
   });
+  const mounted = rows.getVirtualItems();
+  const active = mounted.find((item) => item.index === selected);
+  const resolveActiveMatch = () => {
+    if (!result) return undefined;
+    if (pendingKey.current !== null) return result.matches[pendingKey.current];
+    const { visible } = virtualRows(rows);
+    const chosen = visible.some((item) => item.index === selected)
+      ? selected
+      : (visible[0]?.index ?? selected);
+    return result.matches[chosen];
+  };
+  const hasMatches = Boolean(result?.matches.length);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new host or search must cancel previous reads.
   useEffect(() => {
     ++epoch.current;
+    pendingKey.current = null;
     request.current?.abort();
     setResult(null);
     setProposal(null);
@@ -222,7 +272,11 @@ export function ContentSearch({
   };
   const open = async (match: ContentSearchMatch) => {
     const revision = epoch.current;
-    const currentResult = () => revision === epoch.current && current.current === scope;
+    const opening = nextOpenEpoch(sessionId);
+    const currentResult = () =>
+      opening === sessionOpenEpoch.get(sessionId) &&
+      revision === epoch.current &&
+      current.current === scope;
     setError(null);
     try {
       if (source) {
@@ -274,17 +328,66 @@ export function ContentSearch({
       if (currentResult()) setError(failure instanceof Error ? failure.message : t('openFailed'));
     }
   };
+  const handleResultKey = (event: KeyboardEvent<HTMLInputElement | HTMLButtonElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
+      if (event.key === 'Enter') event.preventDefault();
+      return;
+    }
+    const input = event.currentTarget instanceof HTMLInputElement;
+    if (input && event.key === 'Escape' && !targetLabel && query) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+      setQuery('');
+      return;
+    }
+    if (event.key === 'Enter' || (!input && event.key === ' ')) {
+      event.preventDefault();
+      const targetMatch = resolveActiveMatch();
+      if (targetMatch) void open(targetMatch);
+      else if (!hasMatches && phase !== 'searching') void search();
+      return;
+    }
+    if (
+      event.key === 'PageDown' ||
+      event.key === 'PageUp' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      pendingKey.current = null;
+      return;
+    }
+    const count = result?.matches.length ?? 0;
+    if (!count || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return;
+    event.preventDefault();
+    const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+    pendingKey.current = virtualRows(rows).visible.some((item) => item.index === next)
+      ? null
+      : next;
+    setSelected(next);
+    scroll.current?.scrollIntoView?.({ block: 'nearest' });
+    rows.scrollToIndex(next, { align: 'auto' });
+  };
   return (
-    <div className="flex min-h-0 min-w-0 flex-col gap-2">
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto"
+      onWheel={() => {
+        pendingKey.current = null;
+      }}
+      onPointerDown={() => {
+        pendingKey.current = null;
+      }}
+      onScroll={() => syncSelection(rows)}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
           if (composing) return;
-          const match = result?.matches[selected];
-          if (match) void open(match);
-          else void search();
+          const targetMatch = resolveActiveMatch();
+          if (targetMatch) void open(targetMatch);
+          else if (!hasMatches) void search();
         }}
-        className="flex min-w-0 flex-col gap-2"
+        className="flex shrink-0 min-w-0 flex-col gap-2"
       >
         <div className={`flex min-w-0 flex-wrap items-center gap-2${targetLabel ? ' pr-8' : ''}`}>
           {modeControl}
@@ -295,37 +398,15 @@ export function ContentSearch({
             ref={targetLabel ? focusSearchInput : undefined}
             type="search"
             role="combobox"
-            aria-controls={result ? itemId : undefined}
-            aria-expanded={Boolean(result?.matches.length)}
-            aria-activedescendant={result?.matches[selected] ? `${itemId}-${selected}` : undefined}
+            aria-controls={hasMatches ? itemId : undefined}
+            aria-expanded={hasMatches}
+            aria-activedescendant={active ? `${itemId}-${active.index}` : undefined}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               setQuery(event.currentTarget.value);
               setComposing(false);
             }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
-                if (event.key === 'Enter') event.preventDefault();
-                return;
-              }
-              if (event.key === 'Escape' && !targetLabel) {
-                cancel();
-                return;
-              }
-              const count = result?.matches.length ?? 0;
-              if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-                event.preventDefault();
-                const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
-                setSelected(next);
-                rows.scrollToIndex?.(next, { align: 'auto' });
-              }
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                const match = result?.matches[selected];
-                if (match) void open(match);
-                else if (phase !== 'searching') void search();
-              }
-            }}
+            onKeyDown={handleResultKey}
             aria-label={t('placeholder')}
             placeholder={t('placeholder')}
             maxLength={200}
@@ -381,7 +462,7 @@ export function ContentSearch({
       {!source &&
       edits &&
       ((result?.matches.length && canReplace) || (!targetLabel && hasHistory)) ? (
-        <details className="fill-group p-2">
+        <details className="fill-group shrink-0 p-2">
           <summary className="cursor-pointer text-caption">{t('replace')}</summary>
           {result?.matches.length && canReplace ? (
             <div className="mt-2 flex flex-col gap-2">
@@ -421,27 +502,39 @@ export function ContentSearch({
           ) : null}
         </details>
       ) : null}
-      {result ? (
+      {result && hasMatches ? (
         <div
           ref={scroll}
           id={itemId}
           role="listbox"
-          className="max-h-[50vh] overflow-auto"
+          data-inline-listbox
+          onScroll={() => syncSelection(rows)}
+          className="max-h-[50vh] min-h-14 flex-1 overflow-auto overscroll-contain"
           aria-label={t('contents')}
         >
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
-            {rows.getVirtualItems().map((row) => {
+            {mounted.map((row) => {
               const match = result.matches[row.index];
               if (!match) return null;
+              const nameStart = match.path.lastIndexOf('/') + 1;
+              const isActive = selected === row.index;
               return (
                 <button
                   key={`${match.path}:${match.range.startLine}:${match.range.startColumn}`}
+                  ref={isActive ? focusVisibleRow : undefined}
                   type="button"
                   id={`${itemId}-${row.index}`}
                   role="option"
-                  aria-selected={selected === row.index}
+                  title={`${match.path}:${match.range.startLine}:${match.range.startColumn}`}
+                  tabIndex={isActive ? 0 : -1}
+                  aria-selected={isActive}
                   onFocus={() => setSelected(row.index)}
-                  aria-label={t('open', { path: match.path, line: match.range.startLine })}
+                  onKeyDown={handleResultKey}
+                  aria-label={t('open', {
+                    path: match.path,
+                    line: match.range.startLine,
+                    column: match.range.startColumn,
+                  })}
                   onClick={() => void open(match)}
                   style={{
                     position: 'absolute',
@@ -452,11 +545,18 @@ export function ContentSearch({
                   }}
                   className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card aria-selected:bg-hover"
                 >
-                  <span className="w-full truncate">
-                    {row.index === 0 || result.matches[row.index - 1]?.path !== match.path
-                      ? `${match.path}:`
-                      : ''}
-                    {match.range.startLine}:{match.range.startColumn}
+                  <span className="flex w-full">
+                    <span className="flex min-w-0">
+                      {nameStart > 0 ? (
+                        <bdi className="truncate">{match.path.slice(0, nameStart)}</bdi>
+                      ) : null}
+                      <bdi className="max-w-full shrink-0 truncate">
+                        {match.path.slice(nameStart)}
+                      </bdi>
+                    </span>
+                    <span className="shrink-0">
+                      :{match.range.startLine}:{match.range.startColumn}
+                    </span>
                   </span>
                   <span className="w-full truncate whitespace-pre font-mono text-muted-foreground">
                     {match.preview}
@@ -465,10 +565,11 @@ export function ContentSearch({
               );
             })}
           </div>
-          {!result.matches.length ? (
-            <p className="p-2 text-caption text-muted-foreground">{t('empty')}</p>
-          ) : null}
         </div>
+      ) : result ? (
+        <p role="status" className="p-2 text-caption text-muted-foreground">
+          {t('empty')}
+        </p>
       ) : null}
     </div>
   );

@@ -1,7 +1,8 @@
 'use client';
 
-import { AnimatePresence, motion, type Transition, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, type Transition } from 'motion/react';
 import type { ItemRect } from '../../hooks/use-fluid-hover.ts';
+import { useReducedMotion } from '../../hooks/use-reduced-motion.ts';
 import { shape } from '../../lib/shape.ts';
 import { spring } from '../../lib/springs.ts';
 import { cn } from '../../lib/utils.ts';
@@ -14,7 +15,7 @@ export function FluidFocusRing({
   rect: ItemRect | null | undefined;
   transition?: Transition | false;
 }) {
-  const reduceMotion = useReducedMotion() ?? false;
+  const reduceMotion = useReducedMotion();
   return (
     <AnimatePresence>
       {rect && (

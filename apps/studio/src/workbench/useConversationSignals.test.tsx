@@ -107,6 +107,47 @@ it('keeps undo with its conversation across a row remount and drops a stale or a
   }
 });
 
+it('keeps the title undo revision through transport errors until the server accepts it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const api = {
+    settleSession: async () => ({ settled: true, undoRevision: 2 }),
+    undoSessionSettle: vi.fn(async (_id: string, revision: number) => ({
+      revision: revision + 1,
+      triage: null,
+    })),
+  };
+  let model!: ReturnType<typeof useSessionSettle>;
+  function Title() {
+    model = useSessionSettle(api, 'one', 1, true, 'title');
+    return null;
+  }
+  try {
+    await act(async () => root.render(<Title />));
+    await act(async () => {
+      await model.settle();
+    });
+    for (const error of [
+      new DOMException('Aborted', 'AbortError'),
+      new TypeError('Failed to fetch'),
+      new ApiError(503, 'STORAGE_UNAVAILABLE', 'restarting'),
+    ]) {
+      api.undoSessionSettle.mockRejectedValueOnce(error);
+      await act(async () => {
+        await expect(model.undo()).rejects.toBe(error);
+      });
+      expect(model.undoRevision).toBe(2);
+    }
+    await act(async () => {
+      expect(await model.undo()).toEqual({ revision: 3, triage: null });
+    });
+    expect(model.undoRevision).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('merges both feeds once per session and run or round, with an independent baseline after re-enabling toasts', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const root = createRoot(document.createElement('div'));

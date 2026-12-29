@@ -1381,6 +1381,11 @@ export class WorkspaceService implements FileTools {
           'REVISION_CONFLICT',
           'The linked folder or registered checks changed while you were editing.',
         );
+      if (change.expectedBindingId !== undefined && row?.id !== change.expectedBindingId)
+        throw new WorkspaceError(
+          'REVISION_CONFLICT',
+          'The linked folder changed while you were editing.',
+        );
       if (!row) throw new WorkspaceError('TARGET_NOT_FOUND', 'This project has no linked folder.');
       this.db
         .prepare('UPDATE workspace_bindings SET verify_json = ?, updated_at = ? WHERE id = ?')

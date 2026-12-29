@@ -720,6 +720,7 @@ interface SidebarProps {
 
 export const Sidebar = memo(function Sidebar(props: SidebarProps) {
   const { model, onClose } = props;
+  const tw = useTranslations('Workbench');
   const mobile = Boolean(onClose);
   const path = useRouterState({ select: (s) => s.location.pathname });
   const activeSessionId = sessionIdInPath(path);
@@ -746,9 +747,11 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps) {
     }
     return { running, unread };
   }, [model.sessions, activeSessionId, shownPresence]);
+  const Area = mobile ? 'div' : 'aside';
   return (
-    <div
+    <Area
       data-testid="app-sidebar"
+      aria-label={mobile ? undefined : tw('sidebarArea')}
       className={cn('peer relative flex h-full min-h-0 shrink-0', mobile ? 'flex-col' : 'min-w-13')}
       data-variant="inset"
       data-side="left"
@@ -769,7 +772,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps) {
         livePresence={livePresence}
         shownPresence={shownPresence}
       />
-    </div>
+    </Area>
   );
 });
 

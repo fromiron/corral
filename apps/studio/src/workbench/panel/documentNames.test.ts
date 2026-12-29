@@ -35,6 +35,21 @@ describe("a 문서 tab's name", () => {
     ]);
   });
 
+  it('uses just the distinguishing path when every individual folder repeats', () => {
+    const paths = ['client/prod', 'client/staging', 'server/prod', 'server/staging'];
+    expect(names(...paths.map((path) => original(`packages/${path}/src/index.ts`)))).toEqual(
+      paths.map((path) => `index.ts — ${path}`),
+    );
+  });
+
+  it('does not reuse a folder label from a different depth', () => {
+    expect(names(copy('api/lib/a.ts'), copy('web/api/a.ts'), copy('app/lib/a.ts'))).toEqual([
+      'a.ts — api/lib',
+      'a.ts — web',
+      'a.ts — app',
+    ]);
+  });
+
   it('keeps a file at the root unmarked beside one in a folder', () => {
     expect(names(copy('index.ts'), copy('api/index.ts'))).toEqual(['index.ts', 'index.ts — api']);
   });

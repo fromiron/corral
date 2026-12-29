@@ -63,6 +63,17 @@ it('a setup command saved over HTTP runs in a new copy, runs again on request an
   await expect(
     workspaces.configure('default', { setupCommand: 'npm ci', setupRevision: 0 }),
   ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  await expect(
+    workspaces.configure('default', {
+      setupCommand: 'npm ci',
+      setupRevision: 1,
+      expectedBindingId: 'different_binding',
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect(await workspaces.binding('default')).toMatchObject({
+    setupCommand: 'echo set up here\ntouch ran.txt',
+    setupRevision: 1,
+  });
 
   const created = await repository.createSession({ projectId: 'default', title: 'Setup' });
   assert(created.ok);

@@ -236,7 +236,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
       {version ? (
         <section {...target('version')} className="settings-row">
           <div>
-            <h3>{t('version')}</h3>
+            <h2>{t('version')}</h2>
             <p>{version}</p>
             {info && !info.updates ? <p>{t('manualUpdates')}</p> : null}
             {info && !info.gitAvailable ? (
@@ -282,7 +282,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
       {path !== undefined ? (
         <section className="settings-row">
           <div>
-            <h3>{t('cliCommand')}</h3>
+            <h2>{t('cliCommand')}</h2>
             {path ? (
               <div role="status" className="break-all">
                 {path.status === 'conflict' ? (
@@ -318,7 +318,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
       {mcpCommand ? (
         <section className="settings-row">
           <div>
-            <h3>{t('mcpServer')}</h3>
+            <h2>{t('mcpServer')}</h2>
             <p className="break-all font-mono">{mcpCommand}</p>
           </div>
           <Button
@@ -337,7 +337,7 @@ export function DesktopAbout({ serverVersion }: { serverVersion?: string }) {
       {info ? (
         <section {...target('about-workspace')} className="settings-row">
           <div>
-            <h3>{t('appWorkspace')}</h3>
+            <h2>{t('appWorkspace')}</h2>
             <p className="break-all">{info.workspace}</p>
           </div>
           <Button variant="tertiary" onClick={reveal}>

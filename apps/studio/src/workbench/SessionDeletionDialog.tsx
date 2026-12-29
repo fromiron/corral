@@ -8,16 +8,19 @@ import {
 } from '@corral/react/components';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { projectName } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { documentStore } from './documents/store.ts';
-import { readComposerDraft } from './sessionDraft.ts';
+import { useSettingsNavigation } from './navigation.ts';
+import { hasDraftContent, readComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 import { clearDeletedSessionLocal, sessionHandoffDraftCount } from './sessionLocal.ts';
 
 type Seen = {
   summary: SessionDeletionSummary;
   unsaved: string[];
   recoveries: string[];
-  composerDraft: boolean;
+  composerDraft: string | null;
+  attachments: number;
   handoffDrafts: number;
 };
 
@@ -42,8 +45,11 @@ export function SessionDeletionDialog({
 }) {
   const t = useTranslations('Sessions');
   const files = useTranslations('Files');
+  const projects = useTranslations('Projects');
+  const project = useSettingsNavigation().projects.find((row) => row.projectId === projectId);
   const { sessionDeletion, workspaces, workspaceId, transport, promptStash } = useServices();
-  const [seen, setSeen] = useState<Seen | null>(null);
+  const [preview, setSeen] = useState<Seen | null>(null);
+  const seen = preview?.summary.sessionId === sessionId ? preview : null;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -99,6 +105,12 @@ export function SessionDeletionDialog({
   };
   const remove = async () => {
     if (!seen || seen.summary.workingCopy?.lossConfirmation === null) return;
+    const current = draftLosses(sessionId);
+    if (current.composerDraft !== seen.composerDraft) {
+      setSeen({ ...seen, ...current });
+      setError(t('deleteDraftChanged'));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -130,7 +142,16 @@ export function SessionDeletionDialog({
       }}
     >
       <DialogContent showCloseButton={false} className="flex flex-col gap-4 p-6">
-        <DialogTitle>{t('deleteTitle')}</DialogTitle>
+        <DialogTitle>
+          {t('deleteTitle')}
+          {summary ? (
+            <span className="mt-1 block text-body wrap-anywhere">
+              <bdi>{projectName(project ?? { projectId, name: '' }, projects('defaultName'))}</bdi>
+              {' · '}
+              <bdi>{summary.title || t('new')}</bdi>
+            </span>
+          ) : null}
+        </DialogTitle>
         <DialogDescription>{t('deleteExplain')}</DialogDescription>
         {!seen && !error ? <p role="status">{t('deleteLoading')}</p> : null}
         {seen && summary ? (
@@ -179,7 +200,14 @@ export function SessionDeletionDialog({
                 <span className="block font-mono text-caption">{seen.recoveries.join(', ')}</span>
               </li>
             ) : null}
-            {seen.composerDraft ? <li className="text-warning">{t('deleteDraft')}</li> : null}
+            {seen.composerDraft ? (
+              <li className="text-warning">
+                {t('deleteDraft')}
+                {seen.attachments
+                  ? ` · ${t('queueAttachments', { count: seen.attachments })}`
+                  : null}
+              </li>
+            ) : null}
             {seen.handoffDrafts ? (
               <li className="text-warning">
                 {t('deleteHandoffDraft', { count: seen.handoffDrafts })}
@@ -205,6 +233,10 @@ export function SessionDeletionDialog({
             variant="primary"
             tone="destructive"
             disabled={busy || !seen || held || unfinished > 0 || plan?.lossConfirmation === null}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === 'Enter' || event.key === ' '))
+                event.preventDefault();
+            }}
             onClick={() => void remove()}
           >
             {t('deleteConfirm')}
@@ -262,6 +294,14 @@ function CopyLosses({
   );
 }
 
+function draftLosses(sessionId: string) {
+  const draft = readComposerDraft(sessionId);
+  return {
+    composerDraft: hasDraftContent(draft) ? serializeComposerDraft(draft) : null,
+    attachments: (draft.attachments?.length ?? 0) + (draft.images?.length ?? 0),
+  };
+}
+
 async function load(
   sessionDeletion: NonNullable<ReturnType<typeof useServices>['sessionDeletion']>,
   workspaces: ReturnType<typeof useServices>['workspaces'],
@@ -290,7 +330,7 @@ async function load(
     summary,
     unsaved,
     recoveries,
-    composerDraft: readComposerDraft(sessionId).text.trim().length > 0,
+    ...draftLosses(sessionId),
     handoffDrafts: sessionHandoffDraftCount(sessionId),
   };
 }
