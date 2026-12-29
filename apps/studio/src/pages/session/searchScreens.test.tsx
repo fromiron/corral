@@ -19,6 +19,27 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+function contentResultsViewport() {
+  // jsdom has no layout. Give the virtual list room to mount the result activated by Enter.
+  return vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.matches('[role="dialog"] [role="listbox"]') ? 260 : 0;
+  });
+}
+
+async function expectActiveResult(field: HTMLInputElement, name: string) {
+  await vi.waitFor(
+    () => {
+      expect(field.getAttribute('aria-expanded')).toBe('true');
+      const option = document.getElementById(field.getAttribute('aria-activedescendant') ?? '');
+      expect(option?.getAttribute('aria-selected')).toBe('true');
+      expect(option?.getAttribute('aria-label')).toBe(name);
+    },
+    { timeout: 10_000 },
+  );
+}
+
 function shortcut(element: HTMLElement, shift = false) {
   const event = new KeyboardEvent('keydown', {
     key: 'f',
@@ -224,6 +245,7 @@ it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME compositio
     truncated: false,
   }));
   const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  const viewport = contentResultsViewport();
   try {
     const opener = document.querySelector<HTMLTextAreaElement>('[data-composer-input]');
     assert(opener);
@@ -250,9 +272,7 @@ it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME compositio
     await act(async () => {
       field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
     });
-    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'), {
-      timeout: 10000,
-    });
+    await expectActiveResult(field, 'Open notes.md:1:1');
     expect(search).toHaveBeenCalledTimes(1);
     await act(async () => {
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -262,6 +282,7 @@ it('uses Mod+Shift+F and Enter to open a saved worktree hit after IME compositio
     });
     expect(input()).toBeNull();
   } finally {
+    viewport.mockRestore();
     await shell.unmount();
   }
 });
@@ -295,6 +316,7 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
     truncated: false,
   }));
   const shell = await mountShell(world, [`/sessions/${world.sessionId}`]);
+  const viewport = contentResultsViewport();
   try {
     await act(async () => {
       shortcut(document.body, true);
@@ -307,9 +329,7 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
     const field = dialog()?.querySelector<HTMLInputElement>('input[role="combobox"]');
     assert(field);
     await type(field, 'old');
-    await vi.waitFor(() => expect(field.getAttribute('aria-expanded')).toBe('true'), {
-      timeout: 10_000,
-    });
+    await expectActiveResult(field, 'Open notes.md:2:1');
     expect(search.mock.calls[0]?.[1].target).toEqual({
       kind: 'project',
       id: world.projectId,
@@ -333,6 +353,7 @@ it('opens a direct-folder match at its line with the current read-only bytes', a
     expect(source).toHaveBeenCalledWith({ kind: 'project', id: world.projectId }, 'notes.md');
     expect(copy).not.toHaveBeenCalled();
   } finally {
+    viewport.mockRestore();
     await shell.unmount();
   }
 });

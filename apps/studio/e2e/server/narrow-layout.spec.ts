@@ -9,8 +9,12 @@ import {
   maximizePanel,
   newConversation,
   openDock,
+  openPanelTab,
   openReviewFile,
+  panelTabNamed,
   panelToggle,
+  requestBox,
+  restorePanel,
   showTree,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -355,6 +359,167 @@ test('review file choices and expanded original preview remain reachable at narr
   expect(readFileSync(join(original, 'README.md'), 'utf8')).toBe(text);
 });
 
+async function openContents(page: Page) {
+  await page.getByRole('combobox', { name: 'Search mode', exact: true }).click();
+  await page.getByRole('option', { name: 'Contents', exact: true }).click();
+  return page.getByRole('combobox', { name: 'Find text in files', exact: true });
+}
+
+test('scrolling content matches across files keeps Enter on the visible selection', async ({
+  page,
+  corral,
+}) => {
+  const { sessionId, copy } = await fixture(page, corral);
+  for (const file of ['batch-other.md', 'batch.md'])
+    writeFileSync(join(copy, file), 'batch marker\n'.repeat(80));
+  writeFileSync(join(copy, 'sample.txt'), 'same column test same\n');
+  await page.setViewportSize({ width: 670, height: 860 });
+  await page.goto(`${corral.server.url}/sessions/${sessionId}`);
+  await openPanelTab(page, 'Files');
+  const query = await openContents(page);
+  await query.fill('batch marker');
+  const list = page.getByRole('listbox', { name: 'Contents' });
+  const active = list.getByRole('option', { selected: true });
+  await expect(active).toHaveAccessibleName(/^Open batch-other\.md:1\b/);
+  await list.hover();
+  await page.mouse.wheel(0, 5900);
+  await expect(list.getByRole('option', { name: /batch-other/ })).toHaveCount(0);
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(active).toContainText('batch.md:');
+  const id = await active.getAttribute('id');
+  assert(id);
+  await expect(query).toHaveAttribute('aria-activedescendant', id);
+  await expect(query).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, 'batch.md')).toHaveAttribute('aria-selected', 'true');
+  await showTree(page);
+  await query.fill('same');
+  for (const column of [1, 18])
+    await expect(
+      list.getByRole('option', { name: `Open sample.txt:1:${column}`, exact: true }),
+    ).toBeInViewport();
+  expect(corral.errors).toEqual([]);
+});
+
+test('the scrolled file tree has a visible Tab stop for arrow keys and Enter', async ({
+  page,
+  corral,
+}) => {
+  const { sessionId, original } = await fixture(page, corral);
+  for (let i = 1; i <= 150; i++) writeFileSync(join(original, `item-${i}.txt`), 'item\n');
+  await page.setViewportSize({ width: 670, height: 860 });
+  await page.goto(`${corral.server.url}/sessions/${sessionId}`);
+  await openPanelTab(page, 'Files');
+  await page.getByRole('combobox', { name: 'File source' }).click();
+  await page.getByRole('option', { name: 'Project source folder' }).click();
+  const filter = page.getByRole('textbox', { name: 'Filter files' });
+  const tree = page.getByRole('tree', { name: 'Folder tree' });
+  const stop = tree.locator('[role="treeitem"][tabindex="0"]');
+  await filter.fill('item-');
+  await expect(stop).toHaveAccessibleName('item-1.txt');
+  await filter.press('Tab');
+  await expect(stop).toBeFocused();
+  for (const distance of [2650, 5000]) {
+    const previous = await stop.innerText();
+    await tree.hover();
+    await page.mouse.wheel(0, distance);
+    await expect(tree.getByRole('treeitem', { name: previous, exact: true })).toHaveCount(0);
+    await expect(stop).toBeInViewport({ ratio: 0.99 });
+    await filter.press('Tab');
+    await expect(stop).toBeFocused();
+    const position = Number(await stop.getAttribute('aria-posinset'));
+    await page.keyboard.press('ArrowDown');
+    await expect(stop).toHaveAccessibleName(`item-${position + 1}.txt`);
+    await expect(stop).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(filter).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(stop).toBeFocused();
+  }
+  const file = await stop.innerText();
+  await page.keyboard.press('Enter');
+  await expect(panelTabNamed(page, `${file}, project source folder`)).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  expect(corral.errors).toEqual([]);
+});
+
+test('inline content results allow region navigation and search consumes only the first Escape', async ({
+  page,
+  corral,
+}) => {
+  const { sessionId } = await fixture(page, corral);
+  await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=files`);
+  const query = await openContents(page);
+  for (const text of ['no such marker', 'layout marker']) {
+    await query.fill(text);
+    if (text === 'no such marker') {
+      await expect(page.getByText('No matches.', { exact: true })).toBeVisible();
+      await expect(query).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByRole('listbox', { name: 'Contents' })).toHaveCount(0);
+    } else await expect(page.getByRole('option', { selected: true })).toBeVisible();
+    await requestBox(page).press('F6');
+    await expect(panelTabNamed(page, 'Files')).toBeFocused();
+    await page.keyboard.press('Shift+F6');
+    await expect(requestBox(page)).toBeFocused();
+  }
+  await page.getByRole('combobox', { name: 'Search mode' }).click();
+  const popup = page.getByRole('option', { name: 'Name', exact: true });
+  await expect(popup).toBeVisible();
+  await page.keyboard.press('F6');
+  await expect(popup).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popup).toBeHidden();
+  await page.setViewportSize({ width: 670, height: 860 });
+  await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
+  await panelToggle(page).click();
+  await query.fill('layout marker');
+  await query.press('Escape');
+  await expect(query).toBeFocused();
+  await expect(query).toHaveValue('');
+  await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(panelToggle(page)).toHaveAttribute('aria-pressed', 'false');
+  expect(corral.errors).toEqual([]);
+});
+
+test('same-named source tabs identify the parent path before selecting or closing', async ({
+  page,
+  corral,
+}) => {
+  const { sessionId, original } = await fixture(page, corral);
+  const folders = ['client/prod', 'client/staging', 'server/prod', 'server/staging'];
+  for (const folder of folders) {
+    mkdirSync(join(original, folder), { recursive: true });
+    writeFileSync(join(original, folder, 'index.ts'), `// ${folder}\n`);
+  }
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await page.goto(`${corral.server.url}/sessions/${sessionId}?panel=files`);
+  await maximizePanel(page);
+  await page.getByRole('combobox', { name: 'File source' }).click();
+  await page.getByRole('option', { name: 'Project source folder' }).click();
+  await page.getByRole('textbox', { name: 'Filter files' }).fill('index.ts');
+  for (const folder of folders) {
+    const path = `${folder}/index.ts`;
+    await page
+      .getByRole('treeitem')
+      .and(page.getByTitle(path, { exact: true }))
+      .click();
+    await expect(page).toHaveURL((url) => url.searchParams.get('file') === path);
+  }
+  for (const folder of folders) {
+    const label = `index.ts — ${folder}`;
+    const tab = panelTabNamed(page, `${label}, project source folder`);
+    await expect(tab.locator('[data-slot="tabs-closable-label"]')).toHaveText(label);
+    await expect(page.getByRole('button', { name: `Close ${label}`, exact: true })).toHaveCount(1);
+  }
+  await restorePanel(page);
+  await panelTabNamed(page, 'index.ts — client/prod, project source folder').hover();
+  await expect(page.getByRole('tooltip')).toHaveText('index.ts — client/prod');
+  expect(corral.errors).toEqual([]);
+});
+
 test('line navigation reveals the selection above the bottom dock', async ({
   page,
   corral,
@@ -385,14 +550,12 @@ test('line navigation reveals the selection above the bottom dock', async ({
       .toBe(true);
   };
   await showTree(page);
-  await page.getByRole('combobox', { name: 'Search mode', exact: true }).click();
-  await page.getByRole('option', { name: 'Contents', exact: true }).click();
+  const query = await openContents(page);
   for (const line of [7, 9]) {
     await showTree(page);
-    const query = page.getByRole('combobox', { name: 'Find text in files', exact: true });
     await query.fill(`layout marker ${line}`);
     await query.press('Enter');
-    await page.getByRole('option', { name: `Open README.md:${line}`, exact: true }).click();
+    await page.getByRole('option', { name: `Open README.md:${line}:9`, exact: true }).click();
     await expectLine(line);
   }
   // Go to lines lives in the document's more menu and opens a small range popover.

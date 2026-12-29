@@ -4,6 +4,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { TreeRow } from './fileTree.ts';
+import { virtualRows } from './virtualRows.ts';
 
 /**
  * The Files tree (WAI-ARIA tree view). One row takes Tab; arrows move, Right/Left open and close
@@ -46,10 +47,11 @@ export function FileTree({
   useEffect(() => virtual.measure?.(), [row]);
   const [focusPath, setFocusPath] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
+  const { mounted, visible } = virtualRows(virtual);
   const stop =
-    rows.find((row) => row.path === focusPath)?.path ??
-    rows.find((row) => row.path === active)?.path ??
-    rows[0]?.path;
+    visible.find((item) => rows[item.index]?.path === focusPath) ??
+    visible.find((item) => rows[item.index]?.path === active) ??
+    visible[0];
   // A moved focus lands once its row is rendered; a far row is scrolled in first.
   useEffect(() => {
     const path = pending.current;
@@ -126,7 +128,7 @@ export function FileTree({
       className="max-h-[70dvh] min-h-44 flex-1 overflow-auto overscroll-contain"
     >
       <div role="none" style={{ height: virtual.getTotalSize(), position: 'relative' }}>
-        {virtual.getVirtualItems().map((item) => {
+        {mounted.map((item) => {
           const row = rows[item.index];
           if (!row) return null;
           const folder = row.kind === 'folder';
@@ -138,7 +140,7 @@ export function FileTree({
               role="treeitem"
               data-tree-path={row.path}
               title={row.path}
-              tabIndex={row.path === stop ? 0 : -1}
+              tabIndex={item.index === stop?.index ? 0 : -1}
               aria-level={row.level}
               aria-posinset={row.posInSet}
               aria-setsize={row.setSize}

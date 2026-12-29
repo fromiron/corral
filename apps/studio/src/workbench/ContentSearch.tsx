@@ -14,6 +14,7 @@ import type { DocumentStore } from './documents/store.ts';
 import { EditProposals } from './EditProposalReview.tsx';
 import type { SearchDocumentRequest } from './FilePanel.tsx';
 import { useWorkspaceSearch } from './searchData.ts';
+import { virtualRows } from './virtualRows.ts';
 
 const focusSearchInput = (input: HTMLInputElement | null) => input?.focus();
 
@@ -90,6 +91,10 @@ export function ContentSearch({
     estimateSize: () => 52,
     overscan: 6,
   });
+  const { mounted, visible } = virtualRows(rows);
+  const active = visible.find((item) => item.index === selected) ?? visible[0];
+  const activeMatch = active && result?.matches[active.index];
+  const hasMatches = Boolean(result?.matches.length);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new host or search must cancel previous reads.
   useEffect(() => {
     ++epoch.current;
@@ -280,9 +285,8 @@ export function ContentSearch({
         onSubmit={(event) => {
           event.preventDefault();
           if (composing) return;
-          const match = result?.matches[selected];
-          if (match) void open(match);
-          else void search();
+          if (activeMatch) void open(activeMatch);
+          else if (!hasMatches) void search();
         }}
         className="flex min-w-0 flex-col gap-2"
       >
@@ -295,9 +299,9 @@ export function ContentSearch({
             ref={targetLabel ? focusSearchInput : undefined}
             type="search"
             role="combobox"
-            aria-controls={result ? itemId : undefined}
-            aria-expanded={Boolean(result?.matches.length)}
-            aria-activedescendant={result?.matches[selected] ? `${itemId}-${selected}` : undefined}
+            aria-controls={hasMatches ? itemId : undefined}
+            aria-expanded={hasMatches}
+            aria-activedescendant={active ? `${itemId}-${active.index}` : undefined}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={(event) => {
               setQuery(event.currentTarget.value);
@@ -308,22 +312,24 @@ export function ContentSearch({
                 if (event.key === 'Enter') event.preventDefault();
                 return;
               }
-              if (event.key === 'Escape' && !targetLabel) {
+              if (event.key === 'Escape' && !targetLabel && query) {
+                event.preventDefault();
+                event.stopPropagation();
                 cancel();
+                setQuery('');
                 return;
               }
               const count = result?.matches.length ?? 0;
-              if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              if (active && count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                 event.preventDefault();
-                const next = (selected + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
+                const next = (active.index + (event.key === 'ArrowDown' ? 1 : -1) + count) % count;
                 setSelected(next);
                 rows.scrollToIndex?.(next, { align: 'auto' });
               }
               if (event.key === 'Enter') {
                 event.preventDefault();
-                const match = result?.matches[selected];
-                if (match) void open(match);
-                else if (phase !== 'searching') void search();
+                if (activeMatch) void open(activeMatch);
+                else if (!hasMatches && phase !== 'searching') void search();
               }
             }}
             aria-label={t('placeholder')}
@@ -421,16 +427,17 @@ export function ContentSearch({
           ) : null}
         </details>
       ) : null}
-      {result ? (
+      {result && hasMatches ? (
         <div
           ref={scroll}
           id={itemId}
           role="listbox"
+          data-inline-listbox
           className="max-h-[50vh] overflow-auto"
           aria-label={t('contents')}
         >
           <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
-            {rows.getVirtualItems().map((row) => {
+            {mounted.map((row) => {
               const match = result.matches[row.index];
               if (!match) return null;
               return (
@@ -439,9 +446,13 @@ export function ContentSearch({
                   type="button"
                   id={`${itemId}-${row.index}`}
                   role="option"
-                  aria-selected={selected === row.index}
+                  aria-selected={active?.index === row.index}
                   onFocus={() => setSelected(row.index)}
-                  aria-label={t('open', { path: match.path, line: match.range.startLine })}
+                  aria-label={t('open', {
+                    path: match.path,
+                    line: match.range.startLine,
+                    column: match.range.startColumn,
+                  })}
                   onClick={() => void open(match)}
                   style={{
                     position: 'absolute',
@@ -452,11 +463,11 @@ export function ContentSearch({
                   }}
                   className="flex min-w-0 flex-col justify-center gap-1 rounded-sm px-2 text-left text-caption hover:bg-card aria-selected:bg-hover"
                 >
-                  <span className="w-full truncate">
-                    {row.index === 0 || result.matches[row.index - 1]?.path !== match.path
-                      ? `${match.path}:`
-                      : ''}
-                    {match.range.startLine}:{match.range.startColumn}
+                  <span className="flex w-full">
+                    <span className="truncate">{match.path}</span>
+                    <span className="shrink-0">
+                      :{match.range.startLine}:{match.range.startColumn}
+                    </span>
                   </span>
                   <span className="w-full truncate whitespace-pre font-mono text-muted-foreground">
                     {match.preview}
@@ -465,10 +476,11 @@ export function ContentSearch({
               );
             })}
           </div>
-          {!result.matches.length ? (
-            <p className="p-2 text-caption text-muted-foreground">{t('empty')}</p>
-          ) : null}
         </div>
+      ) : result ? (
+        <p role="status" className="p-2 text-caption text-muted-foreground">
+          {t('empty')}
+        </p>
       ) : null}
     </div>
   );

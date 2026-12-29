@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { ContentSearch } from './ContentSearch.tsx';
 import type { DocumentStore } from './documents/store.ts';
+import { cycleRegion } from './regionFocus.ts';
 
 const service = vi.hoisted(() => ({ workspaces: null as unknown as WorkspacesApi }));
 vi.mock('../services.tsx', () => ({ useServices: () => service }));
@@ -46,7 +47,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
 });
-async function mount(editing = false, dirty = false) {
+async function mount(editing = false, dirty = false, matches = [match]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const api = {
     searchContents: vi.fn(
@@ -59,7 +60,7 @@ async function mount(editing = false, dirty = false) {
         queryId: input.queryId,
         query: input.query,
         caseSensitive: input.caseSensitive,
-        matches: [match],
+        matches,
         scannedFiles: 2,
         skippedFiles: 1,
         truncated: false,
@@ -138,9 +139,10 @@ async function mount(editing = false, dirty = false) {
     element.remove();
   });
   await render();
+  const input = element.querySelector<HTMLInputElement>('input[role="combobox"]');
+  if (!input) throw new Error('Content search input is missing');
   const query = async (value: string) =>
     act(async () => {
-      const input = element.querySelector<HTMLInputElement>('input[role="combobox"]')!;
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -156,11 +158,68 @@ async function mount(editing = false, dirty = false) {
         .find((button) => button.textContent?.includes(match.path))
         ?.click();
     });
-  return { api, entry, owner, open, element, render, query, search, clickResult, edits };
+  return { api, entry, owner, open, element, input, render, query, search, clickResult, edits };
 }
 it('says unsaved drafts are left out only while this copy has one', async () => {
   const f = await mount(false, true);
   expect(f.element.textContent).toContain(messages.ContentSearch.diskOnly);
+});
+
+it('distinguishes matches on one line and opens the announced column', async () => {
+  const second = { ...match, range: { ...match.range, startColumn: 18, endColumn: 23 } };
+  const f = await mount(false, false, [match, second]);
+  await f.query('greet');
+  await f.search();
+  const options = [...f.element.querySelectorAll('[role="option"]')];
+  expect(options.map((option) => option.getAttribute('aria-label'))).toEqual([
+    `Open ${match.path}:2:3`,
+    `Open ${match.path}:2:18`,
+  ]);
+  await act(async () => {
+    f.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(f.input.getAttribute('aria-activedescendant')).toBe(options[1]?.id);
+  await f.search();
+  expect(f.open).toHaveBeenCalledWith(expect.objectContaining({ path: match.path }), second.range);
+});
+
+it('lets focus leave inline results but keeps a popup in control of F6', async () => {
+  const f = await mount();
+  f.element.dataset.slot = 'side-panel-side';
+  const composer = document.createElement('div');
+  composer.dataset.focusRegion = 'composer';
+  const field = document.createElement('textarea');
+  field.dataset.composerInput = '';
+  composer.append(field);
+  document.body.append(composer);
+  cleanups.push(async () => composer.remove());
+  await f.query('greet');
+  await f.search();
+  f.input.focus();
+  expect(cycleRegion(-1, () => true)).toBe(true);
+  expect(document.activeElement).toBe(field);
+  const popup = document.createElement('div');
+  popup.setAttribute('role', 'listbox');
+  composer.append(popup);
+  expect(cycleRegion(1, () => true)).toBe(false);
+  expect(document.activeElement).toBe(field);
+});
+
+it('consumes Escape only while there is a search to clear', async () => {
+  const f = await mount();
+  await f.query('greet');
+  await f.search();
+  const pressEscape = async () => {
+    const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => {
+      f.input.dispatchEvent(key);
+    });
+    return key.defaultPrevented;
+  };
+  expect(await pressEscape()).toBe(true);
+  expect(f.input.value).toBe('');
+  expect(f.element.querySelector('[role="listbox"]')).toBeNull();
+  expect(await pressEscape()).toBe(false);
 });
 
 it('searches saved content and opens the existing document with the exact range', async () => {

@@ -13,7 +13,7 @@ const ANY_ROOT = Object.values(ROOT).join(', ');
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const DIALOG = 'dialog[open], [role="dialog"], [role="alertdialog"]';
-const OPEN_LAYER = `${DIALOG}, [role="menu"], [role="listbox"]`;
+const OPEN_LAYER = `${DIALOG}, [role="menu"], [role="listbox"]:not([data-inline-listbox])`;
 
 export function blockingDialogOpen() {
   return [...document.querySelectorAll(DIALOG)].some(
