@@ -31,6 +31,7 @@ import { useServices } from '../services.tsx';
 import { prepareSessionScreen } from '../sessionPageEntry.ts';
 import { AutoModelMenu } from './AutoModelMenu.tsx';
 import { useExternalAgents } from './automation.ts';
+import { ComposerSurface } from './ComposerSurface.tsx';
 import {
   beginFirstSend,
   firstChoice,
@@ -53,6 +54,7 @@ import {
 import { useSettingsNavigation } from './navigation.ts';
 import { usePreferences } from './preferences.ts';
 import { ComposerCard } from './session/composer/ComposerCard.tsx';
+import { OutgoingBubble } from './session/OutgoingMessage.tsx';
 import { parseComposerDraft, serializeComposerDraft } from './sessionDraft.ts';
 import { TextAttachmentPicker } from './TextAttachments.tsx';
 import { useModelProfiles } from './useModels.ts';
@@ -100,7 +102,9 @@ export function FirstRequest({
   const [picking, pick] = useState(false);
   const [reading, read] = useState(false);
   const [stage, working] = useState<'busy' | 'savingModel' | 'opening' | null>(null);
+  const [delivering, setDelivering] = useState(false);
   const busy = stage !== null;
+  const outgoing = delivering && stage;
   const creation = useRef<ReturnType<typeof firstCreation> | null>(null);
   const [failure, fail] = useState<string | null>(null);
   const sending = useRef(false);
@@ -127,14 +131,17 @@ export function FirstRequest({
   const unread = choiceUnread(reads);
   const readProblem = modelReadProblem(reads);
   const advisor =
-    !assistant && profiles?.some((p) => p.profileId === newAdvisor && p.available)
+    !assistant &&
+    newAdvisor &&
+    profiles?.some((p) => p.profileId === newAdvisor.modelProfile && p.available)
       ? newAdvisor
       : null;
   const choice = modelChoiceFor(chosen, profiles);
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const notReady = modelNotReady(choice, profiles, runMode);
   const reasoning = !notReady && reasoningUnsupported(choice, profiles, runMode);
-  const blocked = notReady || reasoning;
+  const advisorReasoningBlocked = !!advisor && reasoningUnsupported(advisor, profiles, runMode);
+  const blocked = notReady || reasoning || advisorReasoningBlocked;
   const unconnected =
     Boolean(assistant) && runMode === 'live' && !managed && !chosen?.externalAgent;
   const command = text.trimStart().startsWith('/') && !requestMode(text);
@@ -188,6 +195,7 @@ export function FirstRequest({
       router.state.location.href === origin &&
       !router.state.location.search.settings;
     sending.current = true;
+    setDelivering(deliver && !command);
     working('busy');
     fail(null);
     let cancel: (() => void) | undefined;
@@ -213,7 +221,7 @@ export function FirstRequest({
         if (present.current) working('savingModel');
         const saved = await repository.updateSession(session.sessionId, {
           ...(chosen ? { choice: chosen } : {}),
-          ...(advisor ? { advisor: { modelProfile: advisor } } : {}),
+          ...(advisor ? { advisor } : {}),
           expectedRevision: session.revision,
         });
         if (!saved.ok) throw new Error();
@@ -273,7 +281,7 @@ export function FirstRequest({
               : null);
   const said = (
     <>
-      {stage ? (
+      {stage && !outgoing ? (
         <p role="status" className="text-center text-caption text-muted-foreground">
           {t(stage)}
         </p>
@@ -291,7 +299,12 @@ export function FirstRequest({
       data-testid="project-request"
       className="mx-auto grid w-full min-w-0 max-w-2xl gap-3 text-left"
     >
-      {assistant ? null : (
+      {outgoing ? (
+        <OutgoingBubble
+          message={{ kind: 'next', text: text.trim(), attachments }}
+          label={t(outgoing)}
+        />
+      ) : assistant ? null : (
         <h3
           className={cn(size.type.display, 'mb-2 text-balance text-center text-foreground')}
           style={{ fontVariationSettings: fontWeights.bold }}
@@ -304,7 +317,7 @@ export function FirstRequest({
           label={assistant ? ta('label') : t('label')}
           placeholder={assistant ? ta(assistant.first ? 'askFirst' : 'ask') : t('placeholder')}
           inputRef={input}
-          text={text}
+          text={outgoing ? '' : text}
           onText={(next) => edit(next, attachments)}
           sendKey={sendKey}
           sendLabel={command ? t('check') : ts('send')}
@@ -417,6 +430,16 @@ export function FirstRequest({
           }
         />
       </fieldset>
+      {advisorReasoningBlocked ? (
+        <ComposerSurface.Notice
+          role="alert"
+          status="warning"
+          contrast="high"
+          title={tc('advisor.reasoningUnsupported')}
+        >
+          <Button render={<Link {...navigation.link('models')} />}>{tc('models.settings')}</Button>
+        </ComposerSurface.Notice>
+      ) : null}
       {readProblem && readProblem !== 'assistant' ? (
         <ModelReadNotice
           problem={readProblem}

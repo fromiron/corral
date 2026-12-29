@@ -27,7 +27,6 @@ export function AgentConfigurationDialog({
 }) {
   const t = useTranslations('ExternalAgents');
   const { protocol: observedProtocol } = useObservedWords()(agent);
-  const actions = useTranslations('ProfileEditor');
   const ts = useTranslations('SettingsDialog');
   const protocolInput = useId();
   const modelsInput = useId();
@@ -102,8 +101,8 @@ export function AgentConfigurationDialog({
       title={t('configureNamed', { name: agent.name })}
       busy={busy}
       error={error || (dirty && !patch.success ? t('invalidConfiguration') : '')}
-      cancelLabel={actions('cancel')}
-      submitLabel={actions('save')}
+      cancelLabel={t('cancel')}
+      submitLabel={t('save')}
       submitDisabled={!dirty || !patch.success}
       dirty={dirty}
       onClose={onClose}

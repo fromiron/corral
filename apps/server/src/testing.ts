@@ -14,6 +14,8 @@ import {
   type JsonObject,
   type OAuthAuth,
 } from '@earendil-works/pi-ai';
+import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import { typesafeProvider } from '@earendil-works/pi-ai/providers/typesafe';
 import type { LiveModels } from './app.ts';
 import { FileCredentialStore, LayeredCredentialStore } from './models/index.ts';
 
@@ -245,6 +247,7 @@ export function fakeOpenAI(
     credentials,
     configDir,
     fetch: options.fetch ?? localOnlyFetch,
+    decisionFetch: localOnlyFetch,
     // What a subscription sign-in may call, like pi-ai's ChatGPT (Codex) catalog.
     subscriptionModels: (providerId) =>
       providerId === 'openai' ? new Set(['gpt-test-a', 'gpt-test-b']) : null,
@@ -339,6 +342,20 @@ export function fakeOpenAI(
 
   return {
     live,
+    addDecisionModels() {
+      models.setProvider(typesafeProvider());
+      const original = models.getProvider('openai');
+      const decisions = openaiProvider();
+      if (!original || !decisions.getAllModels || !decisions.classify || !decisions.filterAllModels)
+        throw new Error('OpenAI classifier fixture unavailable');
+      const classifiers = decisions.getAllModels().filter((m) => m.type === 'classifier');
+      models.setProvider({
+        ...original,
+        getAllModels: () => [...original.getModels(), ...classifiers],
+        classify: decisions.classify,
+        filterAllModels: decisions.filterAllModels,
+      });
+    },
     credentials,
     configDir,
     seen,

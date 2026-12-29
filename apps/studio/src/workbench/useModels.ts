@@ -1,5 +1,5 @@
 import type { ModelProfileView, ModelsApi, ProviderAuthView } from '@corral/client';
-import type { HarnessBindingRef, ReasoningCapabilities, ReasoningPolicy } from '@corral/contracts';
+import type { ReasoningCapabilities } from '@corral/contracts';
 import { modelProfileLabel } from '@corral/core';
 import { useSyncExternalStore } from 'react';
 import { useServices } from '../services.tsx';
@@ -14,6 +14,8 @@ export interface ProfileInfo {
   source?: 'profile' | 'connection';
   provider?: string;
   providerName?: string;
+  method?: ModelProfileView['method'];
+  credentialSource?: ProviderAuthView['source'];
   modelId?: string;
   modelName?: string | null;
   /** "OpenAI · gpt-5" */
@@ -35,22 +37,27 @@ async function keySources(models: Pick<ModelsApi, 'auth'>): Promise<ProviderAuth
 export type ProfileRead = ProfileInfo[] | null | 'failed';
 
 function profileList(profiles: ModelProfileView[], connections: ProviderAuthView[]): ProfileInfo[] {
-  const environment = new Set(
-    connections.filter((p) => p.source === 'environment').map((p) => p.providerId),
-  );
-  return profiles.map((p) => ({
-    profileId: p.profileId,
-    source: p.source,
-    provider: p.provider,
-    providerName: p.providerName,
-    modelId: p.modelId,
-    modelName: p.modelName,
-    reasoningCapabilities: p.reasoningCapabilities,
-    imageInput: p.imageInput,
-    label: modelProfileLabel(p),
-    available: profileReady(p),
-    ...(environment.has(p.provider) ? { environmentCredential: true } : {}),
-  }));
+  const sources = new Map(connections.map((p) => [p.providerId, p.source]));
+  return profiles
+    .filter((p) => !p.disabled)
+    .map((p) => {
+      const credentialSource = sources.get(p.provider);
+      return {
+        profileId: p.profileId,
+        source: p.source,
+        provider: p.provider,
+        providerName: p.providerName,
+        method: p.method,
+        credentialSource,
+        modelId: p.modelId,
+        modelName: p.modelName,
+        reasoningCapabilities: p.reasoningCapabilities,
+        imageInput: p.imageInput,
+        label: modelProfileLabel(p),
+        available: profileReady(p),
+        environmentCredential: credentialSource === 'environment',
+      };
+    });
 }
 
 function createProfileStore(models: ModelsApi | null) {

@@ -1,6 +1,7 @@
 import {
   ApiError,
   type CatalogProvider,
+  type DecisionProvider,
   type EndpointConfig,
   type LoginView,
   type ModelConfig,
@@ -42,7 +43,7 @@ import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useSettingsForm, useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsTaskPending } from '../../workbench/settingsTasks.ts';
 import { AgentRegistryFace } from './AgentRegistryFace.tsx';
-import { ApiKeyInput } from './ApiKeyInput.tsx';
+import { ApiKeyInput, DecisionAccountInput } from './ApiKeyInput.tsx';
 import {
   type AgentConnections,
   AgentFoundFace,
@@ -68,6 +69,7 @@ type Face =
   | { face: 'connect'; providerId: string; method: Method | null }
   | { face: 'address'; providerId: string | null; editing: boolean }
   | { face: 'found'; providerId: string }
+  | { face: 'decisionSaved'; providerId: string }
   | { face: 'agent'; preset: AgentPreset }
   | { face: 'registry'; query?: string }
   | { face: 'agentFound'; agentId: string };
@@ -97,6 +99,8 @@ type Draft = {
   address?: string;
   access?: EndpointConfig['access'];
   key?: string;
+  accountId?: string;
+  decisionsOnly?: boolean;
 };
 
 const POPULAR = [
@@ -113,6 +117,21 @@ const rankOf = (providerId: string) => {
   const at = POPULAR.indexOf(providerId);
   return at < 0 ? POPULAR.length : at;
 };
+
+const providerAliases: Record<string, string> = {
+  typesafe: '타입세이프 타입 세이프',
+  openai: '오픈AI 오픈에이아이',
+  google: '구글 제미나이',
+  openrouter: '오픈라우터',
+  baseten: '베이스텐',
+  'cloudflare-workers-ai': '클라우드플레어',
+  'github-copilot': '깃허브 코파일럿',
+  opencode: '오픈코드 젠',
+  'opencode-go': '오픈코드 고',
+  radius: '레이디우스',
+  'vercel-ai-gateway': '버셀',
+};
+const providerKeywords = (id: string) => [id, providerAliases[id]].filter(Boolean).join(' ');
 
 const conflicted = (failure: unknown) =>
   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT';
@@ -206,7 +225,7 @@ export function AddConnectionDialog({
         ? `key:${face.providerId}`
         : null;
   const kept = Object.entries(drafts).some(
-    ([id, draft]) => id !== shown && (draft.key || draft.name || draft.address),
+    ([id, draft]) => id !== shown && (draft.key || draft.accountId || draft.name || draft.address),
   );
   const confirmLeave = useSettingsForm({ dirty: typed || kept });
 
@@ -331,7 +350,7 @@ export function AddConnectionDialog({
             ]
               .filter(Boolean)
               .join(' · '),
-            keywords: entry.providerId,
+            keywords: providerKeywords(entry.providerId),
             ...(connected.has(entry.providerId)
               ? { trailing: <ConnectedMark label={t('connected')} /> }
               : {}),
@@ -496,14 +515,33 @@ export function AddConnectionDialog({
           <KeyFace
             key={face.providerId}
             providerId={face.providerId}
-            draft={drafts[`key:${face.providerId}`]?.key ?? ''}
-            onDraft={(key) => keep(`key:${face.providerId}`)({ key })}
+            draft={drafts[`key:${face.providerId}`] ?? {}}
+            onDraft={keep(`key:${face.providerId}`)}
+            supportsDecisions={
+              !!config?.decisionProviders?.some((item) => item.provider === face.providerId)
+            }
+            replacesLogin={providers.some(
+              (item) => item.providerId === face.providerId && item.method === 'oauth',
+            )}
             revision={config?.revision}
             onTyped={setTyped}
-            onDone={() => go({ face: 'found', providerId: face.providerId })}
+            onDone={(decisionsOnly) =>
+              go({ face: decisionsOnly ? 'decisionSaved' : 'found', providerId: face.providerId })
+            }
             back={back}
           />
         )}
+      </div>
+    );
+  } else if (face.face === 'decisionSaved') {
+    body = (
+      <div className="grid gap-4">
+        <p role="status" className="m-0 text-body">
+          {t('decisionSaved', { name: nameOf(face.providerId) })}
+        </p>
+        <Button className="justify-self-end" variant="primary" onClick={() => void close()}>
+          {t('done')}
+        </Button>
       </div>
     );
   } else if (face.face === 'address') {
@@ -974,41 +1012,169 @@ function SignInFace({
   );
 }
 
+export function DecisionConnectionDialog({
+  providers,
+  onClose,
+}: {
+  providers: DecisionProvider[];
+  onClose: () => void;
+}) {
+  const t = useTranslations('Meetings.judge');
+  const add = useTranslations('AddConnection');
+  const [query, setQuery] = useState('');
+  const [selection, setSelection] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>({});
+  const [busy, setBusy] = useState(false);
+  const confirmLeave = useSettingsForm({
+    dirty: !!(draft.key || draft.accountId),
+    pending: busy,
+    modal: true,
+  });
+  const selected = providers.find((provider) => provider.provider === selection);
+  const search = query.trim().toLowerCase();
+  const providerMatches = ({ provider, name }: DecisionProvider) =>
+    `${name} ${providerKeywords(provider)}`.toLowerCase().includes(search);
+  const preview = ({ models = [] }: DecisionProvider) => {
+    const matching = models.filter(({ id, name }) =>
+      `${id} ${name}`.toLowerCase().includes(search),
+    );
+    const names = (matching.length ? matching : models).slice(0, 3).map(({ name }) => name);
+    const extra = models.length - names.length;
+    return [names.join(' · '), extra ? add('more', { count: extra }) : '']
+      .filter(Boolean)
+      .join(' ');
+  };
+  const leave = async (back: boolean) => {
+    if (busy || !(await confirmLeave())) return;
+    setDraft({});
+    if (back) setSelection(null);
+    else onClose();
+  };
+  return (
+    <ConnectionSheet
+      open
+      onOpenChange={(open) => {
+        if (!open) void leave(false);
+      }}
+      face={selected?.provider ?? 'find'}
+      title={selected?.name ?? t('addProvider')}
+      closeLabel={add('close')}
+      focusTitle={!!selected}
+      data-settings-sheet
+    >
+      {selected ? (
+        <KeyFace
+          key={selected.provider}
+          providerId={selected.provider}
+          draft={draft}
+          onDraft={(change) => setDraft((previous) => ({ ...previous, ...change }))}
+          decisionOnly={{ provider: selected, preview: preview(selected) }}
+          onBusy={setBusy}
+          replacesLogin={false}
+          revision={undefined}
+          onDone={onClose}
+          back={
+            <Button
+              type="button"
+              variant="tertiary"
+              disabled={busy}
+              onClick={() => void leave(true)}
+            >
+              <ArrowLeft aria-hidden />
+              {add('back')}
+            </Button>
+          }
+        />
+      ) : (
+        <ConnectionDirectory
+          query={query}
+          onQueryChange={setQuery}
+          onPick={(entry) => setSelection(entry.id)}
+          labels={{
+            search: t('searchProviders'),
+            directory: t('providers'),
+            noMatch: (query) => add('noMatch', { query }),
+          }}
+          entries={[...providers]
+            .sort(
+              (a, b) =>
+                Number(providerMatches(b)) - Number(providerMatches(a)) ||
+                a.name.localeCompare(b.name),
+            )
+            .map((item) => {
+              const logo = providerMark(item.provider);
+              const models = item.models ?? [];
+              return {
+                id: item.provider,
+                name: item.name,
+                ...(logo ? { logo } : {}),
+                description: preview(item),
+                keywords: [
+                  providerKeywords(item.provider),
+                  ...models.flatMap((m) => [m.id, m.name]),
+                ].join(' '),
+                ...(item.dedicated ? { trailing: <ConnectedMark label={add('connected')} /> } : {}),
+              };
+            })}
+        />
+      )}
+    </ConnectionSheet>
+  );
+}
+
 function KeyFace({
   providerId,
   draft,
   onDraft,
+  supportsDecisions,
+  decisionOnly,
+  onBusy,
+  replacesLogin,
   revision,
   onTyped,
   onDone,
   back,
 }: {
   providerId: string;
-  draft: string;
-  onDraft: (key: string) => void;
+  draft: Draft;
+  onDraft: (change: Draft) => void;
+  supportsDecisions?: boolean;
+  decisionOnly?: { provider: DecisionProvider; preview: string };
+  onBusy?: (busy: boolean) => void;
+  replacesLogin: boolean;
   revision: string | undefined;
-  onTyped: (typed: boolean) => void;
-  onDone: () => void;
+  onTyped?: (typed: boolean) => void;
+  onDone: (decisionsOnly: boolean) => void;
   back: ReactNode;
 }) {
   const t = useTranslations('AddConnection');
+  const judge = useTranslations('Meetings.judge');
   const ts = useTranslations('SettingsDialog');
   const { models } = useServices();
   const refresh = useModelSettingsRefresh();
-  const runTask = useSettingsTask(`api-key:${providerId}`);
-  const key = draft;
-  const setKey = onDraft;
+  const decisionsOnly = !!decisionOnly || draft.decisionsOnly === true;
+  const cloudflare = decisionsOnly && providerId === 'cloudflare-workers-ai';
+  const accountId = cloudflare ? draft.accountId?.trim() : undefined;
+  const runTask = useSettingsTask(`${decisionsOnly ? 'decision-key' : 'api-key'}:${providerId}`);
+  const key = draft.key ?? '';
+  const setKey = (key: string) => onDraft({ key });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => onTyped(Boolean(key)), [key, onTyped]);
+  useEffect(() => onTyped?.(Boolean(key || draft.accountId)), [key, draft.accountId, onTyped]);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const value = key.trim();
     if (!value || !models || busy) return;
     setBusy(true);
+    onBusy?.(true);
     setError(null);
     try {
       await runTask(async () => {
+        if (decisionsOnly)
+          return models.setDecisionKey(providerId, {
+            key: value,
+            ...(accountId ? { accountId } : {}),
+          });
         try {
           return await models.setApiKey(providerId, value, revision);
         } catch (failure) {
@@ -1017,22 +1183,61 @@ function KeyFace({
           return await models.setApiKey(providerId, value, (await models.config()).revision);
         }
       });
+      onDraft({ key: '', accountId: '' });
+      await refresh().catch(() => {});
+      onDone(decisionsOnly);
     } catch (failure) {
       // A key the server answered about leaves the page; one that never reached it stays to
       // send again.
-      if (failure instanceof ApiError) setKey('');
+      if (decisionsOnly || failure instanceof ApiError) onDraft({ key: '', accountId: '' });
       // The server's own reason, such as a provider that needs more than a key.
-      setError(failureText(failure, t, ts));
+      setError(decisionsOnly ? t('decisionFailed') : failureText(failure, t, ts));
       return;
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
-    setKey('');
-    await refresh().catch(() => {});
-    onDone();
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="grid gap-4">
+      {decisionOnly ? (
+        <div className="grid gap-1.5">
+          <p className="m-0 text-body">{t('decisionHint')}</p>
+          <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
+            {decisionOnly.preview}
+          </p>
+        </div>
+      ) : supportsDecisions || decisionsOnly ? (
+        <div className="grid gap-1.5">
+          <Tabs
+            value={decisionsOnly ? 'decisions' : 'chat'}
+            onValueChange={(value) => {
+              onDraft({ decisionsOnly: value === 'decisions' });
+              setError(null);
+            }}
+          >
+            <TabsList aria-label={t('keyScope')} className="w-full">
+              <TabItem value="chat" label={t('chatKey')} className="flex-1" disabled={busy} />
+              <TabItem
+                value="decisions"
+                label={t('decisionKey')}
+                className="flex-1"
+                disabled={busy}
+              />
+            </TabsList>
+          </Tabs>
+          <p className="m-0 pl-2.5 text-caption text-muted-foreground">
+            {t(decisionsOnly ? 'decisionHint' : replacesLogin ? 'replaceLoginHint' : 'chatKeyHint')}
+          </p>
+        </div>
+      ) : null}
+      {cloudflare ? (
+        <DecisionAccountInput
+          value={draft.accountId ?? ''}
+          disabled={busy}
+          onChange={(accountId) => onDraft({ accountId })}
+        />
+      ) : null}
       <ApiKeyInput kitLabel value={key} disabled={busy} onChange={setKey} />
       {error ? (
         <p role="alert" className="m-0 text-body text-destructive">
@@ -1042,7 +1247,9 @@ function KeyFace({
       <div className="flex items-center justify-between gap-2">
         {back}
         <Button type="submit" variant="primary" loading={busy} disabled={!key.trim()}>
-          {t('connect')}
+          {decisionOnly
+            ? judge(decisionOnly.provider.dedicated ? 'replaceKey' : 'saveKey')
+            : t('connect')}
         </Button>
       </div>
     </form>

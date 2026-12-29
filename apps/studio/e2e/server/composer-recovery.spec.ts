@@ -948,6 +948,7 @@ test('only an undelivered message can start a new request and it waits for the c
   await input.fill('Recheck the entry');
   await input.press('Enter');
   await expect(input).toHaveValue('');
+  await expect(page.getByTestId(/^entry-/).filter({ hasText: 'Recheck the entry' })).toHaveCount(1);
   const message = (await entries()).at(-1);
   if (message?.intent !== 'steer') throw new Error('Missing instruction');
   const line = page.getByTestId(`entry-${message.entryId}`).getByTestId('entry-status');
@@ -1002,6 +1003,9 @@ test.describe('a model request with no handoff report', () => {
     await input.fill('Check this message');
     await input.press('Enter');
     await expect(input).toHaveValue('');
+    await expect(page.getByTestId(/^entry-/).filter({ hasText: 'Check this message' })).toHaveCount(
+      1,
+    );
     const message = (await entries()).at(-1);
     if (!message?.runId || !message.executionId || message.intent !== 'steer')
       throw new Error('Missing instruction');

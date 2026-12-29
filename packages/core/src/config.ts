@@ -126,6 +126,7 @@ export const WorkspaceConfig = z.strictObject({
     .optional(),
   /** OpenAI-compatible endpoints the profiles may name. Keys are not configuration. */
   modelProviders: z.array(ModelProviderConfig).max(10).optional(),
+  disabledModels: z.array(ModelContextWindow.pick({ provider: true, model: true })).optional(),
   modelContextWindows: z
     .array(ModelContextWindow)
     .superRefine((entries, context) => {

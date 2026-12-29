@@ -86,6 +86,9 @@ test('Send waits for the selected permission to reach the server and starts only
     release.resolve();
   }
   await expect(requestBox(page)).toHaveValue('');
+  await expect(
+    page.getByTestId(/^entry-/).filter({ hasText: 'Wait for the permission change.' }),
+  ).toHaveCount(1);
   const runs = corral.server.coordinator.listRuns();
   expect(runs).toHaveLength(1);
   expect(corral.server.coordinator.getRunSnapshot(runs[0]!.runId)).toMatchObject({

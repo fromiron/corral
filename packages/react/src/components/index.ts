@@ -142,6 +142,7 @@ export {
 } from './agent/diff-review.tsx';
 export {
   type ModelEffort,
+  ModelFavoriteButton,
   type ModelOption,
   ModelPicker,
   type ModelPickerChoice,
@@ -369,6 +370,7 @@ export {
   InputMessage,
   type InputMessageInputProps,
   type InputMessageProps,
+  InputMessageSuggestion,
   type QueuedMessage,
 } from './ui/input-message.tsx';
 export * from './ui/kbd.tsx';

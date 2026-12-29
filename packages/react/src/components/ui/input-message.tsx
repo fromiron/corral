@@ -412,6 +412,80 @@ function SuggestionRow({
   );
 }
 
+const messageFieldClass = (compact: boolean) =>
+  cn(compact ? 'text-subtitle-compact px-1.5 py-1.5' : 'text-subtitle px-2 py-2', fieldTouchClass);
+
+export function InputMessageSuggestion({
+  text,
+  prefix = '',
+  action,
+  rowRef,
+  clipped,
+}: {
+  text: string;
+  prefix?: string;
+  action?: { label: string; onAccept(): void };
+  rowRef?: RefObject<HTMLSpanElement | null>;
+  clipped?: boolean;
+}) {
+  const compact = useSize().variant === 'compact';
+  const keycap = (
+    <Kbd look="cap" className="-translate-y-px bg-background group-hover/insert:text-foreground">
+      {action ? (
+        <>
+          <span className="pointer-coarse:hidden">Tab</span>
+          <span className="hidden pointer-coarse:inline">{action.label}</span>
+        </>
+      ) : (
+        'Tab'
+      )}
+    </Kbd>
+  );
+  return (
+    <div
+      aria-hidden={action ? undefined : true}
+      className={cn(
+        'pointer-events-none absolute inset-0 overflow-hidden text-muted-foreground',
+        clipped && 'invisible',
+        messageFieldClass(compact),
+      )}
+      style={{ fontVariationSettings: fontWeights.normal }}
+    >
+      <span ref={rowRef} className="flex max-w-full items-center">
+        {prefix ? (
+          <span aria-hidden className="invisible shrink-0 whitespace-pre">
+            {prefix}
+          </span>
+        ) : null}
+        <span
+          aria-hidden
+          className={cn(
+            'me-1.5 truncate whitespace-pre forced-colors:underline forced-colors:decoration-dotted forced-colors:underline-offset-2',
+            prefix ? 'min-w-[2em]' : 'min-w-0',
+          )}
+        >
+          {text.slice(prefix.length)}
+        </span>
+        {action ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={action.label}
+            title={action.label}
+            className="group/insert pointer-events-auto relative inline-flex shrink-0 cursor-pointer after:absolute after:-inset-y-1 after:inset-x-0"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={action.onAccept}
+          >
+            {keycap}
+          </button>
+        ) : (
+          keycap
+        )}
+      </span>
+    </div>
+  );
+}
+
 // ─── InputMessage ────────────────────────────────────────────────────────────
 
 const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
@@ -966,8 +1040,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
       className: cn(
         'w-full resize-none rounded-none bg-transparent outline-none',
         'text-foreground placeholder:text-muted-foreground',
-        compactStep ? 'text-subtitle-compact px-1.5 py-1.5' : 'text-subtitle px-2 py-2',
-        fieldTouchClass,
+        messageFieldClass(compactStep),
         textareaClassName,
       ),
       style: { fontVariationSettings: fontWeights.normal },
@@ -1120,27 +1193,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
 
           <div className="relative">
             {renderInput ? renderInput(inputProps) : <textarea {...inputProps} />}
-            {/* Ghost placeholder: an overlay so the Tab keycap can sit inline. */}
-            {showGhost && (
-              <div
-                aria-hidden="true"
-                className={cn(
-                  'pointer-events-none absolute inset-0 overflow-hidden text-muted-foreground',
-                  // Must mirror the textarea's typography exactly.
-                  compactStep ? 'text-subtitle-compact px-1.5 py-1.5' : 'text-subtitle px-2 py-2',
-                  fieldTouchClass,
-                )}
-                style={{ fontVariationSettings: fontWeights.normal }}
-              >
-                {/* One line: long text truncates and the Tab chip never gets cut. */}
-                <span className="flex max-w-full items-center gap-1.5">
-                  <span className="min-w-0 truncate">{placeholderSuggestion}</span>
-                  <Kbd look="cap" className="-translate-y-px bg-background">
-                    Tab
-                  </Kbd>
-                </span>
-              </div>
-            )}
+            {showGhost && <InputMessageSuggestion text={placeholderSuggestion} />}
             {showGhost && (
               <span id={ghostHintId} className="sr-only">
                 Suggested prompt: {placeholderSuggestion}. Press Tab to fill the composer with it.

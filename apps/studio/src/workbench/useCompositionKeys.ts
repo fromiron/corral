@@ -10,6 +10,9 @@ export function useCompositionKeys() {
     end() {
       composing.current = false;
     },
+    isComposing() {
+      return composing.current;
+    },
     owns(event: KeyboardEvent<HTMLTextAreaElement>) {
       const active = composing.current || event.nativeEvent.isComposing;
       const replay = processKey.current === event.timeStamp;

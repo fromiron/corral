@@ -141,17 +141,14 @@ export function AdvisorControl({
               />
               {value && profiles ? (
                 <AutoModelMenu
-                  value={{ modelProfile: value.modelProfile }}
+                  value={value}
                   profiles={profiles}
-                  showReasoning={false}
+                  showReasoning
                   missingName={tc('advisor.unavailable')}
                   disabled={held}
                   open={modelOpen}
                   onOpenChange={setModelOpen}
-                  onChange={(next) => {
-                    if (!held && next.modelProfile !== value.modelProfile)
-                      onChange({ modelProfile: next.modelProfile });
-                  }}
+                  onChange={onChange}
                 />
               ) : null}
             </div>

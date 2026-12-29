@@ -2,30 +2,37 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { closeSettings, editModels, openProjectSettings } from '../workbench.ts';
+import { closeSettings, modelSettingsGroup, openProjectSettings } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 // Settings layout regressions from the workbench audit (#75 onwards) that need the server.
 
-test.describe('model profiles', () => {
-  // Profiles appear when the workspace has model configuration (as in models.spec.ts).
-  test.use({ live: true });
-  test('#75 model profile rows show their name and model and a visible remove action', async ({
+test.describe('model connections', () => {
+  test.use({ live: true, codexLogin: true });
+  test('#75 shows the model name, star and switch at rest without a profile action', async ({
     page,
     corral,
   }) => {
     await corral.open('/settings/models');
-    const editor = await editModels(page);
-    // A row is the profile's name and its model (features/model-connections.md, 프로필): both
-    // read as visible text, not as placeholders.
-    await expect(editor.getByText('model-a', { exact: true })).toBeVisible();
-    const model = editor.getByRole('button', { name: /^Model of model-a: / });
-    await expect(model).toBeVisible();
-    await expect(model).not.toHaveText('');
-    // The remove action is on the row at rest, not only on hover.
-    const remove = editor.getByRole('button', { name: 'Remove model-a', exact: true });
-    await expect(remove).toBeInViewport();
-    await expect(remove).toHaveCSS('opacity', '1');
+    const connections = await modelSettingsGroup(page, 'Connections');
+    const openai = connections.getByRole('article', { name: 'OpenAI', exact: true });
+    await openai.getByRole('button', { expanded: false }).press('Enter');
+    const models = openai.getByRole('list', { name: 'Models of OpenAI' });
+    const first = models.getByRole('listitem').filter({ hasText: 'Test A' });
+    await expect(first.getByText('Test A', { exact: true })).toBeVisible();
+    const star = first.getByRole('button', { name: 'Add Test A to favorites' });
+    await expect(star).toBeVisible();
+    await expect(star).toBeInViewport();
+    await expect(star).toHaveCSS('opacity', '1');
+    const toggle = first.getByRole('switch', { name: 'Use Test A' });
+    await expect(toggle).toBeInViewport();
+    await expect(toggle).toBeChecked();
+    await expect(
+      models.getByRole('button', { name: /^(Make a profile|Open profile)/, includeHidden: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('region', { name: 'Profiles', exact: true, includeHidden: true }),
+    ).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   });
 });
@@ -221,7 +228,6 @@ test.describe('long settings pages', () => {
       'Where each model is used',
       'Meeting judge',
       /^Connections/,
-      'Profiles',
       'Image generation',
       'Local AI',
     ]);

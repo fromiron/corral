@@ -62,6 +62,7 @@ async function fixture(
     gh?: (args: string[]) => Promise<GhResult>;
   },
   isolateGit = false,
+  copyNames = ['A', 'B'],
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-user-git-http-'));
   if (isolateGit) {
@@ -107,7 +108,7 @@ async function fixture(
   const workspaces = new WorkspacesApi(options);
   const binding = await workspaces.bind('default', original);
   const copies: { sessionId: string; path: string; prefix: string; generation: number }[] = [];
-  for (const name of ['A', 'B']) {
+  for (const name of copyNames) {
     const created = await repository.createSession({ projectId: 'default', title: `Git ${name}` });
     assert(created.ok);
     const sessionId = created.session.sessionId;
@@ -1037,6 +1038,51 @@ it('notifies the session of a ready preview and its stop through the lifecycle s
   } finally {
     close();
   }
+});
+
+it('reads project history and working diffs with no session copy and leaves the source untouched', async () => {
+  const { workspaces, original } = await fixture(undefined, true, []);
+  const scope = { kind: 'project', id: 'default' } as const;
+  const file = join(original, 'a.txt');
+  writeFileSync(file, 'committed\n');
+  git(original, 'commit', '-qam', 'Update the plan');
+  writeFileSync(file, 'staged\n');
+  git(original, 'add', 'a.txt');
+  writeFileSync(file, 'working\n');
+  const index = readFileSync(join(original, '.git', 'index'));
+  const before = git(original, 'worktree', 'list', '--porcelain');
+  const commit = git(original, 'rev-parse', 'HEAD').toString().trim();
+
+  const binding = await workspaces.binding(scope.id);
+  const status = await workspaces.gitStatus(scope);
+  expect(status.target).toMatchObject({ kind: 'project', bindingId: binding?.bindingId });
+  expect(
+    await workspaces.gitDiff(scope, {
+      target: status.target,
+      side: 'unstaged',
+      path: 'a.txt',
+      head: status.head.oid,
+      indexHash: status.indexHash,
+    }),
+  ).toMatchObject({ before: { text: 'staged\n' }, after: { text: 'working\n' } });
+  const history = await workspaces.gitCommits?.(scope, { offset: 0 });
+  expect(history?.commits[0]).toMatchObject({ sha: commit, subject: 'Update the plan' });
+  const changes = await workspaces.gitComparison?.(scope, { commit });
+  assert(changes?.kind === 'files');
+  expect(changes.files).toMatchObject([{ path: 'a.txt', status: 'modified' }]);
+  const patch = await workspaces.gitComparison?.(scope, {
+    commit,
+    from: changes.from,
+    to: changes.to,
+    path: 'a.txt',
+  });
+  expect(patch).toMatchObject({
+    kind: 'patch',
+    patch: expect.stringContaining('-base\n+committed\n'),
+  });
+  expect(readFileSync(file, 'utf8')).toBe('working\n');
+  expect(readFileSync(join(original, '.git', 'index'))).toEqual(index);
+  expect(git(original, 'worktree', 'list', '--porcelain')).toEqual(before);
 });
 
 it('discovers the original and two copies and reads each real index and worktree separately', async () => {

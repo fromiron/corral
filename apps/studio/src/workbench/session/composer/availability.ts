@@ -1,5 +1,5 @@
 import { type ModelChoice, STEER_TEXT_MAX } from '@corral/contracts';
-import { REQUEST_TEXT_MAX, type SessionIntent } from '@corral/core';
+import { REQUEST_TEXT_MAX, type SessionAdvisor, type SessionIntent } from '@corral/core';
 import { modelNotReady, reasoningUnsupported } from '../../modelChoice.ts';
 import type { ProfileInfo } from '../../useModels.ts';
 
@@ -43,6 +43,7 @@ export function composerAvailability({
   live,
   profiles,
   choice,
+  advisor,
   choiceUnread,
   draft,
   steerTarget,
@@ -53,6 +54,7 @@ export function composerAvailability({
   live: boolean;
   profiles: ProfileInfo[] | null;
   choice: ModelChoice;
+  advisor: SessionAdvisor | null;
   choiceUnread: boolean;
   draft: {
     attachmentsBusy: boolean;
@@ -79,6 +81,11 @@ export function composerAvailability({
   const profile = profiles?.find((p) => p.profileId === choice.modelProfile);
   const reasoningBlocked =
     forNewRun && !unreadChoice && !modelBlocked && reasoningUnsupported(choice, profiles, runMode);
+  const advisorReasoningBlocked =
+    forNewRun &&
+    !!advisor?.reasoning &&
+    !modelNotReady(advisor, profiles, runMode) &&
+    reasoningUnsupported(advisor, profiles, runMode);
   const liveUnavailable = runMode === 'live' && !live && forNewRun;
   const unavailable =
     liveUnavailable ||
@@ -88,6 +95,7 @@ export function composerAvailability({
     unreadChoice ||
     modelBlocked ||
     reasoningBlocked ||
+    advisorReasoningBlocked ||
     missingChipCount > 0 ||
     startItemsOver(intent, draft) > 0 ||
     (requestTextCount(intent, draft.text)?.over ?? 0) > 0 ||
@@ -103,6 +111,7 @@ export function composerAvailability({
     modelBlocked,
     profile,
     reasoningBlocked,
+    advisorReasoningBlocked,
     liveUnavailable,
     unavailable,
     heldForNew,

@@ -14,7 +14,8 @@ import { type AssistantVoice, assistantRefusal } from './assistant.ts';
 import type { GoalWork } from './conversation-goal.ts';
 import type { StartRunResult } from './coordinator.ts';
 import { sha256Hex } from './definition-hash.ts';
-import { buildRunRequest, type SessionFiles } from './execution.ts';
+import { buildRunRequest, type SessionAdvisorChoice, type SessionFiles } from './execution.ts';
+import { reasoningError } from './reasoning.ts';
 
 type StartSignal = { readonly aborted: boolean };
 type Models = Record<string, ModelProfileSnapshot>;
@@ -31,7 +32,7 @@ export interface WorkStartContext<S extends StartSignal = StartSignal> {
   goalWork?: GoalWork;
   preparedModels?: Models;
   sessionCriteria?: readonly string[];
-  sessionAdvisor?: { modelProfile: string } | null;
+  sessionAdvisor?: SessionAdvisorChoice | null;
 }
 
 export interface WorkStarterDeps<S extends StartSignal = StartSignal> {
@@ -179,6 +180,16 @@ export function createWorkStarter<S extends StartSignal = StartSignal>(deps: Wor
       };
     }
     const models = prepared?.models;
+    const advisorModel = advisor && models?.[advisor.modelProfile];
+    if (advisor && advisorModel) {
+      const message = reasoningError(advisor.reasoning, advisorModel);
+      if (message)
+        return {
+          ok: false,
+          field: 'advisor',
+          error: { code: 'CAPABILITY_DENIED', reason: 'advisor_model', message },
+        };
+    }
     const planned = context.newSession?.mode;
     const workspace: SessionFiles | undefined = assistant
       ? { mode: 'none', reason: 'unlinked' }

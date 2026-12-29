@@ -13,7 +13,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import { AddConnectionDialog, type AddConnectionStart } from './AddConnectionDialog.tsx';
+import {
+  AddConnectionDialog,
+  type AddConnectionStart,
+  DecisionConnectionDialog,
+} from './AddConnectionDialog.tsx';
 import {
   all,
   click,
@@ -183,6 +187,72 @@ afterEach(async () => {
 });
 
 describe('Add provider', () => {
+  it('ranks a direct decision provider above gateways that list its models', async () => {
+    const disconnected = { dedicated: false, shared: false, canMove: false };
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+          <DesignKitProvider>
+            <DecisionConnectionDialog
+              onClose={() => {}}
+              providers={[
+                {
+                  ...disconnected,
+                  provider: 'openrouter',
+                  name: 'OpenRouter',
+                  models: [{ id: 'typesafe/jev-1.14', name: 'Jev 1.14' }],
+                },
+                {
+                  ...disconnected,
+                  provider: 'typesafe',
+                  name: 'TypeSafe',
+                  models: [{ id: 'jev-latest', name: 'Jev' }],
+                },
+              ]}
+            />
+          </DesignKitProvider>
+        </IntlProvider>,
+      ),
+    );
+    const search = field('Search providers or decision models');
+    const names = () => all('[data-directory-row]').map((el) => visibleText(el).split(' ')[0]);
+    await type(search, 'typesafe');
+    expect(names()).toEqual(['TypeSafe', 'OpenRouter']);
+    await type(search, '타입세이프');
+    expect(names()).toEqual(['TypeSafe']);
+    await type(search, 'jev-1.14');
+    expect(names()).toEqual(['OpenRouter']);
+  });
+
+  it('keeps a decision-only key scoped across navigation and never starts chat onboarding', async () => {
+    state.config = {
+      ...config,
+      decisionProviders: [
+        { provider: 'openai', name: 'OpenAI', dedicated: false, shared: false, canMove: false },
+      ],
+    };
+    fixture.models.setApiKey = vi.fn();
+    fixture.models.setDecisionKey = vi.fn(async () => []);
+    await show({ face: 'connect', providerId: 'openai', method: 'apiKey' });
+    await click(control('Decisions only'));
+    await type(shownField('API key'), 'test-secret');
+    await click(control('Back'));
+    await faceSettles();
+    await click(row('OpenAI'));
+    await faceSettles();
+    await click(control('API key'));
+    expect(control('Decisions only')?.getAttribute('aria-selected')).toBe('true');
+    await click(control('Connect'));
+    await faceSettles();
+    expect(fixture.models.setDecisionKey).toHaveBeenCalledWith('openai', { key: 'test-secret' });
+    expect(fixture.models.setApiKey).not.toHaveBeenCalled();
+    expect(statusText()).toContain('Decisions only');
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    await click(control('Done'));
+    expect(fixture.firstModel).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it('finds a provider, marks the connected ones, and offers an address and an import', async () => {
     await show();
     expect(title()).toBe('Add provider');

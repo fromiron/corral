@@ -22,6 +22,7 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { firstChoiceKey } from '../../workbench/firstRequest.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
+import { changePreferences } from '../../workbench/preferences.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
 import { forgetSharedPresenceHolds } from '../../workbench/useSettledPresence.ts';
 import { WorkspacePage } from './WorkspacePage.tsx';
@@ -55,6 +56,7 @@ const disposals: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose();
   vi.unstubAllGlobals();
+  changePreferences({ newAdvisor: null });
   localStorage.clear();
   // Run ids repeat across cases; the views' shared memory of ended runs must not.
   forgetSharedPresenceHolds();
@@ -522,6 +524,39 @@ it('creates a conversation if the reusable-looking one holds an attachment-only 
   expect(router.state.location.pathname).toBe('/sessions/session_9');
   expect(readComposerDraft(prior.sessionId).attachments).toEqual([attachment]);
   expect(readComposerDraft(prior.sessionId).text).toBe('');
+});
+
+it('applies the default advisor effort when opening a new conversation without a first draft', async () => {
+  const advisor = { modelProfile: 'beta', reasoning: { mode: 'fixed', level: 'high' } } as const;
+  changePreferences({ newAdvisor: advisor });
+  const made = { ...session('session_9', 'New'), autoTitle: true };
+  const listSessions = vi.fn(async (): Promise<WorkSession[]> => []);
+  const createSession = vi.fn(async (_: { operationId?: string }) => ({ ok: true, session: made }));
+  const updateSession = vi.fn(async () => ({
+    ok: true,
+    session: { ...made, advisor, revision: 2 },
+  }));
+  fixture.services = {
+    ...fixture.services,
+    live: true,
+    repository: { listSessions, createSession, updateSession },
+  };
+  const { container, router } = await render();
+  const start = async () => {
+    await act(async () => named(container, 'New conversation')[0]?.click());
+    await settle();
+  };
+  updateSession.mockResolvedValueOnce({ ok: false } as never);
+  await start();
+  expect(container.textContent).toContain(messages.FirstRequest.failed);
+  listSessions.mockResolvedValue([made]);
+  await start();
+  expect(updateSession).toHaveBeenLastCalledWith(made.sessionId, { advisor, expectedRevision: 1 });
+  expect(updateSession).toHaveBeenCalledTimes(2);
+  expect(createSession.mock.calls[1]?.[0]?.operationId).toEqual(
+    createSession.mock.calls[0]?.[0]?.operationId,
+  );
+  expect(router.state.location.pathname).toBe('/sessions/session_9');
 });
 
 it('gives the model picked for the first request to the conversation New conversation opens', async () => {

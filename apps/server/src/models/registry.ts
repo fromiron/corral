@@ -22,7 +22,7 @@ import type {
   ReasoningCapabilities,
   ReasoningPolicy,
 } from '@corral/contracts';
-import { AnswerReviewDecision, canonicalJson, ReviewDecision } from '@corral/contracts';
+import { AnswerReviewDecision, canonicalJson, Identifier, ReviewDecision } from '@corral/contracts';
 import {
   FALLBACK_OUTPUT_TOKENS,
   fixedReasoning,
@@ -42,7 +42,6 @@ import type {
   AssistantMessage,
   AuthEvent,
   AuthPrompt,
-  CredentialStore,
   Model,
   Models,
   MutableModels,
@@ -51,6 +50,7 @@ import { z } from 'zod';
 import { credentialsDamage } from '../startup-errors.ts';
 import type { ModelCatalogService } from './catalog-service.ts';
 import { connectionProfileId } from './connection-models.ts';
+import { decisionKeyId, type ModelCredentialStore } from './credential-store.ts';
 import {
   type EndpointFetchResult,
   type EndpointModelCache,
@@ -139,8 +139,8 @@ export type AuthMethod = 'oauth' | 'api_key' | 'none';
 /** A sign-in request the registry cannot serve; `code` picks the HTTP answer. */
 export class RegistryError extends Error {
   /** `conflict`: settings or the credential changed while the request was in flight. */
-  readonly code: 'not_found' | 'unsupported' | 'conflict';
-  constructor(code: 'not_found' | 'unsupported' | 'conflict', message: string) {
+  readonly code: 'not_found' | 'unsupported' | 'conflict' | 'invalid';
+  constructor(code: RegistryError['code'], message: string) {
     super(message);
     this.code = code;
   }
@@ -230,6 +230,7 @@ export interface ModelProfileView {
   modelName: string | null;
   releaseDate?: string;
   available: boolean;
+  disabled?: boolean;
   reasoning: boolean | null;
   imageInput?: boolean | null;
   reasoningCapabilities: ReasoningCapabilities;
@@ -245,7 +246,7 @@ export interface ModelProfileView {
 export interface RegistryOptions {
   decisionFetch?: typeof fetch;
   configRevision?: string;
-  credentials: CredentialStore;
+  credentials: ModelCredentialStore;
   getDeviceId(): string;
   now?: () => number;
   /** Models a subscription sign-in may call, per provider; null when no list is known. */
@@ -344,6 +345,7 @@ export class ModelRegistry implements ModelResolver {
         // Re-resolve the host's origin-bound credential; a bare per-request key loses its binding.
         ...(this.options.endpoints?.has(model.provider) ? { apiKey: undefined } : {}),
         onPayload: async (payload, selected) => {
+          if (this.disabled(model.provider, model.id)) throw new Error('This model is off.');
           if (snapshot) this.endpointSpecOf(snapshot);
           return (await options?.onPayload?.(payload, selected)) ?? payload;
         },
@@ -385,6 +387,7 @@ export class ModelRegistry implements ModelResolver {
       }
     };
     return admitted ||
+      options?.maxRetries === 0 ||
       intent.purpose === 'meeting_judge' ||
       intent.purpose === 'meeting_notes_judge' ||
       intent.purpose === 'goal_judgement' ||
@@ -411,6 +414,15 @@ export class ModelRegistry implements ModelResolver {
   private readonly models: MutableModels;
   private profiles: readonly ProfileConfig[];
   private options: RegistryOptions;
+  private disabledModels = new Set<string>();
+
+  setDisabledModels(models: readonly { provider: string; model: string }[]) {
+    this.disabledModels = new Set(models.map(({ provider, model }) => `${provider}\0${model}`));
+  }
+
+  private disabled(provider: string, model: string) {
+    return this.disabledModels.has(`${provider}\0${model}`);
+  }
 
   constructor(models: MutableModels, profiles: readonly ProfileConfig[], options: RegistryOptions) {
     this.models = models;
@@ -583,6 +595,14 @@ export class ModelRegistry implements ModelResolver {
     const found = this.profileFor(profile);
     if (!found.ok) return found;
     const config = found.config;
+    if (this.disabled(config.provider, config.model)) {
+      return {
+        ok: false,
+        code: 'CAPABILITY_DENIED',
+        reason:
+          'This model is off. Enable it in Settings → Models → Connections or choose another model.',
+      };
+    }
     if (config.workerIsolation && process.platform !== 'linux')
       return {
         ok: false,
@@ -733,10 +753,92 @@ export class ModelRegistry implements ModelResolver {
     return auth?.auth.apiKey ?? null;
   }
 
+  private decisionModels(provider: string) {
+    if (!this.isBuiltin(provider) || !this.methods(provider).apiKey) return [];
+    if (provider === 'google') return [{ id: GOOGLE_DECISION, name: 'Gemini Decision 2' }];
+    return this.models
+      .getModelsOfType('classifier', provider)
+      .map(({ id, name }) => ({ id, name }));
+  }
+
+  async decisionProviders() {
+    const stored = await this.options.credentials.list().catch((error: unknown) => {
+      if (credentialsDamage(error)) return null;
+      throw error;
+    });
+    if (!stored) return [];
+    return this.builtinProviders()
+      .map((provider) => ({ provider, models: this.decisionModels(provider) }))
+      .filter(({ models }) => models.length > 0)
+      .map(({ provider, models }) => {
+        const status = this.status.get(provider);
+        return {
+          provider,
+          models,
+          name: this.providerName(provider),
+          dedicated: stored.some(
+            (item) => item.providerId === decisionKeyId(provider) && item.type === 'api_key',
+          ),
+          shared: status?.method === 'api_key',
+          canMove:
+            status?.method === 'api_key' &&
+            status.stored &&
+            !!this.options.credentials.moveToDecisions,
+        };
+      });
+  }
+
+  async setDecisionKey(
+    provider: string,
+    change: { key: string; accountId?: string | undefined } | { move: true } | null,
+  ) {
+    if (!this.decisionModels(provider).length)
+      throw new RegistryError('not_found', 'No Decisions API');
+    const { credentials } = this.options;
+    const id = decisionKeyId(provider);
+    if (!change) await credentials.delete(id);
+    else if ('key' in change) {
+      if (change.accountId && provider !== 'cloudflare-workers-ai')
+        throw new RegistryError('invalid', 'This provider does not take an account ID.');
+      const env = change.accountId ? { CLOUDFLARE_ACCOUNT_ID: change.accountId } : undefined;
+      const auth = await this.models.getAuth(provider, {
+        apiKey: change.key,
+        ...(env ? { env } : {}),
+      });
+      if (!auth)
+        throw new RegistryError('invalid', 'Check the provider key and any required account ID.');
+      await credentials.modify(id, async () => ({
+        type: 'api_key',
+        key: change.key,
+        ...(env ? { env } : {}),
+      }));
+    } else {
+      if (!(await credentials.moveToDecisions?.(provider))) {
+        throw new RegistryError('conflict', 'Check the connected API keys and try again.');
+      }
+      this.credentialChanged(provider);
+      await this.refreshStatus(provider);
+    }
+    return this.decisionProviders();
+  }
+
+  private async decisionKey(provider: string) {
+    if (!this.decisionModels(provider).length) return undefined;
+    const saved = await this.options.credentials.read(decisionKeyId(provider));
+    return saved?.type === 'api_key' && saved.key
+      ? { key: saved.key, accountId: saved.env?.CLOUDFLARE_ACCOUNT_ID }
+      : undefined;
+  }
+
   async meetingJudges(): Promise<MeetingJudgeOption[]> {
     const choices: MeetingJudgeOption[] = [];
-    const rates = (provider: string, { input, output }: { input: number; output: number }) => {
-      if (this.status.get(provider)?.method === 'oauth') return { subscription: true };
+    const rates = (
+      provider: string,
+      { input, output }: { input: number; output: number },
+      dedicated = false,
+    ) => {
+      if (!dedicated && this.status.get(provider)?.method === 'oauth')
+        return { subscription: true };
       if (!this.isBuiltin(provider) || (!input && !output)) return {};
       return { price: { input, output } };
     };
@@ -755,25 +857,45 @@ export class ModelRegistry implements ModelResolver {
         judge: { kind: 'chat', profileId, provider, modelId },
         ...(profile.releaseDate ? { releaseDate: profile.releaseDate } : {}),
         name:
-          profile.source === 'profile' && profileId !== modelId
+          profile.source === 'profile' &&
+          this.profiles.some(
+            (other) =>
+              other.provider === provider && other.model === modelId && other.id !== profileId,
+          )
             ? `${model.name} · ${profileId}`
             : model.name,
         providerName: profile.providerName,
         ...rates(provider, model.cost),
       });
     }
-    for (const model of await this.models.getAvailableOfType('classifier')) {
+    const providers = await this.decisionProviders();
+    if (!providers.length) return choices;
+    const dedicated = new Set(providers.filter((p) => p.dedicated).map((p) => p.provider));
+    const classifiers = await Promise.all(
+      this.builtinProviders().map((provider) => {
+        if (dedicated.has(provider)) return this.models.getModelsOfType('classifier', provider);
+        if (
+          !this.isConnection(provider) ||
+          !this.models.getModelsOfType('classifier', provider).length
+        )
+          return [];
+        return this.models.getAvailableOfType('classifier', provider).catch(() => []);
+      }),
+    );
+    for (const model of classifiers.flat()) {
       const { provider, id: modelId, name, cost } = model;
-      if (!this.isBuiltin(provider) || !this.isConnection(provider)) continue;
       choices.push({
         judge: { kind: 'classifier', provider, modelId },
         ...this.modelDate(provider, modelId),
         name,
         providerName: this.providerName(provider),
-        ...rates(provider, cost),
+        ...rates(provider, cost, dedicated.has(provider)),
       });
     }
-    if (this.isBuiltin('google') && this.status.get('google')?.method === 'api_key')
+    if (
+      this.isBuiltin('google') &&
+      (dedicated.has('google') || this.status.get('google')?.method === 'api_key')
+    )
       choices.push({
         judge: { kind: 'classifier', provider: 'google', modelId: GOOGLE_DECISION },
         ...this.modelDate('google', GOOGLE_DECISION),
@@ -799,11 +921,35 @@ export class ModelRegistry implements ModelResolver {
 
   async canJudge(judge: MeetingJudge, signal?: AbortSignal) {
     if (judge.kind === 'chat') return !!this.judgeProfile(judge);
+    return !!(await this.classifierAccess(judge, signal));
+  }
+
+  private async classifierAccess(
+    judge: Extract<MeetingJudge, { kind: 'classifier' }>,
+    signal?: AbortSignal,
+  ) {
+    const credential = await this.decisionKey(judge.provider).catch((error: unknown) => {
+      if (credentialsDamage(error)) return null;
+      throw error;
+    });
+    if (credential === null) return false;
+    if (credential) {
+      const valid =
+        judge.provider === 'google'
+          ? judge.modelId === GOOGLE_DECISION
+          : !!this.models.getModelOfType('classifier', judge.provider, judge.modelId);
+      return valid ? credential : false;
+    }
     if (!this.isBuiltin(judge.provider) || !this.isConnection(judge.provider)) return false;
     if (judge.provider === 'google')
-      return judge.modelId === GOOGLE_DECISION && this.status.get('google')?.method === 'api_key';
-    return (await this.models.getAvailableOfType('classifier', judge.provider, { signal })).some(
-      (m) => m.id === judge.modelId,
+      return (
+        judge.modelId === GOOGLE_DECISION &&
+        this.status.get('google')?.method === 'api_key' && { key: undefined, accountId: undefined }
+      );
+    return (
+      (await this.models.getAvailableOfType('classifier', judge.provider, { signal })).some(
+        (m) => m.id === judge.modelId,
+      ) && { key: undefined, accountId: undefined }
     );
   }
 
@@ -863,8 +1009,9 @@ export class ModelRegistry implements ModelResolver {
 
   private async dispatchJudge(request: JudgeRequest, signal: AbortSignal) {
     const { judge, context, systemPrompt, purpose, sessionId, roundId } = request;
-    if (!this.requests || this.requests.retryAfterMs(judge.provider)) return null;
+    if (!this.requests) return null;
     if (judge.kind === 'chat') {
+      if (this.requests.retryAfterMs(judge.provider)) return null;
       const pinned = this.judgeProfile(judge);
       if (!pinned) return null;
       const answer = await this.requestOneText(
@@ -884,27 +1031,47 @@ export class ModelRegistry implements ModelResolver {
       );
       return !signal.aborted && answer.ok && answer.stopReason === 'stop' ? answer.text : null;
     }
-    if (!(await this.canJudge(judge, signal)) || signal.aborted) return null;
+    const access = await this.classifierAccess(judge, signal);
+    if (!access || signal.aborted) return null;
     const { provider, modelId } = judge;
     const model = this.models.getModelOfType('classifier', provider, modelId);
     return this.requests.classify(
       request,
       signal,
-      this.status.get(provider)?.method === 'oauth',
+      {
+        subscription: !access.key && this.status.get(provider)?.method === 'oauth',
+        connection: access.key ? decisionKeyId(provider) : provider,
+      },
       this.options.decisionFetch ?? fetch,
       async (options) => {
+        const current = await this.decisionKey(provider);
+        if (access.key !== current?.key || access.accountId !== current?.accountId)
+          throw new Error('Decision key changed');
         if (provider === 'google') {
-          const key = (await this.models.getAuth(provider, { signal }))?.auth.apiKey;
+          const key = access.key ?? (await this.models.getAuth(provider, { signal }))?.auth.apiKey;
           if (!key) throw new Error('Missing Gemini API key');
           return googleDecision(key, context, options);
         }
         if (!model) throw new Error('Missing classifier');
-        return this.models.classify(model, context, options);
+        return this.models.classify(
+          model,
+          context,
+          access.key
+            ? {
+                ...options,
+                apiKey: access.key,
+                ...(access.accountId ? { env: { CLOUDFLARE_ACCOUNT_ID: access.accountId } } : {}),
+              }
+            : options,
+        );
       },
     );
   }
 
   textProfile(profileId: string | null, exactProfile = false) {
+    const selected = profileId && this.profileFor(profileId);
+    if (selected && selected.ok && this.disabled(selected.config.provider, selected.config.model))
+      return undefined;
     const runnable = (view: ReturnType<ModelRegistry['profilesView']>[number]) =>
       view.available &&
       view.method !== null &&
@@ -931,6 +1098,7 @@ export class ModelRegistry implements ModelResolver {
       review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
       maxTokens?: number;
+      maxRetries?: 0;
     },
     signal?: AbortSignal,
   ): Promise<
@@ -976,6 +1144,7 @@ export class ModelRegistry implements ModelResolver {
       sized,
       {
         maxTokens: Math.min(request.maxTokens ?? Infinity, TEXT_MAX_OUTPUT_TOKENS),
+        ...(request.maxRetries === 0 ? { maxRetries: 0 } : {}),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
         ...(request.goalRunId || review
           ? { signal, sessionId: operationId }
@@ -1239,7 +1408,7 @@ export class ModelRegistry implements ModelResolver {
   }
 
   /**
-   * Providers and their models for the profile editor and the connection list; no credentials
+   * Providers and their models for the connection list; no credentials
    * or status. Endpoint models carry each limit and ability with its source.
    */
   catalog(): CatalogProvider[] {
@@ -1326,6 +1495,7 @@ export class ModelRegistry implements ModelResolver {
   private snapshotModel(snapshot: ModelProfileSnapshot): Model<Api> | undefined {
     const spec = this.endpointSpecOf(snapshot);
     if (!snapshot.provider || !snapshot.modelId) return undefined;
+    if (this.disabled(snapshot.provider, snapshot.modelId)) return undefined;
     return spec
       ? endpointProvider(snapshot.provider, spec).getModels()[0]
       : this.models.getModel(snapshot.provider, snapshot.modelId);
@@ -1419,7 +1589,10 @@ export class ModelRegistry implements ModelResolver {
         source: sourceOf(status, () => layered?.sourceOf(providerId) ?? 'corral'),
         permissionsOk:
           layered?.sourceOf(providerId) !== 'codex-cli' || layered.codexPermissionsOk(),
-        modelCount: status && this.isConnection(providerId) ? status.models.length : 0,
+        modelCount:
+          status && this.isConnection(providerId)
+            ? status.models.filter((m) => !this.disabled(providerId, m.id)).length
+            : 0,
         modelFetch: endpoint
           ? (this.lastFetch.get(providerId) ??
             (endpoint.fetchedAt
@@ -1477,6 +1650,7 @@ export class ModelRegistry implements ModelResolver {
 
   private profileView(profile: ProfileConfig): Omit<ModelProfileView, 'source'> {
     const model = this.models.getModel(profile.provider, profile.model);
+    const disabled = this.disabled(profile.provider, profile.model);
     const method = this.status.get(profile.provider)?.method ?? null;
     const context = this.contextPolicy(profile);
     return {
@@ -1486,7 +1660,8 @@ export class ModelRegistry implements ModelResolver {
       modelId: profile.model,
       modelName: model?.name ?? null,
       ...this.modelDate(profile.provider, profile.model),
-      available: Boolean(model),
+      available: Boolean(model) && !disabled,
+      ...(disabled ? { disabled: true } : {}),
       reasoning: model?.reasoning ?? null,
       imageInput: model ? model.input.includes('image') : null,
       reasoningCapabilities: reasoningCapabilities(model),
@@ -1601,6 +1776,8 @@ export class ModelRegistry implements ModelResolver {
   }
 
   async logout(providerId: string) {
+    if (!Identifier.safeParse(providerId).success)
+      throw new RegistryError('not_found', 'no such model provider');
     if (!this.knownProvider(providerId)) {
       // A key left for an endpoint the config no longer names can still be removed.
       const stored = await this.options.credentials

@@ -560,7 +560,7 @@ it('pins the chosen advisor when handing off a meeting draft', async () => {
   const f = await setup();
   const execution = {
     choice: { modelProfile: 'model-a' },
-    advisor: { modelProfile: 'model-b' },
+    advisor: { modelProfile: 'model-b', reasoning: { mode: 'fixed', level: 'high' } as const },
   };
   const drafted = await f.service.send(f.source.sessionId, {
     ...f.request,

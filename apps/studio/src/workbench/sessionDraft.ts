@@ -312,6 +312,22 @@ function recordRevision(sessionId: string, value: string | null) {
 const writtenElsewhere = (sessionId: string, stamp = derived.get(sessionId)) =>
   stamp === undefined || window.localStorage.getItem(revisionKey(sessionId)) !== stamp;
 
+export function reenterComposerDraft(sessionId: string, revision: number) {
+  const previous = revisions.get(sessionId);
+  if (previous?.revision !== revision) return revision;
+  const next = { ...previous, revision: revision + 1 };
+  try {
+    if (!writtenElsewhere(sessionId, previous.stored)) {
+      const stamp = crypto.randomUUID();
+      window.localStorage.setItem(revisionKey(sessionId), stamp);
+      derived.set(sessionId, stamp);
+      next.stored = stamp;
+    }
+  } catch {}
+  revisions.set(sessionId, next);
+  return next.revision;
+}
+
 function persistDraft(
   sessionId: string,
   value: string | null,

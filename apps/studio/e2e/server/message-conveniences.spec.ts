@@ -1,8 +1,84 @@
+import { fauxAssistantMessage } from '@corral/server/testing';
 import { Gate } from '@corral/testkit';
-import { newConversation, requestBox, stopRun } from '../workbench.ts';
+import type { JSHandle } from '@playwright/test';
+import { closeSettings, newConversation, openSettings, requestBox, stopRun } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
+
+test('shows the sent message through preparation and inserts an editable follow-up', async ({
+  page,
+  corral,
+}) => {
+  await corral.open('/');
+  const settings = await openSettings(page);
+  const toggle = settings.getByRole('switch', { name: 'AI message suggestions' });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await closeSettings(page);
+  await newConversation(page);
+  const ready = new Gate();
+  await page.route('**/api/v1/runs/prepare', async (route) => {
+    await ready.wait();
+    await route.continue();
+  });
+  const prediction = 'Show me how to test both focus states on mobile.';
+  corral.fake?.setResponses([
+    fauxAssistantMessage('Start by checking the two focus states.'),
+    fauxAssistantMessage(prediction),
+  ]);
+  const box = requestBox(page);
+  const request = 'Plan a keyboard accessibility check for the account settings on a small phone';
+  const timeline = page.getByTestId('chat-timeline');
+  let continuity: JSHandle<() => boolean>;
+  await box.fill(request);
+  await box.press('Enter');
+  try {
+    await expect.poll(() => ready.waiting).toBe(1);
+    await expect(timeline.getByText(request, { exact: true })).toBeVisible();
+    await expect(timeline.getByRole('status').filter({ hasText: 'Sending' })).toBeVisible();
+    await expect(box).toHaveValue('');
+    continuity = await timeline.evaluateHandle((element, text) => {
+      let missing = false;
+      const observer = new MutationObserver(() => {
+        if (!element.textContent?.includes(text)) missing = true;
+      });
+      observer.observe(element, { childList: true, subtree: true, characterData: true });
+      return () => {
+        observer.disconnect();
+        return !missing;
+      };
+    }, request);
+  } finally {
+    ready.open();
+  }
+  await expect(timeline.getByTestId('chat-result')).toContainText('two focus states');
+  expect(await continuity.evaluate((kept) => kept())).toBe(true);
+  await expect(timeline.getByText(request, { exact: true })).toHaveCount(1);
+  const insert = page.getByRole('button', { name: 'Insert suggestion' });
+  await expect(insert).toBeVisible();
+  await insert.click();
+  await expect(box).toBeFocused();
+  await expect(box).toHaveValue(prediction);
+  const prefix = request.slice(0, -6);
+  await box.fill(prefix);
+  await expect(insert).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(insert).toBeHidden();
+  await box.press('Tab');
+  await expect(box).toHaveValue(prefix);
+  await expect(box).not.toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await box.focus();
+  await box.press('End');
+  await expect(insert).toBeVisible();
+  await box.press('ArrowRight');
+  await expect(box).toHaveValue(request);
+  expect(corral.fake?.seen.hostRequests).toHaveLength(1);
+  expect(corral.server.coordinator.listRuns()).toHaveLength(1);
+  expect(corral.errors).toEqual([]);
+});
 
 test('renders safe code, copies exact text, and edits a collapsed request as a new draft', async ({
   page,

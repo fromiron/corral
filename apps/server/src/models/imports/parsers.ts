@@ -206,7 +206,7 @@ export function parseModelImport(source: ImportSource, text: string): ImportDraf
             model,
             undefined,
             undefined,
-            `Pi ${kind} models cannot be imported as chat profiles.`,
+            `Pi ${kind} models cannot be imported for chat.`,
             kind,
           );
           continue;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import type { ModelsApi } from '@corral/client';
-import { act, type ReactNode, useEffect, useRef, useState } from 'react';
+import type { ModelProfileView, ModelsApi } from '@corral/client';
+import { act, type ComponentProps, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,12 +8,11 @@ import messages from '../../../../../packages/react/src/messages/en.json' with {
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { useModelProfiles } from '../../workbench/useModels.ts';
 import { ModelSettingsPage } from './ModelSettingsPage.tsx';
-import { provider } from './modelTestDom.ts';
+import { click, control, field, provider, type } from './modelTestDom.ts';
 
 const fixture = vi.hoisted(() => ({
   models: {} as ModelsApi,
   live: true,
-  applied: [] as number[],
   // The providers the connections were first drawn with.
   firstProviders: null as number | null,
 }));
@@ -27,67 +26,24 @@ vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
 vi.mock('../settings/SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,
 }));
-// Each part has its own test; here they only show what the page hands them.
-vi.mock('./ModelConnections.tsx', async () => {
+vi.mock('./ModelConnections.tsx', async (importOriginal) => {
+  const { ModelConnections } = await importOriginal<typeof import('./ModelConnections.tsx')>();
   const { useModelSettingsRefresh } = await import('../../workbench/modelSettings.tsx');
   return {
-    ModelConnections: ({
-      providers,
-      onMakeProfile,
-      onOpenProfile,
-    }: {
-      providers: unknown[];
-      onMakeProfile: (provider: string, model: string) => void;
-      onOpenProfile: (profileId: string) => void;
-    }) => {
+    ModelConnections: (props: ComponentProps<typeof ModelConnections>) => {
       const refresh = useModelSettingsRefresh();
-      fixture.firstProviders ??= providers.length;
+      fixture.firstProviders ??= props.providers.length;
       return (
-        <div data-testid="connections">
-          <button type="button" onClick={() => onMakeProfile('openai', 'o9')}>
-            make o9
-          </button>
-          <button type="button" onClick={() => onOpenProfile('model-a')}>
-            open model-a
-          </button>
+        <>
+          <ModelConnections {...props} />
           <button type="button" onClick={() => void refresh().catch(() => {})}>
             read the lists again
           </button>
-        </div>
+        </>
       );
     },
   };
 });
-vi.mock('./ModelProfilesEditor.tsx', () => ({
-  // Like the editor, it makes the profile a request asks for once per mount and says so.
-  ModelProfilesEditor: ({
-    request,
-    focus,
-    onRequestHandled,
-  }: {
-    request?: { provider: string; model: string; nonce: number } | null;
-    focus?: { profileId: string } | null;
-    onRequestHandled?: (nonce: number) => void;
-  }) => {
-    const [draft, setDraft] = useState('');
-    const [made, setMade] = useState<string[]>([]);
-    const handled = useRef<number | null>(null);
-    useEffect(() => {
-      if (!request || handled.current === request.nonce) return;
-      handled.current = request.nonce;
-      fixture.applied.push(request.nonce);
-      setMade((list) => [...list, `${request.provider}/${request.model}`]);
-      onRequestHandled?.(request.nonce);
-    });
-    return (
-      <div data-testid="profiles">
-        <input aria-label="draft" value={draft} onChange={(e) => setDraft(e.target.value)} />
-        <span data-testid="request">{made.join(',')}</span>
-        <span data-testid="focus">{focus?.profileId ?? ''}</span>
-      </div>
-    );
-  },
-}));
 vi.mock('./ImageProfileSettings.tsx', () => ({ ImageProfileSettings: () => <p>image panel</p> }));
 vi.mock('./LocalAiPanel.tsx', () => ({ LocalAiPanel: () => <p>local ai panel</p> }));
 vi.mock('./ModelRoles.tsx', () => ({ ModelRoles: () => <p>roles</p> }));
@@ -113,11 +69,10 @@ async function render(behind?: ReactNode) {
       disconnect() {}
     },
   );
-  fixture.applied = [];
   fixture.firstProviders = null;
   fixture.models = {
     profiles: async () => [],
-    auth: async () => [{ providerId: 'openai', name: 'OpenAI' }],
+    auth: async () => [provider({})],
     catalog: async () => [],
     config: async () => ({
       revision: 'r1',
@@ -150,6 +105,57 @@ async function render(behind?: ReactNode) {
   };
 }
 
+it('requires confirmation to move a chat key and manages just the decision key afterward', async () => {
+  const page = await render();
+  try {
+    const config = await fixture.models.config();
+    let dedicated = false;
+    const choices = () => [
+      { provider: 'openai', name: 'OpenAI', dedicated, shared: !dedicated, canMove: !dedicated },
+    ];
+    fixture.models.config = async () => ({ ...config, decisionProviders: choices() });
+    fixture.models.setDecisionKey = vi.fn(async (_provider, change) => {
+      dedicated = !!change;
+      return choices();
+    });
+    await click(page.button('read the lists again'));
+    await click(control('Move to Decisions only'));
+    expect(fixture.models.setDecisionKey).not.toHaveBeenCalled();
+    await click(control('Confirm move'));
+    expect(fixture.models.setDecisionKey).toHaveBeenCalledWith('openai', { move: true });
+    expect(control('Move to Decisions only')).toBeUndefined();
+    await click(control('Replace key'));
+    expect(field('API key')?.value).toBe('');
+    await type(field('API key'), 'test-decision-key');
+    await click(control('Save key'));
+    expect(fixture.models.setDecisionKey).toHaveBeenLastCalledWith('openai', {
+      key: 'test-decision-key',
+    });
+    expect(field('API key')).toBeUndefined();
+    await click(control('Remove key'));
+    await click(control('Confirm removal'));
+    expect(fixture.models.setDecisionKey).toHaveBeenLastCalledWith('openai', null);
+  } finally {
+    await page.unmount();
+  }
+});
+
+const connectedModel = (id: string): ModelProfileView => ({
+  profileId: `model-${id}`,
+  source: 'connection',
+  provider: 'openai',
+  providerName: 'OpenAI',
+  modelId: id,
+  modelName: `Test ${id.toUpperCase()}`,
+  available: true,
+  method: 'oauth',
+  keyConfigured: false,
+  subscriptionSupported: true,
+  reasoning: null,
+  contextWindow: null,
+  maxOutputTokens: null,
+});
+
 it('updates open model lists from Settings without another sign-in read or a late rollback', async () => {
   function AvailableModels() {
     const profiles = useModelProfiles();
@@ -176,23 +182,7 @@ it('updates open model lists from Settings without another sign-in read or a lat
     });
     const auth = vi.fn(async () => [provider({ signedIn: true, method: 'oauth' })]);
     fixture.models.auth = auth;
-    fixture.models.profiles = async () => [
-      {
-        profileId: 'model-a',
-        source: 'connection',
-        provider: 'openai',
-        providerName: 'OpenAI',
-        modelId: 'a',
-        modelName: 'Test A',
-        available: true,
-        method: 'oauth',
-        keyConfigured: false,
-        subscriptionSupported: true,
-        reasoning: null,
-        contextWindow: null,
-        maxOutputTokens: null,
-      },
-    ];
+    fixture.models.profiles = async () => [connectedModel('a')];
     await act(async () => page.button('read the lists again')?.click());
     const names = () =>
       Array.from(page.container.querySelectorAll('output'), (node) => node.textContent);
@@ -215,7 +205,7 @@ it('shows what is used where, then every part of the models, on one page', async
   try {
     const { container } = page;
     expect(container.querySelector('[role="tab"]')).toBeNull();
-    const parts = ['roles', 'make o9', 'image panel', 'local ai panel'].map((text) =>
+    const parts = ['roles', 'Connections', 'image panel', 'local ai panel'].map((text) =>
       container.textContent?.indexOf(text),
     );
     expect(parts).not.toContain(-1);
@@ -225,46 +215,53 @@ it('shows what is used where, then every part of the models, on one page', async
   }
 });
 
-it('hands the profiles a model to make into one, or a profile to open', async () => {
+it('shows connections without a hidden profile editor or an empty profile prompt', async () => {
   const page = await render();
   try {
-    const { container, button } = page;
-    await act(async () => button('make o9')?.click());
-    expect(container.querySelector('[data-testid="request"]')?.textContent).toBe('openai/o9');
-    await act(async () => button('open model-a')?.click());
-    expect(container.querySelector('[data-testid="focus"]')?.textContent).toBe('model-a');
+    expect(control('Connect: OpenAI')).toBeDefined();
+    expect(
+      page.container.querySelector('[data-settings-row="models:profiles"], #models-profiles'),
+    ).toBeNull();
+    expect(page.container.textContent).not.toMatch(/Profiles|Use a profile to name a model/);
+    expect(control('Add profile')).toBeUndefined();
   } finally {
     await page.unmount();
   }
 });
 
-it('keeps an unsaved profile when one read of the config fails, and makes a request once', async () => {
+it('keeps a filtered connection and its last switch state when a config refresh fails', async () => {
   const page = await render();
   try {
-    const { container, button } = page;
-    await act(async () => button('make o9')?.click());
-    expect(fixture.applied).toHaveLength(1);
-    const draft = () => container.querySelector<HTMLInputElement>('input[aria-label="draft"]');
-    await act(async () => {
-      const input = draft();
-      if (!input) return;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        'typed-but-unsaved',
+    const config = await fixture.models.config();
+    const models = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map(connectedModel);
+    fixture.models.auth = async () => [
+      provider({ signedIn: true, method: 'oauth', modelCount: 6 }),
+    ];
+    fixture.models.profiles = async () =>
+      models.map((model) =>
+        model.modelId === 'b' ? { ...model, disabled: true, available: false } : model,
       );
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.models.config = async () => ({
+      ...config,
+      disabledModels: [{ provider: 'openai', model: 'b' }],
     });
-    const config = fixture.models.config;
+    await click(page.button('read the lists again'));
+    await click(page.container.querySelector('[data-connection-row]'));
+    await type(field('Filter models'), 'Test B');
+    const state = () =>
+      page.container.querySelector('li [role="switch"]')?.getAttribute('aria-checked');
+    expect(state()).toBe('false');
     fixture.models.config = async () => {
       throw new Error('offline');
     };
-    await act(async () => button('read the lists again')?.click());
-    expect(draft()?.value).toBe('typed-but-unsaved');
-    fixture.models.config = config;
-    await act(async () => button('read the lists again')?.click());
-    expect(draft()?.value).toBe('typed-but-unsaved');
-    // The request was made into a profile once, not again on a later read.
-    expect(fixture.applied).toHaveLength(1);
+    await click(page.button('read the lists again'));
+    expect(field('Filter models')?.value).toBe('Test B');
+    expect(state()).toBe('false');
+    fixture.models.config = async () => ({ ...config, revision: 'r2' });
+    fixture.models.profiles = async () => models;
+    await click(page.button('read the lists again'));
+    expect(field('Filter models')?.value).toBe('Test B');
+    expect(state()).toBe('true');
   } finally {
     await page.unmount();
   }

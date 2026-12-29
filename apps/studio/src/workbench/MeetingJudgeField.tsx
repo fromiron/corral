@@ -107,7 +107,8 @@ export function useMeetingJudge(
                   ...(mark ? { mark } : {}),
                   markText: providerName,
                   source: { id: judge.provider, label: providerName },
-                  description: [providerName, price(option)].join(' · '),
+                  sourceDetail: providerName,
+                  description: price(option),
                   keywords: [providerName, judge.provider, judge.modelId, keyOf(judge)].join(' '),
                 };
               })}

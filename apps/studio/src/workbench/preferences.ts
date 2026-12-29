@@ -1,3 +1,4 @@
+import { SessionAdvisor } from '@corral/core';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { isPaletteId, type PaletteId } from './themes/palette.ts';
@@ -17,12 +18,13 @@ export interface Preferences {
   /** Enter sends and Shift+Enter adds a line, or Ctrl/⌘+Enter sends and Enter adds a line. */
   sendKey: 'enter' | 'mod-enter';
   followUp: 'join' | 'queue';
+  promptSuggestions: boolean;
   /** Desktop app: a system notification when something needs the person (off by default). */
   notify: boolean;
   inAppNotifications: boolean;
   chatDensity: ChatDensity;
   density: InterfaceDensity;
-  newAdvisor: string | null;
+  newAdvisor: SessionAdvisor | null;
 }
 
 export const PREFERENCES_KEY = 'corral:workbench:v1';
@@ -34,6 +36,7 @@ const defaults: Preferences = {
   sidebarWidth: null,
   sendKey: 'enter',
   followUp: 'join',
+  promptSuggestions: false,
   notify: false,
   inAppNotifications: true,
   chatDensity: 'basic',
@@ -45,6 +48,8 @@ export function parsePreferences(raw: string | null): Preferences {
   try {
     const value = JSON.parse(raw ?? 'null');
     if (value?.version !== 1) return { ...defaults };
+    const advisor =
+      typeof value.newAdvisor === 'string' ? { modelProfile: value.newAdvisor } : value.newAdvisor;
     return {
       version: 1,
       theme: ['system', 'light', 'dark'].includes(value.theme) ? value.theme : 'system',
@@ -56,6 +61,7 @@ export function parsePreferences(raw: string | null): Preferences {
           : defaults.sidebarWidth,
       sendKey: value.sendKey === 'mod-enter' ? 'mod-enter' : 'enter',
       followUp: value.followUp === 'queue' ? 'queue' : 'join',
+      promptSuggestions: value.promptSuggestions === true,
       notify: value.notify === true,
       inAppNotifications: value.inAppNotifications !== false,
       chatDensity:
@@ -63,8 +69,7 @@ export function parsePreferences(raw: string | null): Preferences {
           ? value.chatDensity
           : 'basic',
       density: value.density === 'compact' ? 'compact' : 'default',
-      newAdvisor:
-        typeof value.newAdvisor === 'string' && value.newAdvisor ? value.newAdvisor : null,
+      newAdvisor: advisor ? (SessionAdvisor.safeParse(advisor).data ?? null) : null,
     };
   } catch {
     return { ...defaults };
@@ -88,14 +93,15 @@ export const inAppGeneration = () => notificationGeneration;
 
 export function syncSharedPreferences(event: StorageEvent) {
   if (event.key !== PREFERENCES_KEY && event.key !== null) return;
-  const { sendKey, followUp, inAppNotifications } = read();
+  const { sendKey, followUp, promptSuggestions, inAppNotifications } = read();
   const current = preferences.getState();
   if (
     current.sendKey !== sendKey ||
     current.followUp !== followUp ||
+    current.promptSuggestions !== promptSuggestions ||
     current.inAppNotifications !== inAppNotifications
   )
-    preferences.setState({ sendKey, followUp, inAppNotifications });
+    preferences.setState({ sendKey, followUp, promptSuggestions, inAppNotifications });
 }
 export const usePreferences = () => useStore(preferences);
 

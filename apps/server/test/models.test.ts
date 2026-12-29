@@ -858,6 +858,87 @@ describe('single-model sessions', () => {
       body: JSON.stringify({ schemaVersion: '0.1', mode: 'live', ...body }),
     });
 
+  it('refuses a model switch if the workspace settings have become unreadable', async () => {
+    const context = await start(makeFake());
+    const { revision } = (await context.json('/model-config')).body;
+    const file = join(context.workspace, '.corral-state', 'config.json');
+    writeFileSync(file, '{');
+    const result = await context.json('/model-availability', {
+      method: 'PUT',
+      body: JSON.stringify({
+        revision,
+        provider: 'openai',
+        models: ['gpt-test-a'],
+        enabled: false,
+      }),
+    });
+    expect(result.status).toBe(400);
+    expect(result.body.error.code).toBe('SCHEMA_INVALID');
+    expect(readFileSync(file, 'utf8')).toBe('{');
+  });
+
+  it('disables the provider model across named profiles and direct requests until re-enabled', async () => {
+    const fake = makeFake({ env: { OPENAI_API_KEY: 'test-api-key' } });
+    const context = await start(fake, [
+      ...FAKE_PROFILES,
+      { id: 'also-a', provider: 'openai', model: 'gpt-test-a' },
+    ]);
+    const sessionId = await newSession(context);
+    const config = (await context.json('/model-config')).body;
+    const set = (revision: string, models: string[], enabled: boolean) =>
+      context.json('/model-availability', {
+        method: 'PUT',
+        body: JSON.stringify({ revision, provider: 'openai', models, enabled }),
+      });
+    const disabled = await set(config.revision, ['gpt-test-a'], false);
+    expect(disabled.status).toBe(200);
+    const updated = (await context.json('/model-config')).body;
+    expect(updated.disabledModels).toEqual([{ provider: 'openai', model: 'gpt-test-a' }]);
+    expect(updated.modelProfiles).toEqual(config.modelProfiles);
+    expect((await set(config.revision, ['gpt-test-a'], true)).status).toBe(409);
+    expect((await set(updated.revision, ['gpt-test-b', 'missing'], false)).status).toBe(404);
+    const profiles = (await context.json('/model-profiles')).body;
+    expect(
+      profiles
+        .filter((p: { disabled?: boolean }) => p.disabled)
+        .map((p: { profileId: string }) => p.profileId),
+    ).toEqual(['model-a', 'also-a']);
+    expect(
+      (await context.json('/meeting-judges')).body.map(
+        (o: { judge: { profileId: string } }) => o.judge.profileId,
+      ),
+    ).toEqual(['model-b', 'openai:gpt-test-b-api-only']);
+    for (const [index, modelProfile] of ['model-a', 'also-a', 'openai:gpt-test-a'].entries()) {
+      const blocked = await requestRun(context, {
+        sessionId,
+        commandId: `disabled_${index}`,
+        brief: 'Hello',
+        choice: { modelProfile },
+      });
+      expect(blocked.body.runId).toBeNull();
+    }
+    expect(fake.seen.tokens).toHaveLength(0);
+    expect((await set(updated.revision, ['gpt-test-a', 'gpt-test-b'], true)).status).toBe(200);
+    fake.respond();
+    const started = await requestRun(context, {
+      sessionId,
+      commandId: 'enabled_again',
+      brief: 'Hello',
+      choice: { modelProfile: 'also-a' },
+    });
+    expect(started.status).toBe(201);
+    const transport = new HttpSseTransport({ baseUrl: context.server.url, fetch: context.call });
+    expect(
+      (
+        await waitForProjection(
+          transport,
+          started.body.runId,
+          (p) => p.status === 'succeeded' || p.status === 'failed',
+        )
+      ).status,
+    ).toBe('succeeded');
+  });
+
   it('finds and fixes a bug and answers a follow-up on one profile with no routing or delegation', async () => {
     const fake = makeFake();
     const context = await start(fake, [FAKE_PROFILES[0]!]);

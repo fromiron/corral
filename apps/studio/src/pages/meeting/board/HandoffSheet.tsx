@@ -7,7 +7,7 @@ import {
   type ModelChoice,
   SECRETARY_ID,
 } from '@corral/contracts';
-import type { WorkSession } from '@corral/core';
+import type { SessionAdvisor, WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
 import {
   Button,
@@ -142,7 +142,7 @@ export function HandoffSheet({
   const [scenarioEdit, setScenario] = useState<string | null>(null);
   const [savedChoice, setChoice] = useState<ModelChoice | null>(null);
   const [modelMenu, setModelMenu] = useState(false);
-  const [advisorEdit, setAdvisor] = useState<{ modelProfile: string } | null>(null);
+  const [advisorEdit, setAdvisor] = useState<SessionAdvisor | null>(null);
   const [advisorMenu, setAdvisorMenu] = useState(false);
   const [permissionEdit, setPermissionMode] = useState<MeetingHandoffRequest['permissionMode']>();
   const [busy, setBusy] = useState<'send' | 'retry' | null>(null);
@@ -205,7 +205,8 @@ export function HandoffSheet({
     unread ||
     modelNotReady(choice, profiles, mode) ||
     reasoningUnsupported(choice, profiles, mode) ||
-    (advisor !== null && modelNotReady(advisor, profiles, mode));
+    (advisor !== null &&
+      (modelNotReady(advisor, profiles, mode) || reasoningUnsupported(advisor, profiles, mode)));
   const unsure = pending !== null && busy !== 'send';
   const locked = busy !== null || pending !== null;
   const blocked = locked || !goal.trim() || modelBlocked;
@@ -501,12 +502,12 @@ export function HandoffSheet({
                     <AutoModelMenu
                       value={advisor}
                       profiles={menuProfiles}
-                      showReasoning={false}
+                      showReasoning
                       missingName={tc('advisor.unavailable')}
                       disabled={locked}
                       open={advisorMenu}
                       onOpenChange={setAdvisorMenu}
-                      onChange={(next) => setAdvisor({ modelProfile: next.modelProfile })}
+                      onChange={setAdvisor}
                     />
                   ) : null}
                 </div>

@@ -59,6 +59,7 @@ export const EntryCard = memo(function EntryCard({
   projectId,
   sessionId,
   entry,
+  alreadyShown = false,
   runs,
   artifactMetadataVersion,
   resultRef,
@@ -78,6 +79,7 @@ export const EntryCard = memo(function EntryCard({
 }: {
   projectId: string;
   sessionId: string;
+  alreadyShown?: boolean;
   entry: SessionEntry;
   runs: RunSummary[];
   artifactMetadataVersion: string;
@@ -238,12 +240,10 @@ export const EntryCard = memo(function EntryCard({
     >
       <div className="flex flex-col items-end">
         {failedStarts ? <FailedStarts entries={failedStarts} /> : null}
-        {/* The kit's sent message: a plain bubble, then its one meta line. It keeps the kit's
-            entrance but not its position animation: the conversation holds every row in place
-            itself (features/composer-flow.md "튐 없는 본문"), and a re-render while the view
-            follows its end or while the line's words change would slide the message. */}
+        {/* The timeline owns positions. A message shown while sending has already animated in. */}
         <ChatMessage
           from="user"
+          {...(alreadyShown ? { initial: false } : {})}
           layout={false}
           // The line may take the column's width, not only the message's 80%: a reason fits
           // whole at a desktop width. It stays right-aligned and runs out to the left.

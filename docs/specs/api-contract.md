@@ -16,9 +16,15 @@
 | 요청 | 외부 계약 |
 |---|---|
 | `GET /model-profiles`, `GET /model-catalog` | 프로필은 저장 순서를 유지하고 연결 모델은 공급자별로 [최근 모델부터](llm-runtime.md#연결과-선택) 반환한다. 프로필과 판정 후보의 선택적 `releaseDate`는 정렬용 연월 또는 날짜다. |
-| [`GET /meeting-judges`](../../apps/server/src/meeting-routes.ts) | 연결된 채팅 프로필과 전용 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
+| `GET /model-config` | 설정의 `revision`, 끈 모델 쌍인 `disabledModels`와 판정 키를 지원하는 `decisionProviders`를 포함한다. 각 항목은 공급자와 표시 이름, 판정 모델 목록 `models`(ID와 표시 이름), 전용 키 등록 여부(`dedicated`), 일반 API 키 연결 여부(`shared`), 저장 키 이동 지원 여부(`canMove`)만 노출한다. |
+| `PUT /model-availability` | `revision`, `provider`, 비어 있지 않은 모델 ID 배열 `models`, `enabled`를 보낸다. 모르는 모델이 있거나 설정 버전이 바뀌면 전체 변경을 거절한다. 성공하면 새 `revision`과 `disabledModels`를 반환한다. 끈 모델의 프로필은 `disabled: true`, `available: false`로 남는다. |
+| `PUT`, `DELETE /model-auth/:providerId/decision-key` | `decisionProviders`에 있는 공급자별 [판정 전용 키](llm-runtime.md#연결과-선택)를 등록·교체하거나 해제한다. PUT에 `{ key }` 또는 `{ move: true }`를 보낸다. Cloudflare Workers AI는 키와 함께 32자리 16진수 `accountId`를 보낼 수 있다. 지원하지 않는 공급자는 404, 잘못된 입력은 400, 이동할 저장 키가 없거나 전용 키가 이미 있는 경우의 이동은 409다. 응답에 키나 계정 ID를 싣지 않는다. |
+| `PATCH /external-agents/:agentId` | `modelAvailability: { modelId, enabled }`로 등록된 [ACP 에이전트](llm-runtime.md#acp-외부-에이전트)의 명시적 모델 선택을 제어한다. 에이전트의 `disabledModels`는 끈 모델 ID 목록이다. |
+| [`GET /meeting-judges`](../../apps/server/src/meeting-routes.ts) | 연결된 채팅 모델과 전용 판정 모델을 [판정 방식](../../packages/contracts/src/meeting.ts)별로 반환한다. 로컬 방식은 연결이 필요 없다. |
 | `GET`, `PUT /settings/meeting-judge` | 새 회의 기본값을 읽거나 저장한다. 저장할 때 `choice`와 작업공간 설정의 `expectedRevision`을 보낸다. `null`은 로컬 방식이다. |
+| `PATCH /sessions/:sessionId` | `expectedRevision`과 함께 `advisor: { modelProfile, reasoning? }`을 보내 [어드바이저의 모델과 추론](llm-runtime.md#추론과-호환성)을 저장한다. `null`은 끄기이며 생략하면 기존 설정을 유지한다. |
 | `PUT /sessions/:sessionId/meeting/judge` | `judge`와 해당 세션의 `expectedRevision`을 보낸다. `null`로 로컬 방식으로 돌아간다. 새 회의 기본값은 바뀌지 않는다. |
+| [`POST /sessions/:sessionId/prompt-suggestion`](../../apps/server/src/prompt-suggestion.ts) | 본문에는 `kind`(`run` 또는 `round`)와 해당 실행 또는 회차의 `id`만 보낸다. 프롬프트·초안·모델 지정 등 다른 필드는 400으로 거절한다. [제안 조건](llm-runtime.md#다음-메시지-제안)을 충족하면 `{ text: string }`, 대상이 없거나 제안할 수 없으면 `{ text: null }`을 반환한다. 응답은 `private, no-store`이며 실행이나 대화 항목을 만들지 않는다. |
 | `POST /runs/branch/preview` | [MessageBranchPoint](../../packages/contracts/src/session-continuity.ts)로 원래 요청 시작점이나 결과 버전 하나를 고른다. 사본을 만들거나 실행하지 않는다. |
 | `POST /runs/branch` | 검토한 지점에 명령 ID와 미리보기의 `expectedHash`를 함께 보낸다. 기준이 바뀌면 새로 확인한다. |
 | `POST /sessions/:sessionId/compare-launch` | [CompareLaunchRequest](../../packages/contracts/src/commands.ts)의 `choices`에 두 개 이상의 모델 선택을 순서대로 보낸다. 일부 후보만 시작했다면 같은 명령 ID와 입력으로 [재시도](../../apps/server/src/compare-launch.ts)한다. 서버는 시작 영수증이 있는 후보의 기존 결과를 돌려주고, 누락된 대화 항목은 같은 실행 ID로 다시 기록한다. 이미 접수한 명령 ID로 입력을 바꾸면 `409 REVISION_CONFLICT`다. |

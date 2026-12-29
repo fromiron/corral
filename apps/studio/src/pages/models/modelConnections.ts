@@ -4,7 +4,7 @@ import type {
   ModelProfileView,
   ProviderAuthView,
 } from '@corral/client';
-import { newestModels, readableModelName, sha256Hex } from '@corral/core';
+import { newestModels, sha256Hex } from '@corral/core';
 import { profileReady } from '../../workbench/modelReadiness.ts';
 
 export const MODEL_FILTER_THRESHOLD = 6;
@@ -124,7 +124,7 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_.:-]{0,119}$/;
 const MAX = 120;
 
 /** Text made into an Identifier: other characters become `-`, and it starts with a letter. */
-export function identifierFrom(text: string, prefix: string): string {
+function identifierFrom(text: string, prefix: string): string {
   let id = text
     .trim()
     .replace(/[^A-Za-z0-9_.:-]+/g, '-')
@@ -134,8 +134,6 @@ export function identifierFrom(text: string, prefix: string): string {
   if (!/^[A-Za-z]/.test(id)) id = `${prefix}-${id}`;
   return id.slice(0, MAX);
 }
-
-export const isIdentifier = (text: string) => IDENTIFIER.test(text);
 
 /** `base`, or `base-2`, `base-3`… when taken, kept within the Identifier length. */
 export function uniqueName(base: string, taken: Iterable<string>): string {
@@ -148,32 +146,15 @@ export function uniqueName(base: string, taken: Iterable<string>): string {
   }
 }
 
-/** A new profile's name: its model id as an Identifier, numbered when another profile has it. */
-export const profileNameFor = (modelId: string, taken: Iterable<string>) =>
-  uniqueName(identifierFrom(modelId, 'model'), taken);
-
 /** An added address's id: its name in lower case, unused by any provider. */
 export const endpointIdFor = (name: string, taken: Iterable<string>) =>
   uniqueName(identifierFrom(name.toLowerCase(), 'endpoint'), taken);
 
-/** A connected model to choose for a profile: one per provider and model. */
-export interface ConnectedModel {
-  key: string;
-  provider: string;
-  providerName: string;
-  modelId: string;
-  name: string;
-  /** Confirmed to take images. */
-  imageInput: boolean;
-}
-
-export const modelKey = (provider: string, modelId: string) => `${provider}\u0000${modelId}`;
-
 export function connectionModels(profiles: ModelProfileView[]) {
   const seen = new Map<string, ModelProfileView>();
   for (const view of profiles) {
-    if (!modelReady(view)) continue;
-    const key = modelKey(view.provider, view.modelId);
+    if (!modelReady(view) && !view.disabled) continue;
+    const key = `${view.provider}\u0000${view.modelId}`;
     if (!seen.has(key)) seen.set(key, view);
   }
   return newestModels([...seen.values()], (view) => ({
@@ -181,21 +162,6 @@ export function connectionModels(profiles: ModelProfileView[]) {
     name: view.modelName,
     releaseDate: view.releaseDate,
   }));
-}
-
-/** Include models a named profile already points at when picking another profile's model. */
-export function connectedModels(profiles: ModelProfileView[]): ConnectedModel[] {
-  return [...Map.groupBy(profiles, (view) => view.providerName)]
-    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-    .flatMap(([, group]) => connectionModels(group))
-    .map((view) => ({
-      key: modelKey(view.provider, view.modelId),
-      provider: view.provider,
-      providerName: view.providerName,
-      modelId: view.modelId,
-      name: readableModelName(view),
-      imageInput: view.imageInput === true,
-    }));
 }
 
 const HASH_LENGTH = 8;
@@ -211,7 +177,7 @@ export function imageProfileIdFor(
 ): string {
   const plain = `${modelProfileId}:${modelId}`;
   let base = plain;
-  if (!isIdentifier(plain)) {
+  if (!IDENTIFIER.test(plain)) {
     const hash = sha256Hex(plain).slice(0, HASH_LENGTH);
     base = plain.replace(/[^A-Za-z0-9_.:-]/g, '_');
     if (!/^[A-Za-z]/.test(base)) base = `m${base}`;
