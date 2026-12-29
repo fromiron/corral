@@ -30,7 +30,7 @@ export const ScheduleDestination = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('new'), target: ScheduleTarget }),
   z.strictObject({ kind: z.literal('existing'), sessionId: Identifier }),
 ]);
-export const ScheduleDraft = z.strictObject({
+const definition = z.strictObject({
   title: z.string().trim().min(1).max(120),
   projectId: Identifier,
   destination: ScheduleDestination.default({ kind: 'new', target: 'worktree' }),
@@ -53,8 +53,15 @@ export const ScheduleDraft = z.strictObject({
     references: RunReferences.optional(),
   }),
 });
+export const ScheduleDraft = definition.refine(
+  ({ rule, timezone }) =>
+    (rule.kind !== 'daily' && rule.kind !== 'weekly') || !/^[+\u2212-]/.test(timezone),
+  { path: ['timezone'], message: 'Use an IANA time zone for local times.' },
+);
 export type ScheduleDraft = z.infer<typeof ScheduleDraft>;
-export const Schedule = ScheduleDraft.extend({
+export const CreateScheduleRequest = ScheduleDraft.safeExtend({ commandId: Identifier.optional() });
+export type CreateScheduleRequest = z.infer<typeof CreateScheduleRequest>;
+export const Schedule = definition.extend({
   id: Identifier,
   revision: z.int().positive(),
   createdAt: z.iso.datetime(),

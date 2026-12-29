@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { attemptCost } from '../src/run/compare.ts';
 import { estimateRunCost, type ModelPrices } from '../src/run/cost.ts';
+import { reportedInput } from '../src/run/usage-input.ts';
 import { projectionWith } from '../src/stories/fixtures.tsx';
 
 // Roadmap 15: an estimate at list prices for API-key runs; subscriptions and unknowns say so.
@@ -41,6 +42,44 @@ const snapshot = (profile: string, auth: 'oauth' | 'api_key' | 'mock', modelId =
 });
 
 describe('estimateRunCost', () => {
+  it('leaves estimated tokens unpriced in Run and Compare', () => {
+    const c = call('c', 'a', null, { inputTokens: 100, cachedInputTokens: 10, outputTokens: 5 });
+    const p = projectionWith({
+      mode: 'live',
+      modelProfiles: { a: snapshot('a', 'api_key') },
+      modelCalls: { c: { ...c, certainty: 'estimated' } },
+    });
+    expect(estimateRunCost(p, prices)).toMatchObject({ pricedCalls: 0, unknownCalls: 1 });
+    expect(attemptCost(p, prices)).toEqual({ basis: 'unknown', usd: null });
+  });
+
+  it('excludes an impossible cache subset from normalized pricing and cache share', () => {
+    const p = projectionWith({
+      modelProfiles: { a: snapshot('a', 'api_key') },
+      modelCalls: {
+        c: call('c', 'a', null, { inputTokens: 100, cachedInputTokens: 250, outputTokens: 0 }),
+      },
+    });
+    expect(estimateRunCost(p, prices)).toMatchObject({ usd: 0, pricedCalls: 0, unknownCalls: 1 });
+    expect(reportedInput(p).input).toEqual({
+      tokens: 100,
+      cached: null,
+      cacheShare: null,
+      cacheUnreported: 1,
+    });
+    p.modelCalls.other = call('other', 'a', null, {
+      inputTokens: 50,
+      cachedInputTokens: 10,
+      outputTokens: 0,
+    });
+    expect(reportedInput(p).input).toEqual({
+      tokens: 150,
+      cached: 10,
+      cacheShare: 0.2,
+      cacheUnreported: 1,
+    });
+  });
+
   it('does not apply the session profile subscription to a turn run by ACP', () => {
     const p = projectionWith({
       mode: 'live',

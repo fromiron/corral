@@ -108,6 +108,20 @@ describe('runTrace', () => {
     },
   });
 
+  it('retains a failed tool call and its event when the clock moves backwards', () => {
+    const failed = tool('early', 'tool_bash', 30, 25);
+    const trace = runTrace(state, [
+      created('early', 'inspect', 0),
+      changed('early', 'active', 1),
+      ...failed,
+      settled('early', 'failed', 50),
+    ]);
+    expect(trace?.steps[0]?.calls).toMatchObject([
+      { callId: 'tool_bash', status: 'failed', startMs: 30, endMs: 30, durationMs: null },
+    ]);
+    expect(trace?.failures).toMatchObject({ count: 1, first: { eventId: failed[1]?.eventId } });
+  });
+
   it('distinguishes two investigations even when their execution purposes match', () => {
     const projected = projection({
       executionOrder: ['first', 'second'],

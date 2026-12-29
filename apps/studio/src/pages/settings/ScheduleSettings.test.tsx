@@ -35,6 +35,7 @@ const PROJECT = 'project_one';
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -117,6 +118,8 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
     calls: [] as Call[],
     refuse: null as { code: string; status: number } | null,
     drop: false,
+    loseReceipt: false,
+    failList: false,
   };
   const reply = (body: unknown, status = 200) => Response.json(body, { status });
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -136,7 +139,10 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
     }
     const [, , id, action] = (path.split('?')[0] ?? '').split('/');
     const found = server.schedules.find((item) => item.id === id);
-    if (path === '/schedules' && method === 'GET') return reply({ schedules: server.schedules });
+    if (path === '/schedules' && method === 'GET')
+      return server.failList
+        ? reply({ error: { code: 'STORAGE_UNAVAILABLE' } }, 503)
+        : reply({ schedules: server.schedules });
     if (path === '/schedules' && method === 'POST') {
       const created = {
         ...(body as unknown as Schedule),
@@ -149,6 +155,7 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
         deletedAt: null,
       };
       server.schedules = [...server.schedules, created];
+      if (server.loseReceipt) throw new TypeError('response lost');
       return reply(created);
     }
     if (!found) return reply({ error: { code: 'TARGET_NOT_FOUND', message: 'x' } }, 404);
@@ -156,6 +163,8 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
       server.schedules = server.schedules.map((item) => (item.id === next.id ? next : item));
       return reply(next);
     };
+    if (method === 'PUT')
+      return replace({ ...found, ...(body?.draft as object), revision: found.revision + 1 });
     if (action === 'pause')
       return replace({ ...found, enabled: false, nextAt: null, revision: found.revision + 1 });
     if (action === 'resume')
@@ -174,6 +183,7 @@ async function shown(initial: Schedule[] = [], history: ScheduledOccurrence[] = 
         runId: 'run_manual',
       });
       server.history[found.id] = [made, ...(server.history[found.id] ?? [])];
+      if (server.loseReceipt) throw new TypeError('response lost');
       return reply(made);
     }
     if (action?.startsWith('occurrences'))
@@ -271,6 +281,74 @@ it('creates a weekday-morning schedule in the window’s time zone for a new wor
   expect(view.row()?.parentElement?.textContent).toContain('Next Dec 10, 09:00');
   expect(view.toggle()?.getAttribute('aria-checked')).toBe('true');
 });
+
+it('recovers the original create command and draft after a lost receipt and remount', async () => {
+  const view = await shown();
+  await view.press(words.new);
+  const dialog = await vi.waitFor(() =>
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+  );
+  await view.type(must(dialog.querySelector('input')), 'Morning check');
+  await view.type(must(dialog.querySelector('textarea')), 'Read the failing tests');
+  view.server.loseReceipt = true;
+  await view.press(words.create, dialog);
+  const first = view.server.calls.find((call) => call.method === 'POST')?.body;
+  expect(first?.commandId).toEqual(expect.any(String));
+  await vi.waitFor(() =>
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(messages.WorkResult.lost),
+  );
+  await cleanups.pop()?.();
+  const again = await shown(view.server.schedules);
+  await again.press(messages.RunCommands.retrySameCommand);
+  const reopened = await vi.waitFor(() =>
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+  );
+  expect(reopened.querySelector('input')?.value).toBe('Morning check');
+  await again.press(messages.RunCommands.retrySameCommand, reopened);
+  expect(again.server.calls.find((call) => call.method === 'POST')?.body).toEqual(first);
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(again.container.textContent).toContain(words.new);
+});
+
+it('keeps the saved wall-clock zone when renaming from another time zone', async () => {
+  const view = await shown([
+    schedule({ timezone: 'Asia/Tokyo', rule: { kind: 'daily', time: '09:00' } }),
+  ]);
+  await act(async () => view.row()?.click());
+  await view.press(words.edit);
+  const dialog = await vi.waitFor(() =>
+    must(document.querySelector<HTMLElement>('[role="dialog"]')),
+  );
+  await view.type(must(dialog.querySelector('input')), 'Renamed');
+  await view.press(words.save, dialog);
+  await vi.waitFor(() =>
+    expect(view.server.schedules[0]).toMatchObject({
+      title: 'Renamed',
+      timezone: 'Asia/Tokyo',
+      rule: { kind: 'daily', time: '09:00' },
+    }),
+  );
+});
+
+it.each(['refresh', 'missing'] as const)(
+  'evicts a locally changed schedule after peer deletion on %s',
+  async (source) => {
+    const view = await shown([schedule()]);
+    await vi.waitFor(() => expect(view.toggle()).toBeDefined());
+    await act(async () => view.toggle()?.click());
+    await vi.waitFor(() => expect(view.toggle()?.getAttribute('aria-checked')).toBe('false'));
+    view.server.schedules = [];
+    if (source === 'refresh') {
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'));
+      });
+    } else {
+      view.server.failList = true;
+      await act(async () => view.toggle()?.click());
+    }
+    await vi.waitFor(() => expect(view.row()).toBeNull());
+  },
+);
 
 it('saves a chosen interval in minutes with its condition', async () => {
   const view = await shown();
@@ -370,7 +448,7 @@ it('sends the same command again after a lost answer and a new one after an answ
   view.server.drop = true;
   await view.press(words.runNow);
   await vi.waitFor(() => expect(view.container.querySelector('[role="alert"]')).not.toBeNull());
-  await view.press(words.runNow);
+  await view.press(messages.RunCommands.retrySameCommand);
   await vi.waitFor(() => expect(view.records()).toHaveLength(1));
   await view.press(words.runNow);
   await vi.waitFor(() => expect(view.records()).toHaveLength(2));
@@ -380,6 +458,33 @@ it('sends the same command again after a lost answer and a new one after an answ
   expect(sent).toHaveLength(3);
   expect(sent[1]).toBe(sent[0]);
   expect(sent[2]).not.toBe(sent[1]);
+});
+
+it('recovers the original manual run revision across a lost receipt, peer edit and reload', async () => {
+  const view = await shown([schedule()], [], 'schedule:schedule_one');
+  view.server.loseReceipt = true;
+  await view.press(words.runNow);
+  const first = view.server.calls.find((call) => call.path.endsWith('/run'));
+  expect(first?.body).toMatchObject({ commandId: expect.any(String), expectedRevision: 1 });
+  await cleanups.pop()?.();
+  const again = await shown(
+    [schedule({ revision: 2 })],
+    view.server.history.schedule_one,
+    'schedule:schedule_one',
+  );
+  expect(again.container.querySelector('[role="alert"]')?.textContent).toBe(
+    messages.WorkResult.lost,
+  );
+  expect(again.server.calls.every((call) => call.method === 'GET')).toBe(true);
+  await again.press(messages.RunCommands.retrySameCommand);
+  expect(again.server.calls.find((call) => call.path.endsWith('/run'))).toEqual(first);
+  await again.press(words.runNow);
+  expect(
+    again.server.calls.filter((call) => call.path.endsWith('/run')).at(-1)?.body,
+  ).toMatchObject({
+    expectedRevision: 2,
+    commandId: expect.not.stringMatching(String(first?.body?.commandId)),
+  });
 });
 
 it('reads a skipped occurrence as one record with its reason and the permission it held', async () => {

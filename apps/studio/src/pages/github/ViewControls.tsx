@@ -17,9 +17,19 @@ import {
   Tooltip,
 } from '@corral/react/components';
 import { ChevronDown, ListFilter, Pin, RefreshCw, Search, Trash2 } from '@corral/react/icons';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import { type Filters, initial, type Kind, type Row, readViews, type View } from './views.ts';
+
+const viewsChanged = 'corral:github-views';
+function watchViews(notify: () => void) {
+  window.addEventListener('storage', notify);
+  window.addEventListener(viewsChanged, notify);
+  return () => {
+    window.removeEventListener('storage', notify);
+    window.removeEventListener(viewsChanged, notify);
+  };
+}
 
 function SavedViews({
   storageKey,
@@ -31,15 +41,30 @@ function SavedViews({
   update: (f: Filters) => void;
 }) {
   const t = useTranslations('GitHubWork');
-  const [views, setViews] = useState(() => readViews(storageKey));
+  const saved = useSyncExternalStore(
+    watchViews,
+    () => JSON.stringify(readViews(storageKey)),
+    () => '[]',
+  );
+  const views: View[] = JSON.parse(saved);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [failed, setFailed] = useState(false);
-  const duplicate = views.some((v) => v.name.toLowerCase() === name.trim().toLowerCase());
-  const store = (next: View[]) => {
+  const sameName = (v: View) => v.name.toLowerCase() === name.trim().toLowerCase();
+  const duplicate = views.some(sameName);
+  const store = (remove?: string) => {
     try {
+      const current = readViews(storageKey);
+      if (remove === undefined && current.some(sameName)) {
+        window.dispatchEvent(new Event(viewsChanged));
+        return false;
+      }
+      const next =
+        remove === undefined
+          ? [...current, { name: name.trim(), filters }]
+          : current.filter((v) => v.name !== remove);
       localStorage.setItem(storageKey, JSON.stringify(next));
-      setViews(next);
+      window.dispatchEvent(new Event(viewsChanged));
       setFailed(false);
       return true;
     } catch {
@@ -78,8 +103,7 @@ function SavedViews({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (name.trim() && !duplicate && store([...views, { name: name.trim(), filters }]))
-                setOpen(false);
+              if (name.trim() && !duplicate && store()) setOpen(false);
             }}
           >
             <DialogHeader>
@@ -110,7 +134,7 @@ function SavedViews({
                         variant="ghost"
                         size="icon-compact"
                         aria-label={t('delete', { name: v.name })}
-                        onClick={() => store(views.filter((row) => row !== v))}
+                        onClick={() => store(v.name)}
                       >
                         <Trash2 />
                       </Button>

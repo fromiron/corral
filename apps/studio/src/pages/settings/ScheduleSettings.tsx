@@ -1,10 +1,11 @@
 import { ApiError, SchedulesApi } from '@corral/client';
-import type {
-  Schedule,
-  ScheduleCondition,
+import {
+  Identifier,
+  type Schedule,
+  type ScheduleCondition,
   ScheduleDraft,
-  ScheduledOccurrence,
-  ScheduleRule,
+  type ScheduledOccurrence,
+  type ScheduleRule,
 } from '@corral/contracts';
 import {
   Button,
@@ -19,8 +20,17 @@ import {
 } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type RefObject, useId, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useFormatter, useTimeZone, useTranslations } from 'use-intl';
+import { z } from 'zod';
 import { useServices } from '../../services.tsx';
 import { newCommandId } from '../../sessionActions.ts';
 import { modelChoiceFor, sessionRunMode } from '../../workbench/modelChoice.ts';
@@ -44,6 +54,59 @@ const HOUR = 3_600_000;
 const MINUTE = 60_000;
 const PAGE = 20;
 const CONDITIONS: ScheduleCondition[] = ['always', 'files_changed', 'pull_requests_changed'];
+
+const creation = ScheduleDraft.safeExtend({ commandId: Identifier });
+const manualRun = z.strictObject({
+  scheduleId: Identifier,
+  expectedRevision: z.int().positive(),
+  commandId: Identifier,
+});
+
+function useScheduleCommand<T extends { commandId: string }>(scope: string, schema: z.ZodType<T>) {
+  const { workspaceId, mode } = useServices();
+  const key = `corral:schedules:v1:${workspaceId ?? mode}:${scope}`;
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      window.addEventListener(key, notify);
+      return () => window.removeEventListener(key, notify);
+    },
+    [key],
+  );
+  const read = () => {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  };
+  const saved = useSyncExternalStore(subscribe, read, () => null);
+  const pending = useMemo(() => {
+    try {
+      return saved ? schema.parse(JSON.parse(saved)) : null;
+    } catch {
+      return null;
+    }
+  }, [saved, schema]);
+  const send = async <R,>(build: () => T, deliver: (command: T) => Promise<R>) => {
+    const command = pending ?? build();
+    const value = JSON.stringify(command);
+    sessionStorage.setItem(key, value);
+    const clear = () => {
+      if (read() === value) sessionStorage.removeItem(key);
+    };
+    try {
+      const result = await deliver(command);
+      clear();
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && [400, 404, 409].includes(error.status)) clear();
+      throw error;
+    } finally {
+      window.dispatchEvent(new Event(key));
+    }
+  };
+  return { pending, send };
+}
 
 type When = 'weekdays' | 'daily' | 'hourly' | 'weekly' | 'once' | 'interval';
 type Problem = 'conflict' | 'missing' | 'again' | 'invalid';
@@ -120,10 +183,13 @@ function useWhen() {
 
 export function Schedules({ projectId }: { projectId: string }) {
   const t = useTranslations('Schedules');
+  const commands = useTranslations('RunCommands');
   const api = useServerApi(SchedulesApi);
+  const create = useScheduleCommand(`create:${projectId}`, creation);
   const [version, reread] = useState(0);
   const read = useSchedules(version);
-  const [held, setHeld] = useState<Record<string, Schedule>>({});
+  const [held, setHeld] = useState<Record<string, Schedule> | null>(null);
+  if (held && read.state === 'ready') setHeld(null);
   const { item } = useSettingsNavigation();
   const scheduled = item?.startsWith('schedule:') ? item.slice('schedule:'.length) : null;
   const [openId, setOpenId] = useState<string | null>(scheduled);
@@ -135,13 +201,16 @@ export function Schedules({ projectId }: { projectId: string }) {
   const listed = read.value?.schedules ?? [];
   const schedules = [
     ...listed.map((item) => {
-      const kept = held[item.id];
-      return kept && kept.revision > item.revision ? kept : item;
+      const kept = held?.[item.id];
+      return kept && (kept.deletedAt || kept.revision > item.revision) ? kept : item;
     }),
-    ...Object.values(held).filter((item) => !listed.some((each) => each.id === item.id)),
+    ...Object.values(held ?? {}).filter((item) => !listed.some((each) => each.id === item.id)),
   ].filter((item) => item.projectId === projectId && !item.deletedAt);
-  const keep = (schedule: Schedule) => setHeld((all) => ({ ...all, [schedule.id]: schedule }));
   const refresh = () => reread((n) => n + 1);
+  const keep = (schedule: Schedule) => {
+    setHeld((all) => ({ ...all, [schedule.id]: schedule }));
+    refresh();
+  };
   if (!api) return null;
   return (
     <SettingsGroup
@@ -157,7 +226,7 @@ export function Schedules({ projectId }: { projectId: string }) {
           onClick={() => setEditor({ opener: add as RefObject<HTMLElement | null> })}
         >
           <Plus size={16} />
-          {t('new')}
+          {create.pending ? commands('retrySameCommand') : t('new')}
         </Button>
       }
     >
@@ -189,7 +258,6 @@ export function Schedules({ projectId }: { projectId: string }) {
               onEdit={(opener) => setEditor({ schedule, opener })}
               onRemoved={(removed) => {
                 keep(removed);
-                refresh();
                 add.current?.focus();
               }}
             />
@@ -198,14 +266,21 @@ export function Schedules({ projectId }: { projectId: string }) {
       ) : null}
       {editor ? (
         <ScheduleDialog
-          api={api}
+          save={(draft) =>
+            editor.schedule
+              ? api.update(editor.schedule.id, editor.schedule.revision, draft)
+              : create.send(
+                  () => ({ ...draft, commandId: newCommandId() }),
+                  (command) => api.create(command),
+                )
+          }
+          pending={editor.schedule ? null : create.pending}
           projectId={projectId}
           {...(editor.schedule ? { schedule: editor.schedule } : {})}
           returnFocus={editor.opener}
           onClose={() => setEditor(null)}
           onSaved={(saved) => {
             keep(saved);
-            refresh();
             setEditor(null);
           }}
           onStale={refresh}
@@ -235,6 +310,8 @@ function ScheduleRow({
   onRemoved: (schedule: Schedule) => void;
 }) {
   const t = useTranslations('Schedules');
+  const commands = useTranslations('RunCommands');
+  const result = useTranslations('WorkResult');
   const when = useWhen();
   const stamp = useStamp();
   const errorId = useId();
@@ -242,7 +319,7 @@ function ScheduleRow({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [latest, setLatest] = useState<ScheduledOccurrence | null>(null);
   const [history, rehistory] = useState(0);
-  const command = useRef<string | null>(null);
+  const run = useScheduleCommand(`run:${schedule.id}`, manualRun);
   const edit = useRef<HTMLButtonElement>(null);
   const perform = async (kind: 'switch' | 'run' | 'remove', work: () => Promise<void>) => {
     if (busy) return;
@@ -253,28 +330,28 @@ function ScheduleRow({
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
       const found = problemOf(error);
-      setProblem(found === 'missing' ? 'conflict' : found);
-      if (found === 'conflict' || found === 'missing') onStale();
+      if (found === 'missing') {
+        onRemoved({ ...schedule, deletedAt: new Date().toISOString() });
+        return;
+      }
+      setProblem(found);
+      if (found === 'conflict') onStale();
     } finally {
       setBusy(null);
     }
   };
   const runNow = () =>
     perform('run', async () => {
-      command.current ??= newCommandId();
-      const sent = command.current;
-      try {
-        const made = await api.runNow(schedule.id, {
-          commandId: sent,
+      const made = await run.send(
+        () => ({
+          scheduleId: schedule.id,
           expectedRevision: schedule.revision,
-        });
-        setLatest(made);
-        rehistory((n) => n + 1);
-        command.current = null;
-      } catch (error) {
-        if (error instanceof ApiError && error.status < 500) command.current = null;
-        throw error;
-      }
+          commandId: newCommandId(),
+        }),
+        ({ scheduleId, ...command }) => api.runNow(scheduleId, command),
+      );
+      setLatest(made);
+      rehistory((n) => n + 1);
     });
   const meta = [
     when(schedule),
@@ -283,9 +360,11 @@ function ScheduleRow({
   ]
     .filter(Boolean)
     .join(' · ');
-  const note = problem ? (
+  const uncertain = run.pending && busy !== 'run';
+  const error = uncertain ? result('lost') : problem ? t(`problem.${problem}`) : null;
+  const note = error ? (
     <p role="alert" id={errorId} className="text-caption text-destructive">
-      {t(`problem.${problem}`)}
+      {error}
     </p>
   ) : null;
   return (
@@ -301,7 +380,7 @@ function ScheduleRow({
           checked={schedule.enabled}
           aria-busy={busy === 'switch'}
           aria-disabled={busy !== null}
-          aria-describedby={problem ? errorId : undefined}
+          aria-describedby={problem && !uncertain ? errorId : undefined}
           className="-mr-3 [&>span:last-child]:sr-only"
           onToggle={() =>
             void perform('switch', async () =>
@@ -319,9 +398,10 @@ function ScheduleRow({
           size="compact"
           aria-busy={busy === 'run'}
           aria-disabled={busy !== null}
+          aria-describedby={uncertain ? errorId : undefined}
           onClick={() => void runNow()}
         >
-          {t('runNow')}
+          {run.pending ? commands('retrySameCommand') : t('runNow')}
         </Button>
         <Button
           ref={edit}
@@ -490,7 +570,7 @@ function localInput(date: Date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function formOf(schedule: Schedule | undefined): Form {
+function formOf(schedule: ScheduleDraft | undefined): Form {
   const blank: Form = {
     title: '',
     brief: '',
@@ -556,7 +636,8 @@ function ruleOf(form: Form): ScheduleRule | null {
 }
 
 function ScheduleDialog({
-  api,
+  save,
+  pending,
   projectId,
   schedule,
   returnFocus,
@@ -564,7 +645,8 @@ function ScheduleDialog({
   onSaved,
   onStale,
 }: {
-  api: SchedulesApi;
+  save: (draft: ScheduleDraft) => Promise<Schedule>;
+  pending: ScheduleDraft | null;
   projectId: string;
   schedule?: Schedule;
   returnFocus: RefObject<HTMLElement | null>;
@@ -573,13 +655,20 @@ function ScheduleDialog({
   onStale: () => void;
 }) {
   const t = useTranslations('Schedules');
+  const commands = useTranslations('RunCommands');
+  const result = useTranslations('WorkResult');
   const tm = useTranslations('ModelSelect');
   const tn = useTranslations('Connections');
   const { repository, mode, live } = useServices();
   const profiles = useModelProfiles();
-  const zone = useTimeZone() ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const windowZone = useTimeZone();
+  const zone =
+    schedule?.timezone ??
+    pending?.timezone ??
+    windowZone ??
+    Intl.DateTimeFormat().resolvedOptions().timeZone;
   const runMode = sessionRunMode(mode, live);
-  const [initial] = useState(() => formOf(schedule));
+  const [initial] = useState(() => formOf(schedule ?? pending ?? undefined));
   const [form, setForm] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -621,35 +710,20 @@ function ScheduleDialog({
       },
     };
     try {
-      onSaved(
-        schedule
-          ? await api.update(schedule.id, schedule.revision, draft)
-          : await api.create(draft),
-      );
+      onSaved(await save(draft));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) return;
       const found = problemOf(error);
       setProblem(found);
-      if (found === 'conflict') onStale();
+      if (found === 'conflict' || found === 'missing') onStale();
     } finally {
       setBusy(false);
     }
   };
   const presets: When[] = ['weekdays', 'daily', 'hourly', 'weekly', 'once', 'interval'];
   const timed = form.when === 'weekdays' || form.when === 'daily' || form.when === 'weekly';
-  return (
-    <SettingsFormDialog
-      title={schedule ? t('editTitle') : t('new')}
-      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
-      busy={busy}
-      error={problem ? t(`problem.${problem}`) : ''}
-      cancelLabel={t('cancel')}
-      submitLabel={schedule ? t('save') : t('create')}
-      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule}
-      returnFocus={returnFocus}
-      onClose={onClose}
-      onSubmit={() => void submit()}
-    >
+  const fields = (
+    <fieldset className="contents" disabled={Boolean(pending)}>
       <label className="flex flex-col gap-1">
         {t('fields.name')}
         <Input
@@ -782,6 +856,22 @@ function ScheduleDialog({
           />
         </div>
       ) : null}
+    </fieldset>
+  );
+  return (
+    <SettingsFormDialog
+      title={schedule ? t('editTitle') : t('new')}
+      dirty={JSON.stringify(form) !== JSON.stringify(initial)}
+      busy={busy}
+      error={pending && !busy ? result('lost') : problem ? t(`problem.${problem}`) : ''}
+      cancelLabel={t('cancel')}
+      submitLabel={pending ? commands('retrySameCommand') : schedule ? t('save') : t('create')}
+      submitDisabled={!form.title.trim() || !form.brief.trim() || !rule}
+      returnFocus={returnFocus}
+      onClose={onClose}
+      onSubmit={() => void submit()}
+    >
+      {fields}
     </SettingsFormDialog>
   );
 }

@@ -1,4 +1,4 @@
-import { Identifier, ScheduleDraft } from '@corral/contracts';
+import { CreateScheduleRequest, Identifier, ScheduleDraft } from '@corral/contracts';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { ScheduleError, type ScheduleService } from './service.ts';
@@ -27,8 +27,10 @@ export function registerScheduleRoutes(app: FastifyInstance, service: ScheduleSe
     });
     routes.get('/api/v1/schedules', async () => ({ schedules: service.list() }));
     routes.post('/api/v1/schedules', async (req, reply) => {
-      const draft = ScheduleDraft.safeParse(req.body);
-      return draft.success ? reply.code(201).send(service.create(draft.data)) : invalid(reply);
+      const parsed = CreateScheduleRequest.safeParse(req.body);
+      if (!parsed.success) return invalid(reply);
+      const { commandId, ...draft } = parsed.data;
+      return reply.code(201).send(service.create(draft, commandId));
     });
     const url = '/api/v1/schedules/:id';
     type Target = { Params: { id: string } };

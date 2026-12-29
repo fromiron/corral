@@ -206,6 +206,11 @@ export function DocumentPanel({
     setActionError(null);
     if (!(await owner.save(documentKey))) setActionError(t('saveFailed'));
   };
+  const resolve = (choice: 'ours' | 'theirs') =>
+    perform(async () => {
+      if (!(await owner.resolveConflict(documentKey, choice)))
+        setActionError(t('conflictUnavailable'));
+    });
   // A popover opened from a menu row waits for the menu to hand focus back first.
   const afterMenu = (open: () => void) => requestAnimationFrame(open);
   const showHistory = () => setHistoryRequest((value) => value + 1);
@@ -449,24 +454,14 @@ export function DocumentPanel({
                 <Button
                   variant="tertiary"
                   disabled={readOnlyTarget || pending || entry.saving}
-                  onClick={() => {
-                    setActionError(
-                      owner.resolveConflict(documentKey, 'ours') ? null : t('conflictUnavailable'),
-                    );
-                  }}
+                  onClick={() => resolve('ours')}
                 >
                   {t('keepDraft')}
                 </Button>
                 <Button
                   variant="ghost"
                   disabled={readOnlyTarget || pending || entry.saving}
-                  onClick={() => {
-                    setActionError(
-                      owner.resolveConflict(documentKey, 'theirs')
-                        ? null
-                        : t('conflictUnavailable'),
-                    );
-                  }}
+                  onClick={() => resolve('theirs')}
                 >
                   {t('useDisk')}
                 </Button>

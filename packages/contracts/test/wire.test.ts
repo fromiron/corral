@@ -9,6 +9,7 @@ import {
   CreateRunRequest,
   RunCommand,
   RunEvent,
+  ScheduleDraft,
   ToolAuthorized,
   ToolBlocked,
   ToolFinished,
@@ -22,6 +23,26 @@ const validateStart = ajv.compile(createRunSchema);
 
 const steer = commands.find((command) => command.type === 'steer');
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+it('requires named time zones for daily and weekly wall-clock rules only', () => {
+  const valid = (timezone: string, rule: unknown) =>
+    ScheduleDraft.safeParse({
+      title: 'Review',
+      projectId: 'default',
+      timezone,
+      rule,
+      request: { brief: 'Review', choice: { modelProfile: 'a' }, mode: 'mock' },
+    }).success;
+  for (const rule of [
+    { kind: 'daily', time: '09:00' },
+    { kind: 'weekly', time: '09:00', weekdays: [1] },
+  ]) {
+    for (const offset of ['+09:00', '-05', '+0530', '\u221209:00'])
+      expect(valid(offset, rule)).toBe(false);
+    for (const zone of ['UTC', 'Etc/GMT+5', 'Asia/Tokyo']) expect(valid(zone, rule)).toBe(true);
+  }
+  expect(valid('+09:00', { kind: 'interval', everyMs: 60_000 })).toBe(true);
+});
 
 describe('request admission', () => {
   const start = {

@@ -46,7 +46,7 @@ export function reportedInput(projection: Pick<RunProjection, 'modelCalls'>): Re
     if (input == null || call.certainty === 'estimated' || call.certainty === 'unknown') continue;
     tokens += input;
     reported += 1;
-    if (cache == null) continue;
+    if (cache == null || cache > input) continue;
     cached += cache;
     cachedOf += input;
     cacheReported += 1;
@@ -57,7 +57,7 @@ export function reportedInput(projection: Pick<RunProjection, 'modelCalls'>): Re
           tokens,
           cached: cacheReported ? cached : null,
           cacheShare: cacheReported && cachedOf ? cached / cachedOf : null,
-          cacheUnreported: finished.filter((call) => call.usage?.cachedInputTokens == null).length,
+          cacheUnreported: finished.length - cacheReported,
         }
       : null,
     inputUnreported: finished.length - reported,

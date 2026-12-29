@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   ErrorCode,
@@ -9,6 +10,7 @@ import type {
   Scheduler,
   ScheduleTarget,
 } from '@corral/contracts';
+import { canonicalJson } from '@corral/contracts';
 import type { ScheduleStore } from './store.ts';
 import { missedWindow, nextScheduleTime } from './time.ts';
 
@@ -81,8 +83,8 @@ export class ScheduleRefusal extends Error {
 
 const sameWork = (a: Schedule, b: Schedule) =>
   isDeepStrictEqual(
-    [a.condition, a.destination, a.request],
-    [b.condition, b.destination, b.request],
+    [a.projectId, a.condition, a.destination, a.request],
+    [b.projectId, b.condition, b.destination, b.request],
   );
 const runsInFolder = (s: Schedule) =>
   s.destination.kind === 'existing' || s.destination.target === 'direct';
@@ -120,7 +122,30 @@ export class ScheduleService {
     return s;
   }
 
-  create(draft: ScheduleDraft) {
+  create(draft: ScheduleDraft, commandId?: string) {
+    const schedule = this.store.atomic(() => {
+      if (!commandId) return this.insert(draft);
+      const hash = createHash('sha256').update(canonicalJson(draft)).digest('hex');
+      const prior = this.store.creation(commandId);
+      if (prior) {
+        if (prior.hash !== hash)
+          throw new ScheduleError(
+            'IDEMPOTENCY_CONFLICT',
+            'The create command has different inputs.',
+          );
+        const saved = this.store.get(prior.scheduleId);
+        if (!saved) throw new ScheduleError('TARGET_NOT_FOUND', 'Schedule not found.');
+        return saved;
+      }
+      const created = this.insert(draft);
+      this.store.recordCreation(commandId, hash, created.id);
+      return created;
+    });
+    this.arm();
+    return schedule;
+  }
+
+  private insert(draft: ScheduleDraft) {
     this.deps.validate(draft);
     const now = this.deps.now();
     const nextAt = nextScheduleTime(draft.rule, draft.timezone, now);
@@ -136,7 +161,6 @@ export class ScheduleService {
       deletedAt: null,
     };
     this.store.insert(s);
-    this.arm();
     return s;
   }
 

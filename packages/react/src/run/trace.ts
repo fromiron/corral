@@ -131,7 +131,7 @@ export function runTrace(
       : status === 'running'
         ? offset(last.recordedAt)
         : startMs;
-    if (!Number.isFinite(endMs) || endMs < startMs) continue;
+    if (!Number.isFinite(endMs)) continue;
     const tool = fact.kind === 'tool' ? projection.toolCalls[fact.callId] : undefined;
     const evidence = fact.finish ?? fact.settlement ?? fact.start;
     const call: TraceCall = {
@@ -140,8 +140,8 @@ export function runTrace(
       executionId: fact.executionId,
       name: tool?.executionId === fact.executionId ? tool.name : null,
       startMs,
-      endMs,
-      durationMs: fact.finish ? endMs - startMs : null,
+      endMs: Math.max(startMs, endMs),
+      durationMs: fact.finish && endMs >= startMs ? endMs - startMs : null,
       status,
       failed: status === 'failed',
       eventId: evidence.eventId,
