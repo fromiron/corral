@@ -54,7 +54,7 @@ export function estimateRunCost(projection: RunProjection, prices: ModelPrices):
     }
     const price = prices(model.provider, model.modelId);
     const usd =
-      price && call.certainty !== 'unknown' ? callCost(call.rawUsage, call.usage, price) : null;
+      price && call.certainty === 'reported' ? callCost(call.rawUsage, call.usage, price) : null;
     if (usd === null) estimate.unknownCalls += 1;
     else {
       estimate.usd += usd;
@@ -86,6 +86,7 @@ function callCost(
   if (usage?.inputTokens == null || usage.outputTokens == null) return null;
   // Normalized counts: cached input is a subset of input.
   const cached = usage.cachedInputTokens ?? 0;
+  if (cached > usage.inputTokens) return null;
   return (
     ((usage.inputTokens - cached) * price.input +
       cached * price.cacheRead +

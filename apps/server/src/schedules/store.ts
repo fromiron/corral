@@ -32,6 +32,24 @@ export class ScheduleStore {
     return row ? Schedule.parse(JSON.parse(row.value)) : null;
   }
 
+  creation(commandId: string) {
+    return this.db
+      .prepare<[string], { hash: string; scheduleId: string }>(
+        `SELECT payload_hash AS hash, json_extract(receipt_json,'$.scheduleId') AS scheduleId
+         FROM commands WHERE scope='@schedule-create' AND command_id=?`,
+      )
+      .get(commandId);
+  }
+
+  recordCreation(commandId: string, hash: string, scheduleId: string) {
+    this.db
+      .prepare(
+        `INSERT INTO commands(scope,command_id,payload_hash,receipt_json)
+         VALUES('@schedule-create',?,?,?)`,
+      )
+      .run(commandId, hash, JSON.stringify({ scheduleId }));
+  }
+
   insert(schedule: Schedule) {
     this.db
       .prepare('INSERT INTO run_schedules(id,revision,definition_json) VALUES(?,?,?)')
@@ -194,7 +212,7 @@ export class ScheduleStore {
         (!options.manualId && (!current.enabled || current.nextAt !== dueAt))
       )
         return null;
-      const key = options.manualId ? 'manual:' + options.manualId : 'due:' + dueAt;
+      const key = options.manualId ? 'manual:' + options.manualId : `due:${s.revision}:${dueAt}`;
       const digest = createHash('sha256')
         .update(JSON.stringify([s.id, key]))
         .digest('hex');

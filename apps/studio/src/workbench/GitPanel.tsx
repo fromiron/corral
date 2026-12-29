@@ -62,6 +62,7 @@ type WithoutId<T> = T extends unknown ? Omit<T, 'operationId'> : never;
 type GitInput = WithoutId<GitWriteCommand>;
 type AdvancedInput = WithoutId<GitAdvancedCommand>;
 type Area = 'action' | 'sequence' | 'remote' | 'branch' | 'changes';
+type CommitDraft = { text: string; submittedAs?: string };
 type Pending = {
   operationId: string;
   kind: GitWriteCommand['kind'] | GitAdvancedCommand['kind'];
@@ -236,12 +237,13 @@ export function GitPanel({
   const messageKey = `git-commit:${sessionId}`;
   const [typed, setTyped] = useState<{ key: string; text: string }>(() => ({
     key: messageKey,
-    text: keptInput<string>(messageKey) ?? '',
+    text: keptInput<CommitDraft>(messageKey)?.text ?? '',
   }));
-  const message = typed.key === messageKey ? typed.text : (keptInput<string>(messageKey) ?? '');
+  const message =
+    typed.key === messageKey ? typed.text : (keptInput<CommitDraft>(messageKey)?.text ?? '');
   const setMessage = useCallback(
     (text: string) => {
-      keepInput(messageKey, text === '' ? null : text);
+      keepInput(messageKey, text === '' ? null : { text });
       setTyped({ key: messageKey, text });
     },
     [messageKey],
@@ -376,7 +378,8 @@ export function GitPanel({
       if (receipt.state === 'succeeded') {
         const applied = result?.kind === 'applied' ? result : null;
         if (pending.kind === 'commit') {
-          setMessage('');
+          if (keptInput<CommitDraft>(messageKey)?.submittedAs === pending.operationId)
+            setMessage('');
           context.current.author.settled(sent);
         }
         if (pending.kind === 'branch') setBranchName('');
@@ -423,7 +426,7 @@ export function GitPanel({
       }
       setRevision((value) => value + 1);
     },
-    [sessionId, workspaces, setMessage, say],
+    [sessionId, workspaces, messageKey, setMessage, say],
   );
   const check = useCallback(
     async (pending: Pending) => {
@@ -727,6 +730,8 @@ export function GitPanel({
       },
     };
     const command = { ...input, operationId: pending.operationId };
+    if (input.kind === 'commit' && keptInput<CommitDraft>(messageKey)?.text === input.message)
+      keepInput(messageKey, { text: input.message, submittedAs: pending.operationId });
     writePending(sessionId, pending);
     setBusy(pending);
     say(null);

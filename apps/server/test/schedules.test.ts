@@ -147,6 +147,49 @@ it('claims one due slot across two SQLite connections and ticks, and resolves pe
   }
 });
 
+it('advances a new revision due at the same instant after a clock rollback', async () => {
+  const s = fixture();
+  const sc = s.service.create(draft);
+  const due = '2026-10-19T09:00:00.000Z';
+  s.set(due);
+  await s.service.tick();
+  s.active.clear();
+  s.set('2026-10-19T08:59:59.000Z');
+  s.service.update(sc.id, { ...draft, title: 'Edited' }, 1);
+  s.set(due);
+  await s.service.tick();
+  await s.service.tick();
+  expect(s.service.list()[0]?.nextAt).toBe('2026-10-20T09:00:00.000Z');
+  expect(s.service.history(sc.id).occurrences).toMatchObject([
+    { revision: 2, dueAt: due, outcome: 'started' },
+    { revision: 1, dueAt: due, outcome: 'started' },
+  ]);
+});
+
+it('starts once on a new project even when both projects have identical files', async () => {
+  const s = fixture();
+  const watch: ScheduleDraft = {
+    ...draft,
+    destination: { kind: 'new', target: 'worktree' },
+    condition: 'files_changed',
+  };
+  const sc = s.service.create(watch);
+  s.set('2026-10-19T09:00:00.000Z');
+  await s.service.tick();
+  s.active.clear();
+  s.service.update(sc.id, { ...watch, projectId: 'other' }, 1);
+  s.set('2026-10-20T09:00:00.000Z');
+  await s.service.tick();
+  s.active.clear();
+  s.set('2026-10-21T09:00:00.000Z');
+  await s.service.tick();
+  expect(s.service.history(sc.id).occurrences).toMatchObject([
+    { revision: 2, reason: 'unchanged' },
+    { revision: 2, outcome: 'started' },
+    { revision: 1, outcome: 'started' },
+  ]);
+});
+
 it('starts a conditional schedule only when what it watches changed since the last successful run', async () => {
   const s = fixture();
   let schedule = s.service.create({ ...draft, condition: 'files_changed' });

@@ -2975,9 +2975,13 @@ export class SchedulesApi {
     return this.http.json('/schedules');
   }
   create(
-    draft: import('@corral/contracts').ScheduleDraft,
+    draft: import('@corral/contracts').CreateScheduleRequest,
   ): Promise<import('@corral/contracts').Schedule> {
-    return this.http.json('/schedules', { method: 'POST', body: JSON.stringify(draft) });
+    return this.http.json('/schedules', {
+      method: 'POST',
+      body: JSON.stringify(draft),
+      signal: this.http.receiptSignal(),
+    });
   }
   update(
     scheduleId: string,
@@ -3013,6 +3017,7 @@ export class SchedulesApi {
     return this.http.json(this.path(scheduleId) + '/run', {
       method: 'POST',
       body: JSON.stringify(command),
+      signal: this.http.receiptSignal(),
     });
   }
   occurrences(

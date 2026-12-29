@@ -398,11 +398,8 @@ export function FileDiff({
               },
             })
           }
-          onSubmit={async (comment) => {
-            await onComment(comment);
-            closeForm();
-          }}
-          onCancel={closeForm}
+          onSubmit={onComment}
+          onClose={closeForm}
         />
       </div>
     ) : null;

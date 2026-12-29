@@ -710,6 +710,33 @@ it('keeps a comment not added yet after the review goes, for the same file and l
   expect(noteOf(after)?.value).toBe('');
 });
 
+it('keeps the next draft on the same line when the first comment receipt arrives late', async () => {
+  const search = { scope: 'session' as const, file: 'README.md' };
+  const view = await mount({ search });
+  const note = (shown: typeof view) =>
+    shown.container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="review-actions"] form textarea',
+    );
+  const real = view.addComment.getMockImplementation();
+  const gate = Promise.withResolvers<void>();
+  view.addComment.mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return (real as NonNullable<typeof real>)(...args);
+  });
+  await view.click('pick line 1');
+  const field = note(view);
+  if (!field) throw new Error('Missing the comment field');
+  await act(async () => setValue(field, 'First comment'));
+  await view.click('Review.addComment');
+  await act(async () => setValue(field, 'Next comment'));
+  await act(async () => gate.resolve());
+  expect(note(view)?.value).toBe('Next comment');
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  const again = await mount({ search });
+  await again.click('pick line 1');
+  expect(note(again)?.value).toBe('Next comment');
+});
+
 it('a comment added while its lines are changed is kept neither for the lines it was added on nor for the new ones (features/session-panel.md)', async () => {
   const view = await mount({ search: { scope: 'session', file: 'README.md' } });
   const noteOf = (shown: typeof view) =>
