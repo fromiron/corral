@@ -126,6 +126,7 @@ export {
   type RunSessionStore,
   type SessionCommand,
 } from './run/session.ts';
+export { useSimulatedText } from './run/simulated-text.ts';
 export {
   type AgentContext,
   contextByAgent,

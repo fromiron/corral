@@ -11,7 +11,7 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useConnectionState } from './ConnectionIndicator.tsx';
-import { Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
+import { followedRow, Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -316,6 +316,32 @@ it('folds pins independently and returns the last pin to its folder', async () =
   expect(container.querySelectorAll('[data-sidebar="menu-sub"] [data-session-row]')).toHaveLength(
     2,
   );
+});
+
+describe('the row a focus follows after its action', () => {
+  type Rows = Parameters<typeof followedRow>[1];
+  const alpha = { kind: 'project', project: project('alpha', 'Alpha') } as const;
+  const conversation = (index: number, pinned = false) =>
+    ({ kind: 'session', session: { ...sessions[index]!, pinned }, depth: 0 }) as const;
+  const before: Rows = [alpha, conversation(0), conversation(1), conversation(2)];
+  const follow = (key: string, now: Rows, shown = (index: number) => index >= 0) =>
+    followedRow(key, before, now, shown);
+
+  it('is the same conversation where pinning moved it', () => {
+    expect(follow('session_2', before)).toBeNull();
+    const pinned = [conversation(2, true), alpha, conversation(0), conversation(1)];
+    expect(follow('session_2', pinned)).toBe(0);
+  });
+
+  it('stays beside the place it left when the row went out of view', () => {
+    const pinned = [conversation(2, true), alpha, conversation(0), conversation(1)];
+    expect(follow('session_2', pinned, (index) => index > 0)).toBe(3);
+  });
+
+  it('is the next conversation once it is archived, else the row above', () => {
+    expect(follow('session_1', [alpha, conversation(0), conversation(2)])).toBe(2);
+    expect(follow('session_2', [alpha, conversation(0), conversation(1)])).toBe(2);
+  });
 });
 
 it('moves End to an unmounted conversation in the last project and Home back to the first', async () => {

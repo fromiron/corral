@@ -14,7 +14,7 @@ import {
   tabStripList,
 } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useMatch, useNavigate, useRouterState } from '@tanstack/react-router';
 import { useEffect, useReducer, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
@@ -25,6 +25,7 @@ import {
 } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import {
+  isLibraryView,
   LIBRARY_VIEWS,
   type LibraryView,
   SettingsNavigationContext,
@@ -55,6 +56,13 @@ export function validateLibrarySearch(search: Record<string, unknown>): LibraryS
 
 type LibraryData =
   { state: 'loading' } | { state: 'failed' } | { state: 'ready'; projects: ProjectSummary[] };
+
+// Every library route renders this one component: one per route would remount the pressed tab.
+export function LibraryScreen() {
+  const path = useMatch({ strict: false, select: (match) => match.pathname });
+  const view = path.slice(path.lastIndexOf('/') + 1);
+  return <LibraryPage view={isLibraryView(view) ? view : undefined} />;
+}
 
 export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefined }) {
   const t = useTranslations('Library');
@@ -99,7 +107,12 @@ export function LibraryPage({ view = 'skills' }: { view?: LibraryView | undefine
   const linked = navigation.overlay ? undefined : settingsItemOf(location.state);
   const [item, setItem] = useState(linked);
   const [opened, setOpened] = useState(linked);
-  if (linked && linked !== item) {
+  const [itemView, setItemView] = useState(view);
+  if (itemView !== view) {
+    setItemView(view);
+    setItem(linked);
+    setOpened(linked);
+  } else if (linked && linked !== item) {
     setItem(linked);
     if (!linked.startsWith('row:')) setOpened(linked);
   }

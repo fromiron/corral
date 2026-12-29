@@ -6,6 +6,7 @@ import { useStore } from 'zustand';
 import { useRunDisplay } from '../run/display.tsx';
 import { type ResultItem, runResults } from '../run/results.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { useSimulatedText } from '../run/simulated-text.ts';
 import { GeneratedImage } from './ArtifactViewer.tsx';
 import { Button, fontWeights, TabItem, TabPanel, Tabs, TabsList } from './index.ts';
 import { usePresenceWord } from './PresenceBadge.tsx';
@@ -254,7 +255,9 @@ export function ResultReader({
   const currentProjection = useStore(session, (s) => s.projection);
   const status = projection?.status ?? 'created';
   const canLoad = Boolean(projection?.artifacts[id]) && canReadArtifactBody(currentProjection, id);
-  const text = useStore(session, (s) => s.artifactTexts[id]);
+  const simulated = useSimulatedText(projection?.mode);
+  const recorded = useStore(session, (s) => s.artifactTexts[id]);
+  const text = recorded && simulated(recorded);
   const author = useAuthorLabel(session, item);
   const [failed, setFailed] = useState(false);
   const [chosenFormat, setFormat] = useState<Format | null>(null);

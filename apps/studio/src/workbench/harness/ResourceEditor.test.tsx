@@ -348,3 +348,12 @@ it('renames only the edited skill in a multi-skill review and leaves its source 
   );
   expect(summary.querySelector('details')?.textContent).toContain('second-internal');
 });
+
+it('keeps Cancel and Review source outside the part that scrolls', async () => {
+  const dialog = await render(creationApi() as unknown as HarnessApi, { importing: true });
+  for (const label of [en.Resources.cancel, en.Harness.review])
+    expect(button(dialog, label).closest('[data-slot="scroll-area"]')).toBeNull();
+  expect(
+    dialog.querySelector('form [role="combobox"]')?.closest('[data-slot="scroll-area"]'),
+  ).not.toBeNull();
+});

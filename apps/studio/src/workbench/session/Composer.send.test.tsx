@@ -2140,6 +2140,20 @@ describe('Stop in the composer', () => {
     }
   });
 
+  it('hands the focus to the box when pressed by the keyboard, and leaves it alone for a pointer', async () => {
+    const f = await mount();
+    const press = (detail: number) =>
+      act(async () => {
+        const button = stop(f.container);
+        button?.focus();
+        button?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+      });
+    await press(1);
+    expect(document.activeElement).not.toBe(f.box());
+    await press(0);
+    expect(document.activeElement).toBe(f.box());
+  });
+
   it('is not there while nothing runs', async () => {
     const f = await mount({ active: null });
     expect(stop(f.container)).toBeNull();

@@ -1220,7 +1220,7 @@ test.describe('default simulation', () => {
     const id = await createMeeting(page, corral, false);
     await send(page, 'Try a meeting handoff');
     await finishReplies(page, id, 0);
-    await expect(page.getByTestId('chat-timeline')).toContainText('Simulated response');
+    await expect(page.getByTestId('chat-timeline')).toContainText('Simulated reply');
     await expect(page.getByTestId('chat-timeline')).not.toContainText('brief@run_input');
     await takeNotes(page);
     await finishReplies(page, id, 1);

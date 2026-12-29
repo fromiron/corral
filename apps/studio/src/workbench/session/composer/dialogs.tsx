@@ -2,6 +2,7 @@ import type { TextAttachment } from '@corral/contracts';
 import {
   Button,
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -10,6 +11,7 @@ import {
   DialogTitle,
 } from '@corral/react/components';
 import { Link } from '@tanstack/react-router';
+import { type RefObject, useRef } from 'react';
 import { useTranslations } from 'use-intl';
 import { useModalConfirmation } from '../../modalConfirmation.ts';
 import { useSettingsNavigation } from '../../navigation.ts';
@@ -111,29 +113,37 @@ export function StopRunDialog({
   open,
   onOpenChange,
   onConfirm,
+  focusAfterStop,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
+  focusAfterStop: RefObject<HTMLElement | null>;
 }) {
   const tr = useTranslations('RunCommands');
+  const confirmed = useRef(false);
   // While it is up, global shortcuts and the panel's actions are held back.
   useModalConfirmation(open);
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        confirmed.current = false;
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent finalFocus={() => (confirmed.current ? focusAfterStop.current : true)}>
         <DialogHeader>
           <DialogTitle>{tr('cancelRunQuestion')}</DialogTitle>
           <DialogDescription>{tr('cancelRunExplain')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="tertiary" onClick={() => onOpenChange(false)}>
-            {tr('keepRunning')}
-          </Button>
+          <DialogClose render={<Button variant="tertiary">{tr('keepRunning')}</Button>} />
           <Button
             variant="primary"
             tone="destructive"
             onClick={() => {
+              confirmed.current = true;
               onOpenChange(false);
               onConfirm();
             }}

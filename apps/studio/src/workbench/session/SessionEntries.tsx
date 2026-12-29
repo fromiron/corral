@@ -1,4 +1,4 @@
-import { ASSISTANT_PROJECT_ID, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID, type ModelChoice, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import {
   type DirectiveView,
   type RunSummary,
@@ -7,7 +7,7 @@ import {
   type SessionEntry,
   type SessionEntryDismissal,
 } from '@corral/core';
-import { runPresence } from '@corral/react';
+import { runPresence, useModelDisplayName } from '@corral/react';
 import {
   Badge,
   Button,
@@ -25,11 +25,13 @@ import { Pencil, Settings, Users } from '@corral/react/icons';
 import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useExternalAgents } from '../automation.ts';
 import { anchorBrief } from '../briefAnchor.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
 import { MessageBranch } from '../MessageBranch.tsx';
+import { sessionRunMode } from '../modelChoice.ts';
 import { openNewMeeting } from '../newMeetingRequest.ts';
 import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
@@ -41,6 +43,7 @@ import { RunHead, RunRow, RunTail } from '../RunRow.tsx';
 import { RuntimeRecovery } from '../RuntimeRecovery.tsx';
 import type { ReviewOpening } from '../runReview.ts';
 import { isQuote, quoteOpening, TextAttachmentList } from '../TextAttachments.tsx';
+import { useModelProfiles } from '../useModels.ts';
 import { DecisionBrief } from './DecisionBrief.tsx';
 import { EntryStatus, FailedStarts } from './EntryStatus.tsx';
 import { type SteerRecord, steerMeta } from './entryMeta.ts';
@@ -54,6 +57,30 @@ import {
 } from './WorkResponse.tsx';
 
 // The conversation rows: each request, the run it started, and what became of an instruction.
+
+function ChosenModel({ choice }: { choice: ModelChoice }) {
+  const services = useServices();
+  const tq = useTranslations('Reasoning');
+  const profiles = useModelProfiles();
+  const agents = useExternalAgents().value?.agents;
+  const simulationName = useModelDisplayName();
+  const { externalAgent, modelProfile, reasoning } = choice;
+  const mode = sessionRunMode(services.mode, services.live);
+  const profile =
+    mode === 'live' ? profiles?.find((item) => item.profileId === modelProfile) : undefined;
+  const name = externalAgent
+    ? (agents?.find((item) => item.agentId === externalAgent.agentId)?.name ??
+      externalAgent.agentId)
+    : (profile?.label ?? simulationName(modelProfile, mode));
+  const effort =
+    reasoning &&
+    tq(reasoning.mode === 'fixed' ? (`level.${reasoning.level}` as const) : reasoning.mode);
+  return (
+    <p data-testid="entry-model" className="text-caption text-muted-foreground">
+      {[name, effort].filter(Boolean).join(' · ')}
+    </p>
+  );
+}
 
 export const EntryCard = memo(function EntryCard({
   projectId,
@@ -117,7 +144,6 @@ export const EntryCard = memo(function EntryCard({
     : entry.text;
   const { workspaces } = useServices();
   const tm = useTranslations('MessageBody');
-  const tq = useTranslations('Reasoning');
   const format = useFormatter();
   const now = useNow();
   const runIndex = (id: string | null) => (id ? runs.findIndex((run) => run.runId === id) : -1);
@@ -157,18 +183,6 @@ export const EntryCard = memo(function EntryCard({
   const full = format.dateTime(created, { timeStyle: 'short', dateStyle: 'short' });
   const when = day(created) === day(now) ? format.dateTime(created, { timeStyle: 'short' }) : full;
   const choice = entry.start?.choice;
-  const details = choice
-    ? [
-        choice.externalAgent?.agentId ?? choice.modelProfile,
-        choice.reasoning?.mode === 'fixed'
-          ? tq(`level.${choice.reasoning.level}`)
-          : choice.reasoning
-            ? tq(choice.reasoning.mode)
-            : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : null;
   const unfinished =
     run &&
     !superseded &&
@@ -304,7 +318,7 @@ export const EntryCard = memo(function EntryCard({
                   disabled={!TERMINAL_RUN_STATUSES.has(requestRun.status)}
                 />
               ) : null}
-              {details ? (
+              {choice ? (
                 <Popover>
                   <PopoverTrigger
                     title={t('runSettings')}
@@ -312,10 +326,8 @@ export const EntryCard = memo(function EntryCard({
                   >
                     <Settings />
                   </PopoverTrigger>
-                  <PopoverPopup align="end" width="md">
-                    <p data-testid="entry-model" className="text-caption text-muted-foreground">
-                      {details}
-                    </p>
+                  <PopoverPopup align="end" width="md" aria-label={t('runSettings')}>
+                    <ChosenModel choice={choice} />
                   </PopoverPopup>
                 </Popover>
               ) : null}

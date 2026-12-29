@@ -12,6 +12,7 @@ import {
   useAgentName,
   useModelDisplayName,
   useRunDisplayPast,
+  useSimulatedText,
 } from '@corral/react';
 import {
   AgentStatusIcon,
@@ -68,16 +69,19 @@ export function RecordedSaying({
 }) {
   const progress = useStore(session, (s) => (progressRef ? s.artifactTexts[progressRef] : null));
   const reply = useStore(session, (s) => s.streams[modelCallId]?.text);
+  const say = useSimulatedText(useStore(session, (s) => s.projection?.mode));
   useReading(progressRef ?? '', '', async () => {
     if (progressRef) await session.getState().loadArtifact(progressRef);
   });
   const text = progress?.trim() || reply?.trim();
   return text ? (
     <span className="line-clamp-3 whitespace-pre-line text-body text-foreground wrap-anywhere">
-      {text.split(/`([^`\n]+)`/).map((part, index) =>
-        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed split of one text
-        index % 2 ? <code key={index}>{part}</code> : part,
-      )}
+      {say(text)
+        .split(/`([^`\n]+)`/)
+        .map((part, index) =>
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed split of one text
+          index % 2 ? <code key={index}>{part}</code> : part,
+        )}
     </span>
   ) : (
     fallback

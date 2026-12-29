@@ -31,6 +31,7 @@ import { useServices } from '../../services.tsx';
 import { ABOVE_CHOSEN_TABLE_ROW, CHOSEN_TABLE_ROW } from '../../workbench/chosenRow.ts';
 import { useFolderRefusal } from '../../workbench/folderRefusal.ts';
 import { type GitCloneDraft, GitCloneFolder } from '../../workbench/GitCloneFolder.tsx';
+import { rowFocus } from '../../workbench/rowFocus.ts';
 import { useSessionAge } from '../../workbench/useSessionAge.ts';
 
 const NO_CLONE: GitCloneDraft = { source: '', destination: '' };
@@ -202,6 +203,7 @@ export function ProjectsPage() {
                   <TableRow
                     key={project.projectId}
                     index={index}
+                    data-project-row={project.projectId}
                     className={
                       chosen
                         ? CHOSEN_TABLE_ROW
@@ -246,7 +248,10 @@ export function ProjectsPage() {
                           variant="ghost"
                           size="compact"
                           aria-label={`${project.archivedAt ? t('restore') : t('archive')}: ${label}`}
-                          onClick={() => void setArchived(project, !project.archivedAt)}
+                          onClick={(event) => {
+                            const keepFocus = rowFocus(event.currentTarget, 'data-project-row');
+                            void setArchived(project, !project.archivedAt).then(keepFocus);
+                          }}
                         >
                           {project.archivedAt ? t('restore') : t('archive')}
                         </Button>

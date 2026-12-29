@@ -6773,8 +6773,25 @@
     "partialKind": "{count, plural, one {Partial result} other {Partial results}}",
     "investigationLimit": "This request allows up to {count, plural, one {# investigation} other {# investigations}}.",
     "statReadFailed": "Could not load usage for every request.",
-    "simulatedRequest": "Simulated model request {no}",
-    "simulatedReply": "Simulated reply. No model was called."
+    "simulatedRequest": "Simulated model request {no}"
+  },
+  "SimulatedReply": {
+    "reply": "Simulated reply. No model was called.",
+    "option": "Simulation: follow the example reply from {name}.",
+    "conclusion": "Simulation: no model was called. This is not a verified answer.",
+    "allClaims": "All claims",
+    "issue": "Simulation: review a proposal and hand it off to a work session.",
+    "noAgreement": "No model was called. These example minutes do not establish agreement.",
+    "goal": "Try the meeting handoff in simulation",
+    "scope": "Review and edit this example before adopting it.",
+    "excludedScope": "Actual model analysis or implementation",
+    "criterion": "A work session receives the decision you explicitly adopted.",
+    "risk": "This fixed example does not evaluate your conversation.",
+    "action": "Check the adopted decision in the target work session.",
+    "pointTitle": "Simulation: whose example reply to follow?",
+    "pointTopic": "Example reply",
+    "noModel": "No model was called",
+    "noteText": "Simulation: these notes are a fixed example and do not evaluate your conversation."
   },
   "RunMonitor": {
     "waterfall": "Waterfall",

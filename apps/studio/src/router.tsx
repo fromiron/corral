@@ -11,7 +11,7 @@ import { lazy, Suspense } from 'react';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { takeDemoReturn } from './demo/navigation.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
-import { LibraryPage, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
+import { LibraryScreen, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { NoRunsPage, RunPage } from './pages/run/RunPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -120,7 +120,7 @@ const libraryView = <Path extends `/library/${LibraryView}`>(path: Path) =>
     getParentRoute: () => rootRoute,
     path,
     validateSearch: validateLibrarySearch,
-    component: () => <LibraryPage view={path.slice('/library/'.length) as LibraryView} />,
+    component: LibraryScreen,
   });
 const librarySkillsRoute = libraryView('/library/skills');
 const libraryBotsRoute = libraryView('/library/bots');

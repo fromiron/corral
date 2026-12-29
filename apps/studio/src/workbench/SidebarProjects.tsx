@@ -23,6 +23,7 @@ export function useSidebarProjects(
   current: string,
   path: string,
   report: (error: string | null) => void,
+  onRowAction: (projectId: string) => void,
 ) {
   const { mode } = useServices();
   const api = useProjectLifecycle();
@@ -39,6 +40,7 @@ export function useSidebarProjects(
     setBusy(true);
     setError(null);
     report(null);
+    onRowAction(project.projectId);
     try {
       await api.change(project, action);
       if (action === 'remove') {

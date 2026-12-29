@@ -74,6 +74,7 @@ import { CollaborationSources, type Reading } from './CollaborationSources.tsx';
 import { MeetingActions } from './MeetingActions.tsx';
 import { MeetingMessage } from './MeetingMessage.tsx';
 import { meetingOutline, sealed } from './meetingOutline.ts';
+import { recordedPassage, useShownMeeting } from './simulatedMeeting.ts';
 import { DecidedLines, HandedLine, NoteLine, SecretaryLine } from './TalkLines.tsx';
 import { WaitingStage } from './WaitingStage.tsx';
 import { canWiden, widenedMeeting } from './widenMeeting.ts';
@@ -236,7 +237,7 @@ export function MeetingPage({
 
 function MeetingRoom({
   session,
-  view,
+  view: recorded,
   error,
   refresh,
   checkReceipt,
@@ -255,12 +256,13 @@ function MeetingRoom({
   const common = useTranslations('Common');
   const tb = useTranslations('MeetingBoard');
   const workWords = useWorkWords();
+  const mode = sessionRunMode(services.mode, services.live);
+  const view = useShownMeeting(recorded, mode);
   const { nameOf, faceOf } = useMeetingPeople(view.config);
   const { sessionId } = session;
   const lanes = meetingLanes(view);
   const notes = roundNotes(view, lanes);
   const handoffs = useMeetingHandoffs(sessionId, refresh);
-  const mode = sessionRunMode(services.mode, services.live);
   const { sent, onSent, outgoing, commandId } = useOutgoingMessage(sessionId, (id) =>
     received(view, id, mode),
   );
@@ -343,7 +345,16 @@ function MeetingRoom({
     setUnfolded({ ...unfolded, ...Object.fromEntries(watched.map((anchor) => [anchor, true])) });
   const roleOf = (id: string) =>
     view.config.participants.find((person) => person.participantId === id)?.role;
-  const command = useBoardCommand(sessionId, view.revision, refresh);
+  const board = useBoardCommand(sessionId, view.revision, refresh);
+  const command: typeof board = {
+    ...board,
+    send: (action) =>
+      board.send(
+        action.kind === 'pin_passage'
+          ? { ...action, text: recordedPassage(recorded, view, action.source, action.text) }
+          : action,
+      ),
+  };
   const folder = useFolderAccess(sessionId, session.projectId, '');
   const [openFile, setOpenFile] = useState<string | null>(null);
   const [reference, setReference] = useState<FileReference | null>(null);

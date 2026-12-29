@@ -1,4 +1,4 @@
-import { Button, Elevated, InputMessage, shape, Tooltip } from '@corral/react/components';
+import { Button, cn, Elevated, InputMessage, shape, Tooltip } from '@corral/react/components';
 import { Square } from '@corral/react/icons';
 import {
   cloneElement,
@@ -51,9 +51,10 @@ export interface ComposerStop {
   sentRevision: number | null;
   label: string;
   disabled: boolean;
-  onStop: () => void;
+  onStop: (byKeyboard: boolean) => void;
 }
 
+const PLAIN_NOTICE_GAP = 'has-[>:is(p,div,span):not(.sr-only,[data-slot=banner])]:pt-2';
 const DROP_EDGE = '0 0 0 1px var(--emphasis)';
 const noMentions = async (): Promise<MentionSearch> => ({ items: [], unread: [] });
 const same = (item: MentionItem) => item;
@@ -182,7 +183,7 @@ export function ComposerCard({
                 aria-label={stop.label}
                 data-testid="composer-stop"
                 disabled={stop.disabled || !settled}
-                onClick={stop.onStop}
+                onClick={(event) => stop.onStop(event.detail === 0)}
               >
                 <Square className="size-3 fill-current" />
               </Button>
@@ -192,7 +193,12 @@ export function ComposerCard({
       )}
       contentSlot={
         notices ? (
-          <div className="flex min-w-0 flex-col gap-1.5 has-[ul]:pt-2 has-data-[slot=banner]:pb-1">
+          <div
+            className={cn(
+              'flex min-w-0 flex-col gap-1.5 has-[ul]:pt-2 has-data-[slot=banner]:pb-1',
+              framed && PLAIN_NOTICE_GAP,
+            )}
+          >
             {notices}
           </div>
         ) : null

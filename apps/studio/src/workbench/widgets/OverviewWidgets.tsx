@@ -121,6 +121,7 @@ export function OverviewPopover({ model }: { model: ChatWidgetModel }) {
         )}
         <PopoverPopup
           data-testid="session-summary-popup"
+          aria-label={t('overview.heading')}
           align="end"
           side="top"
           width={detail === 'context' ? 'lg' : 'md'}

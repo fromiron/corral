@@ -1,7 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { expect, it } from 'vitest';
 import { Sidebar, SidebarProvider } from '../src/components/ui/sidebar.tsx';
+import {
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from '../src/components/ui/sidebar-menu.tsx';
 
 function HostSidebar() {
   const [width, setWidth] = useState('256px');
@@ -61,4 +66,35 @@ it('keeps source pointer collapse connected to the same host open state', () => 
   fireEvent.pointerUp(rail, { pointerId: 1, clientX: 256 });
   expect(screen.getByTestId('host-open')).toHaveTextContent('false');
   expect(screen.getByTestId('host-width')).toHaveTextContent('256px');
+});
+
+it('moves the current row highlight once a row that still transitions has arrived', async () => {
+  render(
+    <SidebarProvider persist={false} shortcut={null} mobileBreakpoint={0}>
+      <SidebarMenu data-testid="menu">
+        <SidebarMenuItem data-testid="row" style={{ position: 'absolute', top: 64 }}>
+          <SidebarMenuButton isActive>Current</SidebarMenuButton>
+        </SidebarMenuItem>
+      </SidebarMenu>
+    </SidebarProvider>,
+  );
+  const row = screen.getByTestId('row');
+  const button = screen.getByRole('button', { name: 'Current' });
+  let place = 64;
+  Object.defineProperties(button, {
+    offsetWidth: { value: 180 },
+    offsetHeight: { value: 32 },
+    offsetTop: { get: () => place },
+  });
+  const highlight = () =>
+    screen.getByTestId('menu').parentElement?.querySelector<HTMLElement>('.bg-active.absolute');
+  row.style.top = '65px';
+  await waitFor(() => expect(highlight()?.style.top).toBe('64px'));
+
+  row.style.top = '0px';
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(highlight()?.style.top).toBe('64px');
+  place = 0;
+  fireEvent.transitionEnd(row, { propertyName: 'top' });
+  await waitFor(() => expect(highlight()?.style.top).toBe('0px'));
 });

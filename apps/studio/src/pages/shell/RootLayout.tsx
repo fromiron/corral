@@ -77,7 +77,12 @@ import {
   SettingsOverlay,
 } from '../../workbench/SettingsLifecycle.tsx';
 import { SettingsScreen } from '../../workbench/SettingsScreen.tsx';
-import { Sidebar, SidebarDrawer, useCorralSidebar } from '../../workbench/Sidebar.tsx';
+import {
+  Sidebar,
+  SidebarDrawer,
+  setSidebarOpen,
+  useCorralSidebar,
+} from '../../workbench/Sidebar.tsx';
 import { outsidePage, TopbarPath } from '../../workbench/TopbarPath.tsx';
 import { TopbarBar, TopbarFit, TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import { appliedAppearance, applyAppearance } from '../../workbench/themes/appearance.ts';
@@ -102,7 +107,6 @@ export function RootLayout() {
   );
 }
 
-const setSidebarOpen = (sidebarOpen: boolean) => changePreferences({ sidebarOpen });
 const setSidebarWidth = (width: string) =>
   changePreferences({ sidebarWidth: Number.parseFloat(width) });
 
@@ -564,6 +568,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                         size="icon-compact"
                         aria-label={tw('expandSidebar')}
                         className="app-sidebar-trigger"
+                        data-sidebar-show=""
                         onClick={toggleSidebar}
                       >
                         <PanelLeft />

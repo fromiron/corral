@@ -11,6 +11,7 @@ import {
   requestOpen,
   runResults,
   useAgentName,
+  useSimulatedText,
 } from '@corral/react';
 import {
   ApprovalPanel,
@@ -361,6 +362,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const say = useSimulatedText(projection?.mode);
   const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
   const process = useMemo(
@@ -474,13 +476,7 @@ export function RunMessage({
     // turn's record, which keeps the answer: the text read stays until that record is read.
     const shown =
       text ?? (waitingForTurn ? answersRead.current.get(result.artifactVersionId) : undefined);
-    return projection.mode === 'mock' &&
-      shown &&
-      /^Simulated response from .+\. No model was called\. This example demonstrates the conversation flow; connect a model for an answer to your request\.$/.test(
-        shown,
-      )
-      ? tturn('simulatedReply')
-      : shown;
+    return shown && say(shown);
   };
   // What a model is writing right now, shown in the conversation; never a fact.
   // A turn finishing here hands its last reply (if any) over to the result once the result's
@@ -985,7 +981,7 @@ export function RunMessage({
               data-testid="stopped-text"
               runId={runId}
               modelCallId={id}
-              text={stream.text}
+              text={say(stream.text)}
             >
               {index < stopped.length - 1 || shownText || shownResults.length || !working ? (
                 <CutNote truncated={stream.truncated} />
@@ -1000,7 +996,7 @@ export function RunMessage({
               aria-live="off"
               runId={runId}
               modelCallId={shownText[0]}
-              text={shownText[1].text}
+              text={say(shownText[1].text)}
             >
               {cutOff ? <CutNote truncated={shownText[1].truncated} /> : null}
             </ReplyText>
@@ -1213,7 +1209,7 @@ export function RunMessage({
           </p>
           <StreamingReply>
             {!working && !handoff ? <p role="note">{tm('interrupted')}</p> : null}
-            <SafeMarkdown text={writing[1].text} />
+            <SafeMarkdown text={say(writing[1].text)} />
             {current ? (
               <span
                 aria-hidden="true"
