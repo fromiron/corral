@@ -6,12 +6,18 @@ import { DesignKitProvider, fontWeights, SidebarProvider } from '@corral/react/c
 import { act, type ComponentProps, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { currentProject, setCurrentProject } from '../projects.ts';
 import { shortcutLabel } from '../shortcuts.ts';
 import { useConnectionState } from './ConnectionIndicator.tsx';
-import { followedRow, Sidebar, SidebarDrawer, sidebarRowHeights } from './Sidebar.tsx';
+import {
+  followedRow,
+  Sidebar,
+  SidebarDrawer,
+  setSidebarOpen,
+  sidebarRowHeights,
+} from './Sidebar.tsx';
 import { forgetSharedPresenceHolds } from './useSettledPresence.ts';
 
 const fixture = vi.hoisted(() => ({
@@ -1931,3 +1937,57 @@ it.each(['undo', 'rename', 'restart'] as const)(
     }
   },
 );
+
+describe('showing the sidebar from the keyboard', () => {
+  /** jsdom focuses hidden elements; a browser refuses until the pane's visibility changes. */
+  function reopen(hiddenFrames: number) {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+    const page = document.createElement('div');
+    page.innerHTML =
+      '<button data-sidebar-show></button><button data-sidebar-hide></button><input>';
+    document.body.append(page);
+    onTestFinished(() => {
+      page.remove();
+      vi.unstubAllGlobals();
+    });
+    const [show, hide] = page.querySelectorAll('button');
+    const other = page.querySelector('input');
+    if (!show || !hide || !other) throw new Error('Missing controls');
+    let hidden = hiddenFrames;
+    const focus = hide.focus.bind(hide);
+    hide.focus = () => {
+      if (hidden <= 0) focus();
+    };
+    show.focus();
+    setSidebarOpen(true);
+    return {
+      show,
+      hide,
+      other,
+      frame() {
+        hidden -= 1;
+        for (const run of frames.splice(0)) run(0);
+        return frames.length;
+      },
+    };
+  }
+
+  it('moves the focus to the hide button once the pane is visible', () => {
+    const { show, hide, frame } = reopen(3);
+    frame();
+    // The browser drops the focus when the show button leaves the page.
+    show.blur();
+    frame();
+    expect(document.activeElement).toBe(document.body);
+    expect(frame()).toBe(0);
+    expect(document.activeElement).toBe(hide);
+  });
+
+  it('leaves the focus where the person moved it meanwhile', () => {
+    const { other, frame } = reopen(1);
+    other.focus();
+    expect(frame()).toBe(0);
+    expect(document.activeElement).toBe(other);
+  });
+});

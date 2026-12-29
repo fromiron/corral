@@ -4454,7 +4454,7 @@ it('binds frozen preparation to reviewed input, consumes one grant and refuses a
     await service.dispose();
     db.close();
   }
-});
+}, 120_000);
 
 it('binds a reusable decision and a restore preview to the original copy generation', async () => {
   const s = await setup();

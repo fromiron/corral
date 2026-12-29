@@ -131,3 +131,30 @@ test('leaving a skill draft in the library asks before navigating away', async (
   await page.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page).toHaveURL(/\/projects$/);
 });
+
+for (const { width, height } of [
+  { width: 375, height: 440 },
+  { width: 375, height: 667 },
+  { width: 1280, height: 800 },
+])
+  test(`tabbing to a skill's instructions shows the whole field above the actions at ${width}x${height}`, async ({
+    page,
+    corral,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await corral.open('/library/skills');
+    await page.getByRole('button', { name: 'Create skill', exact: true }).click();
+    const form = page.locator('form').filter({ has: page.getByLabel('Display name') });
+    const instructions = form.getByRole('textbox', { name: /^Instructions/ });
+    const save = form.getByRole('button', { name: 'Save', exact: true });
+    for (const lines of [0, 40]) {
+      await instructions.fill('Inspect the diff.\n'.repeat(lines));
+      await form.getByLabel('Display name', { exact: true }).focus();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      await expect(instructions).toBeFocused();
+      await expect(instructions.locator('..')).toBeInViewport({ ratio: 1 });
+      await expect(save).toBeInViewport({ ratio: 1 });
+    }
+    expect(corral.errors).toEqual([]);
+  });

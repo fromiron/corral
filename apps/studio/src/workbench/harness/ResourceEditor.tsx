@@ -470,7 +470,7 @@ export function ResourceEditor({
                         <label className="flex flex-col gap-1 text-body">
                           {t(mode === 'new' && kind === 'skill' ? 'instructions' : 'sourceCode')}
                           <Textarea
-                            className="min-h-48 font-mono"
+                            className="[--fit:max(5.25rem,calc(100dvh-18rem))] max-h-(--fit) min-h-[min(12rem,var(--fit))] font-mono"
                             rows={10}
                             required
                             readOnly={Boolean(installed)}
@@ -478,6 +478,7 @@ export function ResourceEditor({
                             placeholder={
                               kind === 'skill' ? t('skillTemplate') : t('extensionTemplate')
                             }
+                            onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' })}
                             onChange={(e) => change(() => setContent(e.target.value))}
                           />
                         </label>

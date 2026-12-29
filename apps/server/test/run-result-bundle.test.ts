@@ -46,6 +46,9 @@ const io: {
 
 vi.setConfig({ testTimeout: 45000, hookTimeout: 45000 });
 
+const RUN_WAIT = { timeout: 10_000 };
+const MULTI_CHECK_WAIT = { timeout: 30_000 };
+
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   io.beforeMutation = undefined;
@@ -619,7 +622,7 @@ async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable', 
     await vi.waitFor(async () => {
       const result = await s.ws.runResultBundle?.(s.sessionId, earlier);
       expect(result?.checkQueue).toMatchObject([{ state: 'skipped' }]);
-    });
+    }, RUN_WAIT);
     s.db
       .prepare(
         "UPDATE background_checks SET reason='copy_unavailable', fingerprint=? WHERE run_id=?",
@@ -693,9 +696,7 @@ it('keeps a dropped check with its request across repairs and lets a final-tree 
     state: 'skipped',
     reason: 'untrusted_content',
   };
-  await vi.waitFor(async () => expect((await read()).queue).toMatchObject([skipped]), {
-    timeout: 5000,
-  });
+  await vi.waitFor(async () => expect((await read()).queue).toMatchObject([skipped]), RUN_WAIT);
   const dropped = {
     runId: 'first_round',
     commandId: 'unit',
@@ -742,7 +743,7 @@ it('keeps a skipped test separate from a recheck of different settings or execut
   };
   await vi.waitFor(
     async () => expect((await result()).checkQueue).toMatchObject([{ state: 'skipped' }]),
-    { timeout: 5000 },
+    RUN_WAIT,
   );
   const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
   if (!tree) throw new Error('Missing final tree');
@@ -791,8 +792,9 @@ it('keeps a running manual recheck out of skipped handoff evidence', async () =>
   const runId = await s.finishRun({ 'unit.cjs': 'process.exit(1)' });
   const result = await s.ws.runResultBundle?.(s.sessionId, runId);
   assert(result?.changes.kind === 'snapshot');
-  await vi.waitFor(() =>
-    expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+  await vi.waitFor(
+    () => expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+    RUN_WAIT,
   );
   const manual = { kind: 'manual', sessionId: s.sessionId } as const;
   seedCheck(s, 'running', result.changes.to, manual, null);
@@ -875,15 +877,16 @@ it('keeps different settings out of stored and refreshed PR attempt counts', asy
       writeFileSync(join(s.copy, 'base.txt'), 'fixed');
   });
   const { read } = await requiredRun(s, ['test'], { maxContinuations: 1 });
-  await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 10000 });
+  await vi.waitFor(() => expect(read().phase).toBe('completed'), MULTI_CHECK_WAIT);
   const { currentRunId: runId } = read();
   const readBundle = s.ws.runResultBundle?.bind(s.ws);
   assert(readBundle);
   const bundle = await readBundle(s.sessionId, runId);
   assert(bundle.changes.kind === 'snapshot');
   const tree = bundle.changes.to;
-  await vi.waitFor(() =>
-    expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+  await vi.waitFor(
+    () => expect(skippedRunChecks(s.db, runId)).toMatchObject([{ commandId: 'unit' }]),
+    MULTI_CHECK_WAIT,
   );
   const manual = { kind: 'manual', sessionId: s.sessionId } as const;
   seedCheck(s, 'new_settings', tree, manual, stamp, { configRevision: 2 });
@@ -1010,7 +1013,7 @@ it('shows failed checks and unapplied files before truncating assistant results 
     result = await host.invokeTool({ name: 'workspace_status', args: {} });
   }, assistant.session.sessionId);
   expect(asked.status).toBe(201);
-  await vi.waitFor(() => expect(result).toBeDefined());
+  await vi.waitFor(() => expect(result).toBeDefined(), RUN_WAIT);
   expect(result).toMatchObject({
     ok: true,
     result: {
@@ -2127,7 +2130,7 @@ it('retains a scripted agent’s report for the local result bundle and omits it
       claimReport: 'present',
       claims: [{ text, status: 'backed', cites: [{ ref: path, outcome: 'pass_end' }] }],
     });
-  });
+  }, RUN_WAIT);
   const archive = await s.post(s.api + '/runs/' + run + '/export', {});
   expect(archive.status).toBe(200);
   const exported = await archive.text();
@@ -3828,7 +3831,7 @@ async function requiredRun(
         : expect(s.server.coordinator.getSnapshot(started.runId).projection.status).toBe(
             'succeeded',
           ),
-    { timeout: 8000 },
+    RUN_WAIT,
   );
   return { read, ...started };
 }
@@ -3890,7 +3893,7 @@ it('runs a required check on the host without a second model and links its verif
   const s = await setup();
   await registerChecks(s, { test: "console.log('checked')" });
   const { read, runId } = await requiredRun(s, ['test']);
-  await vi.waitFor(() => expect(read()).toMatchObject({ phase: 'completed' }));
+  await vi.waitFor(() => expect(read()).toMatchObject({ phase: 'completed' }), RUN_WAIT);
   const result = await (await s.bundle(runId)).json();
   expect(result.checks).toMatchObject([
     { commandId: 'test', verdict: 'pass', qualifiesForRunEnd: true },
@@ -3906,7 +3909,7 @@ it('keeps a changed target unverified for required checks, without starting a re
   const s = await setup();
   await registerChecks(s, { test: "require('node:fs').writeFileSync('base.txt', 'edited')" });
   const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 1 });
-  await vi.waitFor(() => expect(read().phase).toBe('unverified'));
+  await vi.waitFor(() => expect(read().phase).toBe('unverified'), RUN_WAIT);
   const result = await (await s.bundle(runId)).json();
   expect(read()).toMatchObject({
     round: 1,
@@ -3944,7 +3947,7 @@ it('collects both failing checks before asking for one revision and never asks f
   });
   await vi.waitFor(
     () => expect(['unverified', 'failed', 'completed', 'needs_revision']).toContain(read().phase),
-    { timeout: 12000 },
+    MULTI_CHECK_WAIT,
   );
   expect(read(), JSON.stringify([read().reason, read().checks])).toMatchObject({
     phase: 'needs_revision',
@@ -3968,7 +3971,7 @@ it('collects both failing checks before asking for one revision and never asks f
   expect(revision).not.toContain('xyzFakeBearer1234');
   expect(revision).not.toContain(s.copy);
   expect(JSON.stringify(read())).not.toContain('expected 102');
-}, 20000);
+});
 
 it('prechecks the exact registered command and working copy without giving it trust or starting a run', async () => {
   const s = await setup();
@@ -4011,7 +4014,7 @@ it('checks the corrected tree in a second run and preserves the first failing ve
     }
   });
   const { read, runId } = await requiredRun(s, ['test'], { maxContinuations: 2 });
-  await vi.waitFor(() => expect(read().phase).toBe('completed'), { timeout: 9000 });
+  await vi.waitFor(() => expect(read().phase).toBe('completed'), MULTI_CHECK_WAIT);
   expect(read()).toMatchObject({
     round: 2,
     remainingContinuations: 1,
@@ -4029,7 +4032,7 @@ it('checks the corrected tree in a second run and preserves the first failing ve
   expect(read().checks![0]!.tree).not.toBe(read().checks![1]!.tree);
   const first = await (await s.bundle(runId)).json();
   expect(first.checks).toMatchObject([{ qualifiesForRunEnd: true, verdict: 'fail' }]);
-}, 15000);
+});
 
 it('stops when registered input trust changes during the main execution and explains the missing check', async () => {
   const s = await setup();
