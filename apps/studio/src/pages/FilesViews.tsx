@@ -55,6 +55,7 @@ export function useBinding(projectId: string | null) {
     failed: string | null;
   } | null>(null);
   const latest = useRef(0);
+  const pending = useRef<Promise<void> | null>(null);
   const reload = useCallback(async () => {
     const request = ++latest.current;
     let binding: WorkspaceBindingView | null | undefined = null;
@@ -70,9 +71,11 @@ export function useBinding(projectId: string | null) {
     if (request === latest.current) setRead({ projectId, binding, failed });
   }, [workspaces, projectId]);
   useEffect(() => {
-    void reload();
     // Linking, unlinking or trusting elsewhere (settings overlay) changes what this shows.
-    const changed = () => void reload();
+    const changed = () => {
+      pending.current = reload();
+    };
+    changed();
     window.addEventListener(WORKSPACE_CHANGED, changed);
     return () => {
       window.removeEventListener(WORKSPACE_CHANGED, changed);
@@ -80,14 +83,18 @@ export function useBinding(projectId: string | null) {
     };
   }, [reload]);
   const current = read && read.projectId === projectId ? read : null;
-  return { binding: current?.binding, failed: current?.failed ?? null, reload };
+  const refreshWorkspace = async () => {
+    readWorkspaceAgain();
+    await pending.current;
+  };
+  return { binding: current?.binding, failed: current?.failed ?? null, refreshWorkspace };
 }
 
 /** The project's linked folder and its checks (project page). */
 export function WorkFolderSection({ projectId }: { projectId: string }) {
   const t = useTranslations('Files');
   const { workspaces, mode } = useServices();
-  const { binding, failed, reload } = useBinding(projectId);
+  const { binding, failed, refreshWorkspace } = useBinding(projectId);
   const [path, setPath] = useState(mode === 'browser' ? 'demo://example-repo' : '');
   const [checks, setChecks] = useState<{ draft: string; binding: WorkspaceBindingView } | null>(
     null,
@@ -127,8 +134,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
     setError(null);
     try {
       await runSettingsTask(work);
-      await reload();
-      window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+      await refreshWorkspace();
     } catch (failure) {
       setError(await explain(failure));
     } finally {
@@ -266,7 +272,7 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
                 },
                 (failure) =>
                   failure instanceof ApiError && failure.code === 'REVISION_CONFLICT'
-                    ? reload().then(() => {
+                    ? refreshWorkspace().then(() => {
                         setConflicted(true);
                         return null;
                       })

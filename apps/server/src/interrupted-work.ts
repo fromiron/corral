@@ -16,12 +16,13 @@ export class RunContinuations implements RestartContinuations {
     db: Db,
     session: (id: string) => WorkSession | null,
     protectedRuns: () => readonly string[],
+    admitting: () => boolean,
     dispatch: RestartContinuations['dispatch'],
   ) {
     this.db = db;
     this.session = session;
     this.protectedRuns = protectedRuns;
-    const active = () => !this.closed && db.open;
+    const active = () => !this.closed && admitting() && db.open;
     this.dispatch = ({ sourceRunId, run }) => {
       if (!active() || this.pending(sourceRunId)[0]?.automaticReason === undefined) return;
       dispatch({

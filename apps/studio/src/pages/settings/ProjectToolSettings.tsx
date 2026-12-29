@@ -9,7 +9,7 @@ import { useReading } from '../../workbench/reading.ts';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
-import { WORKSPACE_CHANGED } from '../FilesViews.tsx';
+import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
@@ -291,9 +291,12 @@ function ToolRow({
   const [retry, setRetry] = useState(0);
   const open = detail?.open ?? false;
   const inspect = open || detail?.revision === revision;
-  const read = useReading(inspect ? String(revision) : '', String(retry), async () =>
-    inspect ? onRead() : null,
-  );
+  const read = useReading(inspect ? String(revision) : '', String(retry), async () => {
+    if (!inspect) return null;
+    const result = await onRead();
+    if (result.configRevision > revision) readWorkspaceAgain();
+    return result;
+  });
   const launch = !busy && read.value?.configRevision === revision ? read.value : null;
   const unread =
     !busy && (read.state === 'failed' || (read.state === 'ready' && inspect && !launch));
