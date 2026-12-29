@@ -7,6 +7,16 @@ import { expect, it } from 'vitest';
 import { cancellableDelay, providerFailure } from '../src/ported/dsh/retry.ts';
 import { isReplaySafe, managedRetryStream } from '../src/request-retry.ts';
 
+it('ignores an unrepresentable reset time without losing quota classification', () => {
+  const failure = providerFailure(
+    'usage limit reached',
+    { status: 429, headers: new Headers({ 'retry-after-ms': '9999999999999999' }) },
+    { now: 1700000000000 },
+  );
+  expect(failure.code).toBe('QUOTA');
+  expect(failure.resetAt).toBeUndefined();
+});
+
 it('identifies Hive exhausted balance as quota and preserves safe metadata', () => {
   expect(
     providerFailure(

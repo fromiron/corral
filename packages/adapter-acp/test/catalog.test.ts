@@ -149,6 +149,36 @@ it('reads each model options after its own barrier, restores the first model and
   expect(fake.closedCount()).toBe(1);
 });
 
+it('reports a restore reversed during the settle window', async () => {
+  const fake = fakeAgent((method, params, late) => {
+    if (method === 'initialize') return init;
+    if (method === 'session/new')
+      return { sessionId: 'probe-session', configOptions: state('gemini-pro', []) };
+    if (params.value === 'gemini-pro') late(update(state('gemini-flash', [])));
+    return { configOptions: state(String(params.value), []) };
+  });
+  expect(await discoverAcpCatalog(agent, { connect: fake.connect })).toMatchObject({
+    status: 'reported',
+    warnings: [{ code: 'restore_failed', modelId: 'gemini-pro' }],
+  });
+});
+
+it('does not fall back after an abnormal negotiation exit', async () => {
+  const worker = `import { createInterface } from 'node:readline';
+    for await (const line of createInterface({input:process.stdin})) {
+      const m=JSON.parse(line);
+      if (m.params.protocolVersion===2) process.exitCode=9;
+      const result=m.method==='initialize'?{protocolVersion:1,agentCapabilities:{}}:{sessionId:'probe'};
+      console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result}));
+    }`;
+  const result = await discoverAcpCatalog({
+    ...agent,
+    args: ['--input-type=module', '-e', worker],
+    protocolPreference: 'auto',
+  });
+  expect(result.status).toBe('failed');
+});
+
 it('records an unconfirmed switch and a failed restore instead of trusting the reply', async () => {
   const fake = fakeAgent((method, params) => {
     if (method === 'initialize') return init;

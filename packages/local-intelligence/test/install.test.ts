@@ -19,6 +19,19 @@ import {
 const target = 'linux-x64';
 
 describe('local AI bundle install', () => {
+  it.each([
+    'install.json',
+    'runtime.whl.part',
+    'runtime.whl',
+    'cache',
+    'libfake.so.part',
+    'EXTRA.SO',
+  ])('rejects conflicting install path %s', (file) => {
+    const bundle = testBundle();
+    bundle.models.meeting.file = file;
+    expect(() => validBundle(bundle)).toThrow(/manifest/);
+  });
+
   it('installs the model and the library extracted from the wheel, then stamps the release', async () => {
     const root = tempDir();
     const bundle = testBundle();

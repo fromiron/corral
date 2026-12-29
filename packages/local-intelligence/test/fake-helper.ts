@@ -41,7 +41,7 @@ export class FakeHelper implements HelperProcess {
   get backend() {
     return this.command.args[this.command.args.indexOf('--backend') + 1];
   }
-  private emit(message: unknown) {
+  emit(message: unknown) {
     for (const fn of this.lineHandlers) fn(JSON.stringify(message));
   }
   ready() {

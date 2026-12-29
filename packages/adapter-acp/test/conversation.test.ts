@@ -662,6 +662,22 @@ describe('acpConversation', () => {
     ]);
   });
 
+  it('keeps the handoff for the first prompt after a refused permit', async () => {
+    const { conversation, logFile } = open({ handoff: () => 'HANDOFF TEXT' });
+    const { host } = fakeHost();
+    host.prepareModelRequest = async () => {
+      throw new Error('refused');
+    };
+    const handle = await conversation.adapter.start(startInput('denied'), host);
+    expect((await handle.waitForSettlement()).outcome).toBe('failed');
+    expect(events(logFile)).not.toContain('prompt');
+    await ask(conversation, '@say one');
+    await ask(conversation, '@say two');
+    const prompts = entries(logFile).filter((entry) => entry.event === 'prompt');
+    expect(prompts[0]?.text).toContain('HANDOFF TEXT');
+    expect(prompts[1]?.text).not.toContain('HANDOFF TEXT');
+  });
+
   it('opens a new session with the handoff text when the agent cannot continue the old one', async () => {
     const { conversation, logFile } = open({ handoff: () => 'HANDOFF TEXT' });
     await ask(conversation, '@say one');
@@ -1099,6 +1115,28 @@ describe('acpConversation', () => {
     expect(events(without.logFile)).not.toContain('set_mode');
     expect(result.tools.at(-1)).toMatchObject({ kind: 'edit', phase: 'finished' });
   });
+
+  it.each(['model-replaced', 'model-retyped'])(
+    'rejects %s after reasoning selection before confirmation and dispatch',
+    async (caps) => {
+      const confirmed = vi.fn();
+      const { conversation, logFile } = open({
+        caps,
+        config: {
+          model: { configId: 'model', value: 'custom' },
+          reasoning: { configId: 'effort', value: 'high' },
+        },
+        onConfigConfirmed: confirmed,
+      });
+      const result = await ask(conversation, '@say wrong');
+      expect(result.settlement).toMatchObject({
+        outcome: 'failed',
+        error: 'acp_setting_unconfirmed',
+      });
+      expect(confirmed).not.toHaveBeenCalled();
+      expect(events(logFile)).not.toContain('prompt');
+    },
+  );
 
   it('accepts a reasoning option announced after model selection but never prompts a reset model', async () => {
     const config = {

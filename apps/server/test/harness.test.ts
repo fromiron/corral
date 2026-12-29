@@ -136,6 +136,47 @@ describe('resource discovery, trust and resolution (H3)', () => {
     expect(s.service.preview(binding, 'default').snapshot.resources).toEqual(pinned.resources);
     expect(existsSync(s.marker)).toBe(false);
   });
+  it('restores the head of a reinstalled package without leaving a successor cycle', async () => {
+    const { service, source } = setup();
+    const install = async (previous?: string) =>
+      service.install((await service.reviewPackage('local', source, previous)).reviewId).hash;
+    const first = await install();
+    const extra = join(source, 'extra.txt');
+    writeFileSync(extra, 'new version');
+    const second = await install(first);
+    rmSync(extra);
+    expect(await install(second)).toBe(first);
+    for (const key of [
+      { entry: 'skills/writing/SKILL.md', kind: 'skill' },
+      { entry: 'extensions/echo.ts', kind: 'extension' },
+    ] as const) {
+      const restored = { ...key, resourceHash: first };
+      expect(service.store.entryManagement(restored).successor).toBeNull();
+      expect(service.store.entryManagement({ ...key, resourceHash: second }).successor).toEqual(
+        restored,
+      );
+    }
+    const preview = service.preview({ purpose: 'main', skills: [] }, 'default').snapshot;
+    expect(preview?.resources.find((ref) => ref.skillName === 'writing')?.hash).toBe(first);
+  });
+
+  it('lists and removes packages independently of a damaged manifest', async () => {
+    const { service, resourceRoot, source } = setup();
+    const a = service.install((await service.reviewPackage('local', source)).reviewId);
+    writeFileSync(join(source, 'extra.txt'), 'another package');
+    const b = service.install((await service.reviewPackage('local', source)).reviewId);
+    writeFileSync(join(resourceRoot, 'resources', `sha256-${a.hash}`, 'package.json'), '{');
+    expect(service.packages()).toHaveLength(2);
+    await expect(service.managePackage(b.hash, 0, 'removed', 'remove-b')).resolves.toMatchObject({
+      status: 'removed',
+    });
+    await expect(service.managePackage(a.hash, 0, 'removed', 'remove-a')).resolves.toMatchObject({
+      status: 'removed',
+      manifest: null,
+    });
+    await expect(service.managePackage(a.hash, 1, 'enabled', 'restore-a')).rejects.toThrow();
+  });
+
   it('reviews an upgrade by immutable file diff and keeps each hash its own trust decision', async () => {
     const s = setup();
     const original = s.service.install((await s.service.reviewPackage('local', s.source)).reviewId);

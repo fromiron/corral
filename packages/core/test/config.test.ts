@@ -8,6 +8,18 @@ import {
 } from '../src/index.ts';
 
 describe('workspace config and installation policy', () => {
+  it('rejects a second model profile with the same selection id', () => {
+    const config = parseWorkspaceConfig({
+      schemaVersion: '0.1',
+      modelProfiles: [
+        { id: 'same', provider: 'openai', model: 'one' },
+        { id: 'same', provider: 'openai', model: 'two', contextWindow: 4096 },
+      ],
+    });
+    expect(config.ok).toBe(false);
+    if (!config.ok) expect(config.errors.join(' ')).toContain('modelProfiles.1.id');
+  });
+
   it('an empty config yields the product contract §9 hard caps', () => {
     const config = parseWorkspaceConfig({ schemaVersion: '0.1' });
     expect(config.ok).toBe(true);

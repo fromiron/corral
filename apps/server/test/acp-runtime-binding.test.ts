@@ -871,6 +871,38 @@ it('recovers the same single-writer copy after a deaf ACP worker is confirmed st
   );
 });
 
+it.each([
+  { limit: 'UTF-8', text: '가'.repeat(6000) },
+  { limit: 'UTF-16', text: 'a'.repeat(8110) },
+])(
+  'omits whole oversized turns at the $limit limit when an ACP session cannot be restored',
+  async ({ text }) => {
+    const agent = await f.registerV1Fixture();
+    let throughRunId: string | undefined;
+    const run = async (brief: string) => {
+      const request = {
+        ...f.external(agent.agentId, brief),
+        ...(throughRunId ? { conversation: { throughRunId } } : {}),
+      };
+      const result = await f.finish(f.start(request));
+      expect(result.status).toBe('succeeded');
+      throughRunId = result.runId;
+    };
+    await run(text + '\n@say ok');
+    await run('@say recent');
+    await f.restart();
+    await run('@say next');
+    const prompt = String(
+      f
+        .log()
+        .filter((entry) => entry.event === 'prompt')
+        .at(-1)?.text,
+    );
+    expect(prompt).toContain('recent');
+    expect(prompt).not.toContain(text);
+  },
+);
+
 it('retires only idle ACP groups, ignores stale timers and loads the stored session afterwards', async () => {
   vi.stubEnv('ACP_FIXTURE_CAPS', 'load');
   const agent = await f.registerV1Fixture();
