@@ -5521,12 +5521,12 @@
     "refresh": "Refresh options",
     "readFailed": "Couldn’t read preview commands. Check the worktree and try again.",
     "noCandidates": "No supported preview found. In project settings, register a standalone preview or a service that prepares its own dependencies.",
-    "packageSetup": "Package setup for npm, Yarn and pnpm",
-    "packageConditions": "Temporary copies have no installed packages. Corral can install dependencies for framework scripts when both versions pin an exact pnpm 12 release in package.json and track pnpm-lock.yaml at the root. For npm or Yarn, your preview service handles installation.",
+    "packageSetup": "Package setup for npm, Yarn and {manager}",
+    "packageConditions": "Temporary copies have no installed packages. Corral can install dependencies for framework scripts when both versions pin an exact {manager} 12 release in {manifest} and track {lockfile} at the root. For npm or Yarn, your preview service handles installation.",
     "wholeOnly": "A capture compares the entire conversation, from the initial files to the current copy. Choose View all changes below to capture screens.",
     "preparationRefused": {
-      "runtime_unavailable": "Corral couldn’t verify the pnpm 12 executable. Check that the exact release specified in each version’s package.json is installed.",
-      "preparation_inputs_unsupported": "Corral couldn’t prepare the preview dependencies. Check the pnpm 12 settings and the tracked pnpm-lock.yaml in both versions."
+      "runtime_unavailable": "Corral couldn’t verify the {manager} 12 executable. Check that the exact release specified in each version’s {manifest} is installed.",
+      "preparation_inputs_unsupported": "Corral couldn’t prepare the preview dependencies. Check the {manager} 12 settings and the tracked {lockfile} in both versions."
     },
     "stale": "The files or preview settings changed. Refresh and review the command again.",
     "denied": "This preview can’t run here. Check the worktree and project permissions.",

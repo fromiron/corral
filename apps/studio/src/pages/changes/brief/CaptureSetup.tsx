@@ -34,6 +34,8 @@ import {
 import { readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { VisualCompare } from './VisualCompare.tsx';
 
+const packageFiles = { manager: 'pnpm', manifest: 'package.json', lockfile: 'pnpm-lock.yaml' };
+
 type SetupProps = {
   sessionId: string;
   baseTree: string;
@@ -256,7 +258,7 @@ function CaptureEntry({
       ) {
         setPanel({
           state: 'notice',
-          message: t(`preparationRefused.${cause.reason}`),
+          message: t(`preparationRefused.${cause.reason}`, packageFiles),
           previous: draft,
         });
         return;
@@ -335,8 +337,12 @@ function CaptureEntry({
                       <p className="m-0">{panel.message}</p>
                       {panel.empty ? (
                         <details className="text-caption">
-                          <summary className="cursor-pointer py-1">{t('packageSetup')}</summary>
-                          <p className="m-0 text-muted-foreground">{t('packageConditions')}</p>
+                          <summary className="cursor-pointer py-1">
+                            {t('packageSetup', packageFiles)}
+                          </summary>
+                          <p className="m-0 text-muted-foreground">
+                            {t('packageConditions', packageFiles)}
+                          </p>
                         </details>
                       ) : null}
                     </div>
