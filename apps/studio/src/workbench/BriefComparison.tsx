@@ -362,7 +362,6 @@ export function BriefComparison({
                       key={runId}
                       data-brief-run={runId}
                       variant="secondary"
-                      size="compact"
                       render={
                         <Link
                           to="/sessions/$sessionId"
