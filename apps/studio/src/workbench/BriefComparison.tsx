@@ -16,6 +16,7 @@ import { type ReactNode, Suspense, useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { BriefExcerpt, type BriefFileLink } from './BriefExcerpt.tsx';
 import { reviewSessionSearch } from './panels/routes.ts';
+import { reviewOpeningState } from './runReview.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 type Block = ProofBriefView['extraBlocks'][number];
@@ -367,7 +368,7 @@ export function BriefComparison({
                           to="/sessions/$sessionId"
                           params={{ sessionId: brief.sessionId }}
                           search={reviewSessionSearch({ scope: 'run', runId })}
-                          state={(state) => ({ ...state, corralReviewOpening: runId })}
+                          state={reviewOpeningState(runId)}
                         />
                       }
                     >

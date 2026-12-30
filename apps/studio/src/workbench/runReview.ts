@@ -1,9 +1,10 @@
 import type { ChangeSetView, WorkspacesApi } from '@corral/client';
 import { canonicalJson, type RunResultBundle, TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import type { HistoryState } from '@tanstack/react-router';
 import { useMemo, useSyncExternalStore } from 'react';
 import type { CriterionTarget } from './briefAnchor.ts';
 import { prepareBriefReader } from './briefReading.ts';
-import type { ReviewSearch, SessionSearch } from './panels/routes.ts';
+import { type ReviewSearch, reviewedRun, type SessionSearch } from './panels/routes.ts';
 import type { ObservedRun } from './RunCommands.tsx';
 import { observeReading } from './reading.ts';
 import { shownCriteria } from './runResult.ts';
@@ -27,9 +28,13 @@ export type ReviewOpening =
 
 let held: { id: string; opening: ReviewOpening } | null = null;
 
+export function reviewOpeningState(id: string): HistoryState & { corralReviewOpening: string } {
+  return { corralReviewOpening: id };
+}
+
 export function holdReview(opening: ReviewOpening) {
   held = { id: crypto.randomUUID(), opening };
-  return { corralReviewOpening: held.id };
+  return reviewOpeningState(held.id);
 }
 
 export function heldReview(state: object, sessionId: string): ReviewOpening | undefined {
@@ -52,15 +57,15 @@ export function useReviewHistory(
   current: ReviewOpening | undefined,
 ) {
   const recorded =
-    search.review &&
-    search.scope === 'run' &&
-    !search.compare &&
-    'corralReviewOpening' in state &&
-    typeof state.corralReviewOpening === 'string'
-      ? search.runId
+    'corralReviewOpening' in state && typeof state.corralReviewOpening === 'string'
+      ? reviewedRun(search)
       : undefined;
   const matches = (opening?: ReviewOpening) =>
-    opening && opening.sessionId === sessionId && 'runId' in opening && opening.runId === recorded
+    opening &&
+    opening.sessionId === sessionId &&
+    'evidence' in opening &&
+    opening.evidence &&
+    opening.runId === recorded
       ? opening
       : undefined;
   const known = matches(current) ?? matches(heldReview(state, sessionId));
@@ -76,7 +81,8 @@ export function useReviewHistory(
   const read = source?.read ?? empty;
   const restored = useSyncExternalStore(source?.subscribe ?? idle, read, read);
   if (!search.review) return undefined;
-  return recorded ? (known ?? restored?.value ?? undefined) : current;
+  if (recorded) return known ?? restored?.value ?? undefined;
+  return current && 'evidence' in current && current.evidence ? undefined : current;
 }
 
 export function recordedReviewOpening(

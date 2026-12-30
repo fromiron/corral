@@ -34,7 +34,11 @@ import { sessionRoute } from '../../router.tsx';
 import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
-import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
+import {
+  reviewedRun,
+  type SessionSearch,
+  sessionPanelDescriptor,
+} from '../../workbench/panels/routes.ts';
 import { heldReview, type ReviewOpening, useReviewHistory } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import {
@@ -523,10 +527,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     onEvidenceAddress: (next, arrived) => {
       if (!arrived.review) return landAtBrief(next);
       const opening = heldReview(router.state.location.state, session.sessionId);
-      if (!opening || ('runId' in opening && opening.runId !== arrived.runId)) return;
+      if (opening && 'runId' in opening && opening.runId !== arrived.runId) return;
+      if (!opening && (!reviewedRun(arrived) || arrived.file)) return;
       setReviewOrigin(undefined);
       setReviewOpening(opening);
-      if ('evidence' in opening && opening.evidence) landAtBrief(next);
+      if (!opening || ('evidence' in opening && opening.evidence))
+        landAtBrief(next, undefined, search.runId !== arrived.runId ? arrived : undefined);
     },
     onBringForward: (arrived) => {
       if (arrived.respond) revealPendingTray(tray, session.sessionId, arrived.run);
@@ -682,11 +688,11 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       ctx.currentRunId,
     );
     const own = Object.values(inner).some((value) => value !== undefined)
-      ? inner
+      ? { search: inner, reviewId: briefTarget === 'evidence' ? inner.runId : undefined }
       : followRun && !(trace && tab && tabKey(tab) === panelNow.current.selected)
-        ? {}
+        ? { search: {} }
         : tab
-          ? frame.tabSearch(tabKey(tab))
+          ? frame.tabVisit(tabKey(tab))
           : undefined;
     const before = panelNow.current;
     const { state: next } = frame.dispatch(
@@ -901,7 +907,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const select = (key: TabKey) => {
     if (heldByConfirmation()) return;
     dockAreaRef.current?.cancelPending();
-    frame.dispatch({ type: 'select', key }, frame.tabSearch(key) ?? {});
+    frame.dispatch({ type: 'select', key }, frame.tabVisit(key) ?? { search: {} });
   };
   const close = (key: TabKey, quiet = false) => {
     if (heldByConfirmation()) return;
@@ -1439,7 +1445,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           number={tab.number}
           runs={runs}
           visible={selected && onScreen}
-          search={selected ? search : (frame.tabSearch(tabKey(tab)) ?? {})}
+          search={selected ? search : (frame.tabVisit(tabKey(tab))?.search ?? {})}
           onView={(prView, prFile) => {
             setLanding(null);
             frame.writeTab(
@@ -1521,7 +1527,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const addressed =
       selected && search.panel === 'run' && search.run === tab.runId
         ? search
-        : (frame.tabSearch(tabKey(tab)) ?? null);
+        : (frame.tabVisit(tabKey(tab))?.search ?? null);
     return (
       <RunTab
         runId={tab.runId}
@@ -1580,7 +1586,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
         const before = panelNow.current;
         const { state: next } = frame.dispatch(
           { type: 'open', target: { panel: 'terminal', terminal: terminalId }, from },
-          {},
+          { search: {} },
         );
         focusOpened({ panel: 'terminal', terminal: terminalId }, next, before);
       },

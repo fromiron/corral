@@ -559,6 +559,62 @@ test('a missing preview in Brief opens the preview services row and keeps the dr
   }
 });
 
+test('opening code from a recent run keeps its Brief and the way back to all changes', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/');
+    const { url, path, copy, write } = await notesReview(page, corral, original);
+    const firstId = await write('brief_history_first');
+    const notes = join(copy, 'notes/main.md');
+    const first = readFileSync(notes, 'utf8');
+    await write('brief_history_second');
+    const second = readFileSync(notes, 'utf8');
+    const recorded = first.split('\n').find((line) => line && !second.includes(line));
+    if (!recorded) throw new Error('Expected the second run to change the notes');
+
+    await page.goto(url + path);
+    await page.locator('[data-session-brief]').click();
+    const choices = page.getByTestId('brief-runs');
+    await choices.locator('summary').click();
+    await choices.locator(`[data-brief-run="${firstId}"]`).press('Enter');
+    const evidence = page.getByTestId('review-evidence');
+    const heading = evidence.getByRole('heading', { name: 'Evidence from Run #1', exact: true });
+    await expect.soft(heading).toBeFocused();
+    const comparison = evidence.getByTestId('brief-comparison');
+    await expect(comparison).toContainText(recorded);
+    await comparison.getByRole('link', { name: 'View code' }).click();
+    await expect(page.locator('[data-review-file="notes/main.md"]').first()).toBeFocused();
+    await expect(page.getByTestId('file-diff')).toContainText(recorded);
+    await expect(heading).toBeVisible();
+    await page.reload();
+    await expect(comparison).toContainText(recorded);
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(choices).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    await page.getByRole('button', { name: 'Compare Run #2 only' }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'run');
+    await expect.soft(page.getByTestId('file-diff')).toBeVisible();
+    await expect
+      .soft(evidence.getByRole('heading', { name: 'Evidence from Run #2' }))
+      .toHaveCount(0);
+    await page.goBack();
+    await expect(choices).toBeVisible();
+    await page.goBack();
+    await expect(comparison).toContainText(recorded);
+    await comparison.getByRole('link', { name: 'Run history' }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('panel') === 'run');
+    await selectPanelTab(page, 'Changes');
+    await expect(heading).toBeVisible();
+    await expect(comparison).toContainText(recorded);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('a narrow completion notification opens the recorded Brief even after another run', async ({
   page,
   corral,

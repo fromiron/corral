@@ -49,7 +49,7 @@ import { useReading } from '../../workbench/reading.ts';
 import { useReviewMarks } from '../../workbench/reviewMarks.ts';
 import { reveal, reviewMoveFor, stepIndex } from '../../workbench/reviewNavigation.ts';
 import { isAbsent } from '../../workbench/runResult.ts';
-import type { ReviewOpening } from '../../workbench/runReview.ts';
+import { type ReviewOpening, reviewOpeningState } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
@@ -955,6 +955,7 @@ export function ReviewContent({
     <Link
       to="/sessions/$sessionId"
       params={{ sessionId: session.sessionId }}
+      state={past?.evidence ? reviewOpeningState(past.runId) : {}}
       search={reviewSessionSearch(
         past
           ? { scope: 'run', runId: past.runId, file }

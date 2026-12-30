@@ -195,6 +195,10 @@ export function reviewSessionSearch(search: ReviewSearch): SessionSearch {
     : { panel: 'changes', review: true, ...validateReviewSearch({ ...search }) };
 }
 
+export function reviewedRun(search: SessionSearch) {
+  return search.review && search.scope === 'run' && !search.compare ? search.runId : undefined;
+}
+
 export function patchSessionSearch(
   current: SessionSearch,
   patch: Partial<SessionSearch>,
