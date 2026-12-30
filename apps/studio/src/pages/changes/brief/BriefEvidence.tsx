@@ -109,7 +109,9 @@ export function BriefEvidence({
           guideInNavigation={guideInNavigation}
           onOpenChecks={onOpenChecks}
           fileLink={fileLink}
-        />
+        >
+          {children}
+        </BriefRows>
       ) : read.state === 'loading' ? (
         <p
           data-evidence="reading"
@@ -120,16 +122,7 @@ export function BriefEvidence({
       ) : criteriaUnavailable ? (
         <CriteriaUnavailable />
       ) : null}
-      {children}
-      {brief ? (
-        <AbsentEvidence
-          brief={brief}
-          setupAction={reading.setupAction}
-          onOpenChecks={onOpenChecks}
-          current={!!reading.current && !selection.historical}
-          compact={!!reading.brief?.details?.presentation}
-        />
-      ) : null}
+      {!brief ? children : null}
     </>
   );
 }
@@ -137,12 +130,16 @@ export function BriefEvidence({
 function AbsentEvidence({
   brief,
   setupAction,
+  guideSetup,
+  keepCapture,
   compact,
   current,
   onOpenChecks,
 }: {
   brief: ProofBriefView;
   setupAction: ReactNode;
+  guideSetup?: ReactNode;
+  keepCapture: boolean;
   compact: boolean;
   current: boolean;
   onOpenChecks?: (() => void) | undefined;
@@ -155,20 +152,21 @@ function AbsentEvidence({
   const criteria = noCriteria(brief);
   const groups = [criteria && verdict('criteria'), visual && verdict('visual')].filter(Boolean);
   if (compact)
-    return current && (setupAction || (checks && onOpenChecks)) ? (
+    return (current || keepCapture) && (setupAction || guideSetup || (checks && onOpenChecks)) ? (
       <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
         <summary className="cursor-pointer">{t('setup')}</summary>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-foreground [&>a]:px-0 [&>button]:px-0">
-          {checks || criteria ? (
+          {current && (checks || criteria) ? (
             <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
           ) : null}
           {setupAction}
-          {checks && !brief.checksCompare.structural && onOpenChecks ? (
+          {current && checks && !brief.checksCompare.structural && onOpenChecks ? (
             <Button variant="ghost" className="text-foreground" onClick={onOpenChecks}>
               {review('openChecks')}
             </Button>
           ) : null}
         </div>
+        {guideSetup}
       </details>
     ) : null;
   return groups.length || (current && checks) ? (
@@ -269,6 +267,7 @@ export function CriteriaEvidence({
 }
 
 function BriefRows({
+  children,
   brief,
   reading,
   selection,
@@ -276,6 +275,7 @@ function BriefRows({
   onOpenChecks,
   fileLink,
 }: {
+  children?: ReactNode;
   guideInNavigation: boolean;
   brief: ProofBriefView;
   reading: ProofBriefReading;
@@ -285,12 +285,19 @@ function BriefRows({
 }) {
   const t = useTranslations('ReviewEvidence');
   const { anchor } = selection;
+  const change = useTranslations('BriefChange');
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
   const presentation = reading.brief?.details?.presentation;
   const focus = briefFocus(brief, presentation);
-  const { loaded, guideActions, setupAction } = reading;
+  const { loaded, guideActions, setupAction, captureInSettings: quietCapture } = reading;
+  const guideInSettings =
+    focus.optionalGuide &&
+    !!guideActions &&
+    !(anchor && 'guide' in anchor) &&
+    !selection.historical &&
+    !!reading.current;
   const workingHead = loaded?.workingHead;
   const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
   const standing = checkStanding(brief);
@@ -303,38 +310,46 @@ function BriefRows({
       : count === 1
         ? t('checkPassed', { name })
         : t('checksPassed', { count });
-  const structure = checksCompare.structural;
+  const structureResult = (label: string) =>
+    !presentation && !checksCompare.rows.length ? `${t('unconfigured')} · ${label}` : label;
   const checkResult =
     standing.state === 'unconfigured'
-      ? !structure
+      ? !checksCompare.structural
         ? t('unconfigured')
-        : [
-            t('unconfigured'),
-            structure.changes ? t('newFindings', { count: 0 }) : t('structuralIncomplete'),
-          ].join(' · ')
-      : standing.state === 'none'
-        ? t('checksNone')
-        : standing.state === 'stale'
-          ? t('checksStale')
-          : standing.state === 'fail'
-            ? [
-                count === 1 ? t('checkFailed', { name }) : t('checksFailed', { count }),
-                standing.before ? t(`failed.${standing.before}`) : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            : standing.state === 'added'
-              ? t('newFindings', { count })
-              : standing.state === 'open'
-                ? t('checksOpen', { count })
-                : standing.state === 'uncompared'
-                  ? [count ? passedText() : null, tb('unavailable.title')]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : passedText();
+        : structureResult(t('newFindings', { count: 0 }))
+      : standing.state === 'incomplete'
+        ? structureResult(t('structuralIncomplete'))
+        : standing.state === 'none'
+          ? t('checksNone')
+          : standing.state === 'stale'
+            ? t('checksStale')
+            : standing.state === 'fail'
+              ? [
+                  count === 1 ? t('checkFailed', { name }) : t('checksFailed', { count }),
+                  standing.before ? t(`failed.${standing.before}`) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : standing.state === 'added'
+                ? structureResult(t('newFindings', { count }))
+                : standing.state === 'open'
+                  ? t('checksOpen', { count })
+                  : standing.state === 'uncompared'
+                    ? [count ? passedText() : null, tb('unavailable.title')]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : passedText();
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;
 
   const visualEmpty = noVisual(brief);
+  const staleCapture =
+    visualCompare.provenance.kind === 'stale' ||
+    visualCompare.pairs.some(
+      (pair) =>
+        pair.provenance.kind === 'stale' ||
+        pair.baseTree !== brief.baseTree ||
+        pair.headTree !== brief.headTree,
+    );
 
   const changed = brief.baseTree !== brief.headTree;
   const guided =
@@ -396,24 +411,36 @@ function BriefRows({
           fileLink={fileLink}
         />
       </div>
-      <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">{reading.captureSetup}</div>
+      {quietCapture ? null : (
+        <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">{reading.captureSetup}</div>
+      )}
       {visualEmpty || focus.primary === 'visual' ? null : (
         <EvidenceRow
           name="visual"
+          tone={staleCapture ? 'warn' : 'quiet'}
+          opened={
+            reading.onCapture &&
+            loaded?.scenarios.length &&
+            (!visualCompare.pairs.length || staleCapture)
+              ? 0
+              : undefined
+          }
           icon={<ImageIcon />}
           title={tb('visual.title')}
           result={
-            visualCompare.pairs.length
-              ? t('captures', { count: visualCompare.pairs.length })
-              : missing(visualCompare.provenance, 'not_run')
-                ? t('capturesNone')
-                : tb('unavailable.title')
+            staleCapture
+              ? t('guideStale')
+              : visualCompare.pairs.length
+                ? t('captures', { count: visualCompare.pairs.length })
+                : missing(visualCompare.provenance, 'not_run')
+                  ? t('capturesNone')
+                  : tb('unavailable.title')
           }
         >
           {visual}
         </EvidenceRow>
       )}
-      {guided && focus.primary !== 'guide' ? (
+      {guided && !guideInSettings && focus.primary !== 'guide' ? (
         <EvidenceRow
           name="guide"
           icon={<Sparkles />}
@@ -436,12 +463,17 @@ function BriefRows({
       ) : null}
       {focus.remaining.map((block, index) => (
         <EvidenceRow
-          // biome-ignore lint/suspicious/noArrayIndexKey: blocks have no IDs and are fixed for the compared trees
           key={JSON.stringify([brief.baseTree, brief.headTree, block.kind, index])}
           name={`extra:${index}`}
           icon={<FileText />}
           title={block.title}
-          result={null}
+          result={
+            block.provenance.kind === 'agent_summary' ? (
+              change('agent')
+            ) : (
+              <Provenance provenance={block.provenance} />
+            )
+          }
         >
           <BriefVisual fileLink={fileLink} block={block} presentation={presentation} />
         </EvidenceRow>
@@ -517,6 +549,25 @@ function BriefRows({
           </div>
         </EvidenceRow>
       ) : null}
+      {children}
+      <AbsentEvidence
+        brief={brief}
+        setupAction={
+          quietCapture && reading.captureSetup ? (
+            <>
+              {reading.captureSetup}
+              {setupAction}
+            </>
+          ) : (
+            setupAction
+          )
+        }
+        guideSetup={guideInSettings ? guideBlock : null}
+        keepCapture={quietCapture && reading.keepCapture}
+        onOpenChecks={onOpenChecks}
+        current={!!reading.current && !selection.historical}
+        compact={!!presentation}
+      />
     </>
   );
 }

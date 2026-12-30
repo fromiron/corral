@@ -25,29 +25,35 @@ export function BriefFacts({
   jump,
   remoteMoved,
   compact = false,
+  checksBelow = false,
 }: {
   brief: ProofBriefView | null;
   failed?: boolean;
   jump?: { ref: Ref<HTMLButtonElement>; target: string; focus: () => void } | undefined;
   remoteMoved?: string | null | undefined;
   compact?: boolean;
+  checksBelow?: boolean;
 }) {
   const t = useTranslations('ReviewEvidence');
   const criteria = useTranslations('Criteria');
   const verdict = useTranslations('Artifact.verdict');
+  const checksLabel = useTranslations('RunResult.checks');
   const labels = useProvenanceLabels();
   const tb = useTranslations('ProofBrief');
   const standing = brief ? checkStanding(brief) : null;
-  const label = useStandingLabel(standing) ?? (failed ? t('briefFailed') : tb('tab'));
+  const status = useStandingLabel(standing);
+  const label =
+    compact && standing?.state === 'pass'
+      ? checksLabel('pass', { count: standing.names.length })
+      : (status ?? (failed ? t('briefFailed') : tb('tab')));
   const Icon = standing ? standingIcon(standing.state) : failed ? CircleAlert : null;
   if (!standing && !failed && !jump) return null;
   if (
     compact &&
+    checksBelow &&
     !failed &&
     !jump &&
-    standing?.state !== 'fail' &&
-    standing?.state !== 'added' &&
-    standing?.state !== 'open' &&
+    standing?.state === 'pass' &&
     brief?.latestVerdict !== 'revise' &&
     brief?.overallProvenance.kind !== 'stale'
   )
@@ -55,6 +61,11 @@ export function BriefFacts({
   const tone = standing ? CHECK_TONES[standing.state] : failed ? 'fail' : 'quiet';
   const checks = (
     <span
+      title={
+        standing && standing.state !== 'unconfigured' && !failed
+          ? t('currentChecks', { status: label })
+          : undefined
+      }
       className={cn(
         'inline-flex min-w-0 items-center gap-1 text-caption whitespace-normal tabular-nums wrap-anywhere',
         colors[tone],
@@ -84,7 +95,7 @@ export function BriefFacts({
           {checks}
           <ArrowDown aria-hidden />
         </Button>
-      ) : compact && standing?.state === 'unconfigured' ? null : (
+      ) : (
         checks
       )}
       {brief ? (

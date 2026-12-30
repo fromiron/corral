@@ -39,6 +39,7 @@ type SetupProps = {
   baseTree: string;
   headTree: string;
   reload: () => void;
+  onDiscover?: () => void;
   hasCaptures?: boolean;
   enabled?: boolean;
   settingsAction?: ReactNode;
@@ -100,6 +101,8 @@ function failure(cause: unknown, reading: boolean) {
   return reading ? 'readFailed' : 'unconfirmed';
 }
 
+const focusResult = (title: HTMLHeadingElement | null) => title?.focus({ preventScroll: true });
+
 export function CaptureSetup(props: SetupProps) {
   const { mode, workspaces, workspaceId } = useServices();
   if (mode !== 'server' || !workspaces?.proofCaptureOptions || !workspaces.captureProofBriefOnce)
@@ -119,6 +122,7 @@ function CaptureEntry({
   headTree,
   workspaces,
   reload,
+  onDiscover,
   hasCaptures,
   enabled = true,
   settingsAction,
@@ -142,6 +146,7 @@ function CaptureEntry({
 
   async function discover() {
     if (request.current || !enabled) return;
+    onDiscover?.();
     const previous = panel?.state === 'notice' ? panel.previous : undefined;
     const controller = new AbortController();
     request.current = controller;
@@ -242,6 +247,20 @@ function CaptureEntry({
       reconcile(Boolean(parsed.data.saveAs));
     } catch (cause) {
       if (controller.signal.aborted) return;
+      if (
+        candidate.preparation &&
+        cause instanceof ApiError &&
+        cause.code === 'CAPABILITY_DENIED' &&
+        (cause.reason === 'runtime_unavailable' ||
+          cause.reason === 'preparation_inputs_unsupported')
+      ) {
+        setPanel({
+          state: 'notice',
+          message: t(`preparationRefused.${cause.reason}`),
+          previous: draft,
+        });
+        return;
+      }
       const message = failure(cause, false);
       if (message === 'unconfirmed') {
         setPanel({ state: 'draft', draft, error: t('retryHint'), retry: parsed.data });
@@ -291,7 +310,12 @@ function CaptureEntry({
           >
             <div className="grid max-h-[calc(100dvh-5rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] text-body">
               <DialogHeader className="pr-5">
-                <DialogTitle>{t('title')}</DialogTitle>
+                <DialogTitle
+                  ref={panel.state === 'captured' ? focusResult : undefined}
+                  tabIndex={-1}
+                >
+                  {t(panel.state === 'captured' ? 'comparisonReady' : 'title')}
+                </DialogTitle>
                 {panel.state === 'draft' ? (
                   <DialogDescription>{t('description')}</DialogDescription>
                 ) : null}
@@ -299,14 +323,23 @@ function CaptureEntry({
               <DialogPanel
                 scrollFade={false}
                 className={cn('flex min-w-0 flex-col gap-3', panel.state !== 'captured' && 'pe-4')}
-                onClickCapture={(event) => {
+                onClick={(event) => {
+                  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
                   if (event.target instanceof Element && event.target.closest('a[href]')) close();
                 }}
               >
                 {panel.state === 'reading' ? <p role="status">{t('reading')}</p> : null}
                 {panel.state === 'notice' ? (
                   <>
-                    <p role={panel.empty ? 'status' : 'alert'}>{panel.message}</p>
+                    <div role={panel.empty ? 'status' : 'alert'} className="flex flex-col gap-2">
+                      <p className="m-0">{panel.message}</p>
+                      {panel.empty ? (
+                        <details className="text-caption">
+                          <summary className="cursor-pointer py-1">{t('packageSetup')}</summary>
+                          <p className="m-0 text-muted-foreground">{t('packageConditions')}</p>
+                        </details>
+                      ) : null}
+                    </div>
                     {settingsAction ? <div>{settingsAction}</div> : null}
                   </>
                 ) : null}
@@ -326,6 +359,7 @@ function CaptureEntry({
                     ) : null}
                     <VisualCompare
                       framed={false}
+                      showBoth
                       block={panel.block}
                       imageUrl={(captureId) =>
                         workspaces.proofCaptureImageUrl(sessionId, captureId)

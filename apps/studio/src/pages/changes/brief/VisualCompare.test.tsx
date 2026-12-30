@@ -255,6 +255,14 @@ it('shows the captured component before actions and switches sides without losin
   assert(action);
   expect(image?.compareDocumentPosition(action)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(textOf(container)).toContain('Hover');
+  const figures = [...container.querySelectorAll('[role="tabpanel"]:not([hidden]) figure')];
+  expect(
+    figures.map((figure) => textOf(figure.querySelector('figcaption')).split(' · ')[0]),
+  ).toEqual(['Before', 'After']);
+  for (const figure of figures) {
+    expect(figure.querySelector('img')).not.toBeNull();
+    expect(figure.firstElementChild?.tagName).toBe('FIGCAPTION');
+  }
   await click(tab('Before'));
   const visible = () =>
     container.querySelector<HTMLImageElement>('[role="tabpanel"]:not([hidden]) img');
@@ -296,6 +304,28 @@ it('zooms around the visible center and resets the pan when fitted', async () =>
   width = 480;
   await click(zoomIn);
   expect(frame.scrollLeft).toBe(80);
+});
+
+it('expands a fitted image directly without intercepting the curtain or requesting another capture', async () => {
+  const capture = vi.fn();
+  const { container } = await render(
+    <VisualCompare
+      expandable
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+      onCapture={capture}
+    />,
+  );
+  expect(container.querySelector('[data-testid="curtain"] img')?.closest('button')).toBeNull();
+  await click(tab('Side by side'));
+  const image = container.querySelector('[data-testid="side-by-side"] img');
+  expect(image?.closest('button')?.getAttribute('aria-label')).toMatch(/Expand comparison.*Before/);
+  await click(image);
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.querySelectorAll('[data-testid="side-by-side"] img')).toHaveLength(2);
+  expect(dialog?.querySelector('img')?.closest('button')).toBeNull();
+  expect(capture).not.toHaveBeenCalled();
 });
 
 it('opens the same captured side at the chosen zoom in a larger view without a new capture', async () => {

@@ -136,12 +136,14 @@ export function ReviewContent({
   onAttach,
   evidence = false,
   briefRequested = false,
+  onOpenWholeBrief,
   initialWorktree,
   prRefresh,
   onOpenView,
 }: {
   evidence?: boolean;
   briefRequested?: boolean;
+  onOpenWholeBrief?: (() => void) | undefined;
   initialWorktree?: WorktreeView | null;
   prRefresh?: Parameters<typeof useProofBrief>[0]['prRefresh'];
   onOpenView?: ((view: 'git' | 'checks') => void) | undefined;
@@ -879,6 +881,7 @@ export function ReviewContent({
   const facts = showBrief ? (
     <BriefFacts
       brief={brief}
+      checksBelow
       failed={reading.read.state === 'failed'}
       compact={focused && !!brief?.details?.presentation}
       jump={
@@ -978,9 +981,18 @@ export function ReviewContent({
       }}
     />
   );
+  const canCaptureFromWhole = Boolean(
+    onOpenWholeBrief && copyKnown?.copy && mode === 'server' && !session.archivedAt,
+  );
   const records = (
     <>
-      {past?.evidence && shown ? <HistoricalBrief history={history} fileLink={fileLink} /> : null}
+      {past?.evidence && shown ? (
+        <HistoricalBrief
+          history={history}
+          fileLink={fileLink}
+          canCaptureFromWhole={canCaptureFromWhole}
+        />
+      ) : null}
       {past && (past.checks.length || past.checkQueue.length) ? (
         <div data-evidence="checks" className="px-3 py-1.5 text-caption">
           <RunResultChecks checks={past.checks} queue={past.checkQueue} commandSaid={false} />
@@ -1308,6 +1320,7 @@ export function ReviewContent({
                           copyGeneration: copyKnown?.copyGeneration ?? null,
                         }}
                         wide={wide}
+                        focused={focused}
                         current={
                           jump?.path === selected &&
                           jump?.from === changes?.from &&
@@ -1446,14 +1459,16 @@ export function ReviewContent({
                   onOpenGit={onOpenView && mode !== 'browser' ? () => onOpenView('git') : undefined}
                   onOpenWhole={
                     scope?.kind === 'run' && copyKnown?.copy
-                      ? () =>
-                          onSearch({
-                            scope: 'session',
-                            runId: undefined,
-                            toolCallId: undefined,
-                            otherRunId: undefined,
-                            file: selected ?? undefined,
-                          })
+                      ? past?.evidence && onOpenWholeBrief
+                        ? onOpenWholeBrief
+                        : () =>
+                            onSearch({
+                              scope: 'session',
+                              runId: undefined,
+                              toolCallId: undefined,
+                              otherRunId: undefined,
+                              file: selected ?? undefined,
+                            })
                       : undefined
                   }
                   renderPart={

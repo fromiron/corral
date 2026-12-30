@@ -205,6 +205,7 @@ export function useProofBrief({
   const services = useServices();
   const navigation = useSettingsNavigation();
   const [attempt, setAttempt] = useState(0);
+  const [captureOrigin, setCaptureOrigin] = useState<{ key: string; inSettings: boolean }>();
   const [generatedGuide, setGeneratedGuide] = useState<{
     workspaces: StudioServices['workspaces'];
     tick: number;
@@ -215,6 +216,7 @@ export function useProofBrief({
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
     if (shown) setAttempt((value) => value + 1);
+    if (!shown) setCaptureOrigin(undefined);
     setSeen(shown);
   }
   const workspaces = services.workspaces;
@@ -369,6 +371,19 @@ export function useProofBrief({
         }
       : undefined;
   const actionable = !readOnly && current && !session.archivedAt && services.mode === 'server';
+  const captureKey = JSON.stringify([
+    services.workspaceId,
+    session.sessionId,
+    brief?.baseTree,
+    brief?.headTree,
+  ]);
+  const keepCaptureMounted = captureOrigin?.key === captureKey;
+  const captureInSettings = keepCaptureMounted
+    ? captureOrigin.inSettings
+    : !!brief?.details?.presentation &&
+      (!brief.details.captureCandidateAvailable ||
+        !!loaded?.scenarios.length ||
+        !!brief.visualCompare.pairs.length);
   const settings = actionable ? (
     <Button
       variant="ghost"
@@ -413,6 +428,8 @@ export function useProofBrief({
           }
         : undefined,
     setupAction: settings,
+    captureInSettings,
+    keepCapture: keepCaptureMounted,
     captureSetup:
       !readOnly &&
       !session.archivedAt &&
@@ -422,6 +439,7 @@ export function useProofBrief({
         <CaptureSetup
           sessionId={session.sessionId}
           hasCaptures={brief.visualCompare.pairs.length > 0}
+          onDiscover={() => setCaptureOrigin({ key: captureKey, inSettings: captureInSettings })}
           baseTree={brief.baseTree}
           headTree={brief.headTree}
           reload={again}

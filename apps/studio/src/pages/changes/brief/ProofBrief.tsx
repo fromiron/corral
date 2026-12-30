@@ -105,6 +105,7 @@ export function useStaleEvidence(
 export function ProofBrief({
   brief,
   presentation,
+  captureInSettings,
   captureSetup,
   reports,
   scenarios,
@@ -128,6 +129,7 @@ export function ProofBrief({
   staleSaidBelow?: boolean;
   brief: ProofBriefView;
   presentation?: BriefPresentation | undefined;
+  captureInSettings?: boolean;
   captureSetup?: ReactNode;
   files?: readonly FileChangeView[] | null | undefined;
   workingHead?: string | null | undefined;
@@ -149,6 +151,7 @@ export function ProofBrief({
 }) {
   const change = useTranslations('BriefChange');
   const focus = briefFocus(brief, presentation);
+  const guideInSettings = focus.optionalGuide && !!guideActions && !(anchor && 'guide' in anchor);
   const t = useTranslations('ProofBrief');
   const te = useTranslations('ReviewEvidence');
   const verdict = useTranslations('RunVerdict');
@@ -175,6 +178,7 @@ export function ProofBrief({
   const visibleCriteria = shownCriteria(brief.criteriaMatrix.rows);
   const checksEmpty = noChecks(brief);
   const visualEmpty = noVisual(brief);
+  const quietCapture = captureSetup && captureInSettings;
   const remoteMoved = prComparisonDrift(brief) === 'prRemote';
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
   const nothing =
@@ -266,7 +270,7 @@ export function ProofBrief({
         guide={guide}
       />
       {focus.primary !== 'visual' ? visual : null}
-      {captureSetup}
+      {quietCapture ? null : captureSetup}
       {focus.remaining.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-3">
           <AdditionalComparisons
@@ -277,7 +281,7 @@ export function ProofBrief({
           />
         </div>
       ) : null}
-      {focus.primary !== 'guide' ? guide : null}
+      {focus.primary !== 'guide' && !guideInSettings ? guide : null}
       {!checksEmpty || brief.checksCompare.structural || !criteriaEmpty || criteriaUnavailable ? (
         <details
           data-testid="brief-review-details"
@@ -285,6 +289,7 @@ export function ProofBrief({
             !!(
               anchor?.criterion ||
               criteriaUnavailable ||
+              brief.checksCompare.structural?.changes === null ||
               brief.latestVerdict === 'revise' ||
               brief.checksCompare.rows.some(
                 (row) => row.head.verdict === 'fail' && row.head.provenance.kind !== 'stale',
@@ -347,7 +352,11 @@ export function ProofBrief({
           <ExternalTurns turns={brief.externalTurns} />
         </div>
       ) : null}
-      {!nothing && ((suggest && (checksEmpty || criteriaEmpty)) || (visualEmpty && setupAction)) ? (
+      {!nothing &&
+      (guideInSettings ||
+        quietCapture ||
+        (suggest && (checksEmpty || criteriaEmpty)) ||
+        (visualEmpty && setupAction)) ? (
         <details className="min-w-0 text-caption text-muted-foreground">
           <summary className="cursor-pointer py-2">{change('setup')}</summary>
           <div className="flex flex-wrap items-center gap-2">
@@ -358,8 +367,10 @@ export function ProofBrief({
                 criteria={criteriaEmpty}
               />
             ) : null}
-            {visualEmpty ? setupAction : null}
+            {quietCapture ? captureSetup : null}
+            {visualEmpty || quietCapture ? setupAction : null}
           </div>
+          {guideInSettings ? guide : null}
         </details>
       ) : null}
     </article>
@@ -448,6 +459,7 @@ export function ProofBriefPanel({
         <ProofBrief
           brief={brief}
           presentation={brief.details?.presentation}
+          captureInSettings={reading.captureInSettings}
           captureSetup={reading.captureSetup}
           suggest={editable}
           refreshFailed={read.state === 'failed'}

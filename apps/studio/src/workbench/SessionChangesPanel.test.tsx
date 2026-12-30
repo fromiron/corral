@@ -4,7 +4,11 @@ import type { WorkSession } from '@corral/core';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { briefView } from '../pages/changes/brief/brief.fixture.tsx';
+import { BriefAnchorContext } from './briefAnchor.ts';
+import { type PreparedReader, prepareBriefReader } from './briefReading.ts';
 import type { ReviewSearch } from './panels/routes.ts';
+import { wholeCopyPlan } from './runResult.fixture.ts';
 import { type ChangesView, SessionChangesPanel } from './SessionChangesPanel.tsx';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
@@ -144,7 +148,11 @@ afterEach(async () => {
 });
 
 async function mount(
-  initial: { review?: ReviewSearch; requested?: ChangesView | 'brief' } = {},
+  initial: {
+    review?: ReviewSearch;
+    requested?: ChangesView | 'brief';
+    prepared?: PreparedReader;
+  } = {},
   routed = false,
 ) {
   const views: ChangesView[] = [];
@@ -191,7 +199,16 @@ async function mount(
       />
     );
   }
-  await act(async () => root.render(<Fixture />));
+  const { prepared } = initial;
+  await act(async () =>
+    root.render(
+      <BriefAnchorContext
+        value={prepared ? { sessionId: 'session', anchor: { at: 1, prepared } } : null}
+      >
+        <Fixture />
+      </BriefAnchorContext>,
+    ),
+  );
   for (let i = 0; i < 3; i++) await act(async () => {});
   const press = async (item: HTMLElement | undefined, name: string) => {
     if (!item) throw new Error(`Missing ${name}`);
@@ -271,6 +288,46 @@ it('shows the Brief for the confirmed copy while the branch and pull request are
   await act(async () => remote.resolve({ kind: 'hidden', reason: 'not_github' }));
   expect(view.container.querySelector('[data-testid="review-content"]')).toBe(content);
 });
+
+it.each([1, 2])(
+  'opens only the confirmed generation while a copy read is stalled (%i)',
+  async (generation) => {
+    const api = fixture.services.workspaces as Parameters<typeof prepareBriefReader>[0];
+    const target = wholeCopyPlan([]).target;
+    const worktree = {
+      sessionId: 'session',
+      bindingId: target.bindingId,
+      copyGeneration: generation,
+      baseCommit: 'a'.repeat(40),
+      reviewed: false,
+      missing: false,
+      setup: null,
+      createdAt: '',
+      removedAt: null,
+    };
+    const delayed = Promise.withResolvers<null>();
+    vi.mocked(api.worktree).mockReturnValue(delayed.promise);
+    const view = {
+      ...briefView(),
+      details: { target, worktree, workingHead: null, scenarios: [], reports: [] },
+    };
+    const request = Promise.resolve(view);
+    const prepared = prepareBriefReader(api, 'session', 'en', request);
+    await request;
+    const { container } = await mount({ requested: 'brief', prepared });
+    const evidence = () => container.querySelector('[data-evidence-read="true"]');
+    if (generation === target.copyGeneration) {
+      expect(evidence()).not.toBeNull();
+      expect(api.worktree).not.toHaveBeenCalled();
+      await act(async () => {
+        window.dispatchEvent(new Event(WORKSPACE_CHANGED));
+      });
+    } else expect(evidence()).toBeNull();
+    expect(api.worktree).toHaveBeenCalledTimes(1);
+    await act(async () => delayed.resolve(null));
+    expect(evidence()).toBeNull();
+  },
+);
 
 it('opens on the changes with their evidence, and every other view has one way back', async () => {
   const view = await mount();

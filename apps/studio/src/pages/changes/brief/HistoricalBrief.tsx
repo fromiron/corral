@@ -1,3 +1,4 @@
+import { hasVisualChanges } from '@corral/core';
 import { Button } from '@corral/react/components';
 import { useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
@@ -45,13 +46,16 @@ export function useHistoricalBrief(past: Recorded | null) {
 export function HistoricalBrief({
   history: { read, retry },
   fileLink,
+  canCaptureFromWhole,
 }: {
   history: ReturnType<typeof useHistoricalBrief>;
   fileLink: BriefFileLink;
+  canCaptureFromWhole: boolean;
 }) {
   const { workspaces } = useServices();
   const t = useTranslations('BriefChange');
   const tb = useTranslations('ProofBrief');
+  const capture = useTranslations('BriefCapture');
   const tf = useTranslations('Files');
   const brief = read.value;
   if (!brief)
@@ -92,6 +96,13 @@ export function HistoricalBrief({
         fileLink={fileLink}
       />
       {focus.primary !== 'visual' ? visual : null}
+      {canCaptureFromWhole &&
+      !visual &&
+      hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (
+        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
+          {capture('wholeOnly')}
+        </p>
+      ) : null}
       <AdditionalComparisons
         blocks={focus.remaining}
         version={JSON.stringify([brief.sessionId, brief.baseTree, brief.headTree])}

@@ -22,6 +22,7 @@ import { desktop } from '../desktop.tsx';
 import { Checks, ReviewContent } from '../pages/changes/ReviewPage.tsx';
 import { useBinding, WorkingCopyPanel } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
+import { useBriefAnchor } from './briefAnchor.ts';
 import { CheckpointPanel } from './CheckpointPanel.tsx';
 import type { AttachmentCapture } from './context/bridge.ts';
 import { readWorkingCopy } from './folderReads.ts';
@@ -71,10 +72,17 @@ function useCopy(
   parentSessionId: string | null,
   copyChanged: string | undefined,
   visible: boolean,
+  briefed: boolean,
 ): CopyState & { reread: (remote?: boolean) => void } {
   const { workspaces, mode } = useServices();
   const gitRead = mode !== 'browser';
-  const [read, setRead] = useState<({ sessionId: string } & CopyState) | null>(null);
+  const anchor = useBriefAnchor(sessionId);
+  const [read, setRead] = useState<({ sessionId: string } & CopyState) | null>(() => {
+    const worktree =
+      visible && briefed && workspaces && anchor?.prepared?.worktree(workspaces, sessionId);
+    return worktree ? { ...NOTHING_READ, sessionId, worktree, state: 'ready' } : null;
+  });
+  const firstCopy = useRef(read?.worktree);
   const [tick, setTick] = useState(0);
   const [remoteTick, setRemoteTick] = useState(0);
   const remoteSeen = useRef<string | null>(null);
@@ -104,7 +112,10 @@ function useCopy(
     void (async (): Promise<CopyState> => {
       let copy: Awaited<ReturnType<typeof workspaces.worktree>>;
       try {
-        copy = await readWorkingCopy(workspaces, sessionId);
+        const initial = firstCopy.current;
+        firstCopy.current = null;
+        copy =
+          initial?.sessionId === sessionId ? initial : await readWorkingCopy(workspaces, sessionId);
       } catch (cause) {
         return { state: 'failed', failure: failureOf(cause), ...NOTHING_READ };
       }
@@ -241,6 +252,7 @@ export function SessionChangesPanel({
   opening,
   requestedView,
   onReviewChange,
+  onOpenWholeBrief,
   onViewChange,
   onSessionChange,
   onAttach,
@@ -259,6 +271,7 @@ export function SessionChangesPanel({
   opening?: ReviewOpening | undefined;
   requestedView?: ChangesView | 'brief' | undefined;
   onReviewChange(search: ReviewSearch | undefined): void;
+  onOpenWholeBrief?: () => void;
   onViewChange?: ((view: Exclude<ChangesView, 'review'>) => void) | undefined;
   onSessionChange?: () => void | Promise<void>;
   /** Puts a captured text (check output, fix request) into the session composer. */
@@ -273,7 +286,14 @@ export function SessionChangesPanel({
   const failureText = useFailureText();
   const { workspaces, mode } = useServices();
   const demo = mode === 'browser';
-  const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
+  const briefed = requestedView === 'brief' && !reviewSearch;
+  const copy = useCopy(
+    session.sessionId,
+    session.parentSessionId ?? null,
+    copyChanged,
+    visible,
+    briefed,
+  );
   const setup = copy.worktree?.setup ?? null;
   const parentLink =
     copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
@@ -286,7 +306,6 @@ export function SessionChangesPanel({
   const reviewing = reviewSearch !== undefined;
   const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
   if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
-  const briefed = requestedView === 'brief' && !reviewSearch;
   const search = briefed ? WHOLE : (reviewSearch ?? remembered ?? WHOLE);
   const entry =
     reviewing || briefed ? 'review' : requestedView === 'brief' ? null : (requestedView ?? null);
@@ -532,6 +551,7 @@ export function SessionChangesPanel({
             search={search}
             opening={opening}
             briefRequested={briefed}
+            onOpenWholeBrief={onOpenWholeBrief}
             initialWorktree={briefed && visible && visited.size === 1 ? copy.worktree : null}
             onSearch={(patch) => onReviewChange({ ...search, ...patch })}
             rangeSlot={rangeSlot}

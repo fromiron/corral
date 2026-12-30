@@ -2896,6 +2896,95 @@ it.each(['current', 'replaced', 'unavailable', 'read-only PR'])(
   },
 );
 
+it.each(['Checkout.tsx', 'server.ts'])(
+  'opens a recorded comparison from the combined Brief only on request and returns from %s',
+  async (path) => {
+    const { first, last, sessionId, shell, workspaces } = await answerReview();
+    const read = vi.fn(async (_id: string, _locale: string, options?: { runId?: string }) => {
+      const historical = options?.runId === first;
+      return {
+        ...briefView({
+          sessionId,
+          baseTree: 'a'.repeat(40),
+          headTree: (historical ? 'b' : 'c').repeat(40),
+        }),
+        details: {
+          reports: [],
+          scenarios: [],
+          workingHead: null,
+          files: [{ path, status: 'modified' }],
+          presentation: {
+            provisional: false,
+            excerpts: [],
+            sources: [],
+            run: { runId: historical ? first : last, status: 'succeeded', matches: historical },
+            ...(historical
+              ? { explanation: 'Updated the checkout form.' }
+              : {
+                  combined: true,
+                  recentEdits: [
+                    { runId: last, number: 2 },
+                    { runId: first, number: 1 },
+                  ],
+                }),
+          },
+        },
+      };
+    });
+    Object.assign(workspaces, { proofBrief: read });
+    await press(document.querySelector<HTMLElement>('[data-session-brief]'));
+    await until(() => !!side()?.querySelector('[data-testid="brief-comparison"]'));
+    expect(side()?.textContent).toContain('Combined changes');
+    expect(side()?.textContent).not.toContain('Updated the checkout form.');
+    const trigger = side()?.querySelector<HTMLElement>('[data-testid="brief-runs"] summary');
+    expect(trigger).toBeTruthy();
+    await press(trigger);
+    expect(read.mock.calls.some(([, , options]) => options?.runId)).toBe(false);
+    await press(side()?.querySelector<HTMLElement>(`[data-brief-run="${first}"]`));
+    await until(() => Boolean(side()?.textContent?.includes('Updated the checkout form.')));
+    expect(search(shell)).toMatchObject({ scope: 'run', runId: first });
+    expect(briefHeading()?.textContent).toBe('Evidence from Run #1');
+    expect(side()?.querySelector('[data-testid="brief-runs"]')).toBeNull();
+    expect
+      .soft(
+        side()
+          ?.querySelector('[data-evidence="history"]')
+          ?.textContent?.includes('A capture compares the entire conversation'),
+      )
+      .toBe(path.endsWith('.tsx'));
+    expect
+      .soft(
+        buttons(messages.ReviewBar.openWhole, side())[0]?.closest(
+          '[data-testid="review-decision"]',
+        ),
+      )
+      .toBeTruthy();
+    expect(buttons(messages.ReviewBar.openWhole, side())).toHaveLength(1);
+    await press(buttons(messages.ReviewBar.openWhole, side())[0]);
+    await until(() => Boolean(side()?.querySelector('[data-testid="brief-runs"]')));
+    expect(search(shell)).toMatchObject({ panel: 'changes', brief: true });
+    expect(side()?.textContent).not.toContain('Updated the checkout form.');
+  },
+);
+
+it('returns from the answer comparison to the whole Brief with its current controls and focus', async () => {
+  const { shell, answer, first } = await answerReview();
+  await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-brief"]'));
+  await until(() => !!briefHeading());
+  expect(search(shell)).toMatchObject({ scope: 'run', runId: first });
+  await press(buttons(messages.ReviewBar.openWhole, side())[0]);
+  await until(() => Boolean(side()?.querySelector('[data-review-file="cart.ts"]')));
+  expect(search(shell)).toMatchObject({ panel: 'changes', brief: true });
+  expect(search(shell).runId).toBeUndefined();
+  expect(side()?.querySelector('[data-evidence="history"]')).toBeNull();
+  expect(
+    side()
+      ?.querySelector('[data-testid="review-stream"]')
+      ?.firstElementChild?.getAttribute('data-testid'),
+  ).toBe('review-evidence');
+  expect(document.activeElement).toBe(briefHeading());
+});
+
 it('never reports an empty change set while a recorded PR comparison is unavailable', async () => {
   const { answer, workspaces } = await answerReview({ readOnlyPr: true });
   const delayed = Promise.withResolvers<null>();

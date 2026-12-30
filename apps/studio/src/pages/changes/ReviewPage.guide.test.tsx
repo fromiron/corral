@@ -239,6 +239,21 @@ const finding = {
 };
 const states: [string, ProofBriefView['checksCompare']][] = [
   ['Checks not configured', checksBlock()],
+  [
+    'Structural scan incomplete',
+    checksBlock({
+      rows: [unit('pass')],
+      structural: {
+        sourceId: 'scan',
+        baseTree: BASE,
+        headTree: HEAD,
+        recordedAt: session.createdAt,
+        base: scan,
+        head: { ...scan, errors: 1 },
+        changes: null,
+      },
+    }),
+  ],
   ['Checks not run', checksBlock({ rows: [unit('not_run')] })],
   [
     'Checked an earlier version',
@@ -398,6 +413,15 @@ it('opens each stop at its lines, keeps the focus on it and says why it matters'
   expect(f.stop('Check the caller')?.getAttribute('aria-current')).toBe('step');
   await click(f.page.querySelector('button[data-review-file="src/late.ts"]'));
   expect(f.nav.querySelector('[aria-current]')).toBeNull();
+});
+
+it('shows the current walkthrough without another click in a focused Brief', async () => {
+  const f = await open({ width: 580, briefRequested: true });
+  const toggle = f.nav.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(f.nav.querySelector('ol button')?.closest('[hidden]')).toBeNull();
+  await click(toggle);
+  expect(toggle.getAttribute('aria-expanded')).toBe('false');
 });
 
 it('starts folded in a narrow review and opens the chosen file in the list', async () => {

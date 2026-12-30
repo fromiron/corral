@@ -343,11 +343,154 @@ it('shows a real value comparison before review details, without a configured sc
   );
   const comparison = container.querySelector('[data-testid="brief-comparison"]');
   expect(textOf(comparison)).toContain('settings.ts');
+  const literal = comparison?.querySelector('figure dl');
+  expect.soft([...literal!.querySelectorAll('dd')].map(textOf)).toEqual(['500', '1500']);
+  expect
+    .soft(textOf(comparison?.querySelector('figure details summary') ?? null))
+    .toBe('View code');
   expect(textOf(comparison)).toContain('const timeout = 500;');
   expect(textOf(comparison)).toContain('const timeout = 1500;');
   expect(textOf(comparison)).toContain('Work in progress');
+  expect(textOf(container.querySelector('header'))).toContain('Checks not configured');
   expect(textOf(container)).not.toContain('Not configured');
   expect(container.querySelector('[data-testid="brief-checks"]')).toBeNull();
+});
+
+it.each([
+  [
+    'index.html',
+    '<p><span>배송비</span><b>3,000원</b></p></section>',
+    '<p><span>배송비</span><strong>무료배송</strong></p></section>',
+    '3,000원',
+    '무료배송',
+  ],
+  [
+    'Cart.tsx',
+    '<button>Pay now</button>',
+    '<button>Review order</button>',
+    'Pay now',
+    'Review order',
+  ],
+])(
+  'compares literal labels in %s and keeps the complete source on demand',
+  async (path, old, next, before, after) => {
+    const excerpt = {
+      path,
+      partial: false,
+      before: [{ line: 8, text: old }],
+      after: [{ line: 8, text: next }],
+    };
+    const { container } = await render(
+      <ProofBrief
+        brief={briefView({ latestVerdict: null })}
+        presentation={{ excerpts: [excerpt], sources: [], provisional: false }}
+        imageUrl={imageUrl}
+      />,
+    );
+    const figure = container.querySelector('[data-testid="brief-comparison"] figure');
+    expect(textOf(figure)).toContain('Text in source');
+    expect([...(figure?.querySelector('dl')?.querySelectorAll('dd') ?? [])].map(textOf)).toEqual([
+      before,
+      after,
+    ]);
+    expect(textOf(figure?.querySelector('details') ?? null)).toContain(next);
+    expect(figure?.querySelector('details')?.open).toBe(false);
+  },
+);
+
+it.each([
+  ['<label>Amount</label>', '<label>Quantity</label><p>Amount</p>'],
+  ['<p>Old</p>', '<p>{newLabel}</p>'],
+  ['<script>start()</script>', '<script>stop()</script>'],
+  ['<button disabled>Old</button>', '<button>New</button>'],
+])('leaves dynamic or shifted labels as code for %s', async (old, next) => {
+  const excerpt = {
+    path: 'Checkout.tsx',
+    partial: false,
+    before: [{ line: 8, text: old }],
+    after: [{ line: 8, text: next }],
+  };
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({ latestVerdict: null })}
+      presentation={{ excerpts: [excerpt], sources: [], provisional: false }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const figure = container.querySelector('[data-testid="brief-comparison"] figure');
+  expect(figure?.querySelector('details')).toBeNull();
+  expect(textOf(figure)).toContain(next);
+});
+
+it.each([
+  ['not_run', 'unchanged', '1/2 checks passed'],
+  ['pass', 'unchanged', '2 checks passed'],
+  ['not_run', 'comparison_unavailable', '1/2 checks passed · Comparison unavailable'],
+] as const)(
+  'shows current checks with details closed for %s and %s',
+  async (verdict, change, label) => {
+    const row = (name: string, result: 'pass' | 'not_run') => ({
+      commandId: name,
+      name,
+      base: { verdict: 'pass' as const, provenance: observed(BASE) },
+      head: {
+        verdict: result,
+        provenance: result === 'pass' ? observed(HEAD) : unavailable('not_run'),
+      },
+      change: result === 'not_run' ? ('not_run' as const) : change,
+    });
+    const { container } = await render(
+      <ProofBrief
+        brief={briefView({
+          latestVerdict: null,
+          checksCompare: checksBlock({ rows: [row('lint', 'pass'), row('test', verdict)] }),
+        })}
+        presentation={{ excerpts: [valueChange], sources: [], provisional: false }}
+        imageUrl={imageUrl}
+      />,
+    );
+    expect(
+      container.querySelector<HTMLDetailsElement>('[data-testid="brief-review-details"]')?.open,
+    ).toBe(false);
+    expect(textOf(container.querySelector('header'))).toContain(label);
+  },
+);
+
+it('labels the matching final answer and reports how many excerpts are actually open', async () => {
+  const explanation = 'Updated the retry delay. Slow connections get another second to respond.';
+  const excerpts = [valueChange, { ...valueChange, path: 'preview.ts' }];
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({ latestVerdict: null, visualCompare: visualBlock({ pairs: [] }) })}
+      files={excerpts.map(({ path }) => ({
+        path,
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        binary: false,
+        provenance: 'managed_agent',
+        beforeBlob: null,
+        afterBlob: null,
+      }))}
+      presentation={{
+        excerpts,
+        sources: [],
+        provisional: false,
+        explanation,
+        run: { runId: 'run_1', status: 'succeeded', matches: true },
+      }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const comparison = container.querySelector('[data-testid="brief-comparison"]');
+  expect.soft(textOf(comparison)).toContain('AI explanation');
+  expect.soft(textOf(comparison)).toContain(explanation);
+  expect.soft(textOf(comparison?.querySelector('figcaption') ?? null)).toContain('File changes');
+  expect.soft(textOf(comparison)).toContain('Showing 1 of 2 changed files');
+  expect(textOf(comparison)).not.toContain('preview.ts');
+  await click(comparison?.querySelector('button[aria-expanded="false"]'));
+  expect(textOf(comparison)).toContain('preview.ts');
+  expect(textOf(comparison)).not.toContain('Showing 1 of 2');
 });
 
 it('highlights independent edits without marking the code between them as changed', async () => {
@@ -531,6 +674,182 @@ it('shows unconfigured inline evidence without loading unrelated plans, reports 
   expect.soft(projectTools).not.toHaveBeenCalled();
   expect(wholeCopyPlan).not.toHaveBeenCalled();
 });
+
+it.each(['server', 'component', 'unsupported', 'unknown', 'saved', 'stale'])(
+  'puts the appropriate capture action first for a %s edit',
+  async (kind) => {
+    const path = kind === 'server' ? 'settings.ts' : 'src/Checkout.tsx';
+    const saved = kind === 'saved' || kind === 'stale';
+    const discover = vi.fn();
+    const api = services({
+      proofCaptureOptions: discover,
+      captureProofBriefOnce: vi.fn(),
+      proofBrief: async () => ({
+        ...briefView({
+          visualCompare:
+            kind === 'stale'
+              ? visualBlock({
+                  pairs: [pair({ headTree: OLDER, provenance: stale(OLDER, HEAD) })],
+                  provenance: stale(OLDER, HEAD),
+                })
+              : visualBlock({
+                  provenance: unavailable(saved ? 'not_run' : 'scenario_not_configured'),
+                }),
+        }),
+        details: {
+          presentation: { excerpts: [{ ...valueChange, path }], sources: [], provisional: false },
+          ...(kind === 'unknown' ? {} : { captureCandidateAvailable: kind === 'component' }),
+          files: [{ path, status: 'modified' }],
+          workingHead: null,
+          reports: [],
+          scenarios: saved ? [{ scenarioId: 'home', name: 'Checkout', revision: 1 }] : [],
+        },
+      }),
+    });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
+    }
+    const { container } = await render(<Inline />);
+    const manual = [...container.querySelectorAll('button')].find(
+      (node) => textOf(node) === (kind === 'stale' ? 'New capture' : 'Capture screens'),
+    );
+    expect(manual).toBeDefined();
+    expect(discover).not.toHaveBeenCalled();
+    expect(api.captureProofBrief).not.toHaveBeenCalled();
+    if (kind === 'component') {
+      expect(manual?.closest('details:not([open])')).toBeNull();
+    } else {
+      expect(manual?.closest('details:not([open])')).toBeTruthy();
+    }
+    if (saved) {
+      if (kind === 'stale') {
+        const row = container.querySelector('[data-evidence="visual"] button[aria-expanded]');
+        expect.soft(textOf(row)).toContain('Out of date');
+        expect.soft(row?.getAttribute('aria-expanded')).toBe('true');
+      }
+      const capture = [...container.querySelectorAll('button')].find(
+        (node) => textOf(node) === (kind === 'stale' ? 'Capture Checkout again' : 'Capture pair'),
+      );
+      expect(capture).toBeDefined();
+      expect(capture?.closest('[hidden],details:not([open])')).toBeNull();
+      await click(capture);
+      expect(api.captureProofBrief).toHaveBeenCalledExactlyOnceWith('session', 'home');
+    }
+  },
+);
+
+it.each([
+  [true, false],
+  [false, false],
+  [false, true],
+])(
+  'preserves the open capture through the Brief refresh (promoted=%s, failed=%s)',
+  async (promoted, failed) => {
+    let captured = false;
+    const block = visualBlock({ pairs: [pair()], provenance: observed() });
+    const captureProofBriefOnce = vi.fn(async () => {
+      captured = true;
+      return block;
+    });
+    services({
+      captureProofBriefOnce,
+      proofCaptureOptions: async () => ({
+        candidates: [
+          {
+            id: 'package_root',
+            source: 'package',
+            command: 'node preview.js',
+            cwd: '.',
+            route: '/',
+            readiness: { kind: 'selector', value: 'main', timeoutMs: 8000 },
+            viewports: [pair().viewport],
+            themes: ['light'],
+          },
+        ],
+        baseTree: BASE,
+        headTree: HEAD,
+        copyGeneration: 1,
+        fingerprint: 'f'.repeat(64),
+        canSave: false,
+      }),
+      proofBrief: async () => {
+        if (captured && failed) throw new Error('offline');
+        return {
+          ...briefView({
+            visualCompare: captured
+              ? block
+              : visualBlock({ provenance: unavailable('scenario_not_configured') }),
+          }),
+          details: {
+            presentation: { excerpts: [valueChange], sources: [], provisional: false },
+            captureCandidateAvailable: promoted,
+            files: [],
+            scenarios: [],
+            reports: [],
+            workingHead: null,
+          },
+        };
+      },
+    });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
+    }
+    const { container } = await render(<Inline />);
+    if (!promoted) await click(container.querySelector('[data-evidence="setup"] summary'));
+    const button = (name: string) =>
+      [...document.querySelectorAll('button')].find((node) => textOf(node) === name);
+    await click(button('Capture screens'));
+    await click(button('Run and capture'));
+    expect(captureProofBriefOnce).toHaveBeenCalledOnce();
+    if (failed) expect(container.querySelector('[data-primary="visual"]')).toBeNull();
+    else expect(container.querySelector('[data-primary="visual"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"] img')).not.toBeNull();
+    await click(button('Done'));
+    if (!failed) expect(container.querySelector('[data-primary="visual"] img')).not.toBeNull();
+  },
+);
+
+it.each(['panel', 'reader'])(
+  'keeps an optional new guide and mark-read action together in settings on small edits in the %s',
+  async (surface) => {
+    const generateReviewGuide = vi.fn();
+    services({
+      generateReviewGuide,
+      proofBrief: async () => ({
+        ...briefView({
+          latestVerdict: null,
+          guideContext: { totalFiles: 1, readTree: null, copyGeneration: 1 },
+          visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+        }),
+        details: {
+          presentation: { excerpts: [valueChange], sources: [], provisional: false },
+          files: [{ path: valueChange.path, status: 'modified' }],
+          workingHead: null,
+          reports: [],
+          scenarios: [],
+        },
+      }),
+    });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
+    }
+    const { container } = await render(
+      surface === 'panel' ? <Inline /> : <ProofBriefPanel session={session} />,
+    );
+    expect(textOf(container)).not.toContain('Not generated');
+    const settings = [...container.querySelectorAll('summary')]
+      .find((item) => textOf(item) === 'Comparison and review settings')
+      ?.closest('details');
+    expect(settings?.open).toBe(false);
+    await click(settings?.querySelector('summary'));
+    expect(textOf(settings ?? null)).toContain('Generate review guide');
+    expect(textOf(settings ?? null)).toContain('Mark all read');
+    expect(generateReviewGuide).not.toHaveBeenCalled();
+  },
+);
 
 it('keeps a failed refresh readable without offering a decision or a new capture for the previous Brief', async () => {
   const api = services();

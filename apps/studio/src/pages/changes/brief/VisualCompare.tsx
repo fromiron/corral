@@ -22,6 +22,7 @@ export function VisualCompare({
   setupAction,
   framed = true,
   expandable = false,
+  showBoth = false,
 }: {
   block: VisualCompareBlock;
   scenarios?: readonly BriefScenarioView[];
@@ -32,6 +33,7 @@ export function VisualCompare({
   setupAction?: ReactNode;
   framed?: boolean;
   expandable?: boolean;
+  showBoth?: boolean;
 }) {
   const t = useTranslations('ProofBrief.visual');
   const tc = useTranslations('BriefCapture');
@@ -224,6 +226,7 @@ export function VisualCompare({
             .join(' · ')}
           imageUrl={imageUrl}
           expandable={expandable}
+          showBoth={showBoth || !!pair.componentState}
         />
       ) : unavailable.reason === 'not_run' ? (
         <div

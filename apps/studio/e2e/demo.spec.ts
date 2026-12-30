@@ -142,7 +142,8 @@ test('the isolated demo starts from one message and sends no provider request', 
   const comparison = panel.getByTestId('brief-comparison');
   await expect(comparison).toContainText('Signing out now clears the previous session.');
   await expect(page.locator('[data-review-file][aria-expanded=true]')).toHaveCount(0);
-  const code = comparison.getByRole('button', { name: /After · src\/logout.ts:1/ });
+  const code = comparison.getByRole('button', { name: 'Compare · src/logout.ts:1', exact: true });
+  await expect(comparison.getByRole('button', { name: /src\/logout.ts:1/ })).toHaveCount(1);
   await code.press('Enter');
   const source = page.getByRole('dialog', { name: 'src/logout.ts:1' });
   await expect(source).toContainText('session: string');
@@ -223,12 +224,15 @@ test('the finished example keeps its simulation label on a narrow Korean screen'
   const edit = brief.getByRole('button', { name: '예제 파일 바꾸기' });
   await expect(brief.getByTestId('brief-comparison')).toContainText('이전 세션 삭제');
   await expect(brief.getByTestId('brief-comparison')).toContainText('이전 세션 유지');
-  await expect(brief.getByRole('button', { name: /변경 전 · src\/logout.ts:1/ })).toBeVisible();
-  await expect(brief.getByRole('button', { name: /변경 후 · src\/logout.ts:1/ })).toBeVisible();
+  await expect(
+    brief.getByRole('button', { name: '비교 · src/logout.ts:1', exact: true }),
+  ).toBeVisible();
   const before = brief.getByRole('button', { name: '변경 전', exact: true });
   await before.press('Enter');
   await expect(before).toHaveAttribute('aria-pressed', 'true');
   await expect(brief.getByRole('button', { name: /변경 전 · src\/logout.ts:1/ })).toBeVisible();
+  await brief.getByRole('button', { name: '변경 후', exact: true }).press('Enter');
+  await expect(brief.getByRole('button', { name: /변경 후 · src\/logout.ts:1/ })).toBeVisible();
   await expect(brief.getByText('변경 전 · 실패')).toBeHidden();
   await brief.locator('summary').filter({ hasText: '검사 로그' }).press('Enter');
   await expect(brief.getByText('변경 전 · 실패')).toBeVisible();

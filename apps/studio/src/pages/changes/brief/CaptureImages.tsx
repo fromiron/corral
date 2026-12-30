@@ -8,6 +8,7 @@ import {
   DialogTitle,
   DialogTrigger,
   Provenance,
+  rowClass,
   Slider,
   shortTree,
   TabItem,
@@ -112,21 +113,24 @@ export function CaptureImages({
   description,
   imageUrl,
   expandable = false,
+  showBoth = false,
 }: {
   pair: VisualCapturePair;
   description: string;
   imageUrl: (captureId: string) => string;
   expandable?: boolean;
+  showBoth?: boolean;
 }) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useTranslations('BriefCapture');
   const format = useFormatter();
   const aligned = pair.head.width === pair.base.width && pair.head.height === pair.base.height;
   const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
-  const [mode, setMode] = useState(aligned ? 'curtain' : 'side');
+  const [mode, setMode] = useState(aligned && !showBoth ? 'curtain' : 'side');
   const [zoom, setZoom] = useState(100);
   const [split, setSplit] = useState(50);
   const [open, setOpen] = useState(false);
+  const imageTrigger = useRef<HTMLButtonElement | null>(null);
   const center = useRef({ x: 0.5, y: 0.5 });
   const [broken, setBroken] = useState(false);
   if (broken) {
@@ -180,12 +184,31 @@ export function CaptureImages({
       {t(side)} · <span className="font-mono">{tree(side)}</span>
     </span>
   );
+  const fitted = (content: ReactNode, name: string, expanded: boolean) =>
+    expandable && !expanded && zoom === 100 ? (
+      <button
+        type="button"
+        className={cn(rowClass, 'absolute inset-0 cursor-zoom-in focus-visible:-outline-offset-2')}
+        aria-label={capture('expand') + ' · ' + name}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          imageTrigger.current = event.currentTarget;
+          setOpen(true);
+        }}
+      >
+        {content}
+      </button>
+    ) : (
+      content
+    );
   const figure = (side: (typeof SIDES)[number], expanded: boolean) => (
     <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
+      <figcaption className="text-caption text-muted-foreground wrap-anywhere">
+        {label(side)}
+      </figcaption>
       <ImageFrame shot={pair[side]} {...frameProps(expanded)} label={t(side)}>
-        {image(side)}
+        {fitted(image(side), t(side), expanded)}
       </ImageFrame>
-      <figcaption className="text-caption text-muted-foreground">{label(side)}</figcaption>
     </figure>
   );
   const changed = aligned ? pair.pixelDiffRatio : undefined;
@@ -259,12 +282,19 @@ export function CaptureImages({
                   variant="ghost"
                   aria-label={capture('expand')}
                   title={capture('expand')}
+                  onClick={() => {
+                    imageTrigger.current = null;
+                  }}
                 >
                   <Maximize2 aria-hidden />
                 </Button>
               </DialogTrigger>
               <DialogContent
                 size="xl"
+                finalFocus={() => {
+                  const origin = imageTrigger.current;
+                  return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
+                }}
                 className="@container/block flex min-w-0 flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
@@ -281,6 +311,10 @@ export function CaptureImages({
       {aligned ? (
         <TabPanel value="curtain" hidden={mode !== 'curtain'}>
           <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap justify-between gap-2 text-caption text-muted-foreground">
+              {label('base')}
+              {label('head')}
+            </div>
             <ImageFrame
               shot={pair.head}
               {...frameProps(expanded)}
@@ -295,10 +329,6 @@ export function CaptureImages({
                 style={{ left: divider }}
               />
             </ImageFrame>
-            <div className="flex flex-wrap justify-between gap-2 text-caption text-muted-foreground">
-              {label('base')}
-              {label('head')}
-            </div>
             <div className="flex min-h-11 items-center">
               <Slider
                 steps={PERCENT}
@@ -317,7 +347,14 @@ export function CaptureImages({
       <TabPanel value="side" hidden={mode !== 'side'}>
         <div
           data-testid="side-by-side"
-          className="grid min-w-0 gap-3 @min-[36rem]/block:grid-cols-2"
+          className={cn(
+            'grid min-w-0 gap-3 @min-[36rem]/block:grid-cols-2',
+            pair.componentState &&
+              expandable &&
+              !expanded &&
+              zoom === 100 &&
+              'grid-cols-2 @max-[36rem]/block:gap-2',
+          )}
         >
           {SIDES.map((side) => figure(side, expanded))}
         </div>
@@ -332,8 +369,14 @@ export function CaptureImages({
         <TabPanel value="diff" hidden={mode !== 'diff'}>
           <div className="flex min-w-0 flex-col gap-2">
             <ImageFrame shot={pair.head} {...frameProps(expanded)} label={t('modes.diff')}>
-              {image('base')}
-              {image('head', 'diff')}
+              {fitted(
+                <>
+                  {image('base')}
+                  {image('head', 'diff')}
+                </>,
+                t('modes.diff'),
+                expanded,
+              )}
             </ImageFrame>
             <p className="m-0 text-caption text-muted-foreground">{capture('legend')}</p>
             <p data-testid="pixel-share" className="m-0 text-body">

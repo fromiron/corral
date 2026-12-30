@@ -9,6 +9,7 @@ export interface CheckStanding {
     | 'stale'
     | 'fail'
     | 'added'
+    | 'incomplete'
     | 'open'
     | 'uncompared'
     | 'partial'
@@ -20,8 +21,6 @@ export interface CheckStanding {
 
 export function checkStanding(brief: Pick<ProofBriefView, 'checksCompare'>): CheckStanding {
   const { rows, structural, provenance } = brief.checksCompare;
-  if (!rows.length && !structural?.changes?.added.length)
-    return { state: 'unconfigured', names: [] };
   const heads = rows.map(({ name, head }) => ({
     name,
     verdict: head.verdict,
@@ -47,6 +46,8 @@ export function checkStanding(brief: Pick<ProofBriefView, 'checksCompare'>): Che
   }
   if (structural?.changes?.added.length)
     return { state: 'added', names: structural.changes.added.map((finding) => finding.ruleId) };
+  if (structural && !structural.changes) return { state: 'incomplete', names: [] };
+  if (!rows.length) return { state: 'unconfigured', names: [] };
   const open = named('inconclusive');
   if (open.length) return { state: 'open', names: open };
   const passed = named('pass');
@@ -68,6 +69,7 @@ export const CHECK_TONES: Record<CheckStanding['state'], 'quiet' | 'pass' | 'fai
   stale: 'warn',
   fail: 'fail',
   added: 'warn',
+  incomplete: 'warn',
   open: 'warn',
   uncompared: 'warn',
   partial: 'warn',
@@ -82,6 +84,7 @@ export function standingIcon(state: CheckStanding['state']) {
       return History;
     case 'fail':
     case 'added':
+    case 'incomplete':
     case 'open':
       return CircleAlert;
     default:
@@ -109,10 +112,16 @@ export function useStandingLabel(standing: CheckStanding | null) {
       );
     case 'added':
       return t('newFindings', { count });
+    case 'incomplete':
+      return t('structuralIncomplete');
     case 'open':
       return t('noVerdict', { count });
-    case 'uncompared':
-      return (count ? t('checksPassed', { count }) + ' · ' : '') + brief('unavailable.title');
+    case 'uncompared': {
+      const total = standing.total ?? count;
+      const passed =
+        count < total ? tv('evaluated', { passed: count, total }) : t('checksPassed', { count });
+      return count ? `${passed} · ${brief('unavailable.title')}` : brief('unavailable.title');
+    }
     case 'partial':
       return tv('evaluated', { passed: count, total: standing.total ?? count });
     case 'pass':

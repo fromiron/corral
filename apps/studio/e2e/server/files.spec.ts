@@ -23,12 +23,13 @@ import { expect, type Harness, test } from './harness.ts';
 
 // Work folder → working copy → a run that writes through the broker → review and a check
 
-function gitRepo() {
+function gitRepo(extra: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'corral-e2e-repo-'));
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: dir });
   git('init', '-q');
   writeFileSync(join(dir, 'README.md'), 'hello\n');
+  for (const [path, content] of Object.entries(extra)) writeFileSync(join(dir, path), content);
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   return dir;
@@ -522,6 +523,42 @@ async function notesReview(page: Page, corral: Harness, original: string) {
   return { url, path, copy, write, changeCriteria };
 }
 
+test('a missing preview in Brief opens the preview services row and keeps the draft', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo({
+    'index.html': '<button>Pay</button>\n',
+    'package.json': JSON.stringify({ packageManager: 'npm@10.0.0', scripts: { dev: 'vite' } }),
+  });
+  try {
+    await corral.open('/');
+    const { url, path, copy } = await notesReview(page, corral, original);
+    writeFileSync(join(copy, 'index.html'), '<button>Review order</button>\n');
+    await page.goto(url + path);
+    const composer = requestBox(page);
+    const draft = 'Keep my checkout notes.';
+    await composer.fill(draft);
+    await page.locator('[data-session-brief]').click();
+    const evidence = page.getByTestId('review-evidence');
+    await expect(evidence).toContainText('Text in source');
+    await evidence.locator('[data-evidence="setup"] summary').click();
+    await evidence.getByRole('button', { name: 'Capture screens' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Capture before and after' });
+    await expect(dialog).toContainText('No supported preview found');
+    await expect(dialog.getByRole('button', { name: 'Run and capture' })).toHaveCount(0);
+    await dialog.getByRole('link', { name: 'Open project settings' }).click();
+    const services = settingsScreen(page).locator('[data-settings-row="preview-services"]');
+    await expect(services).toBeFocused();
+    await expect(services).toBeInViewport({ ratio: 0.95 });
+    await closeSettings(page);
+    await expect(composer).toHaveValue(draft);
+    await expect(evidence).toBeVisible();
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('a narrow completion notification opens the recorded Brief even after another run', async ({
   page,
   corral,
@@ -760,11 +797,13 @@ test.describe('single conversation results', () => {
       await expect(
         page.getByTestId('review-evidence').getByRole('heading', { name: 'Brief', exact: true }),
       ).toBeFocused();
-      const guide = page.locator('[data-evidence="guide"] h4 button');
-      await expect(guide).toHaveAttribute('aria-expanded', 'false');
-      await guide.press('Enter');
-      await expect(guide).toHaveAttribute('aria-expanded', 'true');
-      await expect(guide).toBeFocused();
+      const settings = page.locator('[data-evidence="setup"]');
+      const toggle = settings.locator('summary');
+      await expect(toggle).toHaveText('Comparison and review settings');
+      await expect(settings).not.toHaveAttribute('open');
+      await toggle.press('Enter');
+      await expect(settings).toHaveAttribute('open');
+      await expect(toggle).toBeFocused();
       await expect(page.getByRole('button', { name: 'Generate review guide' })).toBeEnabled();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);

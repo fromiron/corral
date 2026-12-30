@@ -39,6 +39,20 @@ export function prepareBriefReader(
   };
   take.peek = (source: Client, id: string, language: Locale) =>
     matches(source, id, language) ? ready : undefined;
+  take.worktree = (source: Client, id: string) => {
+    const brief = source === client && id === sessionId ? ready?.value : null;
+    const { target, worktree } = brief?.details ?? {};
+    return brief?.sessionId === id &&
+      target &&
+      'copyGeneration' in target &&
+      target.sessionId === id &&
+      worktree?.sessionId === id &&
+      !worktree.missing &&
+      worktree.bindingId === target.bindingId &&
+      worktree.copyGeneration === target.copyGeneration
+      ? worktree
+      : null;
+  };
   return take;
 }
 

@@ -1301,6 +1301,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             checksRunId={checksRunId}
             copyChanged={runVersion}
             opening={pendingChanges ? reviewOpening : openingForVisit}
+            onOpenWholeBrief={brief.local}
             reviewSearch={
               changesAddress.review && selectedKind === 'changes'
                 ? {

@@ -121,6 +121,10 @@ it('defers discovery and runs only the selected anonymous suggestion on explicit
   );
   expect(api.reload).toHaveBeenCalledOnce();
   expect(dialog()?.querySelector('img[src="/session/capture_head"]')).not.toBeNull();
+  expect
+    .soft(dialog()?.querySelectorAll('[role="tabpanel"]:not([hidden]) figure img'))
+    .toHaveLength(2);
+  expect(document.activeElement).toBe(dialog()?.querySelector('h2'));
 });
 
 it('sends the chosen mobile component and saves only with an explicit name', async () => {
@@ -161,8 +165,58 @@ it('does not run stale or missing candidates and offers project settings when no
     candidates: [],
   });
   await click(button('Refresh options'));
+  const message = textOf(dialog()?.querySelector('[role="status"]'));
+  const constraints = dialog()?.querySelector('details');
+  expect(constraints?.open).toBe(false);
+  expect(textOf(constraints?.querySelector('summary') ?? null)).toContain('npm');
+  expect(message).toContain('pnpm 12');
+  expect(message).toContain('pnpm-lock.yaml');
+  expect(message).toContain('standalone preview');
+  expect(message).toContain('npm');
+  expect(message).toContain('installed packages');
   expect(dialog()?.querySelector('a[href="/settings"]')).not.toBeNull();
+  expect(button('Run and capture')).toBeUndefined();
   expect(api.captureProofBriefOnce).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['runtime_unavailable', 'pnpm 12 executable'],
+  ['preparation_inputs_unsupported', 'pnpm-lock.yaml'],
+])(
+  'explains %s and restores the draft for review without retrying the capture',
+  async (reason, hint) => {
+    const api = setup();
+    api.captureProofBriefOnce.mockRejectedValueOnce(
+      new ApiError(403, 'CAPABILITY_DENIED', 'private diagnostic', { reason }),
+    );
+    await render(api.view());
+    await click(button('Capture screens'));
+    await fill('route', '/checkout');
+    await click(button('Run and capture'));
+    const message = textOf(dialog()?.querySelector('[role="alert"]'));
+    expect(message).toContain(hint);
+    expect(message).not.toContain('private diagnostic');
+    expect(button('Run and capture')).toBeUndefined();
+    expect(button('Retry same capture')).toBeUndefined();
+    await click(button('Refresh options'));
+    expect(dialog()?.querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe(
+      '/checkout',
+    );
+    expect(api.captureProofBriefOnce).toHaveBeenCalledOnce();
+  },
+);
+
+it('keeps the access error when a prepared preview is denied for an unrelated reason', async () => {
+  const api = setup();
+  api.captureProofBriefOnce.mockRejectedValueOnce(
+    new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason: 'permission_denied' }),
+  );
+  await render(api.view());
+  await click(button('Capture screens'));
+  await click(button('Run and capture'));
+  expect(textOf(dialog()?.querySelector('[role="alert"]'))).toContain('project permissions');
+  expect(button('Retry same capture')).toBeUndefined();
+  expect(api.reload).toHaveBeenCalledOnce();
 });
 
 it('requires renewed review after a conflict, and never offers saving for a read-only configuration', async () => {

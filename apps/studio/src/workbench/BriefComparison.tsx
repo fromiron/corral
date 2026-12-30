@@ -15,6 +15,7 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, Suspense, useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { BriefExcerpt, type BriefFileLink } from './BriefExcerpt.tsx';
+import { reviewSessionSearch } from './panels/routes.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 type Block = ProofBriefView['extraBlocks'][number];
@@ -78,17 +79,36 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
       ? diagram
       : null;
   const description = primary === 'extra' ? diagram : paired;
+  const answer =
+    presentation?.run?.matches &&
+    presentation.run.status === 'succeeded' &&
+    !presentation.provisional &&
+    !presentation.combined &&
+    !presentation.ownerUnconfirmed &&
+    baseTree !== headTree
+      ? presentation.explanation
+      : undefined;
   const heading = description
     ? (description.explanation ?? description.title)
     : !brief.guideContext?.sinceRead
-      ? guide?.summary
+      ? (guide?.summary ?? answer)
       : undefined;
   const remaining = extraBlocks
     .filter((item) => item !== block)
     .map((item) =>
       item === paired ? { ...item, explanation: undefined, impact: undefined } : item,
     );
-  return { primary, block, heading, impact: description?.impact, remaining };
+  const context = brief.guideContext;
+  const optionalGuide =
+    !!presentation &&
+    !reviewGuide &&
+    !reviewComparison &&
+    !context?.sinceRead &&
+    context?.totalFiles !== null &&
+    brief.overallProvenance.kind !== 'stale' &&
+    baseTree !== headTree &&
+    (!!heading || context?.totalFiles === 1);
+  return { primary, block, heading, impact: description?.impact, remaining, optionalGuide };
 }
 
 export function AdditionalComparisons({
@@ -153,7 +173,7 @@ export function BriefVisual({
       (item) => item.path === anchor.path && item.line === anchor.line && item.side === anchor.side,
     );
   const source = current && find(current);
-  const excerpt =
+  const excerptFor = (source: Source | undefined) =>
     source &&
     presentation?.excerpts.find(
       (item) =>
@@ -162,6 +182,11 @@ export function BriefVisual({
           (line) => line.line === source.line && line.text === source.text,
         ),
     );
+  const excerpt = excerptFor(source || undefined);
+  const canCompareSources = (before: Anchor, after: Anchor) => {
+    const pair = excerptFor(find(before));
+    return !!pair && pair === excerptFor(find(after));
+  };
   const flow = block.kind === 'diagram_diff' && !!block.view;
   const pinned =
     block.kind === 'diagram_diff' && presentation
@@ -194,6 +219,7 @@ export function BriefVisual({
         <LazyAnswerBlocks
           blocks={[pinned]}
           featured={featured}
+          canCompareSources={presentation ? canCompareSources : undefined}
           openSource={presentation ? openSource : undefined}
           openFile={presentation ? undefined : openFile}
         />
@@ -268,12 +294,13 @@ export function BriefComparison({
   const [all, setAll] = useState(false);
   const { primary, heading, impact, block } = focus;
   const run = presentation?.run;
-  const incomplete = run && ['cancelled', 'failed', 'interrupted'].includes(run.status);
+  const incomplete = run?.matches && ['cancelled', 'failed', 'interrupted'].includes(run.status);
   const combined = presentation?.combined && !presentation.provisional && !incomplete;
   const examples = presentation?.excerpts ?? [];
   const first = examples[0];
   const extra = primary === 'text' ? examples.slice(1) : fileLink ? [] : examples;
   const count = files?.length ?? brief.guideContext?.totalFiles;
+  const shown = all ? examples.length : 1;
   const file =
     primary === 'text' && first ? files?.find((item) => item.path === first.path) : files?.[0];
   const hasChanges = brief.baseTree !== brief.headTree;
@@ -285,12 +312,7 @@ export function BriefComparison({
     !(presentation && hasChanges)
   )
     return null;
-  const kind =
-    heading || block?.kind === 'diagram_diff'
-      ? 'agent'
-      : primary === 'text' || !primary
-        ? 'git'
-        : null;
+  const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
   const Icon = kind === 'agent' ? Bot : FileDiff;
   return (
     <section
@@ -328,14 +350,41 @@ export function BriefComparison({
                 {t('combined')}
               </span>
             ) : null}
+            {combined && !previous && presentation?.recentEdits?.length ? (
+              <details data-testid="brief-runs" className="min-w-0 open:basis-full">
+                <summary className="cursor-pointer py-1 text-foreground">
+                  {t('recentEdits')}
+                </summary>
+                <div className="flex flex-wrap gap-1">
+                  {presentation.recentEdits.map(({ runId, number }) => (
+                    <Button
+                      key={runId}
+                      data-brief-run={runId}
+                      variant="secondary"
+                      size="compact"
+                      render={
+                        <Link
+                          to="/sessions/$sessionId"
+                          params={{ sessionId: brief.sessionId }}
+                          search={reviewSessionSearch({ scope: 'run', runId })}
+                          state={(state) => ({ ...state, corralReviewOpening: runId })}
+                        />
+                      }
+                    >
+                      {t('recordedEdit', { number })}
+                    </Button>
+                  ))}
+                </div>
+              </details>
+            ) : null}
             {kind ? (
               <span className="inline-flex items-center gap-1">
                 <Icon aria-hidden className="size-3.5" />
                 {t(kind)}
               </span>
             ) : null}
-            {primary === 'text' && count && count > examples.length ? (
-              <span>{t('sample', { shown: all ? examples.length : 1, count })}</span>
+            {primary === 'text' && count && count > shown ? (
+              <span>{t('sample', { shown, count })}</span>
             ) : null}
             {run?.matches && !presentation?.provisional ? (
               <Button
