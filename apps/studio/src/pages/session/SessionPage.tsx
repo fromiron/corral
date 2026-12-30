@@ -1590,7 +1590,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     closeDrawer: () => frame.dispatch({ type: 'closeDrawer' }),
     held: heldByConfirmation,
     openChanges: () => open({ panel: 'changes' }),
-    main: mainElement,
+    main: frame.entered ? mainElement : null,
     renderTerminal,
   });
   dockAreaRef.current = dockArea;
@@ -1815,8 +1815,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                         if (!heldByConfirmation()) frame.dispatch({ type: 'closeDrawer' });
                       }}
                       main={
-                        <>
-                          {/* While the changes tab is on screen it says the change count, not the bar. */}
+                        frame.entered ? (
+                          // Measure the chat once the saved side panel has its width.
                           <ChangesTabShownContext.Provider
                             value={state.selected === 'changes' && onScreen}
                           >
@@ -1863,11 +1863,11 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 onPanel={openFromChat}
                                 // The conversation's place only: no history entry, no other view.
                                 onPlace={placeInChat}
-                                seenAtEntry={frame.entered ? frame.seenAtEntry : undefined}
+                                seenAtEntry={frame.seenAtEntry}
                               />
                             </RunTabShownContext.Provider>
                           </ChangesTabShownContext.Provider>
-                        </>
+                        ) : null
                       }
                       side={
                         <BrowserTabsProvider value={browserTabs}>

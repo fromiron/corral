@@ -77,10 +77,7 @@ async function render(content: ReactNode) {
     );
     await router.load();
   });
-  for (let i = 0; i < 5; i++)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+  await act(async () => vi.dynamicImportSettled());
   return container;
 }
 
@@ -130,4 +127,23 @@ it('keeps what belongs to the library out of a project’s settings', async () =
   const container = await render(<SettingsContent section="project" />);
   for (const name of [messages.Resources.skills, messages.Resources.hooks, messages.Resources.mcp])
     expect(container.querySelector('main')?.textContent).not.toContain(name);
+});
+
+it('keeps the project heading and lets the user retry a failed page download', async () => {
+  fixture.services = browserDemo;
+  vi.doMock('./ProjectSettingsPage.tsx', () => {
+    throw new TypeError('Failed to fetch dynamically imported module');
+  });
+  const container = await render(<SettingsContent section="project" />).finally(() =>
+    vi.doUnmock('./ProjectSettingsPage.tsx'),
+  );
+  expect(title(container)).toBe('Alpha');
+  const alert = container.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(messages.Studio.pageFailed);
+  const retry = alert?.querySelector('button');
+  expect(retry?.textContent).toBe(messages.Studio.retry);
+  await act(async () => retry?.click());
+  await act(async () => vi.dynamicImportSettled());
+  expect(container.querySelector('main')).not.toBeNull();
+  expect(container.querySelector('[role="alert"]')).toBeNull();
 });

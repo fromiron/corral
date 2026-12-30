@@ -12,7 +12,6 @@ import { loadBriefReview } from './briefReviewEntry.ts';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { takeDemoReturn } from './demo/navigation.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
-import { LibraryScreen, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { NoRunsPage, RunPage } from './pages/run/RunPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -25,6 +24,7 @@ import {
   SETTINGS_SECTIONS,
   type SettingsSearch,
   type SettingsSection,
+  validateLibrarySearch,
   validateSettingsOverlay,
   validateSettingsSearch,
   workHref,
@@ -116,6 +116,10 @@ export const libraryRoute = createRoute({
     throw redirect({ to: '/library/skills', search, replace: true });
   },
 });
+const LibraryScreen = lazyRouteComponent(
+  () => import('./pages/library/LibraryPage.tsx'),
+  'LibraryScreen',
+);
 const libraryView = <Path extends `/library/${LibraryView}`>(path: Path) =>
   createRoute({
     getParentRoute: () => rootRoute,

@@ -23,25 +23,12 @@ import {
   TerminalsApi,
   WorkspacesApi,
 } from '@corral/client';
-import { type Clock, MeetingBotBook } from '@corral/contracts';
-import {
-  type CorralRepository,
-  createKeyValueCorralRepository,
-  type KeyValueStore,
-  MeetingBots,
-  MeetingDecisionsService,
-  MeetingService,
-  type RunArchive,
-  type RuntimeTransport,
-} from '@corral/core';
+import type { CorralRepository, RunArchive, RuntimeTransport } from '@corral/core';
 import { createRunCommandRecovery, type RunSessionStore } from '@corral/react';
 import { createContext, type ReactNode, useContext } from 'react';
-import { createDemoAutomation } from './demo/automation-client.ts';
-import { demoExit } from './demo/navigation.ts';
-import { createDemoWorkspaces, type WorkspacesClient } from './demo/workspaces-client.ts';
+import type { WorkspacesClient } from './demo/workspaces-client.ts';
 import type {} from './desktop.tsx';
 import { createRunSessions } from './runSessions.ts';
-import { createDemoRuntime } from './runtime.ts';
 import { sessionFetch } from './sessionConnection.ts';
 import type { ProjectAutomationClient } from './workbench/automation.ts';
 import { showDefaultTitles } from './workbench/defaultTitle.ts';
@@ -118,56 +105,6 @@ export interface StudioServices {
   browser?: import('../../desktop/src/browser-bridge.ts').BrowserBridge | null;
 }
 
-const systemClock: Clock = {
-  nowIso: () => new Date().toISOString(),
-  monotonicMs: () => performance.now(),
-};
-
-function browserStore(memoryOnly = false): { store: KeyValueStore; persistent: boolean } {
-  if (!memoryOnly) {
-    try {
-      const store = window.localStorage;
-      const probe = 'corral:probe';
-      store.setItem(probe, '1');
-      store.removeItem(probe);
-      return { store, persistent: true };
-    } catch {
-      // Storage can be refused in private browsing; keep the editor usable in memory.
-    }
-  }
-  const memory = new Map<string, string>();
-  return {
-    persistent: false,
-    store: {
-      getItem: (key) => memory.get(key) ?? null,
-      setItem: (key, value) => void memory.set(key, value),
-      removeItem: (key) => void memory.delete(key),
-    },
-  };
-}
-
-const MEETING_BOTS_KEY = 'corral:meeting-bots:v1';
-
-function browserMeetingBots(store: KeyValueStore): MeetingBotsClient {
-  const books = new MeetingBots(
-    {
-      read: () => {
-        const saved = store.getItem(MEETING_BOTS_KEY);
-        return saved ? MeetingBotBook.parse(JSON.parse(saved)) : { bots: [], teams: [] };
-      },
-      write: (book) => store.setItem(MEETING_BOTS_KEY, JSON.stringify(book)),
-    },
-    systemClock,
-  );
-  return {
-    list: async () => books.list(),
-    saveBot: async (id, request) => books.saveBot(id, request),
-    removeBot: async (id, request) => books.removeBot(id, request),
-    saveTeam: async (id, request) => books.saveTeam(id, request),
-    removeTeam: async (id, request) => books.removeTeam(id, request),
-  };
-}
-
 /** Removes `#bootstrap=<token>` from the address to avoid sharing it accidentally. */
 function takeBootstrapToken(): string | null {
   const match = /^#bootstrap=([A-Za-z0-9_-]+)$/.exec(window.location.hash);
@@ -185,7 +122,9 @@ function servedByLocalServer(): boolean {
 
 export async function createStudioServices(): Promise<StudioServices> {
   const http = { baseUrl: '', fetch: sessionFetch };
-  const needsServer = window.location.pathname !== '/demo' && servedByLocalServer();
+  const demo = window.location.pathname === '/demo';
+  const hosted = servedByLocalServer();
+  const needsServer = !demo && hosted;
   const health = needsServer ? await probeServer(http) : null;
   // A failed connection cannot change the host or persistence contract.
   // Leave the bootstrap token intact so retry can authenticate against the same server.
@@ -259,70 +198,8 @@ export async function createStudioServices(): Promise<StudioServices> {
       browser: window.corralDesktop?.browser ?? null,
     };
   }
-  const { store, persistent } = browserStore(window.location.pathname === '/demo');
-  const repository = showDefaultTitles(
-    createKeyValueCorralRepository(store, {
-      clock: systemClock,
-    }),
-  );
-  const { transport, workspace, readHistory } = createDemoRuntime(repository);
-  const runs = createRunSessions(transport);
-  const meetings = new MeetingService({
-    random: Math.random,
-    repository,
-    transport,
-    clock: systemClock,
-    newRoundId: () => `round_${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`,
-  });
-  const { workspaces, sessionReads } = createDemoWorkspaces(
-    workspace,
-    repository,
-    transport,
-    systemClock,
-    (id) => meetings.collaborationStatus(id),
-  );
-  const meetingDecisions = new MeetingDecisionsService({
-    repository,
-    clock: systemClock,
-    newDecisionId: () => `decision_${crypto.randomUUID().replaceAll('-', '')}`,
-  });
-  return {
-    mode: 'browser',
-    ...(servedByLocalServer() ? { leaveDemo: demoExit() } : {}),
-    terminals: null,
-    sessionDeletion: null,
-    persistent,
-    sessionMissing: false,
-    models: null,
-    harnesses: null,
-    live: false,
-    repository: { ...repository, ...sessionReads },
-    promptStash: createBrowserPromptStash(persistent ? 'browser' : 'demo'),
-    transport,
-    readHistory,
-    runFor: runs.runFor,
-    sessionFor: runs.sessionFor,
-    retainRun: runs.retainRun,
-    liveRun: runs.liveRun,
-    watchRuns: runs.watchRuns,
-    disposeRuns: runs.dispose,
-    runModes: {},
-    saveRunMode: async () => {},
-    // An in-memory example folder in the demo worker.
-    workspaces,
-    automation: createDemoAutomation(),
-    meetings: {
-      view: (id) => meetings.view(id),
-      send: (id, request) => meetings.send(id, request),
-      stop: (id, roundId) => meetings.stop(id, roundId),
-      sendQueued: (id) => meetings.sendQueued(id),
-      dropQueued: (id) => meetings.dropQueued(id),
-      editQueued: (id, request) => meetings.editQueued(id, request),
-      adopt: (id, request) => meetingDecisions.adopt(id, request),
-      withdraw: (id, request) => meetingDecisions.withdraw(id, request),
-    },
-    meetingBots: browserMeetingBots(store),
-  };
+  const { createBrowserServices } = await import('./demo/browser-services.ts');
+  return createBrowserServices({ demo, hosted });
 }
 
 const ServicesContext = createContext<StudioServices | null>(null);

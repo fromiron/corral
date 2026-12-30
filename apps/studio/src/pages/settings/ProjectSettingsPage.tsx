@@ -15,25 +15,27 @@ import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 import { WorktreeReclaimSettings } from './WorktreeReclaimSettings.tsx';
 
 function keepMatchVisible(content: HTMLElement | null) {
-  const row = content?.querySelector<HTMLElement>('[data-settings-match]:focus');
-  if (!content || !row || typeof ResizeObserver === 'undefined') return;
-  let top = row.offsetTop;
+  if (!content || typeof ResizeObserver === 'undefined') return;
+  let top: number | undefined;
   const observer = new ResizeObserver(() => {
-    if (document.activeElement !== row) return observer.disconnect();
-    if (row.offsetTop === top) return;
+    const row = content.querySelector<HTMLElement>('[data-settings-match]:focus');
+    if (!row || row.offsetTop === top) return;
     top = row.offsetTop;
-    row.scrollIntoView({ block: 'nearest' });
+    row.scrollIntoView?.({ block: 'nearest' });
   });
   observer.observe(content);
   return () => observer.disconnect();
 }
 
 export function ProjectSettingsPage() {
-  const { projectId } = useSettingsNavigation();
+  const { projectId, item } = useSettingsNavigation();
   return (
     <SettingsLayout active="project">
       {projectId ? (
-        <main ref={keepMatchVisible} className="settings-content">
+        <main
+          ref={item?.startsWith('row:') ? keepMatchVisible : undefined}
+          className="settings-content"
+        >
           <ProjectGroups projectId={projectId} />
         </main>
       ) : null}

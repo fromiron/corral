@@ -75,6 +75,7 @@
     padding-block: 16px;
   }
   [data-settings-match]:not(:has(:focus)) {
+    scroll-margin-block: min(20dvh, 10rem);
     @apply focus-ring;
   }
   section[data-settings-match]:not(:has(:focus)) {
@@ -202,6 +203,12 @@
      the timeline's scrollbar width, which the composer leaves uncovered. */
   --composer-h: 0px;
   --timeline-gutter: 0px;
+}
+.chat-timeline > div > *,
+.chat-composer > * {
+  --composer-h: initial;
+  --timeline-gutter: initial;
+  --inline-composer-h: initial;
 }
 /* The floor the work sits on (RootLayout's .app-main): the page background, one surface up
    beside the inset sidebar. The composer zone is painted with it, so the conversation passes

@@ -460,7 +460,11 @@ function SessionComposer({
   useEffect(() => {
     if (recoveredEdit) return stageEdit(recoveredEdit);
     if (edited && (editError || !consumeEdit(edited, takeBack))) return;
-    if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+    if (
+      input.current?.closest('[inert]') ||
+      document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
+    )
+      return;
     if (edited || session.entries.length === 0) input.current?.focus();
   }, [edited, recoveredEdit, stageEdit, editError, consumeEdit, takeBack, session.entries.length]);
   const { images, picked, setPicked, missing } = draft;

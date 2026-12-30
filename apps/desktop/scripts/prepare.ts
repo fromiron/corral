@@ -172,12 +172,18 @@ function collectInternalPackages(modules: string) {
   }
 }
 collectInternalPackages(join(staging, 'server/node_modules'));
+if (target.platform === 'linux') {
+  const prebuilds = join(staging, 'server/node_modules/node-pty/prebuilds');
+  for (const binary of ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'])
+    rmSync(join(prebuilds, binary), { recursive: true, force: true });
+}
 for (const path of internal) {
   const inside = relative(staging, path);
   assert(
     !inside.startsWith('..') && !isAbsolute(inside),
     'deploy must not reference a source checkout',
   );
+  rmSync(join(path, 'test'), { recursive: true, force: true });
   compile(path);
 }
 for (const [project, helperName] of [

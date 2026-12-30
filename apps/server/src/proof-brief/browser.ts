@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assertOwnedBrowserOrigin } from '@corral/adapter-pi';
 import type { ProjectToolConfig, Scheduler, VisualScenarioConfig } from '@corral/contracts';
-import { type BrowserServer, chromium, type Page } from 'playwright';
+import type { BrowserServer, Page } from 'playwright';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
 import { ownedConnection, proxyHttp } from '../preview/proxy.ts';
 import { attestProcessConnection } from '../processes/connection-owner.ts';
@@ -63,6 +63,10 @@ export function browserCapture(
       ]
         .filter(Boolean)
         .join(delimiter);
+    if (signal?.aborted) throw new CaptureFailure('not_run');
+    const { chromium } = await import('playwright').catch(() => {
+      throw new CaptureFailure('browser_unavailable');
+    });
     authorizeLaunch();
     if (signal?.aborted) throw new CaptureFailure('not_run');
     const child = spawnOwnedProcess(shell.executable, shell.args, {

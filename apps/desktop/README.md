@@ -22,7 +22,7 @@ The [workspace policy](../../pnpm-workspace.yaml) allows the pinned `node-pty` i
 
 [Runtime preparation](scripts/prepare.ts) replaces `apps/desktop/staging/` and `apps/desktop/dist/`. It deploys production server dependencies offline from the pnpm store, builds both Rust helpers with `cargo build --release --locked`, and stages Node, the CLI, Studio, assets and licenses. The offline flag applies to pnpm deployment only.
 
-Keep source manifests byte-for-byte intact. Staged copies can share hard links with the checkout. Replace staged manifests before editing them. The physical, hoisted runtime must contain no symlinks or junctions. Preparation checks native modules, helpers and workers, then records the host and Node version in `staging/runtime.json`.
+Keep source manifests byte-for-byte intact. Staged copies can share hard links with the checkout. Replace staged manifests before editing them. The physical, hoisted runtime must contain no symlinks or junctions. Preparation omits the test directories of the deployed first-party packages and removes the macOS and Windows PTY binaries from Linux packages. The corresponding source and license notices are preserved. Preparation checks native modules, helpers and workers, then records the host and Node version in `staging/runtime.json`.
 
 After closing the development app, run `pnpm --filter @corral/desktop package`. Add `--dir` for an unpacked app. An explicit `--arch` must match the host. The [packager](scripts/package.ts) checks the staged runtime and always uses `--publish never`. Find artifacts in `apps/desktop/release/`.
 
