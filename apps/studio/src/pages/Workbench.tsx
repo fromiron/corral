@@ -12,13 +12,15 @@ export function remembered<T>(key: string, fallback: T): T {
 }
 
 /** A view preference kept in this browser; never a fact about a run. */
-export function useRemembered<T>(key: string, fallback: T): [T, (value: T) => void] {
-  const [state, setValue] = useState(() => ({ key, value: remembered(key, fallback) }));
-  const value = state.key === key ? state.value : remembered(key, fallback);
+export function useRemembered<T>(key: string | null, fallback: T): [T, (value: T) => void] {
+  const read = () => (key === null ? fallback : remembered(key, fallback));
+  const [state, setValue] = useState(() => ({ key, value: read() }));
+  const value = state.key === key ? state.value : read();
   if (state.key !== key) setValue({ key, value });
   const set = useCallback(
     (next: T) => {
       setValue({ key, value: next });
+      if (key === null) return;
       try {
         window.localStorage.setItem(key, JSON.stringify(next));
       } catch {

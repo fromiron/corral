@@ -45,6 +45,7 @@ const stageColor: Record<NodeChange, string> = {
 };
 
 type OpenSource = (anchor: SourceAnchor) => void;
+type CanCompareSources = (before: SourceAnchor, after: SourceAnchor) => boolean;
 
 function versionName(view: FlowView, labels: FlowLabels) {
   if (view === 'both') return `${labels.before} → ${labels.after}`;
@@ -110,6 +111,10 @@ function stageLabel(stage: Stage, side: FlowView, labels: FlowLabels) {
   return stage.label || stage.nodeId;
 }
 
+function routeVersion(change: NodeChange, side: FlowView) {
+  return change === 'added' ? 'head' : change === 'removed' ? 'base' : side;
+}
+
 function routeDescription(
   { origin, destination, change }: Route,
   side: FlowView,
@@ -117,9 +122,8 @@ function routeDescription(
 ) {
   const path = (version: FlowView) =>
     `${stageLabel(origin, version, labels)} → ${stageLabel(destination, version, labels)}`;
-  if (side !== 'both') return path(side);
-  if (change === 'added') return path('head');
-  if (change === 'removed') return path('base');
+  const version = routeVersion(change, side);
+  if (version !== 'both') return path(version);
   const before = path('base');
   const after = path('head');
   return before === after ? after : `${labels.before} · ${before}, ${labels.after} · ${after}`;
@@ -130,7 +134,7 @@ function ComparedText({
   after,
   labels,
 }: {
-  before: string;
+  before: string | undefined;
   after: string;
   labels: FlowLabels;
 }) {
@@ -138,11 +142,23 @@ function ComparedText({
   return (
     <>
       <span className="sr-only">{labels.before} · </span>
-      <span className="text-muted-foreground">{before}</span>{' '}
-      <ArrowRight aria-hidden className="inline-block size-3.5 align-middle" />{' '}
+      {before ? (
+        <del className="text-muted-foreground">{before}</del>
+      ) : (
+        <span className="text-muted-foreground">{labels.unspecified}</span>
+      )}{' '}
       <span className="sr-only">{labels.after} · </span>
-      <span>{after}</span>
+      <ins className="no-underline">{after}</ins>
     </>
+  );
+}
+
+function stageText(stage: Stage, side: FlowView, labels: FlowLabels) {
+  const label = stageLabel(stage, side, labels);
+  return side === 'both' && stage.change === 'changed' ? (
+    <ComparedText before={stage.beforeLabel} after={label} labels={labels} />
+  ) : (
+    label
   );
 }
 
@@ -150,7 +166,7 @@ function linearStep(route: Route, routes: Route[], side: FlowView, stages: Stage
   const { change, origin, destination, label, beforeLabel } = route;
   if (label || beforeLabel || change === 'changed' || destination.number <= origin.number)
     return false;
-  const version = change === 'added' ? 'head' : change === 'removed' ? 'base' : side;
+  const version = routeVersion(change, side);
   if (routes.some((other) => other !== route && present(other.change, version))) return false;
   const skipped = stages.slice(origin.number, destination.number - 1);
   return skipped.every((stage) => !present(stage.change, version));
@@ -186,7 +202,7 @@ function Destinations({
         const condition =
           side === 'both' && change === 'changed' && base ? (
             label ? (
-              <ComparedText before={base} after={label} labels={labels} />
+              <ComparedText before={beforeLabel} after={label} labels={labels} />
             ) : (
               `${labels.before} · ${base}`
             )
@@ -199,13 +215,18 @@ function Destinations({
         const Icon = start === end ? Repeat2 : ArrowRight;
         return (
           <li key={key} className={cn('flex min-w-0 flex-wrap items-center gap-1', tone[change])}>
-            <Change change={change} labels={labels} compact />
+            <Change change={change} labels={labels} compact={!!condition} />
             {condition ? <span className="min-w-0">{condition}</span> : null}
             <span className="inline-flex shrink-0 items-center gap-1 font-mono tabular-nums">
               <Icon aria-hidden className="size-3.5" />
               {destination.number}
               <span className="sr-only">{` · ${description}`}</span>
             </span>
+            {condition ? null : (
+              <span aria-hidden className="min-w-0">
+                {stageText(destination, routeVersion(change, side), labels)}
+              </span>
+            )}
           </li>
         );
       })}
@@ -223,24 +244,28 @@ function StageLinks({
   sources,
   labels,
   open,
+  canCompareSources,
   inline,
 }: {
   sources: SourceAnchor[];
   labels: FlowLabels;
   open: OpenSource;
+  canCompareSources: CanCompareSources | undefined;
   inline: boolean;
 }) {
   const locations = Map.groupBy(sources, ({ path, line }) => `${path}:${line}`);
   return Array.from(locations, ([location, entries]) => {
-    const [source, other] = entries;
+    const before = entries.find((anchor) => anchor.side === 'base');
+    const after = entries.find((anchor) => anchor.side === 'head');
+    const source = after ?? before;
     if (!source) return null;
-    if (inline && other) {
-      const ordered = source.side === 'base' ? [source, other] : [other, source];
+    const compare = inline && before && after && canCompareSources?.(before, after);
+    if (inline && before && after && !compare) {
       return (
         <div key={location} className="flex min-w-0 flex-wrap items-center gap-1 px-1 py-1">
           <span className="min-w-0 font-mono text-caption">{location}</span>
           <div className="flex min-w-0 flex-wrap gap-1">
-            {ordered.map((anchor) => (
+            {[before, after].map((anchor) => (
               <Button
                 key={anchor.side}
                 size="row-compact"
@@ -256,20 +281,19 @@ function StageLinks({
         </div>
       );
     }
+    const action = compare ? labels.compare : versionName(source.side, labels);
     return (
       <Button
         key={`${source.side}:${location}`}
         size="row-compact"
         variant="ghost"
         className="min-h-8 max-w-full flex-1 gap-1 px-1 text-foreground"
-        aria-label={`${versionName(source.side, labels)} · ${location}`}
+        aria-label={`${action} · ${location}`}
         onClick={() => open(source)}
       >
         {inline ? null : <FileCode aria-hidden className="size-3.5 shrink-0" />}
         <span className="min-w-0 text-caption [overflow-wrap:anywhere]">
-          {inline ? (
-            <span className="text-muted-foreground">{versionName(source.side, labels)} · </span>
-          ) : null}
+          {inline ? <span className="text-muted-foreground">{action} · </span> : null}
           <span className="font-mono underline">{location}</span>
         </span>
       </Button>
@@ -285,6 +309,7 @@ function FlowSide({
   toggle,
   labels,
   open,
+  canCompareSources,
 }: {
   side: FlowView;
   paired: boolean;
@@ -293,6 +318,7 @@ function FlowSide({
   toggle: (key: string) => void;
   labels: FlowLabels;
   open: OpenSource | undefined;
+  canCompareSources: CanCompareSources | undefined;
 }) {
   const { rows, routes, laneCount } = layout;
   const shown = routes.filter((route) => present(route.change, side));
@@ -379,15 +405,7 @@ function FlowSide({
                   {stage.number}
                 </span>
                 <span className="min-w-0 flex-1 basis-[min(5rem,75%)] text-body" style={weight}>
-                  {inline && stage.change === 'changed' ? (
-                    <ComparedText
-                      before={stageLabel(stage, 'base', labels)}
-                      after={stageLabel(stage, 'head', labels)}
-                      labels={labels}
-                    />
-                  ) : (
-                    stageLabel(stage, side, labels)
-                  )}
+                  {stageText(stage, side, labels)}
                 </span>
                 <Change change={stage.change} labels={labels} />
               </div>
@@ -399,7 +417,13 @@ function FlowSide({
               />
               {open && sources?.length ? (
                 <div className="mt-auto flex flex-col border-t border-border-subtle">
-                  <StageLinks sources={sources} open={open} labels={labels} inline={inline} />
+                  <StageLinks
+                    sources={sources}
+                    open={open}
+                    labels={labels}
+                    canCompareSources={canCompareSources}
+                    inline={inline}
+                  />
                 </div>
               ) : null}
             </div>
@@ -414,10 +438,12 @@ export function FlowComparison({
   block,
   labels,
   open,
+  canCompareSources,
 }: {
   block: DiagramDiffBlock;
   labels: FlowLabels;
   open: OpenSource | undefined;
+  canCompareSources?: CanCompareSources | undefined;
 }) {
   const graph = useMemo(() => comparisonGraph(block), [block]);
   const [focus, setFocus] = useState(
@@ -428,26 +454,36 @@ export function FlowComparison({
   const [selected, setSelected] = useState<FlowView>('both');
   const side = selected === 'both' && versions.length === 1 ? (versions[0] ?? 'both') : selected;
   const [zoom, setZoom] = useState(100);
-  const [widthRem, setWidthRem] = useState(0);
-  const narrow = widthRem > 0 && widthRem < 32 * Math.max(1, zoom / 100);
+  const [width, setWidth] = useState<'small' | 'compact' | 'paired'>('compact');
+  const narrow = width !== 'paired';
   const [scrollable, setScrollable] = useState(false);
-  const viewport = useCallback((element: HTMLElement | null) => {
-    if (!element) return;
-    const measure = () => {
-      const rem =
-        Number.parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16;
-      setWidthRem(element.clientWidth / rem);
-      setScrollable(
-        element.scrollHeight > element.clientHeight + 1 ||
-          element.scrollWidth > element.clientWidth + 1,
-      );
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
-  }, []);
+  const viewport = useCallback(
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      const measure = () => {
+        const rem =
+          Number.parseFloat(getComputedStyle(element.ownerDocument.documentElement).fontSize) || 16;
+        const available = element.clientWidth / rem;
+        setWidth(
+          !available || available >= 32 * Math.max(1, zoom / 100)
+            ? 'paired'
+            : available < 10
+              ? 'small'
+              : 'compact',
+        );
+        setScrollable(
+          element.scrollHeight > element.clientHeight + 1 ||
+            element.scrollWidth > element.clientWidth + 1,
+        );
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(element);
+      if (element.firstElementChild) observer.observe(element.firstElementChild);
+      return () => observer.disconnect();
+    },
+    [zoom],
+  );
   const showZoom = zoom !== 100 || scrollable || graph.stages.size > 3 || graph.links.size > 2;
   const layout = useMemo(() => comparisonRows(graph, focus, expanded), [graph, focus, expanded]);
   const toggle = (key: string) =>
@@ -476,7 +512,7 @@ export function FlowComparison({
             <div
               className={cn(
                 'flex max-w-full flex-auto gap-1 rounded-lg bg-muted p-0.5',
-                widthRem < 10 && 'flex-col',
+                width === 'small' && 'flex-col',
               )}
             >
               {choices.map((part) => (
@@ -588,13 +624,18 @@ export function FlowComparison({
                 labels={labels}
                 toggle={toggle}
                 open={open}
+                canCompareSources={canCompareSources}
               />
             ))}
           </div>
         </div>
       </section>
       {open && graph.sources.size ? null : (
-        <p className="m-0 text-caption text-muted-foreground">{labels.unlinked}</p>
+        <p className="m-0 text-caption text-muted-foreground">
+          {graph.sources.size && block.provenance.kind === 'agent_summary'
+            ? labels.checkInBrief
+            : labels.unlinked}
+        </p>
       )}
     </div>
   );

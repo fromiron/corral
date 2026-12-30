@@ -27,7 +27,7 @@ import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useExternalAgents } from '../automation.ts';
 import type { BriefTarget } from '../briefAnchor.ts';
-import { chatEdit, confirmedEditChecks } from '../briefChat.ts';
+import { chatEdit, type EditChecks, editChecks } from '../briefChat.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
@@ -487,20 +487,17 @@ export const RunCard = memo(function RunCard({
     ended &&
     !revised &&
     ['failed', 'cancelled', 'interrupted'].includes(run.status);
+  const { bundle } = result;
   const edit =
     revised || review.answer || readWithin?.length
       ? null
-      : chatEdit(entry, run, current.work, result.bundle);
-  const resultRow = (answerActions?: ReactNode, checkIds?: readonly string[]) =>
+      : chatEdit(entry, run, current.work, bundle);
+  const resultRow = (checks: EditChecks | null = null, answerActions?: ReactNode) =>
     ended && sessionId ? (
       <RunResult
         edit={edit}
         answerActions={answerActions}
-        checksPassed={
-          answerActions && result.bundle
-            ? confirmedEditChecks(result.bundle, entry, current.work, checkIds)
-            : 0
-        }
+        editChecks={checks}
         outcome={outcome}
         workRound={run.work || revised ? run.round : undefined}
         result={result}
@@ -539,7 +536,17 @@ export const RunCard = memo(function RunCard({
         live={!ended}
         listedPresence={runPresence(run, [], [])}
         changesBelow={countsChangedFiles(result)}
-        compactResult={edit ? resultRow : undefined}
+        compactResult={
+          edit && bundle
+            ? (selection) => {
+                const checks = editChecks(bundle, entry, current.work, selection);
+                return {
+                  canFold: checks.state === 'pass' || checks.state === 'unconfigured',
+                  render: (actions) => resultRow(checks, actions),
+                };
+              }
+            : undefined
+        }
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
         onPanel={onPanel}

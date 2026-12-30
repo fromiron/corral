@@ -30,7 +30,7 @@ import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import type { BriefTarget, CriterionTarget } from './briefAnchor.ts';
-import type { ChatEdit } from './briefChat.ts';
+import type { ChatEdit, EditChecks } from './briefChat.ts';
 import { CheckChanges } from './CheckChanges.tsx';
 import { touchTarget } from './CheckPreparation.tsx';
 import { useRunSetup } from './CheckSetup.tsx';
@@ -83,6 +83,40 @@ function ToneMark({ tone }: { tone: CheckTone }) {
   return <Mark aria-hidden size={12} className={cn('shrink-0', toneClass[tone])} />;
 }
 
+function EditCheckStatus({ checks }: { checks: EditChecks }) {
+  const chat = useTranslations('BriefChat');
+  const verdict = useTranslations('RunVerdict');
+  const result = useTranslations('RunResult.checks');
+  const status =
+    checks.state === 'unconfigured'
+      ? verdict('unconfigured')
+      : checks.state === 'not_run'
+        ? verdict('notRun')
+        : checks.state === 'partial'
+          ? verdict('evaluated', { passed: checks.passed, total: checks.total })
+          : result(checks.state, { count: checks.count });
+  const label = chat('runChecks', { status });
+  const uncertain = checks.state === 'unconfirmed' || checks.state === 'partial';
+  return (
+    <span
+      data-testid="run-result-check-status"
+      role="status"
+      aria-live="off"
+      aria-label={label}
+      title={label}
+      className={cn(
+        'inline-flex min-w-0 items-center gap-1 px-1 tabular-nums',
+        uncertain ? 'text-warning' : 'text-muted-foreground',
+      )}
+    >
+      <ToneMark tone={checks.state === 'pass' ? 'pass' : uncertain ? 'open' : 'waiting'} />
+      <span aria-hidden className="min-w-0 wrap-anywhere">
+        {status}
+      </span>
+    </span>
+  );
+}
+
 export function useRunResult(sessionId: string | null, runId: string, settled: string) {
   const checks = useChecksVersion();
   const [retry, setRetry] = useState(0);
@@ -132,7 +166,7 @@ function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: 
 export function RunResult({
   edit,
   answerActions,
-  checksPassed = 0,
+  editChecks = null,
   outcome = null,
   workRound,
   checksAbove = false,
@@ -149,7 +183,7 @@ export function RunResult({
 }: {
   edit?: ChatEdit | null;
   answerActions?: ReactNode;
-  checksPassed?: number;
+  editChecks?: EditChecks | null;
   outcome?: WorkOutcome | null;
   workRound?: number | undefined;
   checksAbove?: boolean;
@@ -237,6 +271,10 @@ export function RunResult({
   }
   const { verdict } = bundle;
   const compact = edit && bundle.changes.kind === 'snapshot' ? bundle.changes : null;
+  const compactOutcome =
+    outcome && (editChecks?.state === 'partial' || editChecks?.state === 'unconfirmed')
+      ? { ...outcome, note: null }
+      : outcome;
   const guided = latest && briefed && bundle.sessionReview?.guide === true;
   const review = async (button: HTMLElement, criterion?: CriterionTarget, evidence = false) => {
     if (criterion && (bundle.source !== 'worktree' || !bundle.target))
@@ -324,7 +362,7 @@ export function RunResult({
       workRound={workRound}
       lead={!!outcome}
       stateShown={!!outcome || !workRound || bundle.verdict.runStatus !== 'succeeded'}
-      checksShown={checksAbove}
+      checksShown={checksAbove || !!editChecks}
     />
   ) : (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -395,12 +433,7 @@ export function RunResult({
               {chat('history')}
             </Button>
           ) : null}
-          {checksPassed ? (
-            <span className="inline-flex min-w-0 items-center gap-1 px-1 text-muted-foreground tabular-nums">
-              <ToneMark tone="pass" />
-              {t('checks.pass', { count: checksPassed })}
-            </span>
-          ) : null}
+          {editChecks ? <EditCheckStatus checks={editChecks} /> : null}
           <Tooltip content={identity('details')}>
             <Button
               data-testid="run-result-line"
@@ -498,7 +531,11 @@ export function RunResult({
             {compact ? (
               <>
                 <div className={ROW_LINE}>
-                  {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
+                  {compactOutcome ? (
+                    <OutcomeWords outcome={compactOutcome}>{line}</OutcomeWords>
+                  ) : (
+                    line
+                  )}
                   {edit === 'typo' ? briefAction : null}
                   {outcome?.actions}
                 </div>

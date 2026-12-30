@@ -25,6 +25,7 @@ export const defaultFlowLabels = {
   zoomOut: 'Zoom out',
   resetZoom: 'Reset zoom',
   unlinked: 'No verified links to changed lines.',
+  checkInBrief: 'Open the Brief to check which lines match this diagram.',
 };
 export type FlowLabels = typeof defaultFlowLabels;
 

@@ -444,6 +444,7 @@
     "zoomOut": "축소",
     "resetZoom": "원래 크기로 보기",
     "unlinked": "실제 변경 줄과 연결된 링크가 없습니다.",
+    "checkInBrief": "브리프에서 이 도표와 일치하는 변경 줄을 확인할 수 있어요.",
     "pinnedBase": "비교한 Base {base}의 읽기 전용 파일입니다.",
     "baseUnavailable": "비교한 Base의 파일을 확인하지 못했습니다.",
     "diagramHint": "파일과 줄 번호를 선택하면 비교 시점의 내용을 볼 수 있습니다."
@@ -736,6 +737,7 @@
     "truncated": "수신된 앞부분만 남아 있습니다."
   },
   "Markdown": {
+    "unsupportedVisual": "시각 자료를 표시할 수 없습니다. 원본 코드 보기",
     "imageNotLoaded": "이미지를 불러오지 않음: {alt} ({host})",
     "image": "이미지"
   },
@@ -2242,6 +2244,7 @@
     "discussQuestion": "첨부한 변경 의견을 작업에 넘기기 전에 함께 봐 주세요. 어떤 의견을 반영하고 어떤 것을 빼거나 바꾸면 좋을지 이유와 함께 알려 주세요."
   },
   "BriefChat": {
+    "runChecks": "이 실행에서 변경한 내용 · {status}",
     "view": "브리프 보기",
     "screens": "브리프 보기 · 화면 비교",
     "files": "변경 파일 {count, number}",
@@ -5506,6 +5509,7 @@
     "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "BriefCapture": {
+    "comparisonReady": "변경 전후 화면 비교",
     "again": "{name} 다시 캡처",
     "expand": "화면 비교 크게 보기",
     "legend": "같은 픽셀은 검은색으로, 달라진 픽셀은 색으로 표시합니다.",
@@ -5516,7 +5520,14 @@
     "reading": "미리보기 명령을 찾는 중…",
     "refresh": "다시 찾기",
     "readFailed": "미리보기 명령을 읽지 못했습니다. 워크트리를 확인한 뒤 다시 시도해 주세요.",
-    "noCandidates": "미리보기 명령을 찾지 못했습니다. 프로젝트 설정에서 미리보기 서비스를 등록한 뒤 다시 찾아보세요.",
+    "noCandidates": "실행할 미리보기를 찾지 못했습니다. 설치가 필요 없거나 의존성을 직접 준비하는 미리보기 서비스를 프로젝트 설정에 등록하세요.",
+    "packageSetup": "npm·Yarn·pnpm 프로젝트의 설치 조건",
+    "packageConditions": "임시 사본에는 패키지가 설치되어 있지 않습니다. 변경 전후 모두 루트 package.json에 pnpm 12의 정확한 버전을 지정하고 pnpm-lock.yaml을 Git으로 관리하면 Corral이 의존성을 준비합니다. npm이나 Yarn을 쓴다면 미리보기 서비스에서 설치를 처리해야 합니다.",
+    "wholeOnly": "새 화면을 캡처하려면 아래에서 대화 전체 변경 보기를 선택하세요. 대화를 시작할 때의 파일과 현재 작업 사본을 비교합니다.",
+    "preparationRefused": {
+      "runtime_unavailable": "pnpm 12 실행 파일을 확인하지 못했습니다. 변경 전후의 package.json에 지정된 버전이 각각 설치되어 있는지 확인하세요.",
+      "preparation_inputs_unsupported": "미리보기에 필요한 의존성을 준비하지 못했습니다. 변경 전후의 pnpm 12 설정과 Git에서 추적하는 pnpm-lock.yaml을 확인하세요."
+    },
     "stale": "파일이나 미리보기 설정이 바뀌었습니다. 새로고침한 뒤 명령을 다시 확인해 주세요.",
     "denied": "여기서는 미리보기를 실행할 수 없습니다. 워크트리와 프로젝트 권한을 확인해 주세요.",
     "trustRequired": "변경 전후의 저장소 명령과 실행에 쓰는 파일을 검토한 뒤 다시 시도해 주세요.",
@@ -5622,6 +5633,7 @@
     "settingsSaved": "미리보기 설정을 저장했습니다."
   },
   "BriefChange": {
+    "sourceText": "코드에 적힌 문구",
     "heading": "달라진 점",
     "observed": "실제 캡처",
     "measured": "실측",
@@ -5644,6 +5656,8 @@
     "sourcePair": "이 비교에 기록된 변경 전후 코드",
     "incomplete": "실행이 끝까지 진행되지 않았습니다. 남아 있는 변경만 표시합니다.",
     "combined": "통합 결과",
+    "recentEdits": "최근 변경의 실행별 브리프",
+    "recordedEdit": "실행 #{number}",
     "capture": "화면 비교",
     "reviewDetails": "검사 및 검토 기록",
     "setup": "비교 및 검토 설정",
@@ -9164,6 +9178,7 @@
     "proposalsWaiting": "검토 대기 {count, number}개",
     "proposalsDone": "정리함 {count, number}개",
     "runHeading": "실행 #{number, number}의 근거",
+    "currentChecks": "현재 등록된 검사 · {status}",
     "notRun": "검사 미실행",
     "earlierChecks": "이전 버전만 검사함",
     "newFindings": "{count, plural, =0 {구조 검사 새 지적 없음} other {구조 검사 새 지적 #개}}",

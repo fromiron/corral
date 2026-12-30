@@ -75,6 +75,7 @@ export function useVisualBlockLabels(): VisualBlockLabels {
         zoomOut: flow('zoomOut'),
         resetZoom: flow('resetZoom'),
         unlinked: flow('unlinked'),
+        checkInBrief: flow('checkInBrief'),
       },
       diagramSummary: (title, changes) => {
         const parts = CHANGES.filter((change) => changes[change] > 0).map((change) =>
@@ -91,12 +92,14 @@ export function AnswerBlocks({
   blocks,
   openFile,
   openSource,
+  canCompareSources,
   featured = false,
 }: {
   blocks: readonly VisualBlock[];
   featured?: boolean;
   openFile?: ((path: string, line?: number) => Promise<void> | void) | undefined;
   openSource?: ((anchor: SourceAnchor) => Promise<void> | void) | undefined;
+  canCompareSources?: ((before: SourceAnchor, after: SourceAnchor) => boolean) | undefined;
 }) {
   const t = useTranslations('VisualBlocks');
   const labels = useVisualBlockLabels();
@@ -129,7 +132,12 @@ export function AnswerBlocks({
     <div className="flex min-w-0 flex-col gap-2">
       {only?.kind === 'diagram_diff' ? (
         featured && only.view && only.provenance.kind === 'agent_summary' && labels.flow ? (
-          <FlowComparison block={only} labels={labels.flow} open={open} />
+          <FlowComparison
+            block={only}
+            labels={labels.flow}
+            open={open}
+            canCompareSources={canCompareSources}
+          />
         ) : (
           <DiagramDiff block={only} labels={labels} onOpenSource={open} onOpenFile={onOpenFile} />
         )

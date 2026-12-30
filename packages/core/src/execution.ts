@@ -39,6 +39,14 @@ export const SESSION_ADVISOR_PROMPT = [
   'Work from the supplied question and authorized reads. Identify uncertainty explicitly and answer in the language of the question.',
 ].join('\n');
 
+const ACP_CHANGE_DIAGRAM = [
+  'You may append one diagram to this reply if it clarifies a flow or architecture change. Without exact changed Git lines, use prose only.',
+  '```corral-visual',
+  '{"kind":"diagram_diff","view":"flow","title":"…","nodes":[{"nodeId":"a","change":"changed","beforeLabel":"…","label":"…"}],"edges":[],"fileBindings":[{"nodeId":"a","path":"<repo-relative path>","side":"head","line":1}],"provenance":{"kind":"agent_summary"}}',
+  '```',
+  'Use added, removed, changed or unchanged for node and edge change. Cite 1-based lines on base for deletions and head for additions. Edges use from and to node IDs.',
+].join('\n');
+
 function workspaceNote(workspace: SessionFiles): string {
   if (workspace.mode === 'copy')
     return "You work in this session's working copy. Read files before relying on or changing them.";
@@ -114,7 +122,10 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
     !context.aside &&
     !context.evaluation
       ? [
-          'When useful, include one optional diagram_diff JSON block in a corral-visual fence in your reply (see corral-visual-blocks). Only diagram flows or dependencies you can cite to exact changed Git lines.',
+          'After editing, start with one short sentence about what changed and another about its visible effect if known. Flag failures, risks and decisions up front.',
+          external
+            ? ACP_CHANGE_DIAGRAM
+            : 'If corral-visual-blocks is available, you may use it for one diagram_diff in a corral-visual fence when it clarifies a flow or dependency change tied to exact changed Git lines. Otherwise use prose.',
         ]
       : []),
     ...(context.advisor

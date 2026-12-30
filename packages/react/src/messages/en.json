@@ -444,6 +444,7 @@
     "zoomOut": "Zoom out",
     "resetZoom": "Reset zoom",
     "unlinked": "No verified links to changed lines.",
+    "checkInBrief": "Open the Brief to check which lines match this diagram.",
     "pinnedBase": "Read-only file from the compared Base {base}.",
     "baseUnavailable": "The file from the compared Base could not be verified.",
     "diagramHint": "Select a file and line to read the version shown."
@@ -736,6 +737,7 @@
     "truncated": "Only the received prefix is available."
   },
   "Markdown": {
+    "unsupportedVisual": "This visual can’t be displayed. View source code",
     "imageNotLoaded": "Image not loaded: {alt} ({host})",
     "image": "image"
   },
@@ -2242,6 +2244,7 @@
     "discussQuestion": "Please look at the attached review comments before they go to the work. Which should we apply, and which should be dropped or changed?"
   },
   "BriefChat": {
+    "runChecks": "Changes from this run · {status}",
     "view": "View Brief",
     "screens": "View Brief · Screen comparison",
     "files": "{count, plural, one {# changed file} other {# changed files}}",
@@ -5506,6 +5509,7 @@
     "runConfirmedDetail": "The agent confirmed this setting when a Corral run asked for it."
   },
   "BriefCapture": {
+    "comparisonReady": "Compare captured screens",
     "again": "Capture {name} again",
     "expand": "Expand comparison",
     "legend": "Black areas match. Color shows where pixels differ.",
@@ -5516,7 +5520,14 @@
     "reading": "Looking for preview commands…",
     "refresh": "Refresh options",
     "readFailed": "Couldn’t read preview commands. Check the worktree and try again.",
-    "noCandidates": "No preview command found. Register a preview service in project settings, then refresh the options.",
+    "noCandidates": "No supported preview found. In project settings, register a standalone preview or a service that prepares its own dependencies.",
+    "packageSetup": "Package setup for npm, Yarn and pnpm",
+    "packageConditions": "Temporary copies have no installed packages. Corral can install dependencies for framework scripts when both versions pin an exact pnpm 12 release in package.json and track pnpm-lock.yaml at the root. For npm or Yarn, your preview service handles installation.",
+    "wholeOnly": "A capture compares the entire conversation, from the initial files to the current copy. Choose View all changes below to capture screens.",
+    "preparationRefused": {
+      "runtime_unavailable": "Corral couldn’t verify the pnpm 12 executable. Check that the exact release specified in each version’s package.json is installed.",
+      "preparation_inputs_unsupported": "Corral couldn’t prepare the preview dependencies. Check the pnpm 12 settings and the tracked pnpm-lock.yaml in both versions."
+    },
     "stale": "The files or preview settings changed. Refresh and review the command again.",
     "denied": "This preview can’t run here. Check the worktree and project permissions.",
     "trustRequired": "Review the repository commands and inputs for both versions before you try again.",
@@ -5622,6 +5633,7 @@
     "settingsSaved": "Preview settings saved."
   },
   "BriefChange": {
+    "sourceText": "Text in source",
     "heading": "What changed",
     "observed": "Captured screens",
     "measured": "Measured",
@@ -5644,6 +5656,8 @@
     "sourcePair": "Before and after code from this comparison",
     "incomplete": "The run did not finish. Only the changes it left are shown.",
     "combined": "Combined changes",
+    "recentEdits": "Briefs for recent edits",
+    "recordedEdit": "Run #{number}",
     "capture": "Screen comparison",
     "reviewDetails": "Checks and review",
     "setup": "Comparison and review settings",
@@ -9164,6 +9178,7 @@
     "proposalsWaiting": "{count, number} to review",
     "proposalsDone": "{count, number} settled",
     "runHeading": "Evidence from Run #{number, number}",
+    "currentChecks": "Checks currently registered · {status}",
     "notRun": "Checks not run",
     "earlierChecks": "Checked an earlier version",
     "newFindings": "{count, plural, =0 {No new structural findings} one {# new structural finding} other {# new structural findings}}",

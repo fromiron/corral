@@ -273,6 +273,15 @@ export function SafeMarkdown({
   if (parts.length === 1 && only?.kind === 'markdown') return prose(only.text);
   const part = (item: AnswerPart) => {
     if (item.kind === 'markdown') return prose(item.text);
+    if (item.kind === 'unsupportedVisual')
+      return (
+        <details>
+          <summary className="cursor-pointer py-1 text-caption text-muted-foreground">
+            {t('unsupportedVisual')}
+          </summary>
+          {prose(item.source)}
+        </details>
+      );
     if (item.kind === 'canvas') return host.canvas ? host.canvas(item.html) : prose(item.source);
     return (
       <Suspense

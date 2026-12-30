@@ -255,6 +255,21 @@ describe('visual blocks in an answer (chat-widgets-contract §2.1, VIS-07/08)', 
     expect(view.getByRole('heading', { name: 'Chart 4', hidden: true })).not.toBeVisible();
   });
 
+  it('keeps an unsupported visual as inspectable source without burying the next step', async () => {
+    const json = { kind: 'flow', nodes: [{ id: 'cart', label: '장바구니' }] };
+    const view = shown(
+      `수정했습니다.\n\n${fence(json)}\n\n배포 전에 이전 데이터를 확인하세요.`,
+      {},
+      'ko',
+    );
+    const code = view.container.querySelector('pre code');
+    expect(view.getByText('배포 전에 이전 데이터를 확인하세요.')).toBeVisible();
+    expect(code).toHaveTextContent(JSON.stringify(json));
+    expect(code).not.toBeVisible();
+    await userEvent.click(view.getByText('시각 자료를 표시할 수 없습니다. 원본 코드 보기'));
+    expect(code).toBeVisible();
+  });
+
   it('speaks the reader’s language', async () => {
     const view = shown(fence(observedChart), {}, 'ko');
     expect(await view.findByText(ko.Provenance.agentSummary)).toBeInTheDocument();

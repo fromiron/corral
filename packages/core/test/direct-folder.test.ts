@@ -41,7 +41,13 @@ describe('direct folder for the conversation lead', () => {
       const task = { ...base, choice };
       const writer = mainAgent(task, copy);
       expect(writer.prompt).toContain('corral-visual');
+      expect(writer.prompt).toContain('what changed');
+      expect(writer.prompt).toContain('visible effect');
       expect(writer.prompt).toContain('diagram_diff');
+      if (!choice.externalAgent) {
+        expect(writer.prompt).toMatch(/corral-visual-blocks.*prose/i);
+        expect(writer.prompt).not.toContain('```corral-visual');
+      }
       expect(mainAgent({ ...task, taskScope: 'review_only' }, copy).prompt).not.toContain(
         'diagram_diff',
       );
@@ -51,6 +57,8 @@ describe('direct folder for the conversation lead', () => {
       expect(mainAgent(task, { workspace: { mode: 'direct' } }).prompt).not.toContain(
         'diagram_diff',
       );
+      expect(mainAgent(task).prompt).not.toContain('diagram_diff');
+      expect(mainAgent(task, { ...copy, aside: true }).prompt).not.toContain('diagram_diff');
       expect(mainAgent(task, { ...copy, evaluation: true }).prompt).not.toContain('diagram_diff');
     }
   });

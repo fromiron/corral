@@ -1,5 +1,11 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
-import { canReadArtifactBody, pendingInteractions, type RunProjection } from '@corral/core';
+import {
+  canReadArtifactBody,
+  editSummary,
+  pendingInteractions,
+  type RunProjection,
+  type RunSnapshot,
+} from '@corral/core';
 import {
   buildTurnProcess,
   executionViewPresence,
@@ -62,7 +68,6 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { useServices } from '../services.tsx';
 import { agentSummary } from './agentSummary.ts';
 import { BranchDraftAction } from './BranchDraftAction.tsx';
-import { editSummary } from './briefChat.ts';
 import { holdPointer } from './ChatView.tsx';
 import { touchTarget } from './CheckPreparation.tsx';
 import { callChanges } from './callChanges.ts';
@@ -222,7 +227,12 @@ export function RunMessage({
   listedPresence?: Presence;
   readSkillBody?: ReadSkillBody;
   changesBelow?: boolean;
-  compactResult?: ((actions?: ReactNode, checkIds?: readonly string[]) => ReactNode) | undefined;
+  compactResult?:
+    | ((selection: RunSnapshot['checks']) => {
+        canFold: boolean;
+        render: (actions?: ReactNode) => ReactNode;
+      })
+    | undefined;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -368,6 +378,7 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
+  const compact = compactResult?.(state.snapshot?.checks);
   const say = useSimulatedText(projection?.mode);
   const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
@@ -397,7 +408,7 @@ export function RunMessage({
         tail={
           <>
             <RunTail />
-            {compactResult?.()}
+            {compact?.render()}
           </>
         }
       >
@@ -758,7 +769,7 @@ export function RunMessage({
     const shownBlocks = shownResults.filter((result) => !inline(result));
     const tailText = tailResult ? textOf(tailResult) : undefined;
     const summary =
-      compactResult &&
+      compact?.canFold &&
       tailResult &&
       projection.runId === runId &&
       projection.status === 'succeeded' &&
@@ -966,8 +977,8 @@ export function RunMessage({
         }
         tail={
           // What waits on the person comes right under the last step; no line is held between them.
-          working && interactions.length ? null : joined && compactResult ? (
-            compactResult(resultActions, state.snapshot?.checks?.checkIds)
+          working && interactions.length ? null : joined && compact ? (
+            compact.render(resultActions)
           ) : (
             <>
               <RunTail values={tailValues}>
@@ -1013,7 +1024,7 @@ export function RunMessage({
                   </span>
                 ) : null}
               </RunTail>
-              {compactResult?.()}
+              {compact?.render()}
             </>
           )
         }
@@ -1348,7 +1359,7 @@ function ReplyText({
   const t = useTranslations('BriefChat');
   const id = useId();
   const [expanded, setExpanded] = useRemembered(
-    `corral:chat-answer:v1:${runId}:${modelCallId ?? 'final'}`,
+    excerpt ? `corral:chat-answer:v1:${runId}:${modelCallId ?? 'final'}` : null,
     false,
   );
   const body = <SafeMarkdown text={excerpt && !expanded ? excerpt : text} size="chat" />;

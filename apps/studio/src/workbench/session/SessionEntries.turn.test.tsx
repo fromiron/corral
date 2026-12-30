@@ -716,6 +716,83 @@ it('shows a short edit result, keeps the original for copy, quote and branch, an
   );
 });
 
+it.each([
+  ['Can you fix the review page?', 'Fixed the review page spacing.'],
+  ['Update review page spacing.', 'Updated the review page spacing.'],
+  ['Could you please fix the checkout button?', opening],
+  ['리뷰 페이지의 불필요한 여백을 제거해 줘', '불필요한 여백을 제거했습니다.'],
+  ['리뷰 화면의 버튼을 고쳐 줄래요？', '버튼의 위치를 고쳤습니다.'],
+  ['대기 시간을 1.5초로 늘려줘.', '재시도 대기 시간을 1.5초로 늘렸습니다.'],
+  ['Increase the retry delay to 1.5 seconds.', 'Increased the retry delay to 1.5 seconds.'],
+])('shows the original change sentence for a direct edit request: %s', async (text, sentence) => {
+  savedEdit(`${sentence}\n\n${detail}`);
+  const f = await show(entry({ text }));
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toBe(sentence);
+  const expand = f.button('Full answer');
+  expect(expand?.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => expand?.click());
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain(detail);
+});
+
+it('keeps the effect and details in the full answer when the first sentence describes the edit', async () => {
+  savedEdit(`${opening} ${detail}\n\nCheckout tests passed.`);
+  const f = await show(entry({ text: editRequestText }));
+  const body = () => f.container.querySelector('[data-reply-body]')?.textContent;
+  expect(body()).toBe(opening);
+  await act(async () => f.button('Full answer')?.click());
+  expect(body()).toContain(detail);
+});
+
+it('keeps the complete short edit and its copy, branch and Brief controls together', async () => {
+  const reply = 'Updated the checkout total. A 54,000 won order now ships free.';
+  savedEdit(reply);
+  const f = await show(entry({ text: editRequestText }));
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toBe(reply);
+  const actions = f.button('View Brief')?.closest('[data-chat-part="tail"]');
+  expect(actions?.contains(f.button('Branch here') ?? null)).toBe(true);
+  expect(
+    actions?.querySelector(`button[aria-label="${messages.MessageBody.copyMessage}"]`),
+  ).toBeTruthy();
+});
+
+it('keeps a deployment command and the assumed default visible after a successful edit', async () => {
+  savedEdit(
+    '주문 조회 쿼리를 개선했습니다.\n\n배포 전에 `npm run db:migrate`를 실행하세요. `channel` 컬럼의 기본값은 0으로 가정했습니다.',
+  );
+  const f = await show(entry({ text: '주문 조회 쿼리를 개선해 줘.' }));
+  const body = f.container.querySelector('[data-reply-body]')?.textContent;
+  expect(body).toContain('npm run db:migrate');
+  expect(body).toContain('기본값은 0으로 가정했습니다');
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it('puts a final change diagram in Brief but never folds a follow-up instruction below it', async () => {
+  const diagram = [
+    '~~~corral-visual',
+    JSON.stringify({
+      kind: 'diagram_diff',
+      title: 'Checkout',
+      provenance: { kind: 'agent_summary' },
+      view: 'flow',
+      nodes: [{ nodeId: 'pay', label: 'Pay', change: 'added' }],
+      edges: [],
+      fileBindings: [{ nodeId: 'pay', path: 'src/app.ts', line: 1, side: 'head' }],
+    }),
+    '~~~',
+  ].join('\n');
+  const reply = `${opening}\n\n${diagram}`;
+  savedEdit(reply);
+  const f = await show(entry({ text: editRequestText }));
+  expect(f.button('Full answer')?.getAttribute('aria-expanded')).toBe('false');
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toBe(opening);
+  savedEdit(reply + '\n\nRun the migration before deployment.');
+  await f.render();
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain(
+    'Run the migration',
+  );
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
 it('opens a saved guide only while this answer is the current comparison', async () => {
   savedEdit(report, {
     sessionReview: { check: null, integration: null, pullRequest: null, guide: true },
@@ -909,11 +986,131 @@ it('reports the number of confirmed checks next to the compact edit actions in K
   expect(row?.querySelector('[aria-expanded="false"]')).toBeTruthy();
 });
 
-it.each<[string, RunResultBundle['checks'], string[]]>([
+const checkStatus = (container: HTMLElement) =>
+  container.querySelector('[data-testid="run-result-check-status"]');
+
+it('distinguishes unconfigured checks from reports on the final files of this run', async () => {
+  fixture.locale = 'ko';
+  savedEdit();
+  const f = await show(checkedRequest());
+  expect(checkStatus(f.container)?.textContent).toBe('검사 미설정');
+  const automatic = { match: 'end_tree', qualifiesForRunEnd: false } as const;
+  checkedEdit([bundleCheck('lint', 'pass', automatic), bundleCheck('types', 'pass', automatic)]);
+  await f.render();
+  const status = checkStatus(f.container);
+  expect(status?.textContent).toBe('검사 2개 통과');
+  expect(status?.getAttribute('aria-label')).toBe('이 실행에서 변경한 내용 · 검사 2개 통과');
+  expect(status?.getAttribute('title')).toBe(status?.getAttribute('aria-label'));
+});
+
+it('counts each confirmed check once and leaves the full answer visible for a missing report', async () => {
+  fixture.locale = 'ko';
+  const check = bundleCheck('checkout', 'pass');
+  checkedEdit([check, { ...check, verificationId: 'retry' }], 1);
+  const f = await show(checkedRequest(check.commandId, 'command_layout'));
+  expect(checkStatus(f.container)?.textContent).toBe('검사 1/2개 통과');
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain(detail);
+  await act(async () => f.button('실행 상세')?.click());
+  expect(f.container.querySelector('[data-testid="run-result-files"]')).toBeTruthy();
+  expect(f.container.textContent).not.toContain('검사 통과');
+});
+
+it('resolves a skipped check only with a later matching report for the final files', async () => {
+  const check = bundleCheck('layout', 'pass', { match: 'end_tree', qualifiesForRunEnd: false });
+  const bundle = checkedEdit([{ ...check, matchesQueue: false }]);
+  if (!bundle.verdict) throw new Error('missing verdict');
+  bundle.verdict.checks = { kind: 'not_run', unconfirmed: 1 };
+  bundle.checkQueue = [
+    {
+      commandId: check.commandId,
+      name: check.name,
+      state: 'skipped',
+      reason: 'start_failed',
+      attempts: 1,
+    },
+  ];
+  const f = await show(checkedRequest());
+  const line = f.container.querySelector('[data-testid="run-result-line"]');
+  expect(line?.textContent).toContain('1 check not confirmed');
+  expect(line?.textContent).toContain('could not start');
+  expect(f.button('Full answer')).toBeUndefined();
+  const retried = checkedEdit([check]);
+  retried.checkQueue = bundle.checkQueue;
+  await f.render();
+  expect(f.container.querySelector('[data-testid="run-result"]')?.textContent).toContain(
+    '1 check passed',
+  );
+  expect(f.container.textContent).not.toContain('could not start');
+});
+
+it('keeps missing reports in the count even when the rollup has no check results', async () => {
+  const bundle = savedEdit();
+  if (!bundle.verdict) throw new Error('missing verdict');
+  bundle.verdict.checks = { kind: 'not_run' };
+  const f = await show(checkedRequest('command_checkout', 'command_layout'));
+  expect(f.container.querySelector('[data-testid="run-result"]')?.textContent).toContain(
+    '2 checks not confirmed',
+  );
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it('does not lose an unconfirmed check when its individual report is absent', async () => {
+  const check = bundleCheck('layout', 'pass');
+  const bundle = checkedEdit([check]);
+  if (bundle.verdict?.checks.kind !== 'evaluated') throw new Error('missing verdict');
+  bundle.verdict.checks.unconfirmed = 1;
+  const f = await show(checkedRequest(check.commandId));
+  const result = f.container.querySelector('[data-testid="run-result"]');
+  expect(result?.textContent).not.toContain('Checks passed');
+  expect(result?.textContent).toContain('1/2 checks passed');
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it('counts an automatic check alongside a different requested check only when both are confirmed', async () => {
+  const check = bundleCheck('checkout', 'pass');
+  const automatic = bundleCheck('layout', 'pass', { match: 'end_tree', qualifiesForRunEnd: false });
+  checkedEdit([check, automatic]);
+  const f = await show(checkedRequest(check.commandId));
+  expect(f.container.querySelector('[data-testid="run-result"]')?.textContent).toContain(
+    '2 checks passed',
+  );
+  checkedEdit([automatic]);
+  await f.render();
+  expect(checkStatus(f.container)?.textContent).toBe('1/2 checks passed');
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it('uses the saved selection even when the answer has a warning and no compact reply actions', async () => {
+  const { runSnapshot } = await import('@corral/testkit');
+  const check = bundleCheck('layout', 'pass', { match: 'end_tree', qualifiesForRunEnd: false });
+  (fixture.store as RunSessionStore).setState({
+    snapshot: {
+      ...runSnapshot(),
+      checks: {
+        projectId: 'project',
+        checkIds: [check.commandId],
+        revision: 1,
+        hash: 'a'.repeat(64),
+        lspServerIds: [],
+      },
+    },
+  });
+  checkedEdit([check], 1, `${report}\n\nWarning: check the order totals.`);
+  const f = await show(checkedRequest());
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain('Warning:');
+  expect(checkStatus(f.container)?.textContent).toBe('1 check not confirmed');
+  checkedEdit([bundleCheck('layout', 'pass', { configRevision: 2 })]);
+  await f.render();
+  expect(checkStatus(f.container)?.textContent).toBe('1 check not confirmed');
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it.each<[string, RunResultBundle['checks'], string[], string?]>([
   [
     'a missing required check',
     [bundleCheck('checkout', 'pass')],
     ['command_checkout', 'command_layout'],
+    '1/2 checks passed',
   ],
   ['a missing report', [], ['command_checkout']],
   [
@@ -938,9 +1135,11 @@ it.each<[string, RunResultBundle['checks'], string[]]>([
   ],
 ])(
   'does not give a compact pass hint for %s even when the count looks successful',
-  async (_case, checks, required) => {
+  async (_case, checks, required, status = '1 check not confirmed') => {
     checkedEdit(checks, 1);
     const f = await show(checkedRequest(...required));
+    expect(checkStatus(f.container)?.textContent).toBe(status);
+    expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain(detail);
     expect(f.container.querySelector('[data-chat-part="tail"]')?.textContent).not.toContain(
       'check passed',
     );
@@ -953,12 +1152,14 @@ it('does not give a compact pass hint when some checks lack a verdict or the ans
   if (bundle.verdict?.checks.kind !== 'evaluated') throw new Error('missing verdict');
   bundle.verdict.checks.unconfiguredSiblings = 1;
   const f = await show(checkedRequest(check.commandId));
+  expect(checkStatus(f.container)?.textContent).toBe('1/2 checks passed');
   expect(f.container.querySelector('[data-chat-part="tail"]')?.textContent).not.toContain(
     'check passed',
   );
   checkedEdit([check], 1, `${report}\n\nWarning: the checkout fix is incomplete.`);
   await f.render();
   expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain('Warning:');
+  expect(checkStatus(f.container)?.textContent).toBe('1 check passed');
   expect(f.container.querySelector('[data-chat-part="tail"]')?.textContent).not.toContain(
     'check passed',
   );
@@ -966,6 +1167,22 @@ it('does not give a compact pass hint when some checks lack a verdict or the ans
 
 it.each([
   ['question', 'How can I fix the layout?', report],
+  ['a request to review', 'Can you review the fix for the page?', report],
+  ['a request to verify', 'Can you make sure the review page fix works?', report],
+  ['an edit with no recorded verification', messages.Demo.request, report],
+  [
+    'an edit with no recorded verification in Korean',
+    '버튼을 수정하고 로그인 검사로 확인해 줘.',
+    report,
+  ],
+  ['a request for an explanation', 'Can you write an explanation of the review page fix?', report],
+  ['review and edit', 'Review page changes and fix broken links.', report],
+  ['a follow-up question', 'Can you fix the review page? Is mobile affected?', report],
+  ['an alternative', 'Can you fix the review page or is a rollback safer?', report],
+  ['edit and explain', 'Can you fix the review page and explain why it broke?', report],
+  ['a question in Korean', '리뷰 페이지의 여백을 제거해도 될까요?', report],
+  ['edit and review in Korean', '리뷰 페이지를 수정하고 리뷰해 줘.', report],
+  ['edit and analyze in Korean', '리뷰 페이지를 고치고 원인도 분석해 줄래요?', report],
   ['analysis', 'Analyze the layout and explain the fix.', report],
   ['advice on whether to edit', 'Tell me whether I should fix checkout.', report],
   ['an approval request', 'Approve the checkout change.', report],
@@ -977,14 +1194,28 @@ it.each([
   ['no test run', editRequestText, `${report}\n\nNo tests run.`],
   ['a nonzero test exit', editRequestText, `${report}\n\npnpm test exited with code 1.`],
   ['approval', '결제 버튼을 수정해 주세요.', `${report}\n\n배포하려면 승인이 필요합니다.`],
+  [
+    'a required follow-up after removing redundant space',
+    '리뷰 페이지의 불필요한 여백을 제거해 줘',
+    `불필요한 여백을 제거했습니다.\n\n${detail} 모바일은 추가 확인이 필요합니다.`,
+  ],
   ['failed checks', '결제 버튼을 수정해 주세요.', `${report}\n\n모바일 검사가 실패했습니다.`],
+  [
+    'an unresolved behavior',
+    '결제 버튼을 수정해 주세요.',
+    `${report}\n\n모바일에서는 동작하지 않습니다.`,
+  ],
   [
     'incomplete work',
     '결제 버튼을 수정해 주세요.',
     `${report}\n\n태블릿은 아직 확인하지 못했습니다.`,
   ],
   ['generic completion', editRequestText, `Fixed it.\n\n${detail}`],
+  ['a vague update', editRequestText, `Updated it as requested.\n\n${detail}`],
   ['generic completion in Korean', '결제 버튼을 고쳐 줘.', `수정했습니다.\n\n${detail}`],
+  ['a vague update in Korean', '결제 버튼을 고쳐 줘.', `요청대로 수정했습니다.\n\n${detail}`],
+  ['an uncertain change', editRequestText, `I may have fixed the button.\n\n${detail}`],
+  ['uncertainty in Korean', '결제 버튼을 고쳐 줘.', `버튼을 고쳤을 것 같습니다.\n\n${detail}`],
   ['analysis in the answer', editRequestText, `Here is how checkout works now.\n\n${detail}`],
   ['data loss', editRequestText, `${report}\n\nApplying this change deletes existing data.`],
   [
@@ -994,6 +1225,28 @@ it.each([
   ],
   ['a check still to run', '결제 버튼을 고쳐 줘.', `${report}\n\n모바일 검사는 실행 전입니다.`],
   ['an omitted check', '결제 버튼을 고쳐 줘.', `${report}\n\n모바일 검사는 생략했습니다.`],
+  [
+    'a migration',
+    editRequestText,
+    `${report}\n\nRun \`npm run db:migrate\` to apply the added column.`,
+  ],
+  [
+    'an assumption in a completed change',
+    editRequestText,
+    `${report}\n\n세율은 0으로 가정하고 계산을 추가했습니다.`,
+  ],
+  ['an environment change', editRequestText, `${report}\n\n환경 변수 이름을 변경했습니다.`],
+  ['a change to configuration', editRequestText, `${report}\n\nRenamed the configuration file.`],
+  ['an unclassified statement', editRequestText, `${report}\n\nThe tax rate is 0.`],
+  ['a past deletion', editRequestText, `${report}\n\n오래된 결제 이력을 삭제했습니다.`],
+  ['a past removal', editRequestText, `${report}\n\nRemoved the legacy auth fallback.`],
+  ['a settings change', editRequestText, `${report}\n\n인증 설정을 변경했습니다.`],
+  ['a table', editRequestText, `${report}\n\n| Screen | Width |\n| --- | --- |\n| Phone | 360 |`],
+  [
+    'an unsupported diagram',
+    editRequestText,
+    `${report}\n\n~~~corral-visual\n{"kind":"flow","nodes":[]}\n~~~`,
+  ],
 ])(
   'preserves every word of the answer for %s despite a file snapshot',
   async (_case, text, answer) => {
@@ -1076,26 +1329,12 @@ async function showRun(run: RunSummary) {
   return { container, onPanel };
 }
 
-it('uses the completed round’s own checks and opens the current Brief when both trees still match', async () => {
+function completedRound(
+  check: RunResultBundle['checks'][number],
+  changes: Partial<WorkRequest> = {},
+) {
   const final = runs[1];
   if (!final) throw new Error('missing run');
-  const check = bundleCheck('login', 'pass');
-  const bundle = savedEdit('Cleared the previous session on logout in `src/logout.ts`.', {
-    checks: [check],
-  });
-  if (!bundle.verdict || bundle.changes.kind !== 'snapshot') throw new Error('missing snapshot');
-  const file = bundle.changes.files[1];
-  if (!file) throw new Error('missing file');
-  bundle.changes.files = [{ ...file, path: 'src/logout.ts', additions: 1, deletions: 1 }];
-  bundle.verdict.changedFilesCount = 1;
-  bundle.verdict.usageCompleteness = 'simulated';
-  bundle.verdict.evidenceAuthority = 'simulated';
-  bundle.verdict.checks = {
-    kind: 'evaluated',
-    passed: 1,
-    evaluatedTotal: 1,
-    unconfiguredSiblings: 0,
-  };
   fixture.transport.getWorkRequest.mockResolvedValueOnce({
     input: { brief: messages.Demo.request, criteria: ['Sign in after logout'] },
     requestId: final.requestId,
@@ -1119,12 +1358,64 @@ it('uses the completed round’s own checks and opens the current Brief when bot
         verificationId: check.verificationId,
       },
     ],
+    ...changes,
   });
-  const { container, onPanel } = await showRun({
+  return showRun({
     ...final,
     round: 2,
     work: { phase: 'completed', paused: false, revision: 3 },
   });
+}
+
+it.each<[string, Partial<WorkRequest>]>([
+  ['missing completion evidence', { checks: [] }],
+  [
+    'another report',
+    {
+      checks: [
+        { runId: 'run_turn', commandId: 'command_login', verdict: 'pass', verificationId: 'prior' },
+      ],
+    },
+  ],
+  [
+    'a different work target',
+    {
+      target: { runId: 'run_turn', artifactVersionId: 'answer', tree: 'c'.repeat(40) },
+    },
+  ],
+])('keeps the full answer and disputes a pass with %s', async (_case, changes) => {
+  const check = bundleCheck('login', 'pass');
+  checkedEdit([check]);
+  const { container } = await completedRound(check, changes);
+  expect(container.querySelector('[data-testid="run-result"]')?.textContent).toContain(
+    '1 check not confirmed',
+  );
+  expect(container.querySelector('[data-reply-body]')?.textContent).toContain(detail);
+  expect(container.querySelector('[data-testid="run-result"]')?.textContent).not.toContain(
+    'passed',
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[data-testid="run-result-line"]')?.click(),
+  );
+  expect(container.querySelector('[data-testid="run-result-files"]')).toBeTruthy();
+  expect(container.textContent).not.toContain('login passed');
+});
+
+it('uses the completed round’s own checks and opens the current Brief when both trees still match', async () => {
+  const check = bundleCheck('login', 'pass');
+  const bundle = checkedEdit(
+    [check],
+    1,
+    'Cleared the previous session on logout in `src/logout.ts`.',
+  );
+  if (!bundle.verdict || bundle.changes.kind !== 'snapshot') throw new Error('missing snapshot');
+  const file = bundle.changes.files[1];
+  if (!file) throw new Error('missing file');
+  bundle.changes.files = [{ ...file, path: 'src/logout.ts', additions: 1, deletions: 1 }];
+  bundle.verdict.changedFilesCount = 1;
+  bundle.verdict.usageCompleteness = 'simulated';
+  bundle.verdict.evidenceAuthority = 'simulated';
+  const { container, onPanel } = await completedRound(check);
   const brief = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
   expect(brief?.textContent).toBe('View Brief');
   expect(brief?.closest('[data-chat-part="tail"]')?.textContent).toContain('1 check passed');

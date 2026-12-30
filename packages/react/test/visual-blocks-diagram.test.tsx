@@ -3,6 +3,8 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultFlowLabels } from '../src/artifacts/charts/labels.ts';
+import { FlowComparison } from '../src/artifacts/diagrams/FlowComparison.tsx';
 import { DiagramDiff, type DiagramRenderer } from '../src/artifacts/index.ts';
 
 // docs/specs/chat-widgets-contract.md §2.1 and VIS-04, VIS-05: Corral writes the Mermaid
@@ -155,6 +157,8 @@ describe('DiagramDiff', () => {
       'Malformed',
     ])
       expect(comparison.getByText(text)).toBeVisible();
+    expect(comparison.getByText('Valid')).toHaveRole('deletion');
+    expect(comparison.getByText('Accepted')).toHaveRole('insertion');
     const before = comparison.getByRole('button', { name: 'Before · route.ts:7' });
     before.focus();
     await user.keyboard('{Enter}');
@@ -222,6 +226,7 @@ describe('DiagramDiff', () => {
     expect(diagram.getByText(/Read → Send/)).toBeInTheDocument();
     expect(diagram.getByText(/Added · Cache → Send/)).toBeInTheDocument();
     expect(diagram.getAllByRole('listitem')).toHaveLength(2);
+    expect(within(diagram.getByRole('list')).getByText('Cache')).toBeVisible();
   });
 
   it('keeps a linear detour compact in each version without losing the spoken paths', async () => {
@@ -270,15 +275,19 @@ describe('DiagramDiff', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
     const routes = block({
       view: 'flow',
-      nodes: ['Start', 'Read', 'Check', 'Send', 'Done'].map((label) => ({
-        nodeId: label,
-        label,
-        change: 'unchanged' as const,
-      })),
+      nodes: [
+        ...['Start', 'Read', 'Check', 'Send'].map((label) => ({
+          nodeId: label,
+          label,
+          change: 'unchanged' as const,
+        })),
+        { nodeId: 'Done', label: 'Done', beforeLabel: 'Saved', change: 'changed' },
+      ],
       edges: [
         { from: 'Start', to: 'Read', change: 'changed' },
         { from: 'Read', to: 'Check' },
         { from: 'Read', to: 'Send' },
+        { from: 'Read', to: 'Done', change: 'removed' },
         { from: 'Check', to: 'Done', change: 'added' },
         { from: 'Send', to: 'Send' },
         { from: 'Done', to: 'Start' },
@@ -287,7 +296,10 @@ describe('DiagramDiff', () => {
     });
     await show(<DiagramDiff block={routes} onOpenFile={vi.fn()} />);
     const diagram = within(screen.getByRole('group', { name: 'Before → After' }));
-    expect(diagram.getAllByRole('listitem')).toHaveLength(6);
+    const paths = diagram.getAllByRole('listitem');
+    expect(paths).toHaveLength(7);
+    expect(paths.find((path) => within(path).queryByText('Saved'))).toHaveTextContent('Removed');
+    expect(paths.find((path) => within(path).queryByText('Done'))).toHaveTextContent('Added');
   });
 
   it('shares the exact location across two source actions only in the combined view', async () => {
@@ -321,6 +333,42 @@ describe('DiagramDiff', () => {
     expect(screen.getByRole('button', { name: 'After · route.ts:7' })).toHaveTextContent(
       'route.ts:7',
     );
+  });
+
+  it('combines only sources with a shared preview and keeps each version reachable', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320);
+    const user = userEvent.setup();
+    const open = vi.fn();
+    const before = { path: 'route.ts', line: 7, side: 'base' as const };
+    const after = { ...before, side: 'head' as const };
+    const fileBindings = [after, before].flatMap((source) =>
+      [7, 8].map((line) => ({ nodeId: 'parse', ...source, line })),
+    );
+    await show(
+      <FlowComparison
+        block={{ ...split, fileBindings }}
+        labels={defaultFlowLabels}
+        open={open}
+        canCompareSources={(base, head) =>
+          base.side === 'base' && head.side === 'head' && base.line === 7 && head.line === 7
+        }
+      />,
+    );
+    const diagram = within(screen.getByRole('group', { name: 'Before → After' }));
+    expect(diagram.getAllByRole('button', { name: /route\.ts:7/ })).toHaveLength(1);
+    expect(diagram.getByRole('button', { name: 'Before · route.ts:8' })).toBeVisible();
+    expect(diagram.getByRole('button', { name: 'After · route.ts:8' })).toBeVisible();
+    diagram.getByRole('button', { name: 'Compare · route.ts:7' }).focus();
+    await user.keyboard('{Enter}');
+    expect(open).toHaveBeenLastCalledWith(after);
+    for (const [name, source] of [
+      ['Before', before],
+      ['After', after],
+    ] as const) {
+      await user.click(screen.getByRole('button', { name }));
+      await user.click(screen.getByRole('button', { name: `${name} · route.ts:7` }));
+      expect(open).toHaveBeenLastCalledWith(source);
+    }
   });
 
   it('keeps edge-only changes while folding a long common path and supports zoom reset', async () => {
@@ -397,7 +445,10 @@ describe('DiagramDiff', () => {
     );
     expect(screen.getByText(label)).toBeVisible();
     expect(container.querySelector('img, script, foreignObject')).toBeNull();
-    expect(screen.getByText('No verified links to changed lines.')).toBeVisible();
+    expect(
+      screen.getByText('Open the Brief to check which lines match this diagram.'),
+    ).toBeVisible();
+    expect(screen.queryByText('No verified links to changed lines.')).toBeNull();
     expect(screen.queryByRole('button', { name: /\.ts:/ })).toBeNull();
   });
 
