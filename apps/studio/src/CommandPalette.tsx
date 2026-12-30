@@ -1,3 +1,4 @@
+import type { NeedsYouItem } from '@corral/contracts';
 import type { ListedSession, ProjectSummary, RunSummary } from '@corral/core';
 import { useFailureText } from '@corral/react';
 
@@ -26,7 +27,6 @@ import { useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   Fragment,
   type KeyboardEvent,
-  type RefObject,
   useCallback,
   useEffect,
   useMemo,
@@ -40,6 +40,7 @@ import {
   harnessCommands,
   OPEN_PALETTE,
   type PaletteRequest,
+  registeredCommands,
   runShortcut,
   useRegisterCommands,
   useRegisteredCommands,
@@ -72,6 +73,7 @@ import { useAssistant } from './workbench/assistant.ts';
 import { ANNOTATE_SHORTCUT } from './workbench/browser/annotate.tsx';
 import { holdPages } from './workbench/browser/overlap.ts';
 import { returnFocusToPage } from './workbench/browser/pageFocus.ts';
+import { inboxEntries, OPEN_AT_ONCE, settlePlaces } from './workbench/inbox.ts';
 import { modalConfirmationOpen } from './workbench/modalConfirmation.ts';
 import {
   LIBRARY_VIEWS,
@@ -81,6 +83,7 @@ import {
   useSettingsNavigation,
 } from './workbench/navigation.ts';
 import { openNewMeeting } from './workbench/newMeetingRequest.ts';
+import { inboxDestination } from './workbench/notifications.ts';
 import { usePreferences } from './workbench/preferences.ts';
 import { openPrReview, prReviewFailure } from './workbench/prReview.ts';
 import { cycleRegion } from './workbench/regionFocus.ts';
@@ -113,14 +116,17 @@ function typing(event: globalThis.KeyboardEvent): boolean {
 
 /** Where session search looks: the sidebar's own lists, so the palette reads nothing twice. */
 interface SessionSource {
+  inboxItems?: readonly NeedsYouItem[] | undefined;
   sessions?: readonly ListedSession[];
   projects?: readonly ProjectSummary[];
   /** The project of the open screen; undefined outside any project. */
   projectId?: string | undefined;
 }
+const NO_INBOX: readonly NeedsYouItem[] = [];
 const NO_SESSIONS: readonly ListedSession[] = [];
 const NO_PROJECTS: readonly ProjectSummary[] = [];
 const NO_RUNS: readonly RunSummary[] = [];
+const SESSION_VIEWS = ['panel:changes', 'view.brief', 'panel:checks', 'panel:trace'];
 
 /**
  * ⌘K / Ctrl+K command palette and ? shortcut help for the whole Studio (roadmap UX-A5).
@@ -128,6 +134,7 @@ const NO_RUNS: readonly RunSummary[] = [];
  * where it was on close.
  */
 export function CommandLayer({
+  inboxItems,
   runs,
   sessions,
   projects,
@@ -229,6 +236,15 @@ export function CommandLayer({
     };
   }, [palette, help, open, close]);
   useGlobalCommands(() => open('help'), runs, projectId);
+  const commands = useRegisteredCommands();
+  const views =
+    desktop && !palette && !help && sessionSearch === null
+      ? SESSION_VIEWS.filter((id) =>
+          commands.some(
+            (command) => !command.disabled && (command.id === id || command.shortcutId === id),
+          ),
+        ).join(',')
+      : '';
   useEffect(() => {
     const host = desktop;
     if (!host) return;
@@ -245,7 +261,7 @@ export function CommandLayer({
               Object.entries(shortcuts).filter(([id]) => passesTyping(id as ShortcutId, field)),
             )
           : shortcuts;
-      void host.shortcuts(map).catch(() => {});
+      void host.shortcuts(map, blocked || !views ? [] : views.split(',')).catch(() => {});
     };
     sync();
     document.addEventListener('focusin', sync);
@@ -256,7 +272,7 @@ export function CommandLayer({
       document.removeEventListener('focusout', sync);
       window.removeEventListener('corral:shortcut-context', sync);
     };
-  }, [bindings]);
+  }, [bindings, views]);
   // A browser tab's page passes the app's shortcuts to the app (features/browser-tab.md 포커스와
   // 키보드): all of them, as the person bound them, whatever has the focus in the app.
   useEffect(() => {
@@ -294,15 +310,23 @@ export function CommandLayer({
         if (held()) return;
         if (id === 'palette') open('palette');
         else if (id === 'help') open('help');
-        else runShortcut(id as ShortcutId);
+        else if (SESSION_VIEWS.includes(id)) {
+          if (views.split(',').includes(id))
+            void registeredCommands()
+              .find(
+                (command) => !command.disabled && (command.id === id || command.shortcutId === id),
+              )
+              ?.run();
+        } else runShortcut(id as ShortcutId);
       }),
-    [open],
+    [open, views],
   );
   return (
     <>
       {palette ? (
         <Palette
           initialQuery={palette.query}
+          inboxItems={inboxItems}
           runs={runs}
           sessions={sessions}
           projects={projects}
@@ -465,6 +489,7 @@ export function Palette({
   onClose,
   onHelp,
   initialQuery = '',
+  inboxItems = NO_INBOX,
   runs = NO_RUNS,
   sessions = NO_SESSIONS,
   projects = NO_PROJECTS,
@@ -481,6 +506,7 @@ export function Palette({
   const tp = useTranslations('Projects');
   const ts = useTranslations('SessionSearch');
   const ti = useTranslations('RunIdentity');
+  const inbox = useTranslations('Inbox');
   const status = usePresenceWord();
   const ago = useSessionAge();
   const format = useFormatter();
@@ -488,6 +514,9 @@ export function Palette({
   const services = useServices();
   const assistant = useAssistant();
   const [query, setQuery] = useState(initialQuery);
+  const [heldOrder, holdOrder] = useState<Pick<AppCommand, 'id' | 'title' | 'group'>[] | null>(
+    null,
+  );
   // Inside a project, session search starts there; anywhere else it starts on all projects.
   const here = projectId ?? currentProject();
   const hereProject = projects.find((project) => project.projectId === here);
@@ -766,7 +795,85 @@ export function Palette({
           },
         ]
       : [];
-  const ranked = [...prReview, ...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
+  const empty = !query.trim();
+  const opening = () => {
+    const pending = inboxItems.filter(
+      (item) => item.kind === 'decision' && item.runId && (searchAll || item.projectId === here),
+    );
+    const waiting = settlePlaces([], inboxEntries(pending))
+      .slice(0, OPEN_AT_ONCE)
+      .flatMap(({ key, item }): AppCommand[] => {
+        const destination = inboxDestination(item);
+        if (!destination) return [];
+        const wait =
+          item.detail === 'paused'
+            ? status('paused')
+            : item.waits?.map((kind) => inbox(`wait.${kind}`)).join(', ');
+        return [
+          {
+            id: 'inbox:' + key,
+            title: item.sessionTitle,
+            group: t('needsYou'),
+            detail: [
+              searchAll ? names.get(item.projectId) : null,
+              wait,
+              item.since ? ago(item.since) : null,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            run: () => navigate(destination),
+          },
+        ];
+      });
+    const all = [...commands, ...textSearch];
+    const screen = registered.filter(
+      (command) =>
+        !command.disabled &&
+        command.id !== 'session:new' &&
+        !/^(go|library|settings|help):/.test(command.id),
+    );
+    const seen = new Set<string>();
+    const result: AppCommand[] = [];
+    const offer = (command: AppCommand | undefined, group?: string) => {
+      if (!command || seen.has(command.id)) return;
+      seen.add(command.id);
+      result.push(group ? { ...command, group } : command);
+    };
+    for (const decision of waiting) offer(decision);
+    if (waiting.length)
+      offer(
+        all.find((c) => c.id === 'go:inbox'),
+        t('needsYou'),
+      );
+    offer(
+      screen.find((c) => c.id === 'session:brief'),
+      t('screenActions'),
+    );
+    for (const command of screen) offer(command, t('screenActions'));
+    for (const command of sessionCommands.slice(0, 5)) offer(command, t('recent'));
+    for (const command of all)
+      if (!command.disabled && command.id.startsWith('go:')) offer(command, t('groups.go'));
+    for (const command of all) if (!command.disabled) offer(command);
+    for (const command of all) if (command.disabled) offer(command, t('unavailableHere'));
+    return result;
+  };
+  const live = empty
+    ? opening()
+    : [...prReview, ...(rankCommands(query, commands) as AppCommand[]), ...textSearch];
+  const current = new Map(live.map((c) => [c.id, c]));
+  const ranked: AppCommand[] =
+    empty && heldOrder
+      ? heldOrder.map((row) => {
+          const command = current.get(row.id);
+          return command
+            ? { ...command, group: row.group }
+            : { ...row, disabled: true, hint: t('noLongerAvailable'), run: () => {} };
+        })
+      : live;
+  const keepOrder = () => {
+    if (empty && !heldOrder)
+      holdOrder(ranked.map(({ id, title, group }) => ({ id, title, group })));
+  };
   const byId = new Map(ranked.map((command) => [command.id, command]));
   const items = ranked.map((command): CommandMenuItemData => {
     const run = runDetails[command.id];
@@ -789,13 +896,18 @@ export function Palette({
   });
   const selectedRun = runDetails[highlighted ?? ''];
   const chooseScope = (next: 'project' | 'all') => {
+    holdOrder(null);
     setScope(next);
     inputRef.current?.focus();
   };
-  const runCommand = async (command: AppCommand | undefined) => {
+  const runCommand = (command: AppCommand | undefined) => {
     if (!command || command.disabled) return;
     if (command.id !== PR_REVIEW) onClose();
-    await command.run();
+    if (command.id === 'session:brief') {
+      queueMicrotask(function openBriefAfterFocusReturns() {
+        void command.run();
+      });
+    } else void command.run();
   };
 
   return (
@@ -812,10 +924,20 @@ export function Palette({
       <CommandMenu
         items={items}
         query={query}
-        onQueryChange={setQuery}
+        onKeyDownCapture={(event) => {
+          if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) keepOrder();
+        }}
+        onPointerMoveCapture={(event) => {
+          if (event.target instanceof Element && event.target.closest('[role="option"]'))
+            keepOrder();
+        }}
+        onQueryChange={(next) => {
+          holdOrder(null);
+          setQuery(next);
+        }}
         filter={everyRow}
         closeOnSelect={false}
-        onSelect={(item) => void runCommand(byId.get(item.value))}
+        onSelect={(item) => runCommand(byId.get(item.value))}
         onHighlightChange={(item) => setHighlighted(item?.value ?? null)}
       >
         <CommandMenuInput ref={inputRef} aria-label={t('search')} placeholder={t('placeholder')} />
@@ -931,6 +1053,7 @@ const LABEL: Record<ShortcutId, string> = {
   'session.next': 'sessionNext',
   'view.sidebar': 'viewSidebar',
   'view.panel': 'viewPanel',
+  'view.brief': 'viewBrief',
   'view.dock': 'viewDock',
   'search.contents': 'findProject',
   'search.conversation': 'findConversation',

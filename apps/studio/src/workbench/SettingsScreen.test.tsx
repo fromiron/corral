@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import type { ModelsApi } from '@corral/client';
 import { enMessages } from '@corral/react';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -77,6 +78,77 @@ it('covers the work without unmounting it, and leads back to the same place and 
     expect(composer()).toBe(field);
     expect(field.value).toBe('half a thought');
     await vi.waitFor(() => expect(document.activeElement).toBe(entry));
+  } finally {
+    await shell.unmount();
+  }
+});
+
+it('returns from model connections to the remaining first-request action, preserving the selection', async () => {
+  const world = await createShellWorld({ server: true });
+  let connected = false;
+  world.services.live = true;
+  world.services.models = {
+    profiles: async () =>
+      connected
+        ? [
+            {
+              profileId: 'alpha',
+              provider: 'alpha',
+              available: true,
+              method: 'api_key',
+              source: 'connection',
+              modelId: 'alpha',
+              modelName: 'Alpha',
+              providerName: 'Alpha',
+            },
+          ]
+        : [],
+    auth: async () => [],
+    catalog: async () => [],
+    config: async () => null,
+    localAi: async () => null,
+    newConversationModel: async () => ({ choice: null, revision: '1' }),
+  } as unknown as ModelsApi;
+  const shell = await mountShell(world, ['/projects/default']);
+  try {
+    const card = document.querySelector('[data-testid="project-request"]');
+    assert(card);
+    const input = card.querySelector('textarea');
+    const link = card.querySelector<HTMLElement>('[data-connect-model]');
+    assert(input && link);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+        input,
+        'Keep the text',
+      );
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.setSelectionRange(3, 7);
+      link.focus();
+      link.click();
+    });
+    await settle();
+    expect(screen()?.querySelector('[data-settings-match="models:connections"]')).toBeInstanceOf(
+      HTMLElement,
+    );
+    await pressEscape(screen());
+    await settle();
+    expect(document.activeElement).toBe(link);
+    await act(async () => link.click());
+    await settle();
+    connected = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle();
+    expect(link.isConnected).toBe(false);
+    expect(card.querySelector('[data-first-folder]')?.textContent).toBe(enMessages.Files.link);
+    await pressEscape(screen());
+    await settle();
+    expect(screen()).toBeNull();
+    expect(shell.router.state.location.href).toBe('/projects/default');
+    expect(input.value).toBe('Keep the text');
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 7]);
+    expect(document.activeElement?.textContent).toBe(enMessages.Files.link);
   } finally {
     await shell.unmount();
   }

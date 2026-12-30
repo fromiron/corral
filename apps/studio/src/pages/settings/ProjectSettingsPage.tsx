@@ -6,6 +6,7 @@ import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { WorkFolderSection } from '../FilesViews.tsx';
 import { PermissionDefaults } from './PermissionDefaults.tsx';
+import { ProjectInstructions } from './ProjectInstructions.tsx';
 import { WorkspaceToolSettings } from './ProjectToolSettings.tsx';
 import { PullRequestSettings } from './PullRequestSettings.tsx';
 import { Schedules } from './ScheduleSettings.tsx';
@@ -47,6 +48,11 @@ function ProjectGroups({ projectId }: { projectId: string }) {
   return (
     <>
       <WorkFolderSection projectId={projectId} />
+      {mode === 'server' ? (
+        <div {...target('project-instructions')} className="empty:hidden">
+          <ProjectInstructions key={projectId} projectId={projectId} />
+        </div>
+      ) : null}
       <WorkspaceToolSettings projectId={projectId} />
       {harnesses ? (
         <SettingsGroup {...target('default:project')} title={t('heading')}>

@@ -914,3 +914,46 @@ test('slow OAuth status reads do not overlap or starve the completed login', asy
   await expect(foundModels(dialog)).toContainText('Test A', { timeout: 9000 });
   expect(peak).toBe(1);
 });
+
+test('connecting the first model returns to the selected project draft without starting a conversation', async ({
+  page,
+  corral,
+}) => {
+  const local = await serveModelList(['local-writer']);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await corral.open('/projects/default');
+    const home = page.url();
+    const card = page.getByTestId('project-request');
+    const draft = card.getByRole('textbox', { name: 'First request', exact: true });
+    const connect = card.getByRole('link', { name: 'Connect a model', exact: true });
+    const created: string[] = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && /^\/api\/v1\/(sessions|runs)$/.test(path))
+        created.push(path);
+    });
+    await draft.fill('Keep this sentence unchanged.');
+    await draft.evaluate((node: HTMLTextAreaElement) => node.setSelectionRange(5, 18));
+    await connect.click();
+    const dialog = await openAddressFace(page);
+    await field(dialog, 'Name').fill('Local writer');
+    await field(dialog, 'Address').fill(local.baseUrl);
+    await dialog.getByRole('tab', { name: 'No key', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(foundModels(dialog)).toContainText('local-writer');
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page).toHaveURL(home);
+    await expect(connect).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Link folder', exact: true })).toBeFocused();
+    await expect(draft).toHaveValue('Keep this sentence unchanged.');
+    expect(
+      await draft.evaluate((node: HTMLTextAreaElement) => [node.selectionStart, node.selectionEnd]),
+    ).toEqual([5, 18]);
+    expect(created).toEqual([]);
+    expect(corral.server.coordinator.listRuns()).toHaveLength(0);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    await local.close();
+  }
+});

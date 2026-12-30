@@ -2,11 +2,15 @@
 
 Start with one model and one request. Follow a checkout bug from a conversation to the changed files, checks and [Proof Brief](../specs/features/proof-brief.md). You can stop after review or open a pull request.
 
-[Download Corral](../../README.md#download) or [build from source](../../README.md#build-from-source). The desktop app includes its local runtime. From a checkout, use `pnpm dev --live` for a connected model. Plain `pnpm dev` runs a simulation. For a tour without a model, choose **See the demo without a model** on the first screen.
+[Download Corral](../../README.md#download) or [build from source](../../README.md#build-from-source). The desktop app includes its local runtime. From a checkout, use `pnpm dev --live` for a connected model. Plain `pnpm dev` runs a simulation. Append `/demo` to the printed address to open the examples.
+
+For a tour without a model, choose **See the demo without a model** on the first screen. **Run example** follows a sign-in fix in a conversation. **View a finished example** opens a simulated Brief where the login check failed before the fix and passed afterward. Choose **Change the example file** to see why the earlier result is stale, then **Check again** to check the new version. **Start over** restores the example. These steps run in memory and leave your files untouched.
 
 ## 1. Connect a model
 
-Open **Settings → Models → Connections → Add provider**. Sign in with a supported subscription, enter an API key or add an OpenAI-compatible endpoint. [Model connections](models.md) covers the options and where credentials are stored. Live requests may incur charges.
+In an empty project, choose **Connect a model** next to your draft. You can also open **Settings → Models → Connections → Add provider**. Sign in with a supported subscription, enter an API key or add an OpenAI-compatible endpoint. [Model connections](models.md) covers the options and where credentials are stored. Live requests may incur charges.
+
+If a supported agent is on your PATH, the first request offers up to two shortcuts and puts the rest under **More**. Corral looks for the executables without starting them. Select one, review the command and permissions, then choose **Add and use**. Your draft stays in place. This does not send it.
 
 If you choose an [external ACP agent](../specs/llm-runtime.md), check its command and permissions first. The agent runs on the host with its own tools. It may write outside the worktree. Corral adds no sandbox and handles only permission requests the agent sends. It can compare file snapshots and show reported actions, but cannot observe the agent’s internal model requests or full context. For independent review, select a separate model that Corral can restrict to read-only access.
 
@@ -20,9 +24,11 @@ If you need no files, skip to [sending the request](#4-send-the-request). For th
 
 ## 3. Link the folder and choose a worktree
 
-1. Open **Settings** and select your project under **Project**. Choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
+1. Choose **Link folder** beside your first draft in an empty project, or open **Settings** and select your project under **Project**. Choose its source folder (**Choose folder…** on desktop or enter the path in the browser) and choose **Link folder**.
 2. Back in the conversation, choose **Worktree** under **Where the next request runs**. Linking the folder alone leaves the source untouched. Sending creates the worktree. To create it first, open **Changes → Set up a worktree** and choose **Make a worktree from** the displayed commit.
 3. Check the starting commit. A worktree requires a Git repository and leaves out uncommitted edits by default. To bring those edits along, choose **Source HEAD + uncommitted changes** when available. **Source folder** lets the run work directly in the linked folder, including a non-Git folder. In that mode, managed file tools only read files, but commands can change the source folder. Neither option is an OS sandbox.
+
+To include instructions with Native Pi work, open **Project instruction file** in the project settings. Choose the root `AGENTS.md` or `CLAUDE.md`, read the preview and choose **Trust and use this version**. The default is **Off**. A changed file stays out of requests until you review and trust it again. [Project instructions](../specs/harness-contract.md#프로젝트-지침) grant no permissions.
 
 If the repository has a `.corral/` folder, **Shared config** on the same page lets you inspect its skills, checks and scenarios. Choose **Review and trust**, read the definitions and commands, then choose **Trust this version** only if you trust them. This runs nothing. A changed configuration needs a new review.
 
@@ -36,11 +42,13 @@ Watch progress above the composer. To steer the current request, select **Send t
 
 Choose **Review changes** under the answer. The changes open in the side panel, with each file's diff in place. In the checkout example, check that the implementation keeps distinct errors in order and that the test covers both duplicates and distinct messages.
 
-To come back later, use **Show or hide the panel** and choose **Changes** from the empty panel or the **+** menu. The panel lists the files first and their **Evidence** below.
+Choose **Brief** under the latest answer to inspect its evidence. **Brief · Guide** opens a saved review guide. On an older answer, choose **Run evidence** to inspect the recorded comparison. For the conversation’s Brief, use the top bar, type `/brief` or press `Ctrl+Alt+E` (`⌘+⌥+E` on Mac). A linked pull request opens its own Brief. For a read-only view of the current worktree, open **Changes → ⋯ → Open reading view**. A copied link opens the Brief in the same local workspace.
+
+If you have no registered checks, look for suggested checks after your first successful edit. Review the draft commands in project settings. You can discard them or save the ones you want. Opening a draft neither installs dependencies nor runs a check. Completion criteria you add now apply to the next request.
 
 - Check the comparison scope above the files to distinguish this run from the whole conversation.
 - **Checks** lets you run a registered check and read its output. If the tree changed after a check, run it again before relying on the result. **Check records** in the **⋯** menu keeps the earlier ones.
-- Evidence compares the starting tree (Base) with the current working tree (Head). When a background check fails on a changed Head, Corral schedules the same check on Base. Confirm that both results are available before deciding whether a failure is new. **Observed** identifies a tree Corral checked, **Stale** marks earlier evidence and **Agent summary** identifies the agent's account.
+- The Brief shows check results, evidence sources and your review decision separately. Evidence compares the starting tree (Base) with the current working tree (Head). When a background check fails on a changed Head, Corral schedules the same check on Base. Confirm that both results are available before deciding whether a failure is new. **Observed** identifies a tree Corral checked, **Stale** marks earlier evidence and **Agent summary** identifies the agent's account.
 - **Completion criteria** link to review findings and the checks they cite. A criterion from a meeting links back to its card or remaining dissent.
 - For a registered visual scenario, choose **Capture pair** to capture both trees in disposable copies. Compare them with **Curtain**, **Side by side** or **Pixel diff**.
 

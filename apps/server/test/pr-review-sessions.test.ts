@@ -2408,6 +2408,8 @@ it('reads the admitted PR comparison after refresh and refuses original apply on
     },
     changes: { kind: 'snapshot' },
   });
+  const recorded = await f.api.runResultBundle(sessionId, runId, { scope: 'run' });
+  expect(recorded).toEqual({ ...bundle, sessionReview: null });
   expect(await f.request(path + '/integration-plan?runId=' + runId)).toMatchObject({
     status: 403,
     body: { error: { code: 'CAPABILITY_DENIED' } },
@@ -2428,6 +2430,7 @@ it('reads the admitted PR comparison after refresh and refuses original apply on
     await f.request(path + '/pr-review/refresh', { operationId: 'refresh_result' }),
   ).toMatchObject({ status: 200, body: { copyGeneration: 2 } });
   expect(await f.api.runResultBundle(sessionId, runId)).toEqual(bundle);
+  expect(await f.api.runResultBundle(sessionId, runId, { scope: 'run' })).toEqual(recorded);
 }, 60000);
 
 it('deletes all execution-review evidence owned by the conversation and preserves project and sibling reviews', async () => {

@@ -27,7 +27,6 @@ import { Link } from '@tanstack/react-router';
 import { lazy, type RefObject, Suspense, useId, useRef, useState } from 'react';
 import { createTranslator, useFormatter, useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { useInEvidenceRow } from '../EvidenceRow.tsx';
@@ -179,7 +178,7 @@ export function ReviewGuideSection({
   stopsElsewhere?: boolean;
   brief: ProofBriefView;
   actions?: GuideActions | undefined;
-  focusRequest?: number | undefined;
+  focusRequest?: ((node: HTMLElement | null) => void) | undefined;
 }) {
   const t = useGuideTranslations();
   const tf = useTranslations('Files');
@@ -188,14 +187,15 @@ export function ReviewGuideSection({
   const headingId = useId();
   const inRow = useInEvidenceRow();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<{ tree: string; request: typeof focusRequest } | null>(null);
   const [busy, setBusy] = useState<'generate' | 'read' | null>(null);
   const [failure, setFailure] = useState<
     ReturnType<typeof generationFailure> | 'markFailed' | 'markConflict' | null
   >(null);
   const context = brief.guideContext;
   const since = context?.sinceRead;
-  const delta = since && selected === since.baseTree && !focusRequest ? since : null;
+  const delta =
+    since && selected?.tree === since.baseTree && selected.request === focusRequest ? since : null;
   if (selected && !delta) select(null);
   const scope = delta ? 'since_read' : 'session';
   const guide = delta ? delta.reviewGuide : brief.reviewGuide;
@@ -207,10 +207,10 @@ export function ReviewGuideSection({
   const empty = !delta && brief.baseTree === brief.headTree;
   const reveal = (node: HTMLHeadingElement | null) => {
     heading.current = node;
-    if (!node || !focusRequest) return;
-    anchorBrief(brief.sessionId, undefined);
-    node.focus({ preventScroll: true });
-    node.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    if (node)
+      focusRequest?.(
+        inRow ? (node.closest('[data-evidence]')?.querySelector('h4 button') ?? node) : node,
+      );
   };
   const perform = async (action: 'generate' | 'read', keyboard: boolean) => {
     if (!actions?.ready || busy) return;
@@ -300,7 +300,9 @@ export function ReviewGuideSection({
                 aria-pressed={chosen}
                 disabled={busy !== null}
                 onClick={() => {
-                  select(name === 'sinceRead' ? since.baseTree : null);
+                  select(
+                    name === 'sinceRead' ? { tree: since.baseTree, request: focusRequest } : null,
+                  );
                   setFailure(null);
                 }}
               >

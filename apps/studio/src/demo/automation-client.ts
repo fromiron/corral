@@ -65,6 +65,10 @@ export function createDemoAutomation({
     return next;
   };
   return {
+    projectInstructions: needsServer('Project instructions'),
+    previewProjectInstructions: needsServer('Project instructions'),
+    trustProjectInstructions: needsServer('Project instructions'),
+    revokeProjectInstructions: needsServer('Project instructions'),
     sharedConfig: async () => ABSENT,
     trustSharedConfig: needsServer('Shared config'),
     revokeSharedConfig: async () => ABSENT,

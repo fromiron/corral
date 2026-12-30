@@ -30,6 +30,7 @@ import { useServices } from '../services.tsx';
 import type { CriterionTarget } from './briefAnchor.ts';
 import { CheckChanges } from './CheckChanges.tsx';
 import { touchTarget } from './CheckPreparation.tsx';
+import { useRunSetup } from './CheckSetup.tsx';
 import { useCheckVerdict } from './handoffOutcome.tsx';
 import { MeetingCriterion } from './MeetingCriterion.tsx';
 import { useSettingsNavigation } from './navigation.ts';
@@ -170,6 +171,7 @@ export function RunResult({
   const [seen, setSeen] = useState(false);
   const id = useId();
   const { bundle } = result;
+  const setup = useRunSetup(latest && !held && mode === 'server' ? bundle : null);
   const point = held ? null : restorePointOf(bundle ?? undefined);
   const number = runNumber?.(runId);
   const briefed = bundle?.source === 'worktree' || bundle?.source === 'pr_review';
@@ -223,10 +225,11 @@ export function RunResult({
     );
   }
   const { verdict } = bundle;
-  const review = async (button: HTMLElement, criterion?: CriterionTarget) => {
+  const guided = latest && briefed && bundle.sessionReview?.guide === true;
+  const review = async (button: HTMLElement, criterion?: CriterionTarget, evidence = false) => {
     if (criterion && (bundle.source !== 'worktree' || !bundle.target))
       return onOpenBrief(criterion);
-    if (bundle.source !== 'worktree') return onOpenChanges({ scope: 'run', runId });
+    if (bundle.source !== 'worktree' && !evidence) return onOpenChanges({ scope: 'run', runId });
     const action = criterion?.criterion ?? 'review';
     if (comparing === action) return;
     button.focus({ preventScroll: true });
@@ -235,13 +238,18 @@ export function RunResult({
     const [search, opening] = await reviewFromAnswer(
       workspaces,
       bundle,
-      criterion ? { criterion, latest } : undefined,
+      criterion ? { criterion, latest } : evidence ? { latest } : undefined,
     );
     if (request !== comparison.current) return;
     setComparing(null);
     if (!button.isConnected || document.activeElement !== button) return;
-    if (criterion && !('runId' in opening) && !opening.criteriaUnavailable)
-      return onOpenBrief(criterion);
+    if (!('runId' in opening)) {
+      if (criterion && !opening.criteriaUnavailable) return onOpenBrief(criterion);
+      if (evidence && latest && !opening.notice) {
+        if (guided) return onOpenBrief('guide');
+        return onOpenBrief();
+      }
+    }
     onOpenChanges(search, opening);
   };
   const missingReview =
@@ -249,7 +257,11 @@ export function RunResult({
     verdict?.nextAction === 'none' &&
     bundle.changes.kind === 'unavailable' &&
     (bundle.changes.reason === 'snapshot_missing' || bundle.changes.reason === 'copy_replaced');
-  const guideFiles = latest && briefed ? (bundle.sessionReview?.guideFiles ?? null) : null;
+  const briefLabel = !latest
+    ? t('runEvidence')
+    : guided
+      ? t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession')
+      : t('briefLabel');
   const coverage = checkCoverage(bundle);
   const separate = (row: { commandId: string }) => !outcome?.checkIds.includes(row.commandId);
   const checks = bundle.checks.filter(separate);
@@ -329,6 +341,23 @@ export function RunResult({
               {verdictLabel('openChecks')}
             </Button>
           ) : null}
+          {briefed ? (
+            <TextAction
+              data-testid="run-result-brief"
+              aria-label={number ? t('openRunBrief', { label: briefLabel, number }) : undefined}
+              onClick={({ currentTarget }) => {
+                if (!latest || (bundle.source === 'worktree' && bundle.target))
+                  return review(currentTarget, undefined, true);
+                if (guided) onOpenBrief('guide');
+                else onOpenBrief();
+              }}
+              size="inherit"
+              className={cn(touchTarget, 'min-w-0 whitespace-normal text-left')}
+            >
+              <PanelRight aria-hidden size={12} />
+              {briefLabel}
+            </TextAction>
+          ) : null}
           {verdict?.nextAction === 'review_changes' || missingReview ? (
             <Button
               variant="secondary"
@@ -346,6 +375,11 @@ export function RunResult({
           {outcome?.actions}
         </div>
       </div>
+      {setup ? (
+        <div className={ROW_LINE} data-testid="run-result-setup">
+          {setup}
+        </div>
+      ) : null}
       <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
@@ -354,28 +388,13 @@ export function RunResult({
             ) : null}
             {outcome?.details}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
-              {briefed ? (
-                <TextAction
-                  data-testid="run-result-brief"
-                  onClick={() => (guideFiles === null ? onOpenBrief() : onOpenBrief('guide'))}
-                  size="inherit"
-                  className="shrink-0"
-                >
-                  <PanelRight aria-hidden size={12} />
-                  {guideFiles === null
-                    ? t('openBrief')
-                    : t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession', {
-                        count: guideFiles,
-                      })}
-                </TextAction>
-              ) : null}
               {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
                 <TextAction onClick={onInspect} size="inherit" className="shrink-0">
                   <Activity aria-hidden size={12} />
                   {panelLabel('trace')}
                 </TextAction>
               ) : null}
-              {unconfigured && mode === 'server' && bundle.target ? (
+              {!setup && unconfigured && mode === 'server' && bundle.target ? (
                 <Link
                   data-testid="run-result-set-up-checks"
                   {...navigation.link('project', bundle.target.projectId, 'row:checks')}

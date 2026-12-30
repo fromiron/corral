@@ -1060,6 +1060,43 @@ it('says one short thing at a row’s end: what a person has to act on, else a d
   });
 });
 
+it('shows only the selected run’s check failure in the sidebar without changing priority, count or navigation', async () => {
+  const at = '2026-11-01T00:00:00Z';
+  const listed = sessions.slice(0, 5);
+  const runs = listed.map(({ sessionId }) => run(sessionId, 'succeeded', at));
+  const failedChecks = new Map(
+    runs.slice(0, 4).map((item) => {
+      if (!item.sessionId) throw new Error('Missing session for a failed check');
+      return [item.sessionId, item.runId] as const;
+    }),
+  );
+  const rows = {
+    sessions: listed,
+    runs: [...runs, run('session_1', 'succeeded', '2026-11-01T00:00:01Z')],
+    failedChecks,
+    waiting: ['session_2'],
+    terminalAttention: [attention('uncertain_terminal', 'session_3')],
+  };
+  const container = await mount(rows);
+  const link = (n: number) => {
+    const anchor = container.querySelector<HTMLAnchorElement>(`a[href="/sessions/session_${n}"]`);
+    if (!anchor) throw new Error(`Missing conversation ${n}`);
+    return anchor;
+  };
+  expect(note(link(0))).toBe(messages.Assistant.fact.checksFailed);
+  expect(link(0).closest<HTMLElement>('[data-session-row]')?.dataset.sessionGroup).toBe(
+    'completed',
+  );
+  expect(link(0).hasAttribute('data-search')).toBe(false);
+  expect(note(link(1))).not.toBe(messages.Assistant.fact.checksFailed);
+  expect(note(link(2))).toBe(messages.Shell.needsYou);
+  expect(note(link(3))).toBe(messages.Sessions.terminalShort);
+  expect(note(link(4))).not.toBe(messages.Assistant.fact.checksFailed);
+  expect(visibleText(container.querySelector('a[href="/inbox"]'))).toBe('Needs you');
+  await redraw({ ...rows, runs: [...runs, run('session_0', 'running', '2026-11-01T00:00:05Z')] });
+  expect(note(link(0))).not.toBe(messages.Assistant.fact.checksFailed);
+});
+
 it('keeps a session row on one line: its mark takes the icon’s place and the word is read once', async () => {
   const container = await mount({
     runs: [run('session_0', 'awaiting_user', '2026-11-01T00:00:00Z')],

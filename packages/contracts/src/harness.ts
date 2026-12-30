@@ -52,6 +52,21 @@ export const ROLE_SKILLS_MINIMAL_BINDING = Object.freeze({
   revision: 1,
 });
 export const ContentHash = z.string().regex(/^[a-f0-9]{64}$/);
+export const MAX_PROJECT_INSTRUCTION_BYTES = 64 * 1024;
+export const ProjectInstructionSource = z.enum(['AGENTS.md', 'CLAUDE.md']);
+export type ProjectInstructionSource = z.infer<typeof ProjectInstructionSource>;
+export const ProjectInstructionRef = z.strictObject({
+  source: ProjectInstructionSource,
+  hash: ContentHash,
+  bytes: z.int().positive().max(MAX_PROJECT_INSTRUCTION_BYTES),
+  imported: z.literal('AGENTS.md').optional(),
+});
+export type ProjectInstructionRef = z.infer<typeof ProjectInstructionRef>;
+export const ApprovedProjectInstructions = z.strictObject({
+  ref: ProjectInstructionRef,
+  text: z.string().min(1).max(MAX_PROJECT_INSTRUCTION_BYTES),
+});
+export type ApprovedProjectInstructions = z.infer<typeof ApprovedProjectInstructions>;
 export const PinnedPackageSource = z
   .string()
   .max(1000)
@@ -338,6 +353,8 @@ export const ModelRequestRecord = z.strictObject({
         reason: Identifier.optional(),
         hash: ContentHash,
         bytes: z.int().min(0),
+        projectInstructions: ProjectInstructionRef.optional(),
+        estimatedTokens: z.int().min(0).optional(),
       }),
     )
     .max(256),
@@ -346,6 +363,25 @@ export type ModelRequestRecord = z.infer<typeof ModelRequestRecord>;
 
 /** The provider-specific JSON after payload hooks; no headers or credentials. */
 export const ProviderPayloadRecord = z.strictObject({
+  inputChanges: z
+    .strictObject({
+      previousModelCallId: Identifier,
+      addedMessageTokens: z.int().min(0),
+      removedMessageTokens: z.int().min(0),
+      toolSchemasChanged: z.literal(true).optional(),
+      skillsChanged: z.literal(true).optional(),
+    })
+    .optional(),
+  toolOutputs: z
+    .array(
+      z.strictObject({
+        toolCallId: Identifier,
+        kind: z.enum(['excerpt', 'summary', 'duplicate']),
+        originalBytes: z.int().positive(),
+        projectedBytes: z.int().positive(),
+      }),
+    )
+    .optional(),
   skills: z
     .array(
       z.strictObject({

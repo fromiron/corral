@@ -117,7 +117,10 @@ Keep the description available to screen readers even while closed. Escape dismi
 
 Keep the kit's motion tiers: `duration-(--duration-fast)`, `-moderate` and `-slow` with `ease-(--ease-out-soft)`,
 and the matching [springs](packages/react/src/lib/springs.ts). Loops use the classes in
-[effects.css](packages/react/src/effects.css), such as `pulse-soft`. The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
+[effects.css](packages/react/src/effects.css), such as `pulse-soft`. Prefer transform or opacity for loops.
+A dashed curve needs to follow its path, so `flow-dash` advances 20 steps per second.
+Reduced motion leaves each loop in a complete, readable resting state.
+The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
 Read the setting with the kit's [hook](packages/react/src/hooks/use-reduced-motion.ts), which also follows a change on an open screen.
 Switches and sliders track the pointer during drag and settle immediately with reduced motion.
 Preserve keyboard alternatives, IME composition and recovery paths. Recheck focus, contrast and reflow in the actual UI,

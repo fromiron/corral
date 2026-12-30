@@ -15,7 +15,7 @@ interface SubmissionState {
   edited: SessionEntry | null;
   editError: string | null;
   refusal: Refusal | null;
-  notice: string | null;
+  notice: string | { refusal: string } | null;
   error: string | QueueLimitError | null;
   noticeRunId: string | null;
 }
@@ -77,7 +77,7 @@ function createSubmission(sessionId: string, recovery: ReturnType<typeof submiss
     setError: (error: SubmissionState['error']) => state.setState({ error }),
     clearFeedback: () =>
       state.setState({ error: null, editError: null, notice: null, noticeRunId: null }),
-    setNotice: (notice: string | null, noticeRunId: string | null = null) =>
+    setNotice: (notice: SubmissionState['notice'], noticeRunId: string | null = null) =>
       state.setState({ notice, noticeRunId }),
     setRefusal: (next: SetStateAction<Refusal | null>) =>
       state.setState(({ refusal }) => ({

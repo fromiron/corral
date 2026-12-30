@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -65,12 +65,13 @@ async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
     const options = { baseUrl: server.url, fetch: call };
     return {
       server,
+      call,
       repository: new RestCorralRepository(options),
       workspaces: new WorkspacesApi(options),
     };
   }
 
-  const { server, repository, workspaces } = await connect();
+  const { server, call, repository, workspaces } = await connect();
   await workspaces.bind('default', original);
   const made = await repository.createSession({ projectId: 'default', title: 'Route changes' });
   if (!made.ok) throw new Error(made.message);
@@ -119,6 +120,8 @@ async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
   };
   return {
     workspaces,
+    getBrief: (query: string) =>
+      call(`${server.url}/api/v1/sessions/${sessionId}/proof-brief?${query}`),
     repository,
     sessionId,
     baseTree,
@@ -143,6 +146,204 @@ const stop = {
   endLine: 2,
 };
 const answer = (title = stop.title) => JSON.stringify({ stops: [{ ...stop, title }] });
+
+it('projects dirty files without changing Git objects, public export history or the read pin', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { sessionId, copy, worktree, addChanges, workspaces, withDb } = await fixture(model);
+  const runId = 'run_first';
+  withDb((db) =>
+    new SqliteRunStore(db).insertRun({
+      sessionId,
+      runId,
+      projection: emptyProjection(runId),
+      snapshot: runSnapshot({
+        criteriaVersionId: 'criteria_first',
+        input: { brief: 'Private request', criteria: ['Private criterion'] },
+        startedAt: new FakeClock().nowIso(),
+      }),
+    }),
+  );
+  const history = () =>
+    withDb((db) =>
+      db
+        .prepare('SELECT proof_json FROM run_public_proofs WHERE run_id=? ORDER BY id')
+        .pluck()
+        .all(runId),
+    );
+  const exists = (tree: string) =>
+    gitText(copy, ['cat-file', '-e', tree]).then(
+      () => true,
+      () => false,
+    );
+  const staged = await gitText(copy, ['ls-files', '--stage']);
+  await addChanges();
+  const index = await gitText(copy, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  const gitState = () =>
+    Promise.all([
+      readFile(index),
+      gitText(copy, ['for-each-ref']),
+      gitText(copy, ['cat-file', '--batch-all-objects', '--batch-check=%(objectname)']),
+    ]);
+  const before = await gitState();
+  const passive = await workspaces.proofBrief(sessionId, 'ko', { readOnly: true });
+  expect(passive).toMatchObject({
+    criteriaRef: { runId, versionId: 'criteria_first' },
+    guideContext: { totalFiles: 5, readTree: null },
+    reviewGuide: null,
+  });
+  expect(passive).not.toHaveProperty('details');
+  const detailed = await workspaces.proofBrief(sessionId, 'ko', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(detailed).toMatchObject({
+    ...passive,
+    details: {
+      workingHead: worktree.baseCommit,
+      reports: [],
+      scenarios: [],
+      files: [
+        { path: 'notes with spaces.txt', status: 'added', additions: 1 },
+        { path: 'removed.txt', status: 'deleted', deletions: 1, afterBlob: null },
+        {
+          path: 'route.ts',
+          status: 'added',
+          additions: 2,
+          beforeBlob: null,
+          afterBlob: await gitText(copy, ['hash-object', '--no-filters', 'route.ts']),
+        },
+        { path: 'shortcut', status: 'added' },
+        { path: 'wire.bin', binary: true, additions: null, deletions: null },
+      ],
+    },
+  });
+  expect(publicProof(detailed)).toEqual(publicProof(passive));
+  expect(await gitState()).toEqual(before);
+  expect.soft(history()).toEqual([]);
+  expect.soft(await exists(passive.headTree)).toBe(false);
+  expect(await gitText(copy, ['ls-files', '--stage'])).toBe(staged);
+  expect(model).not.toHaveBeenCalled();
+  const recorded = await workspaces.proofBrief(sessionId, 'ko');
+  expect(recorded).toEqual(passive);
+  await workspaces.proofBrief(sessionId);
+  expect(history()).toEqual([JSON.stringify(publicProof(recorded))]);
+  expect(await exists(recorded.headTree)).toBe(true);
+  await writeFile(join(copy, 'route.ts'), 'other\nsecond\n');
+  const changed = await workspaces.proofBrief(sessionId, undefined, { readOnly: true });
+  expect(changed.headTree).not.toBe(recorded.headTree);
+  expect.soft(history()).toEqual([JSON.stringify(publicProof(recorded))]);
+  expect.soft(await exists(changed.headTree)).toBe(false);
+  await workspaces.markReviewed(sessionId, {
+    baseTree: changed.baseTree,
+    headTree: changed.headTree,
+    copyGeneration: worktree.copyGeneration,
+    readTree: null,
+  });
+  expect(await exists(changed.headTree)).toBe(true);
+  expect(
+    (await workspaces.proofBrief(sessionId, 'en', { readOnly: true })).guideContext?.readTree,
+  ).toBe(changed.headTree);
+  expect(model).not.toHaveBeenCalled();
+});
+
+it('accepts file metadata only with an explicit, unambiguous read-only query', async () => {
+  const { getBrief } = await fixture(async () => answer());
+  for (const query of [
+    'includeDetails=true',
+    'readOnly=false&includeDetails=true',
+    'readOnly=true&includeDetails=false',
+    'readOnly=true&includeDetails=true&includeDetails=true',
+    'readOnly=true&readOnly=true&includeDetails=true',
+  ]) {
+    const response = await getBrief(query);
+    expect(response.status, query).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: 'SCHEMA_INVALID' } });
+  }
+  const response = await getBrief('readOnly=true&includeDetails=true');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ details: { files: [] } });
+});
+
+it('omits unavailable file metadata but still reports a failed brief projection', async () => {
+  const { workspaces, sessionId, withDb } = await fixture(async () => answer());
+  const setBase = (tree: string) =>
+    withDb((db) =>
+      db
+        .prepare('UPDATE session_worktrees SET base_tree=? WHERE session_id=?')
+        .run(tree, sessionId),
+    );
+  const read = () =>
+    workspaces.proofBrief(sessionId, 'en', { readOnly: true, includeDetails: true });
+  const missing = 'a'.repeat(40);
+  setBase(missing);
+  const partial = await read();
+  expect(partial.baseTree).toBe(missing);
+  expect(partial.details).not.toHaveProperty('files');
+  expect(partial.details?.workingHead).toMatch(/^[a-f0-9]{40,64}$/);
+  setBase('invalid');
+  await expect(read()).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+});
+
+it('compares the pinned PR Head even when the local review copy has drifted', async () => {
+  const {
+    workspaces,
+    sessionId,
+    headSha: baseSha,
+    copy,
+    withDb,
+  } = await fixture(async () => answer());
+  await writeFile(join(copy, 'route.ts'), 'pinned\n');
+  await gitText(copy, ['add', 'route.ts']);
+  await gitText(copy, [
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=t@example.org',
+    'commit',
+    '-qm',
+    'head',
+  ]);
+  const headSha = await gitText(copy, ['rev-parse', 'HEAD']);
+  const headTree = await gitText(copy, ['rev-parse', 'HEAD^{tree}']);
+  withDb((db) => {
+    db.prepare(
+      'UPDATE session_worktrees SET base_commit=?,comparison_base_commit=?,pinned_head_tree=? WHERE session_id=?',
+    ).run(headSha, baseSha, headTree, sessionId);
+    db.prepare('UPDATE work_sessions SET review_pr_origin_json=? WHERE id=?').run(
+      JSON.stringify({
+        repository: 'acme/widgets',
+        number: 12,
+        headRefName: 'topic',
+        headSha,
+        baseRefName: 'main',
+        baseSha,
+        mergeBase: baseSha,
+        observedAt: new FakeClock().nowIso(),
+      }),
+      sessionId,
+    );
+  });
+  await writeFile(join(copy, 'route.ts'), 'local\nedit\n');
+  await writeFile(join(copy, 'local.txt'), 'untracked\n');
+  const brief = await workspaces.proofBrief(sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(brief).toMatchObject({
+    headTree,
+    overallProvenance: { kind: 'stale', sourceKind: 'pr_review' },
+    details: {
+      files: [
+        {
+          path: 'route.ts',
+          additions: 1,
+          afterBlob: await gitText(copy, ['rev-parse', 'HEAD:route.ts']),
+        },
+      ],
+    },
+  });
+  expect(brief.reviewComparison?.workingTree).not.toBe(headTree);
+});
 
 it('keeps reads free of generation and computes coverage only from verified Head anchors', async () => {
   const invalid = [

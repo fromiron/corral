@@ -15,6 +15,7 @@ import {
   panelToggle,
   requestBox,
   selectPanelTab,
+  settingsScreen,
   showTree,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
@@ -39,9 +40,10 @@ test('saving a registered check refreshes the open command and fingerprint witho
   const original = gitRepo();
   try {
     await corral.open('/projects/default?settings=project&settingsProject=default');
-    await page.getByLabel('Path on this computer').fill(original);
-    await page.getByRole('button', { name: 'Link folder' }).click();
-    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const settings = settingsScreen(page);
+    await settings.getByLabel('Path on this computer').fill(original);
+    await settings.getByRole('button', { name: 'Link folder', exact: true }).click();
+    const checks = settings.getByRole('textbox', { name: 'Checks', exact: true });
     const save = async (command: string) => {
       await checks.fill(`Unit = ${command}`);
       await page.getByRole('button', { name: 'Save checks' }).click();
@@ -203,9 +205,10 @@ test('malformed checks keep the draft and saved commands until the list is expli
   const original = gitRepo();
   try {
     await corral.open('/projects/default?settings=project&settingsProject=default');
-    await page.getByLabel('Path on this computer').fill(original);
-    await page.getByRole('button', { name: 'Link folder' }).click();
-    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const settings = settingsScreen(page);
+    await settings.getByLabel('Path on this computer').fill(original);
+    await settings.getByRole('button', { name: 'Link folder', exact: true }).click();
+    const checks = settings.getByRole('textbox', { name: 'Checks', exact: true });
     const save = page.getByRole('button', { name: 'Save checks' });
     const path = '/api/v1/projects/default/workspace';
     const writes: unknown[] = [];
@@ -478,6 +481,96 @@ test('a session works in its own copy, and its changes are reviewed and checked'
   }
 });
 
+async function notesReview(page: Page, corral: Harness, original: string) {
+  const url = corral.server.url;
+  const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+  const send = async (path: string, data: object, method = 'POST') => {
+    const response = await page.request.fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: { origin: url, 'x-corral-csrf': csrfToken },
+      data,
+    });
+    expect(response.ok(), path).toBe(true);
+    return response.json();
+  };
+  const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
+  const { session } = await send('/sessions', {
+    projectId: 'default',
+    title: 'Notes',
+    criteria: ['Include a heading'],
+  });
+  const { sessionId } = session;
+  const path = `/sessions/${sessionId}`;
+  await send(`${path}/worktree`, {});
+  const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
+  mkdirSync(join(copy, 'notes'));
+  const write = async (commandId: string) => {
+    const { runId } = await send('/runs', {
+      schemaVersion: '0.1',
+      commandId,
+      sessionId,
+      brief: 'Write the notes',
+      choice: { modelProfile: 'model-a' },
+      mode: 'mock',
+    });
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+      .toBe('succeeded');
+    return runId;
+  };
+  const changeCriteria = async () => {
+    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
+    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+  };
+  return { url, path, copy, write, changeCriteria };
+}
+
+test('a narrow completion notification opens the recorded Brief even after another run', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const listening = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname.endsWith('/notifications/run-completions') && url.searchParams.has('after')
+      );
+    });
+    await corral.open('/');
+    const { path, write, changeCriteria } = await notesReview(page, corral, original);
+    await listening;
+    const firstId = await write('notify_first');
+    const notification = page.getByRole('button', { name: /Notes.*View Brief/ });
+    await notification.focus();
+    await changeCriteria();
+    await write('notify_second');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(
+      ({ pathname, searchParams }) =>
+        pathname === path &&
+        searchParams.get('panel') === 'changes' &&
+        searchParams.get('review') === 'true' &&
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === firstId,
+    );
+    const evidence = page.getByTestId('review-evidence');
+    const heading = evidence.getByRole('heading', { name: 'Evidence from Run #1', exact: true });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await evidence.getByRole('button', { name: /Criteria from Run #1/ }).click();
+    const criterion = evidence
+      .getByRole('region', { name: 'Criteria', exact: true })
+      .getByRole('listitem');
+    await expect(criterion.getByText('Include a heading', { exact: true })).toBeVisible();
+    await expect(evidence).not.toContainText('Include a summary');
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('reviewing an older answer keeps its files and criteria apart from the current ones', async ({
   page,
   corral,
@@ -485,47 +578,11 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
   const original = gitRepo();
   try {
     await corral.open('/');
-    const url = corral.server.url;
-    const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
-    const send = async (path: string, data: object, method = 'POST') => {
-      const response = await page.request.fetch(`${url}/api/v1${path}`, {
-        method,
-        headers: { origin: url, 'x-corral-csrf': csrfToken },
-        data,
-      });
-      expect(response.ok(), path).toBe(true);
-      return response.json();
-    };
-    const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
-    const { session } = await send('/sessions', {
-      projectId: 'default',
-      title: 'Notes',
-      criteria: ['Include a heading'],
-    });
-    const { sessionId } = session;
-    const path = `/sessions/${sessionId}`;
-    await send(`${path}/worktree`, {});
-    const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
-    mkdirSync(join(copy, 'notes'));
-    const write = async (commandId: string) => {
-      const { runId } = await send('/runs', {
-        schemaVersion: '0.1',
-        commandId,
-        sessionId,
-        brief: 'Write the notes',
-        choice: { modelProfile: 'model-a' },
-        mode: 'mock',
-      });
-      await expect
-        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
-        .toBe('succeeded');
-      return runId;
-    };
+    const { url, path, copy, write, changeCriteria } = await notesReview(page, corral, original);
     const firstId = await write('review_first');
     const notes = join(copy, 'notes/main.md');
     const saved = readFileSync(notes);
-    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
-    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+    await changeCriteria();
     const secondId = await write('review_second');
     expect(readFileSync(notes)).not.toEqual(saved);
     await page.goto(url + path);
@@ -612,7 +669,7 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
 });
 
 test.describe('single conversation results', () => {
-  test.use({ live: true, codexLogin: true });
+  test.use({ live: true, codexLogin: true, hasTouch: true });
   test('Trace and Brief keep the unsent request in the original conversation', async ({
     page,
     corral,
@@ -663,11 +720,12 @@ test.describe('single conversation results', () => {
       await page.goto(`${corral.server.url}/sessions/${sessionId}`);
       const result = page.getByTestId('chat-timeline').getByTestId('run-result');
       const brief = result.getByRole('button', {
-        name: 'AI review guide · All changes (1)',
+        name: 'Brief, Run #1',
         exact: true,
       });
       await expect(result.getByTestId('run-result-line')).toHaveAttribute('aria-expanded', 'false');
-      await expect(brief).toHaveCount(0);
+      await expect(brief).toBeVisible();
+      await expect(brief.locator('xpath=ancestor::button')).toHaveCount(0);
       await result.getByTestId('run-result-line').click();
       await expect(brief).toBeVisible();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
@@ -684,8 +742,13 @@ test.describe('single conversation results', () => {
       await brief.press('Enter');
       await expect(page.getByTestId('review-evidence')).toBeVisible();
       await expect(
-        page.getByRole('heading', { name: 'AI review guide', exact: true }),
+        page.getByTestId('review-evidence').getByRole('heading', { name: 'Brief', exact: true }),
       ).toBeFocused();
+      const guide = page.locator('[data-evidence="guide"] h4 button');
+      await expect(guide).toHaveAttribute('aria-expanded', 'false');
+      await guide.press('Enter');
+      await expect(guide).toHaveAttribute('aria-expanded', 'true');
+      await expect(guide).toBeFocused();
       await expect(page.getByRole('button', { name: 'Generate review guide' })).toBeEnabled();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
@@ -693,6 +756,28 @@ test.describe('single conversation results', () => {
       await expect(page.getByTestId('review-evidence')).toBeHidden();
       await expect(composer).toHaveValue(draft);
       await expect(brief).toBeFocused();
+      await page.keyboard.press('ControlOrMeta+k');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await palette.getByRole('combobox').fill('Open Brief');
+      await expect(palette.getByRole('option').first()).toContainText('Open Brief');
+      await page.keyboard.press('Enter');
+      const heading = page
+        .getByTestId('review-evidence')
+        .getByRole('heading', { name: 'Brief', exact: true });
+      await expect(heading).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 806 });
+      await page.addStyleTag({ content: 'html { font-size: 200% !important }' });
+      const reader = page.getByRole('link', { name: 'Open reading view' });
+      await reader.scrollIntoViewIfNeeded();
+      await expect(reader).toBeInViewport({ ratio: 1 });
+      await expect(heading).toBeFocused();
+      await expect(page.getByTestId('review-summary')).toBeVisible();
+      const overflow = await page
+        .getByTestId('review-summary')
+        .evaluate((node) => node.scrollWidth - node.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(composer).toHaveValue(draft);
     } finally {
       rmSync(original, { recursive: true, force: true });
     }

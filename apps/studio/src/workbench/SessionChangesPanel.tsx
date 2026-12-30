@@ -14,15 +14,17 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowLeft, Ellipsis, GitBranch } from '@corral/react/icons';
+import { ArrowLeft, Ellipsis, GitBranch, Maximize2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { desktop } from '../desktop.tsx';
 import { Checks, ReviewContent } from '../pages/changes/ReviewPage.tsx';
 import { useBinding, WorkingCopyPanel } from '../pages/FilesViews.tsx';
 import { useServices } from '../services.tsx';
 import { CheckpointPanel } from './CheckpointPanel.tsx';
 import type { AttachmentCapture } from './context/bridge.ts';
+import { readWorkingCopy } from './folderReads.ts';
 import { GitPanel } from './GitPanel.tsx';
 import { PaddockSetupStatus, setupWord } from './PaddockSetupStatus.tsx';
 import { PullRequestRow, useFetchLatest } from './PullRequestRow.tsx';
@@ -103,11 +105,11 @@ function useCopy(
     void (async (): Promise<CopyState> => {
       let copy: Awaited<ReturnType<typeof workspaces.worktree>>;
       try {
-        copy = await workspaces.worktree(sessionId);
+        copy = await readWorkingCopy(workspaces, sessionId);
       } catch (cause) {
         return { state: 'failed', failure: failureOf(cause), ...NOTHING_READ };
       }
-      if (!copy || copy.missing) return { state: 'none', ...NOTHING_READ };
+      if (!live || !copy || copy.missing) return { state: 'none', ...NOTHING_READ };
       const [status, merge, pr] = await Promise.all([
         gitRead
           ? workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
@@ -329,11 +331,18 @@ export function SessionChangesPanel({
   };
   const branch = copy.branch && tf('branch', { branch: copy.branch });
   const ready = copy.state === 'ready';
+  const readerAvailable =
+    !demo &&
+    ready &&
+    (shown !== 'review' ||
+      !search.scope ||
+      search.scope === 'session' ||
+      search.scope === 'review');
   const missing = copy.state === 'none';
   const failed = copy.state === 'failed';
   const titles = { git: tg('title'), checkpoints: tp('tab'), checks: tl('menuChecks') };
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col">
+    <div className="flex h-full min-h-0 min-w-0 flex-col scroll-py-2 overflow-x-clip overflow-y-auto">
       <div className="@container flex min-h-11 shrink-0 items-center gap-x-1 gap-y-1.5 border-b border-border px-2 py-1.5">
         {shown === 'review' ? null : (
           <>
@@ -363,7 +372,16 @@ export function SessionChangesPanel({
           ) : null}
           <Menu>
             <Tooltip content={branch ? `${tr('more')} · ${branch}` : tr('more')}>
-              <MenuTrigger render={<Button variant="ghost" size="icon" aria-label={tr('more')} />}>
+              <MenuTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="@max-[18rem]:max-h-[44px] @max-[18rem]:max-w-[44px]"
+                    aria-label={tr('more')}
+                  />
+                }
+              >
                 <Ellipsis aria-hidden />
               </MenuTrigger>
             </Tooltip>
@@ -398,9 +416,18 @@ export function SessionChangesPanel({
               >
                 {tf('markReviewed')}
               </MenuItem>
-              {demo ? null : (
+              {readerAvailable ? (
                 <MenuItem
-                  disabled={!ready}
+                  icon={Maximize2}
+                  render={
+                    <Link to="/review/$sessionId" params={{ sessionId: session.sessionId }} />
+                  }
+                >
+                  {tb('readingView')}
+                </MenuItem>
+              ) : null}
+              {readerAvailable && !desktop ? (
+                <MenuItem
                   onClick={() => {
                     setLinkCopy(null);
                     const link = new URL(
@@ -415,7 +442,7 @@ export function SessionChangesPanel({
                 >
                   {tb('copyLink')}
                 </MenuItem>
-              )}
+              ) : null}
             </MenuPopup>
           </Menu>
           <span role="status" className="sr-only">
@@ -496,7 +523,11 @@ export function SessionChangesPanel({
           <WorkingCopyPanel sessionId={session.sessionId} projectId={session.projectId} />
         </div>
       ) : null}
-      <div data-view="review" hidden={shown !== 'review'} className="min-h-0 flex-1">
+      <div
+        data-view="review"
+        hidden={shown !== 'review'}
+        className="min-h-[min(18rem,100%)] flex-1 empty:min-h-0"
+      >
         {visited.has('review') && (ready || missing) ? (
           <ReviewContent
             session={session}
@@ -516,7 +547,11 @@ export function SessionChangesPanel({
           />
         ) : null}
       </div>
-      <div data-view="git" hidden={shown !== 'git'} className="min-h-0 flex-1 overflow-auto">
+      <div
+        data-view="git"
+        hidden={shown !== 'git'}
+        className="min-h-[min(18rem,100%)] flex-1 overflow-auto"
+      >
         {visited.has('git') ? (
           <div className="flex flex-col gap-4 p-3">
             {missing || failed ? null : (
@@ -542,7 +577,7 @@ export function SessionChangesPanel({
       <div
         data-view="checkpoints"
         hidden={shown !== 'checkpoints'}
-        className="min-h-0 flex-1 overflow-auto p-3"
+        className="min-h-[min(18rem,100%)] flex-1 overflow-auto p-3"
       >
         {visited.has('checkpoints') ? (
           <CheckpointPanel
@@ -556,7 +591,7 @@ export function SessionChangesPanel({
       <div
         data-view="checks"
         hidden={shown !== 'checks'}
-        className="min-h-0 flex-1 scroll-py-2 overflow-auto p-3"
+        className="min-h-[min(18rem,100%)] flex-1 scroll-py-2 overflow-auto p-3"
       >
         {visited.has('checks') ? (
           <ChecksView

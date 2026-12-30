@@ -213,8 +213,9 @@ export function FileList({
           className="flex shrink-0 flex-col border-b border-border pt-2"
         >
           {search}
-          <div className="flex items-center gap-1 px-2 pb-2">
+          <div className="flex items-center gap-1 px-2 pb-2 @max-[18rem]/review:flex-wrap">
             <Input
+              className="@max-[18rem]/review:basis-full"
               type="search"
               aria-label={t('filterSearch')}
               placeholder={t('filterSearch')}
@@ -372,10 +373,13 @@ const FoldingFile = memo(function FoldingFile({
   return (
     <li className="min-w-0">
       <div
-        className={cn('min-w-0 border-b border-border bg-background', open && 'sticky top-0 z-5')}
+        className={cn(
+          'min-w-0 border-b border-border bg-background',
+          open && 'sticky top-0 z-5 @max-[18rem]/review:static',
+        )}
       >
         {above}
-        <div className="flex min-w-0 items-center pr-1.5 pointer-coarse:min-h-13">
+        <div className="flex min-w-0 items-center pr-1.5 pointer-coarse:min-h-13 @max-[18rem]/review:flex-wrap">
           <FileChangeRow
             file={file}
             whole={whole}
@@ -387,7 +391,12 @@ const FoldingFile = memo(function FoldingFile({
             data-review-file={file.path}
             className={cn('min-w-0 flex-1 rounded-none pl-1', focusRing)}
           />
-          {open ? <div ref={setTools} className="flex shrink-0 items-center empty:hidden" /> : null}
+          {open ? (
+            <div
+              ref={setTools}
+              className="flex shrink-0 items-center empty:hidden @max-[18rem]/review:order-last @max-[18rem]/review:basis-full @max-[18rem]/review:flex-wrap @max-[18rem]/review:justify-end @max-[18rem]/review:[&_button]:max-h-[44px] @max-[18rem]/review:[&_button]:max-w-[44px]"
+            />
+          ) : null}
           <Tooltip content={t('changeReviewNote')}>
             <Button
               variant="ghost"

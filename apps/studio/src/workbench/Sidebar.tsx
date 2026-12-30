@@ -59,6 +59,7 @@ import {
   Users,
 } from '@corral/react/icons';
 import {
+  type HistoryState,
   Link,
   replaceEqualDeep,
   useNavigate,
@@ -102,7 +103,6 @@ import { useNeedsYouSnapshot } from './needsYouData.ts';
 import { openNewMeeting } from './newMeetingRequest.ts';
 import {
   completionBody,
-  completionHref,
   type DesktopNotificationTarget,
   inboxNotificationTargets,
   type NotificationTarget,
@@ -113,11 +113,12 @@ import {
   windowFocused,
 } from './notifications.ts';
 import { PresenceMark } from './PresenceMark.tsx';
-import { navigateFromOutside } from './panel/historyActions.ts';
+import { navigateFromOutside, outsideEntryState } from './panel/historyActions.ts';
 import { changePreferences, inAppGeneration, preferences } from './preferences.ts';
 import { RenameSessionDialog } from './RenameSessionDialog.tsx';
 import { playCompletionAudio, unlockCompletionAudio } from './runCompletionAudio.ts';
 import { watchRunList } from './runList.ts';
+import { holdReview } from './runReview.ts';
 import { SessionDeletionDialog } from './SessionDeletionDialog.tsx';
 import { SidebarConversationActions } from './SidebarConversationActions.tsx';
 import { useSidebarProjects } from './SidebarProjects.tsx';
@@ -150,19 +151,23 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
     sessions: [] as ListedSession[],
     generation: 0,
   });
-  const summary = useSessionSidebar(undefined, generation).value;
+  const sidebarRead = useSessionSidebar(undefined, generation);
+  const summary = sidebarRead.value;
   const sidebarKey = useRef<string | null>(null);
   if (summary)
     sidebarKey.current = JSON.stringify(
       summary.rows.map(({ sessionId, revision }) => [sessionId, revision]),
     );
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
-  const listedSessions = useMemo(() => {
-    if (summary?.generation !== generation) return sessions;
+  const { listedSessions, failedChecks } = useMemo(() => {
+    if (summary?.generation !== generation) return { listedSessions: sessions };
     const rows = new Map(summary.rows.map((row) => [row.sessionId, row]));
+    const failures = new Map<string, string>();
     const updated = sessions.map((session) => {
       const row = rows.get(session.sessionId);
       if (!row || row.revision !== session.revision) return session;
+      if (sidebarRead.state === 'ready' && row.checksFailed && row.readState.latestRunId)
+        failures.set(session.sessionId, row.readState.latestRunId);
       const readState = replaceEqualDeep(session.readState, row.readState);
       if (
         readState === session.readState &&
@@ -176,8 +181,13 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
         ...(row.collaborationStatus ? { collaborationStatus: row.collaborationStatus } : {}),
       };
     });
-    return updated.some((session, index) => session !== sessions[index]) ? updated : sessions;
-  }, [sessions, generation, summary]);
+    return {
+      listedSessions: updated.some((session, index) => session !== sessions[index])
+        ? updated
+        : sessions,
+      failedChecks: failures.size ? failures : undefined,
+    };
+  }, [sessions, generation, summary, sidebarRead.state]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const soundEnabled = useRef(false);
   const path = useRouterState({ select: (state) => state.location.pathname });
@@ -186,14 +196,42 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
   const scope = useMemo(
     () => ({
       active: true,
+      version: 0,
       destination: (target: DesktopNotificationTarget) =>
         workspaces &&
         notificationDestination(target, {
           getSession: (id) => repository.getSession(id),
           inbox: (id) => workspaces.inbox(id),
+          runResultBundle: workspaces.runResultBundle?.bind(workspaces),
         }),
     }),
     [repository, workspaces],
+  );
+  const activate = useCallback(
+    async (target: DesktopNotificationTarget, outside = false) => {
+      if (!scope.active) return;
+      const request = ++scope.version;
+      try {
+        const destination = await scope.destination(target);
+        if (!destination || !scope.active || request !== scope.version) return;
+        if (typeof destination !== 'string') {
+          const { href, opening } = destination;
+          await navigate({
+            href,
+            state: {
+              ...(outside ? outsideEntryState() : {}),
+              ...(opening ? holdReview(opening) : {}),
+            } as HistoryState,
+          });
+        } else if (outside) {
+          await navigateFromOutside(navigate as never, destination);
+          if (request !== scope.version || target.kind !== 'decision' || !target.runId) return;
+          // Existing compact run views own the response form and its initial focus.
+          document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
+        } else await navigate({ href: destination });
+      } catch {}
+    },
+    [scope, navigate],
   );
   const surface = {
     focused: windowFocused,
@@ -215,14 +253,9 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
     toast: addToast && {
       add: addToast,
       actionLabel: alerts('open'),
+      briefLabel: alerts('viewBrief'),
       pathname: () => pathname.current,
-      activate: async (target: DesktopNotificationTarget) => {
-        if (!scope.active) return;
-        try {
-          const href = await scope.destination(target);
-          if (scope.active && href) await navigate({ href });
-        } catch {}
-      },
+      activate,
     },
   };
   const { settings: completionSetting } = useRunNotifications(
@@ -234,7 +267,7 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
         labels: { succeeded: tn('succeeded'), failed: tn('failed') },
         open: (target) => {
           window.focus();
-          void navigateFromOutside(navigate as never, completionHref(target));
+          void activate(target, true);
         },
         play: (outcome) => void playCompletionAudio(outcome, () => soundEnabled.current),
         native: desktop?.notify.bind(desktop),
@@ -353,36 +386,22 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
       window.addEventListener('pointerdown', unlockCompletionAudio, { once: true });
       window.addEventListener('keydown', unlockCompletionAudio, { once: true });
     }
-    let version = 0;
-    const off =
-      workspaces &&
-      desktop?.onNotification?.((target) => {
-        const request = ++version;
-        void scope
-          .destination(target)
-          ?.then(async (to) => {
-            if (!to || request !== version) return;
-            // An OS notification is an address from outside the app (features/session-panel.md).
-            await navigateFromOutside(navigate as never, to);
-            if (request !== version || target.kind !== 'decision' || !target.runId) return;
-            // Existing compact run views own the response form and its initial focus.
-            document.querySelector<HTMLElement>(`[data-run-response="${target.runId}"]`)?.focus();
-          })
-          .catch(() => {});
-      });
+    const off = workspaces && desktop?.onNotification?.((target) => void activate(target, true));
     return () => {
       scope.active = false;
-      version++;
+      scope.version++;
       off?.();
       window.removeEventListener('pointerdown', unlockCompletionAudio);
       window.removeEventListener('keydown', unlockCompletionAudio);
     };
-  }, [workspaces, navigate, sound, scope]);
+  }, [workspaces, activate, sound, scope]);
   return useMemo(
     () => ({
       projects,
       sessions: listedSessions,
       runs,
+      ...(failedChecks ? { failedChecks } : {}),
+      ...(reading.state === 'ready' && items ? { inboxItems: items } : {}),
       inbox,
       waiting,
       asks,
@@ -390,7 +409,20 @@ export function useCorralSidebar(addToast?: (message: ToastMessage) => void) {
       error,
       current,
     }),
-    [projects, listedSessions, runs, inbox, waiting, asks, terminalAttention, error, current],
+    [
+      projects,
+      listedSessions,
+      runs,
+      failedChecks,
+      items,
+      reading.state,
+      inbox,
+      waiting,
+      asks,
+      terminalAttention,
+      error,
+      current,
+    ],
   );
 }
 
@@ -435,6 +467,7 @@ function useRowNote({
   waiting,
   terminal,
   draft,
+  checksFailed,
   origin,
   age,
 }: {
@@ -443,12 +476,14 @@ function useRowNote({
   waiting: boolean;
   terminal: boolean;
   draft: boolean;
+  checksFailed: boolean;
   origin: string | undefined;
   age: string;
 }): RowNote {
   const state = useTranslations('Presence');
   const ts = useTranslations('Sessions');
   const shell = useTranslations('Shell');
+  const facts = useTranslations('Assistant.fact');
   if (terminal)
     return { text: ts('terminalShort'), full: ts('terminalNeedsAttention'), tone: 'warning' };
   if (presence?.kind === 'awaiting_user') {
@@ -463,6 +498,7 @@ function useRowNote({
     return { text: state(presence.labelKey), tone: presence.tone, state: true };
   if (waiting) return { text: shell('needsYou'), tone: 'warning' };
   if (draft) return { text: ts('localDraft') };
+  if (checksFailed && presence?.kind === 'succeeded') return { text: facts('checksFailed') };
   return { text: origin ?? age };
 }
 
@@ -473,6 +509,7 @@ const SessionMenuItems = createContext<(session: ListedSession, working: boolean
 const SessionRow = memo(function SessionRow({
   session,
   draft,
+  checksFailed,
   active,
   tabStop,
   nested,
@@ -493,6 +530,7 @@ const SessionRow = memo(function SessionRow({
 }: {
   session: ListedSession;
   draft: boolean;
+  checksFailed: boolean;
   active: boolean;
   tabStop: boolean;
   nested: boolean;
@@ -525,6 +563,7 @@ const SessionRow = memo(function SessionRow({
     waiting,
     terminal: Boolean(terminal),
     draft,
+    checksFailed,
     origin,
     age,
   });
@@ -1170,7 +1209,8 @@ function ProjectsPane({
   ) => {
     const session = row.session;
     const active = item.index === activeIndex;
-    const live = livePresence.get(session.sessionId)?.presence;
+    const latest = livePresence.get(session.sessionId);
+    const live = latest?.presence;
     const presence = shownPresence.get(session.sessionId) ?? live;
     const working = Boolean(live && sessionRunOpen(live));
     const terminal = uncertainSessionTerminal(session.sessionId, model.terminalAttention);
@@ -1191,7 +1231,10 @@ function ProjectsPane({
       >
         <SessionRow
           session={session}
-          draft={!!livePresence.get(session.sessionId)?.draft}
+          draft={!!latest?.draft}
+          checksFailed={
+            !!latest?.runId && model.failedChecks?.get(session.sessionId) === latest.runId
+          }
           active={active}
           tabStop={item.index === sessionTabIndex}
           nested={Boolean(session.parentSessionId)}

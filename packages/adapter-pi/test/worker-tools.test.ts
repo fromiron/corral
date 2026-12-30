@@ -1,7 +1,15 @@
+import { createHash } from 'node:crypto';
 import { HashlineEditInput, PreviewFileArgs, RunCommandArgs } from '@corral/contracts';
 import Ajv from 'ajv';
 import { expect, it } from 'vitest';
-import { assertImagePayload, assertProtectedPayload } from '../src/request-record.ts';
+import { reconcileContextUsage } from '../src/context-usage.ts';
+import {
+  assertImagePayload,
+  assertProtectedPayload,
+  checkpointContext,
+  inspectRequest,
+  requestRecord,
+} from '../src/request-record.ts';
 import {
   parametersOf,
   promptSections,
@@ -35,6 +43,68 @@ it('keeps the request in user input and the agent instructions in the system pre
   expect(userPrompt(input)).toContain(guidance);
   expect(userPrompt(start)).not.toContain(guidance);
   expect(userPrompt(start)).not.toContain(start.agent.prompt);
+});
+
+it('protects approved project instructions once and reports their source without the body', () => {
+  const text = 'Only use these test instructions.\n';
+  const ref = {
+    source: 'CLAUDE.md' as const,
+    imported: 'AGENTS.md' as const,
+    hash: createHash('sha256').update(text).digest('hex'),
+    bytes: Buffer.byteLength(text),
+  };
+  const approved = { ...start, projectInstructions: { ref, text } };
+  const content = systemPrompt(approved);
+  expect(content.split(text)).toHaveLength(2);
+  expect(userPrompt(approved)).not.toContain(text);
+  const sections = promptSections(approved);
+  const project = sections.find((part) => part.projectInstructions);
+  if (!project) throw new Error('Missing project instruction section');
+  const record = requestRecord(
+    { messages: [{ role: 'system', content, timestamp: 0 }] },
+    'turn',
+    'pi-core',
+    [],
+    sections,
+  );
+  expect(record.sections.find((part) => part.name === 'corral_project_instructions')).toMatchObject(
+    {
+      source: 'corral',
+      projectInstructions: ref,
+      estimatedTokens: Math.ceil(project.text.length / 4),
+    },
+  );
+  expect(JSON.stringify(record)).not.toContain(text.trim());
+  const counted = Math.ceil(project.text.length / 4);
+  expect(record.contextUsage?.parts.find((part) => part.category === 'instructions')?.tokens).toBe(
+    counted,
+  );
+  const measured = inspectRequest({ messages: [{ role: 'system', content }] }, sections);
+  const usage = reconcileContextUsage(
+    measured.usage,
+    measured.probes,
+    JSON.stringify({ messages: [{ role: 'system', content }] }),
+  );
+  expect(usage.parts.find((part) => part.category === 'instructions')).toEqual({
+    category: 'instructions',
+    tokens: counted,
+  });
+  for (const runtime of ['pi-core', 'pi-sdk'] as const) {
+    const message =
+      runtime === 'pi-core'
+        ? { role: 'system', content }
+        : { role: 'system', content: '', sections: { [project.name]: project.text } };
+    const checkpoint = checkpointContext({ messages: [message] }, runtime, project);
+    expect(JSON.stringify(checkpoint)).not.toContain(text.trim());
+    expect(JSON.stringify(message)).toContain(text.trim());
+  }
+  expect(() => assertProtectedPayload({ system: systemPrompt(start) }, sections)).toThrow(
+    /protected/,
+  );
+  expect(() =>
+    systemPrompt({ ...approved, projectInstructions: { ref, text: 'replaced' } }),
+  ).toThrow();
+  expect(() => systemPrompt({ ...approved, purpose: 'review' })).toThrow(/project instructions/i);
 });
 
 it('requests at most two investigations by brief and addresses questions only to their parent', () => {

@@ -60,7 +60,12 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const stamp = '2026-12-01T00:00:00.000Z';
 const token = 'result-bundle-test-0123456789abcdef';
 
-async function setup(worktree = true, files: Record<string, string> = {}, shared = false) {
+async function setup(
+  worktree = true,
+  files: Record<string, string> = {},
+  shared = false,
+  reviewGuideModel?: NonNullable<Parameters<typeof startCorralServer>[0]['reviewGuideModel']>,
+) {
   const root = mkdtempSync(join(tmpdir(), 'corral-result-bundle-'));
   const original = join(root, 'original');
   const workspace = join(root, 'workspace');
@@ -86,6 +91,7 @@ async function setup(worktree = true, files: Record<string, string> = {}, shared
     proofAuthDirectory: join(root, 'private-auth'),
     bootstrapToken: token,
     allowSharedDevelopment: shared,
+    ...(reviewGuideModel && { reviewGuideModel }),
     ...{
       integrationIo: {
         beforeMutation: (path: string) => io.beforeMutation?.(path),
@@ -609,6 +615,35 @@ it('counts current guide files separately from a finished no-change run', async 
   expect((await (await s.bundle(first)).json()).sessionReview).toBeNull();
 });
 
+it('distinguishes a stored full guide from eligible paths and a since-read guide', async () => {
+  const generate = vi.fn(async () =>
+    JSON.stringify({
+      summary: 'Check the new note.',
+      stops: [
+        {
+          title: 'Note',
+          rationale: 'Read the change.',
+          filePath: 'note.txt',
+          startLine: 1,
+          endLine: 1,
+        },
+      ],
+    }),
+  );
+  const s = await setup(true, {}, false, generate);
+  const run = await s.finishRun({ 'note.txt': 'first\n' });
+  const current = async () => (await (await s.bundle(run)).json()).sessionReview;
+  const before = await current();
+  await s.ws.markReviewed(s.sessionId);
+  writeFileSync(join(s.copy, 'note.txt'), 'second\n');
+  await s.ws.generateReviewGuide(s.sessionId, { scope: 'since_read' });
+  const partial = await current();
+  await s.ws.generateReviewGuide(s.sessionId, { scope: 'session', locale: 'ko' });
+  const full = await current();
+  expect([before, partial, full].map((review) => review.guide)).toEqual([false, false, true]);
+  expect(generate).toHaveBeenCalledTimes(2);
+});
+
 async function advisedRun(advisory: 'already_failing' | 'baseline_unavailable', priorSkip = false) {
   const s = await setup();
   if (priorSkip) {
@@ -832,7 +867,7 @@ it('refreshes a stored PR comparison when the same Head gets a later error', asy
     db: s.db,
     bundle: s.ws.runResultBundle!.bind(s.ws),
     checks: () => checks,
-    proof: (sessionId) => s.ws.proofBrief(sessionId),
+    proof: ({ sessionId }) => s.ws.proofBrief(sessionId),
     git: async () => '',
   });
   await inputs.record(runId, s.sessionId);
@@ -975,6 +1010,48 @@ it.each([
   const later = await read();
   expect(later.list).toBe('fail');
   expect(later.latest?.advisory).toBeUndefined();
+});
+
+it('reports only a failed check for the sidebar’s selected completion, without a new snapshot or inbox item', async () => {
+  const s = await setup();
+  const runId = await s.finishRun({ 'first.txt': 'one' });
+  await vi.waitFor(() => expect(s.count('run_public_proofs')).toBe(1), RUN_WAIT);
+  const tree = (await s.ws.changes(s.sessionId, { kind: 'run', runId })).to;
+  assert(tree);
+  const owner = { kind: 'manual' as const, sessionId: s.sessionId };
+  const sidebar = () => s.ws.sessionSidebar('default');
+  seedCheck(s, 'failure', tree, owner, stamp, { verdict: 'fail', exitCode: 1 });
+  const snapshots = vi.spyOn(WorkspaceService.prototype, 'treeAsItStands');
+  try {
+    const rows = await sidebar();
+    expect(rows).toMatchObject([
+      {
+        sessionId: s.sessionId,
+        readState: { latestRunId: runId },
+        checksFailed: true,
+      },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain('private check output');
+    expect(await s.ws.inbox('default')).toEqual([]);
+    seedCheck(s, 'passed', tree, owner);
+    expect((await sidebar())[0]).not.toHaveProperty('checksFailed');
+    seedCheck(s, 'waiting', tree, owner, null);
+    expect((await sidebar())[0]).not.toHaveProperty('checksFailed');
+    s.db
+      .prepare(`UPDATE verifications SET state='error', ended_at=?,
+      report_json=json_set(report_json, '$.state', 'error', '$.endedAt', ?) WHERE id='waiting'`)
+      .run(stamp, stamp);
+    expect((await sidebar())[0]).not.toHaveProperty('checksFailed');
+    expect(snapshots).not.toHaveBeenCalled();
+  } finally {
+    snapshots.mockRestore();
+  }
+  seedCheck(s, 'another_failure', tree, owner, stamp, { verdict: 'fail', exitCode: 1 });
+  expect((await sidebar())[0]?.checksFailed).toBe(true);
+  const newer = await s.finishRun({ 'newer.txt': 'updated' });
+  const latest = (await sidebar())[0];
+  expect(latest?.readState.latestRunId).toBe(newer);
+  expect(latest).not.toHaveProperty('checksFailed');
 });
 
 it('shows failed checks and unapplied files before truncating assistant results to 20 conversations', async () => {
@@ -1252,6 +1329,144 @@ it('on a local host a run beside an unconfirmed terminal starts and writes, its 
   ]);
 });
 
+it.each(['next run', 'new copy', 'same tree'])(
+  'keeps delayed completion evidence on its own run after a %s',
+  async (after) => {
+    const s = await setup();
+    const release = new Gate();
+    const entered = new Gate();
+    const saved = new Gate();
+    const record = PrBlockInputs.prototype.record;
+    const hold = vi.spyOn(PrBlockInputs.prototype, 'record').mockImplementationOnce(async function (
+      this: PrBlockInputs,
+      runId,
+      sessionId,
+    ) {
+      entered.open();
+      await release.wait();
+      await record.call(this, runId, sessionId);
+      saved.open();
+    });
+    const exported = async (runId: string) =>
+      (await (await s.post(s.api + '/runs/' + runId + '/export', {})).json()).proofBrief;
+    const digest = (runId: string) =>
+      s.db
+        .prepare<[string], { head: string | null; count: number | null }>(
+          `SELECT json_extract(input_json,'$.proofBrief.value.brief.headTree') head,
+          json_extract(input_json,'$.proofBrief.value.criteria.count') count
+          FROM pr_block_inputs WHERE run_id=?`,
+        )
+        .get(runId);
+    try {
+      const initial = await s.repo.getSession(s.sessionId);
+      assert(initial);
+      assert(
+        (
+          await s.repo.updateSession(s.sessionId, {
+            expectedRevision: initial.revision,
+            criteria: ['First criterion'],
+          })
+        ).ok,
+      );
+      const first = await s.finishRun({ 'old.txt': 'first' });
+      await entered.wait();
+      const firstTree = (await s.ws.runSnapshots(s.sessionId)).find(
+        (point) => point.runId === first && point.phase === 'end',
+      )?.tree;
+      assert(firstTree);
+      if (after === 'same tree')
+        seedCheck(s, 'original_pass', firstTree, { kind: 'background', runId: first });
+      if (after === 'new copy') {
+        const copy = await s.ws.worktree(s.sessionId);
+        assert(copy);
+        const plan = await s.ws.removalPlan(s.sessionId);
+        await s.ws.removeWorktree(
+          s.sessionId,
+          copy.copyGeneration,
+          plan.lossConfirmation ?? undefined,
+        );
+        await s.ws.createWorktree(s.sessionId);
+        writeFileSync(join(s.copy, 'replacement.txt'), 'different generation');
+        release.open();
+        await saved.wait();
+        expect(await exported(first)).toBeNull();
+        expect(digest(first)?.head ?? null).toBeNull();
+        return;
+      }
+      const current = await s.repo.getSession(s.sessionId);
+      assert(current);
+      assert(
+        (
+          await s.repo.updateSession(s.sessionId, {
+            expectedRevision: current.revision,
+            criteria: ['Later criterion', 'Another criterion'],
+          })
+        ).ok,
+      );
+      const later = await s.finishRun(after === 'same tree' ? {} : { 'new.txt': 'second' });
+      await vi.waitFor(() => expect(digest(later)?.count).toBe(2), RUN_WAIT);
+      const laterProof = await exported(later);
+      if (after === 'same tree') {
+        seedCheck(s, 'later_failure', firstTree, { kind: 'background', runId: later }, stamp, {
+          verdict: 'fail',
+          exitCode: 1,
+        });
+        const current = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
+        expect(current.checksCompare.rows).toMatchObject([{ head: { verdict: 'fail' } }]);
+      }
+      const before = s.count('run_public_proofs');
+      writeFileSync(join(s.copy, 'outside.txt'), 'unrelated work');
+      release.open();
+      await saved.wait();
+      expect.soft(await exported(first)).toMatchObject({
+        headTree: firstTree,
+        criteriaMatrix: { rows: [{ text: 'redacted' }] },
+        ...(after === 'same tree'
+          ? { checksCompare: { rows: [{ head: { verdict: 'pass' } }] } }
+          : {}),
+      });
+      expect.soft(await exported(later)).toEqual(laterProof);
+      expect(s.count('run_public_proofs')).toBe(before + 1);
+      if (after === 'same tree') expect(digest(first)).toBeUndefined();
+      else expect(digest(first)).toEqual({ head: firstTree, count: 1 });
+      expect(digest(later)).toEqual({ head: laterProof.headTree, count: 2 });
+    } finally {
+      release.open();
+      hold.mockRestore();
+    }
+  },
+);
+
+it('opens only recorded run evidence without taking a session snapshot or publishing a proof', async () => {
+  const s = await setup();
+  const id = await s.finishRun({ 'one.txt': 'original' });
+  await vi.waitFor(() => expect(s.count('run_public_proofs')).toBe(1), RUN_WAIT);
+  writeFileSync(join(s.copy, 'new.txt'), 'unrelated');
+  const snapshots = vi.spyOn(WorkspaceService.prototype, 'treeAsItStands');
+  try {
+    const result = await s.ws.runResultBundle?.(s.sessionId, id, { scope: 'run' });
+    expect.soft(result).toMatchObject({
+      sessionId: s.sessionId,
+      runId: id,
+      status: 'succeeded',
+      sessionReview: null,
+      changes: { kind: 'snapshot', files: [{ path: 'one.txt' }] },
+    });
+    expect.soft(snapshots).not.toHaveBeenCalled();
+    expect(s.count('run_public_proofs')).toBe(1);
+    for (const suffix of ['?scope=latest', '?scope=run&scope=run', '?scope=run&runId=other'])
+      expect((await s.get(`/runs/${id}/result-bundle${suffix}`)).status).toBe(400);
+    for (const suffix of ['?readOnly=false', '?readOnly=1', '?readOnly=true&readOnly=true'])
+      expect((await s.get('/proof-brief' + suffix)).status).toBe(400);
+    expect((await s.get('/proof-brief?readOnly=true')).headers.get('cache-control')).toBe(
+      'private, no-store',
+    );
+    expect(s.count('run_public_proofs')).toBe(1);
+  } finally {
+    snapshots.mockRestore();
+  }
+});
+
 it('shows missing end evidence as unavailable and never substitutes the live tree or fabricates a capture', async () => {
   const s = await setup();
   const run = await s.finishRun({ 'one.txt': 'done' });
@@ -1279,7 +1494,18 @@ it('shows missing end evidence as unavailable and never substitutes the live tre
 
 it('keeps a direct Run on the original and does not offer a made-up restore point or an apply', async () => {
   const s = await setup(false);
+  const { cursor } = await s.ws.runCompletions(undefined, { inApp: true });
   const run = await s.finishRun();
+  expect((await s.ws.runCompletions(cursor, { inApp: true })).inAppFacts).toEqual([
+    { sessionId: s.sessionId, runId: run, outcome: 'succeeded', destination: 'brief' },
+  ]);
+  expect(await s.ws.runResultBundle?.(s.sessionId, run, { scope: 'run' })).toMatchObject({
+    runId: run,
+    source: 'direct',
+    sessionReview: null,
+    changes: { kind: 'unavailable', reason: 'no_command' },
+  });
+  expect(s.count('run_public_proofs')).toBe(0);
   await s.ws.createWorktree(s.sessionId);
   const result = await s.bundle(run);
   expect(result.status).toBe(200);

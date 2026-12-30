@@ -6,12 +6,13 @@ import {
 } from '@corral/contracts';
 import type { RunSummary, WorkSession } from '@corral/core';
 import { Button, cn, EmptyView, fontWeights, Select, Tooltip } from '@corral/react/components';
-import { CircleAlert, CircleCheck, FilePen, MessageSquare, Search } from '@corral/react/icons';
+import { ArrowUp, FilePen, Maximize2, MessageSquare, Search } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useBriefAnchor } from '../../workbench/briefAnchor.ts';
 import { changeGroups } from '../../workbench/changeGroups.ts';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import { uniqueFileOperations } from '../../workbench/fileReviewPresentation.ts';
@@ -39,12 +40,8 @@ import { WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { serverResult } from '../../workbench/workspaceReading.ts';
 import { useBinding } from '../FilesViews.tsx';
 import { useRemembered, WorkbenchLayout } from '../Workbench.tsx';
-import {
-  BriefEvidence,
-  CriteriaEvidence,
-  CriteriaUnavailable,
-  checkStanding,
-} from './brief/BriefEvidence.tsx';
+import { BriefEvidence, CriteriaEvidence, CriteriaUnavailable } from './brief/BriefEvidence.tsx';
+import { BriefFacts } from './brief/BriefFacts.tsx';
 import { useStaleEvidence } from './brief/ProofBrief.tsx';
 import { BackToGuide, ReviewGuideNav } from './brief/ReviewGuideNav.tsx';
 import { prComparisonDrift } from './brief/ReviewGuideSection.tsx';
@@ -158,8 +155,7 @@ export function ReviewContent({
   const tg = useTranslations('Git');
   const tl = useTranslations('ReviewFiles');
   const te = useTranslations('ReviewEvidence');
-  const tn = useTranslations('RunResult.checks');
-  const tv = useTranslations('RunVerdict');
+  const tb = useTranslations('ProofBrief');
   const services = useServices();
   const { workspaces, transport, mode } = services;
   const current = useRef({ services, session });
@@ -304,6 +300,7 @@ export function ReviewContent({
     const chosen = scopeNow.current;
     const git = gitBasis(chosen);
     const sessionId = session.sessionId;
+    if (folderPending && (chosen?.kind === 'session' || chosen?.kind === 'review')) return;
     void (async () => {
       const copy = await workspaces.worktree(sessionId).catch(() => undefined);
       if (!live) return;
@@ -316,7 +313,6 @@ export function ReviewContent({
       });
       if (!chosen) return;
       if (copy === null && (chosen.kind === 'session' || chosen.kind === 'review')) {
-        if (folderPending) return;
         if (hasNoFolder) {
           setChanges(null);
           setError(null);
@@ -413,16 +409,22 @@ export function ReviewContent({
   const reading = useProofBrief({
     session,
     shown,
-    copyChanged: `${copyChanged ?? ''}\n${version}`,
+    copyChanged,
     enabled: evidence && whole,
+    inline: true,
     prRefresh,
   });
   const brief = evidence && whole ? reading.brief : null;
+  const anchor = useBriefAnchor(session.sessionId);
   const staleEvidence = useStaleEvidence(
     brief?.overallProvenance ?? null,
     Boolean(brief && prComparisonDrift(brief) === 'prRemote'),
   );
   const nextGitOffset = loadedChanges?.readFor === readFor ? loadedChanges.nextOffset : null;
+  const nextGitPage =
+    nextGitOffset != null && changes?.from && changes.to
+      ? { readFor, from: changes.from, to: changes.to, offset: nextGitOffset }
+      : null;
 
   const listed = changes && !changes.unavailable ? changes.files : [];
   const { groups, recent } = useMemo(
@@ -645,6 +647,12 @@ export function ReviewContent({
   const moves = useRef(moveFile);
   moves.current = moveFile;
   const evidenceId = useId();
+  const jumpButton = useRef<HTMLButtonElement>(null);
+  const focusHeading = () => {
+    const heading = document.getElementById(evidenceId);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: 'start', inline: 'nearest' });
+  };
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!root) return;
@@ -791,7 +799,19 @@ export function ReviewContent({
     { added: 0, removed: 0 },
   );
   const live = comments.filter((c) => c.state === 'draft' || c.state === 'submitted').length;
-  const standing = brief ? checkStanding(brief) : null;
+  const showBrief =
+    evidence &&
+    whole &&
+    !noCopy &&
+    !(reading.read.state === 'failed' && reading.read.error?.code === 'TARGET_NOT_FOUND' && !brief);
+  const facts = showBrief ? (
+    <BriefFacts
+      brief={brief}
+      failed={reading.read.state === 'failed'}
+      jump={wide ? undefined : { ref: jumpButton, target: evidenceId, focus: focusHeading }}
+      remoteMoved={brief && prComparisonDrift(brief) === 'prRemote' ? staleEvidence : null}
+    />
+  ) : null;
   const guide = brief && listed.length ? brief.reviewGuide : null;
   const finds = finding ?? listed.length > FIND_FROM;
   const dot = (
@@ -800,45 +820,23 @@ export function ReviewContent({
     </span>
   );
   const summary =
-    listed.length > 0 ? (
+    (!error && listed.length > 0) || (!wide && showBrief) ? (
       <div
         data-testid="review-summary"
-        className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-body"
+        className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 pl-1 text-body"
       >
-        <h3 className="m-0 text-body" style={semibold}>
-          {t(scope?.kind === 'review' ? 'newChanges' : 'files', { count: listed.length })}
-        </h3>
-        {counted.added || counted.removed ? (
+        {!error && listed.length > 0 ? (
+          <h3 className="m-0 text-body" style={semibold}>
+            {t(scope?.kind === 'review' ? 'newChanges' : 'files', { count: listed.length })}
+          </h3>
+        ) : null}
+        {!error && (counted.added || counted.removed) ? (
           <span className="flex gap-1 text-caption tabular-nums">
             {counted.added ? <span className="text-success">+{counted.added}</span> : null}
             {counted.removed ? <span className="text-destructive">−{counted.removed}</span> : null}
           </span>
         ) : null}
-        {standing?.state === 'pass' ? (
-          <>
-            {dot}
-            <span className="flex items-center gap-1 text-caption text-success">
-              <CircleCheck aria-hidden className="size-3.5" />
-              {tv('passed')}
-            </span>
-          </>
-        ) : standing?.state === 'partial' ? (
-          <>
-            {dot}
-            <span className="text-caption text-warning">
-              {tv('evaluated', { passed: standing.names.length, total: standing.total ?? 0 })}
-            </span>
-          </>
-        ) : standing?.state === 'fail' ? (
-          <>
-            {dot}
-            <span className="flex items-center gap-1 text-caption text-destructive">
-              <CircleAlert aria-hidden className="size-3.5" />
-              {tn('fail', { count: standing.names.length })}
-              {standing.before ? ` · ${te(`failed.${standing.before}`)}` : null}
-            </span>
-          </>
-        ) : null}
+        {!wide ? facts : null}
         {live ? (
           <>
             {dot}
@@ -857,6 +855,7 @@ export function ReviewContent({
           <Button
             variant={finds ? 'secondary' : 'ghost'}
             size="icon"
+            className="shrink-0 @max-[18rem]:max-h-[44px] @max-[18rem]:max-w-[44px]"
             aria-label={tl('find')}
             aria-expanded={finds}
             onClick={() => setFinding(!finds)}
@@ -923,7 +922,10 @@ export function ReviewContent({
           api={workspaces}
           sessionId={session.sessionId}
           version={version}
-          onApplied={() => setVersion((current) => current + 1)}
+          onApplied={() => {
+            setVersion((current) => current + 1);
+            reading.again();
+          }}
           renderFile={(proposal, file) => (
             <FileDiff
               path={file.path}
@@ -970,7 +972,17 @@ export function ReviewContent({
             ? createPortal(
                 <>
                   {summary}
-                  <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{tools}</div>
+                  <div
+                    className={cn(
+                      'ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-1',
+                      search.scope !== 'git' &&
+                        search.scope !== 'call' &&
+                        !search.compare &&
+                        '@max-[18rem]:flex-nowrap @max-[18rem]:[&>div]:min-w-0',
+                    )}
+                  >
+                    {tools}
+                  </div>
                 </>,
                 rangeSlot,
               )
@@ -992,7 +1004,7 @@ export function ReviewContent({
               {notice}
             </p>
           ) : null}
-          {criteriaUnavailable && (!evidence || noCopy || error) ? <CriteriaUnavailable /> : null}
+          {criteriaUnavailable && (!evidence || noCopy) ? <CriteriaUnavailable /> : null}
           {runsLost ? (
             <p role="alert" className="m-0 p-3 text-body text-destructive">
               {ts('connectionLost')}
@@ -1046,6 +1058,7 @@ export function ReviewContent({
               {error.kind === 'git' ? tg(error.reason) : t('failed', { message: error.message })}
               <Button
                 variant="tertiary"
+                aria-label={error.kind === 'git' ? undefined : te('retryFiles')}
                 onClick={error.kind === 'git' ? refreshGit : () => setVersion((n) => n + 1)}
               >
                 {error.kind === 'git' ? tg('refresh') : t('retry')}
@@ -1054,7 +1067,7 @@ export function ReviewContent({
           ) : null}
           <div
             className={cn(
-              noCopy || error ? 'hidden' : 'flex',
+              noCopy || (error && !showBrief) ? 'hidden' : 'flex',
               'min-h-0 flex-1 flex-col',
               wide && 'grid grid-rows-[minmax(0,1fr)_auto]',
               wide &&
@@ -1068,126 +1081,125 @@ export function ReviewContent({
               className={
                 wide
                   ? 'contents'
-                  : 'min-h-0 min-w-0 flex-1 scroll-py-2 overflow-auto [container-type:size]'
+                  : 'min-h-[min(8rem,40%)] min-w-0 flex-1 scroll-py-2 overflow-auto [container-type:size]'
               }
             >
-              <nav
-                ref={fileNav}
-                aria-label={t('reviewHeading')}
-                className={cn(
-                  'flex min-w-0 flex-col',
-                  wide && 'col-start-1 row-span-2 row-start-1 min-h-0 border-r border-border',
-                )}
-              >
-                {brief && guide ? (
-                  <ReviewGuideNav
-                    brief={brief}
-                    guide={guide}
-                    shown={{
-                      from: changes?.from ?? null,
-                      to: changes?.to ?? null,
-                      copyGeneration: copyKnown?.copyGeneration ?? null,
-                    }}
-                    wide={wide}
-                    current={
-                      jump?.path === selected &&
-                      jump?.from === changes?.from &&
-                      jump?.to === changes?.to
-                        ? (jump?.stop ?? null)
-                        : null
-                    }
-                    actions={reading.guideActions}
-                    onStop={(stop, key) => {
-                      if (!changes?.from || !changes.to) return;
-                      if (!wide) focusShownFile(stop.filePath);
-                      choose(stop.filePath);
-                      setJump({
-                        from: changes.from,
-                        to: changes.to,
-                        path: stop.filePath,
-                        side: 'head',
-                        line: stop.startLine,
-                        endLine: stop.endLine,
-                        stop: key,
-                        at: Date.now(),
-                      });
-                    }}
-                    onUncovered={(paths) => {
-                      const row = unfilteredRow(paths);
-                      const fold = row?.closest('details');
-                      if (fold) fold.open = true;
-                      row?.focus();
-                      reveal(row);
-                    }}
-                  />
-                ) : null}
-                <FileList
-                  key={cannotCompare ? seen.visit : 'comparison'}
-                  changes={changes}
-                  groups={groups}
-                  runLabel={(runId) =>
-                    runNumber(runId) ? tw('runNumber', { number: runNumber(runId) }) : t('run')
-                  }
-                  compareLabel={(runId) =>
-                    runNumber(runId)
-                      ? t('compareRunNamed', { run: tw('runNumber', { number: runNumber(runId) }) })
-                      : t('compareRun')
-                  }
-                  onRun={(runId) => setScope(`run:${runId}`)}
-                  selected={selected}
-                  revealed={jump?.path === selected ? jump?.at : undefined}
-                  reviewed={reviewed}
-                  onChoose={choose}
-                  finding={finds}
-                  detail={wide ? undefined : detail}
-                  above={
-                    !wide && jump?.stop && jump.from === changes?.from && jump.to === changes?.to
-                      ? { path: jump.path, node: <BackToGuide /> }
-                      : undefined
-                  }
-                  search={
-                    mode === 'server' && workspaces && own && changes?.from && changes.to ? (
-                      <ComparisonSearch
-                        sessionId={session.sessionId}
-                        from={changes.from}
-                        to={changes.to}
-                        active={jump}
-                        onJump={(next) => {
-                          choose(next.path);
-                          setJump(next);
-                          setFinding(true);
+              {error ? null : (
+                <>
+                  <nav
+                    ref={fileNav}
+                    aria-label={t('reviewHeading')}
+                    className={cn(
+                      'flex min-w-0 flex-col',
+                      wide && 'col-start-1 row-span-2 row-start-1 min-h-0 border-r border-border',
+                    )}
+                  >
+                    {brief && guide ? (
+                      <ReviewGuideNav
+                        brief={brief}
+                        guide={guide}
+                        shown={{
+                          from: changes?.from ?? null,
+                          to: changes?.to ?? null,
+                          copyGeneration: copyKnown?.copyGeneration ?? null,
+                        }}
+                        wide={wide}
+                        current={
+                          jump?.path === selected &&
+                          jump?.from === changes?.from &&
+                          jump?.to === changes?.to
+                            ? (jump?.stop ?? null)
+                            : null
+                        }
+                        actions={reading.guideActions}
+                        onStop={(stop, key) => {
+                          if (!changes?.from || !changes.to) return;
+                          if (!wide) focusShownFile(stop.filePath);
+                          choose(stop.filePath);
+                          setJump({
+                            from: changes.from,
+                            to: changes.to,
+                            path: stop.filePath,
+                            side: 'head',
+                            line: stop.startLine,
+                            endLine: stop.endLine,
+                            stop: key,
+                            at: Date.now(),
+                          });
+                        }}
+                        onUncovered={(paths) => {
+                          const row = unfilteredRow(paths);
+                          const fold = row?.closest('details');
+                          if (fold) fold.open = true;
+                          row?.focus();
+                          reveal(row);
                         }}
                       />
-                    ) : null
-                  }
-                />
-                {nextGitOffset != null && changes?.from && changes.to ? (
-                  <Button
-                    variant="tertiary"
-                    onClick={() =>
-                      setGitPage({
-                        readFor,
-                        from: changes.from!,
-                        to: changes.to!,
-                        offset: nextGitOffset,
-                      })
-                    }
-                  >
-                    {tg('history.more')}
-                  </Button>
-                ) : null}
-              </nav>
-              {wide || !listed.length ? (
-                <section
-                  aria-label={selected ?? t('chooseFile')}
-                  className={cn(
-                    'flex min-w-0 flex-col',
-                    wide && 'col-start-2 row-span-2 row-start-1 min-h-0 overflow-hidden',
-                  )}
-                >
-                  {detail(selected)}
-                </section>
-              ) : null}
+                    ) : null}
+                    <FileList
+                      key={cannotCompare ? seen.visit : 'comparison'}
+                      changes={changes}
+                      groups={groups}
+                      runLabel={(runId) =>
+                        runNumber(runId) ? tw('runNumber', { number: runNumber(runId) }) : t('run')
+                      }
+                      compareLabel={(runId) =>
+                        runNumber(runId)
+                          ? t('compareRunNamed', {
+                              run: tw('runNumber', { number: runNumber(runId) }),
+                            })
+                          : t('compareRun')
+                      }
+                      onRun={(runId) => setScope(`run:${runId}`)}
+                      selected={selected}
+                      revealed={jump?.path === selected ? jump?.at : undefined}
+                      reviewed={reviewed}
+                      onChoose={choose}
+                      finding={finds}
+                      detail={wide ? undefined : detail}
+                      above={
+                        !wide &&
+                        jump?.stop &&
+                        jump.from === changes?.from &&
+                        jump.to === changes?.to
+                          ? { path: jump.path, node: <BackToGuide /> }
+                          : undefined
+                      }
+                      search={
+                        mode === 'server' && workspaces && own && changes?.from && changes.to ? (
+                          <ComparisonSearch
+                            sessionId={session.sessionId}
+                            from={changes.from}
+                            to={changes.to}
+                            active={jump}
+                            onJump={(next) => {
+                              choose(next.path);
+                              setJump(next);
+                              setFinding(true);
+                            }}
+                          />
+                        ) : null
+                      }
+                    />
+                    {nextGitPage ? (
+                      <Button variant="tertiary" onClick={() => setGitPage(nextGitPage)}>
+                        {tg('history.more')}
+                      </Button>
+                    ) : null}
+                  </nav>
+                  {wide || !listed.length ? (
+                    <section
+                      aria-label={selected ?? t('chooseFile')}
+                      className={cn(
+                        'flex min-w-0 flex-col',
+                        wide && 'col-start-2 row-span-2 row-start-1 min-h-0 overflow-hidden',
+                      )}
+                    >
+                      {detail(selected)}
+                    </section>
+                  ) : null}
+                </>
+              )}
               {own ? (
                 <aside
                   aria-labelledby={evidenceId}
@@ -1198,13 +1210,66 @@ export function ReviewContent({
                       'col-start-3 row-start-1 min-h-0 scroll-py-2 overflow-auto border-l border-border',
                   )}
                 >
-                  <h3
-                    id={evidenceId}
-                    className="m-0 px-3 pt-4 pb-1 text-caption text-muted-foreground"
-                    style={semibold}
+                  <div
+                    className={cn(
+                      'flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 bg-background px-3 py-1.5',
+                      wide && 'sticky top-0 z-10',
+                    )}
                   >
-                    {te('heading')}
-                  </h3>
+                    <h3
+                      id={evidenceId}
+                      tabIndex={-1}
+                      ref={
+                        shown &&
+                        (past?.evidence || (briefRequested && reading.read.state !== 'loading')) &&
+                        anchor?.criterion === undefined &&
+                        !anchor?.guide
+                          ? anchor?.reveal
+                          : undefined
+                      }
+                      className="m-0 min-w-0 scroll-mt-2 text-body"
+                      style={semibold}
+                    >
+                      {past?.evidence && pastNumber
+                        ? te('runHeading', { number: pastNumber })
+                        : showBrief
+                          ? tb('tab')
+                          : te('heading')}
+                    </h3>
+                    {showBrief && !wide ? (
+                      <Button
+                        variant="ghost"
+                        aria-label={te('files')}
+                        onClick={() => jumpButton.current?.focus()}
+                      >
+                        <ArrowUp aria-hidden />
+                        {te('files')}
+                      </Button>
+                    ) : null}
+                    {showBrief && mode !== 'browser' ? (
+                      <Tooltip content={tb('readingView')}>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="ms-auto"
+                          aria-label={tb('readingView')}
+                          render={
+                            <Link
+                              to="/review/$sessionId"
+                              params={{ sessionId: session.sessionId }}
+                            />
+                          }
+                        >
+                          <Maximize2 aria-hidden />
+                        </Button>
+                      </Tooltip>
+                    ) : null}
+                    {wide && facts ? (
+                      <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-1">
+                        {facts}
+                      </div>
+                    ) : null}
+                  </div>
                   {evidence && whole ? (
                     <BriefEvidence
                       sessionId={session.sessionId}
@@ -1222,12 +1287,12 @@ export function ReviewContent({
                 </aside>
               ) : null}
             </div>
-            {own && changes ? (
+            {own && changes && !error ? (
               <footer
                 data-testid="review-actions"
                 className={cn(
-                  'min-w-0 shrink-0 border-border bg-background has-[button]:border-t',
-                  wide && 'col-start-3 row-start-2 border-l',
+                  'min-w-0 border-border bg-background has-[button]:border-t',
+                  wide ? 'col-start-3 row-start-2 border-l' : 'flex min-h-0 flex-col',
                 )}
               >
                 <ReviewBar
@@ -1254,7 +1319,10 @@ export function ReviewContent({
                   staleEvidence={staleEvidence}
                   composing={composing}
                   commentSlot={setCommentSlot}
-                  onConflict={() => setVersion((value) => value + 1)}
+                  onConflict={() => {
+                    setVersion((value) => value + 1);
+                    reading.again();
+                  }}
                   onCommentsChange={commentsChanged}
                   onOpenGit={onOpenView && mode !== 'browser' ? () => onOpenView('git') : undefined}
                   onOpenWhole={
@@ -1284,7 +1352,10 @@ export function ReviewContent({
                             onResult={(state) =>
                               setHunkSaid(state ? { path: selected, state } : null)
                             }
-                            onApplied={() => setVersion((value) => value + 1)}
+                            onApplied={() => {
+                              setVersion((value) => value + 1);
+                              reading.again();
+                            }}
                             onAttach={onAttach}
                             onClose={close}
                           />

@@ -1384,6 +1384,54 @@ async function mountLong(
   return Object.assign(chat, { scroll, held, key, grow });
 }
 
+it.each(['end', 'saved row', 'linked row'])(
+  'opens at the %s without mounting the start of a long conversation first',
+  async (destination) => {
+    sessionStorage.clear();
+    if (destination !== 'end')
+      sessionStorage.setItem(
+        'corral:chat-scroll:session-follow',
+        JSON.stringify({ top: 300, follow: false, anchor: { id: 'turn-30', offset: 12 } }),
+      );
+    const visited = new Set<number>();
+    const link = destination === 'linked row';
+    const target = link ? 45 : destination === 'end' ? 59 : 30;
+    await mountLong(
+      60,
+      (index) => (
+        <span
+          ref={(node) => {
+            if (node) visited.add(index);
+          }}
+        >
+          Turn {index}
+        </span>
+      ),
+      link ? { messageId: 'turn-45' } : {},
+    );
+    expect(visited).not.toContain(0);
+    expect(visited).toContain(target);
+  },
+);
+
+it('leaves older turns unread when returning to the end until the reader scrolls back', async () => {
+  sessionStorage.clear();
+  const opened = new Set<number>();
+  const chat = await mountLong(60, (index) => (
+    <p
+      ref={(node) => {
+        if (node) opened.add(index);
+      }}
+    >
+      Turn {index}
+    </p>
+  ));
+  expect(opened).toContain(59);
+  expect(opened).not.toContain(54);
+  await chat.scroll(54 * 260);
+  expect(opened).toContain(54);
+});
+
 it('completes message placement once the offscreen row mounts and takes focus', async () => {
   sessionStorage.clear();
   const onMessagePlaced = vi.fn(() => document.activeElement);

@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { sha256Hex } from '@corral/core';
 import {
   deleteSessionRecords,
   openDatabase,
@@ -43,6 +44,7 @@ function fixture() {
       status?: string;
       participant?: string;
       aside?: boolean;
+      projectInstructionsRevision?: string;
     } = {},
   ) {
     const project = options.project ?? 'default';
@@ -53,6 +55,7 @@ function fixture() {
         ? { meeting: { participantId: options.participant, sessionId: sid, roundId: 'round' } }
         : {}),
       aside: options.aside ?? false,
+      projectInstructionsRevision: options.projectInstructionsRevision,
     };
     run.run(
       id,
@@ -88,7 +91,7 @@ function fixture() {
     summary: { throughRunId: 'past', text: 'router 오류를 수정했습니다.' },
     ledger: { goal: ['hiddenLedger'], files: [], pins: [] },
   });
-  return { db, dir, add };
+  return { db, dir, add, store };
 }
 
 it('only recalls authorized same-project summaries and minutes, preserves curated versions and erases derived FTS rows', async () => {
@@ -155,6 +158,46 @@ it('only recalls authorized same-project summaries and minutes, preserves curate
   new SessionSearch(db).rebuild();
   expect(db.prepare('SELECT count(*) AS n FROM session_recalls').get()).toEqual({ n: 0 });
 });
+
+it.each(['fresh', 'cached'])(
+  'keeps project instruction summaries out of cross-session recall (%s)',
+  async (state) => {
+    const { db, add, store } = fixture();
+    const projectInstructionsRevision = 'b'.repeat(64);
+    add('approved', '', { status: 'running', projectInstructionsRevision });
+    const scope = 'c'.repeat(64);
+    const text = 'use router v2';
+    for (let i = 0; i < (state === 'cached' ? 8 : 1); i++) {
+      const id = `guided${i}`;
+      add(id, 'ordinary reply', { session: 'session_past', projectInstructionsRevision });
+      store.putConversationSummary(id, scope, {
+        summary: { throughRunId: 'next', text },
+        ledger: { goal: [], files: [], pins: [] },
+      });
+      if (state === 'cached')
+        db.prepare(
+          `INSERT INTO session_recalls(project_id,session_id,run_id,source,scope_hash,
+             through_run_id,source_hash,excerpt,normalized)
+           VALUES('default','session_past',?,'summary',?,'next',?,?,?)`,
+        ).run(id, scope, sha256Hex(text), text, `${text}\nuse\nrouter\nv2`);
+    }
+    const { SessionRecall } = await import('../src/session-recall.ts');
+    const index = new SessionRecall(db);
+    for (const owner of ['owner', 'approved']) {
+      expect(await index.search(owner, { query: 'router' }, live, () => {})).toMatchObject({
+        hits: [{ source: 'summary', runId: 'next', throughRunId: 'past' }],
+      });
+    }
+    if (state === 'fresh') {
+      expect(db.prepare("SELECT source FROM session_recalls WHERE run_id='guided0'").all()).toEqual(
+        [{ source: 'answer' }],
+      );
+      expect(await index.search('owner', { query: 'ordinary' }, live, () => {})).toMatchObject({
+        hits: [{ source: 'answer', runId: 'guided0' }],
+      });
+    }
+  },
+);
 
 it('reranks text matches only, drops removed sources during inference and discards a changed model generation', async () => {
   const { db, dir, add } = fixture();

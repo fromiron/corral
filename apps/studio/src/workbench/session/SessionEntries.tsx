@@ -26,7 +26,7 @@ import { memo, type ReactNode, type RefObject } from 'react';
 import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useExternalAgents } from '../automation.ts';
-import { anchorBrief } from '../briefAnchor.ts';
+import type { BriefTarget } from '../briefAnchor.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
@@ -111,7 +111,11 @@ export const EntryCard = memo(function EntryCard({
   runs: RunSummary[];
   artifactMetadataVersion: string;
   resultRef?: RefObject<ResultActions | null> | undefined;
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
+  onPanel: (
+    panel: SessionPanel,
+    run?: Partial<SessionSearch>,
+    opening?: ReviewOpening | BriefTarget,
+  ) => void;
   /** An instruction's directive in its run's record: undefined while unread, null if absent. */
   record?: SteerRecord | null | undefined;
   /** The request an instruction was carried over to, in whatever state the session has it. */
@@ -435,7 +439,11 @@ export const RunCard = memo(function RunCard({
   resultRef?: RefObject<ResultActions | null> | undefined;
   nested?: boolean;
   runs?: readonly RunSummary[];
-  onPanel: (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => void;
+  onPanel: (
+    panel: SessionPanel,
+    run?: Partial<SessionSearch>,
+    opening?: ReviewOpening | BriefTarget,
+  ) => void;
   /** Retry and restore, for a request whose run did not finish. */
   endActions?: (continuable: boolean) => ReactNode;
   readWithin?: readonly RunInstruction[] | undefined;
@@ -531,12 +539,11 @@ export const RunCard = memo(function RunCard({
           held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
           runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
           onOpenBrief={(criterion) => {
-            anchorBrief(sessionId, criterion);
-            onPanel('changes', { brief: true });
+            if (criterion) onPanel('changes', { brief: true }, criterion);
+            else onPanel('changes', { brief: true });
           }}
           onOpenPanel={(panel) => onPanel(panel)}
           onOpenChanges={(review, opening) => {
-            anchorBrief(sessionId, undefined);
             onPanel('changes', { review: true, ...review }, opening);
           }}
           onInspect={() => onPanel('run', { run: run.runId, trace: true })}

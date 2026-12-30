@@ -312,6 +312,246 @@ describe('가리키기', () => {
   });
 });
 
+describe('가리킨 요소의 스타일', () => {
+  const detail = {
+    bands: true,
+    scale: 1.5,
+    margin: [0, 16, 0, 16],
+    border: [1, 1, 1, 1],
+    padding: [8, 12, 8, 12],
+    fontSize: 16,
+    lineHeight: 24,
+    fontWeight: 500,
+    radius: [8, 8, 8, 8],
+    color: '#1a1a1a',
+    background: null,
+    tokens: { '#1a1a1a': '--text-primary' },
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    cleanups.push(() => {
+      vi.useRealTimers();
+    });
+  });
+  const wait = async (ms: number) =>
+    act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+  const frame = async (view: Awaited<ReturnType<typeof mount>>, hoverId: string, x = 150) => {
+    await view.pointer('pointermove', x, 210);
+    await view.tick();
+    await view.answer(view.waiting('frame'), { hover: { ...pay, hoverId }, boxes: {} });
+  };
+
+  it('이름과 위치가 같아도 다른 요소를 스쳐 지나가면 읽지 않고 같은 요소에서 250ms 뒤 한 번만 읽는다', async () => {
+    const view = await mount();
+    await view.start({ locale: 'ko' });
+    for (let i = 0; i < 5; i++) {
+      await frame(view, String(i), 150 + i);
+      await wait(100);
+    }
+    await wait(149);
+    expect(view.of('hoverDetail')).toHaveLength(0);
+    expect(view.tag()?.textContent).toBe(pay.label);
+    await wait(1);
+    expect(view.waiting('hoverDetail')?.args).toEqual(['4']);
+    await view.answer(view.waiting('hoverDetail'), detail);
+    expect(view.tag()?.textContent).toContain('margin 0 16 · border 1 · padding 8 12');
+    expect(view.tag()?.textContent).toContain('16px / 24px · 500 · radius 8px');
+    expect(view.tag()?.textContent).toContain('color #1a1a1a = --text-primary');
+    expect(view.tag()?.textContent).not.toMatch(/background|uses/);
+    expect(
+      view.tag()?.querySelector('[style*="background-color: rgb(26, 26, 26)"]'),
+    ).not.toBeNull();
+    const bands = view.container.querySelector('[data-annotate="bands"]');
+    expect(bands?.getAttribute('aria-hidden')).toBe('true');
+    const paths = [...(bands?.querySelectorAll('path[fill-rule="evenodd"]') ?? [])];
+    expect(paths).toHaveLength(2);
+    expect(paths[0]?.getAttribute('d')).toContain('76');
+    expect(paths[1]?.getAttribute('d')).toContain('119.5');
+    expect(view.said()).toBe('');
+    await frame(view, '4', 160);
+    await wait(500);
+    expect(view.of('hoverDetail')).toHaveLength(1);
+  });
+
+  it('이동한 뒤 프레임이 오기 전의 늦은 답과 탐색 뒤의 답을 버린다', async () => {
+    const view = await mount();
+    await view.start();
+    await frame(view, 'old');
+    await wait(250);
+    await view.pointer('pointermove', 180, 210);
+    await view.answer(view.waiting('hoverDetail'), detail);
+    expect(view.tag()?.textContent).toBe(pay.label);
+    await frame(view, 'next', 180);
+    await wait(250);
+    const pending = view.waiting('hoverDetail');
+    await view.emit({ type: 'navigated', generation: 2 });
+    await view.emit({ type: 'page', generation: 2, kind: 'page' });
+    await frame(view, 'new');
+    await wait(250);
+    expect(view.of('hoverDetail')).toHaveLength(2);
+    await view.answer(pending, detail);
+    expect(view.tag()?.textContent).toBe(pay.label);
+    expect(view.waiting('hoverDetail')?.args).toEqual(['new']);
+    await view.answer(view.waiting('hoverDetail'), null);
+    await wait(500);
+    expect(view.of('hoverDetail')).toHaveLength(3);
+    expect(view.tag()?.textContent).toBe(pay.label);
+    expect(view.said()).toBe('');
+  });
+
+  it('키보드로 옮기면 즉시 읽고, 앞선 답과 말할 이름에 측정값을 섞지 않는다', async () => {
+    reduced = true;
+    const view = await mount();
+    await view.start();
+    await view.key(view.surface(), { key: 'ArrowDown' });
+    await view.answer(view.waiting('walk'), { ...pay, hoverId: 'first' });
+    expect(view.waiting('hoverDetail')?.args).toEqual(['first']);
+    await view.key(view.surface(), { key: 'ArrowRight' });
+    await view.answer(view.waiting('walk'), { ...pay, hoverId: 'second' });
+    expect(view.of('hoverDetail')).toHaveLength(1);
+    await view.answer(view.waiting('hoverDetail'), detail);
+    expect(view.tag()?.textContent).toBe(pay.label);
+    expect(view.waiting('hoverDetail')?.args).toEqual(['second']);
+    await view.answer(view.waiting('hoverDetail'), {
+      ...detail,
+      bands: false,
+      margin: [-2, 0, 0, 0],
+      background: '#ff00ff',
+      tokens: {},
+    });
+    expect(view.tag()?.textContent).toContain('margin -2 0 0');
+    expect(view.tag()?.textContent).toContain('background #ff00ff');
+    expect(view.tag()?.textContent).not.toContain('=');
+    expect(view.container.querySelector('[data-annotate="bands"]')).toBeNull();
+    expect(view.said()).toBe('button.pay 120×32, Pay');
+    expect(view.tag()?.getAttribute('aria-hidden')).toBe('true');
+    await view.key(view.surface(), { key: 'Enter' });
+    expect(view.waiting('pick')?.args).toEqual(['outline']);
+  });
+
+  it('확대 배율이 바뀌면 키보드 테두리를 거두고 메모를 보존한다', async () => {
+    const view = await mount();
+    await view.start();
+    await view.key(view.surface(), { key: 'ArrowLeft' });
+    await view.answer(view.waiting('walk'), { ...pay, hoverId: 'zoom' });
+    expect(view.outline()).not.toBeNull();
+    await view.emit({ type: 'zoom-changed' });
+    expect(view.outline()).toBeNull();
+    await view.answer(view.waiting('hoverDetail'), detail);
+    expect(view.tag()).toBeNull();
+    await view.open();
+    await view.type('Keep this note');
+    await view.emit({ type: 'zoom-changed' });
+    expect(view.textarea()?.value).toBe('Keep this note');
+  });
+
+  it('번호 표시의 위치를 읽는 동안 온 키보드 상세 응답을 놓치지 않는다', async () => {
+    const view = await mount();
+    await view.start({ markers: [{ pickId: 'picked', n: 1 }] });
+    await view.key(view.surface(), { key: 'ArrowDown' });
+    await view.answer(view.waiting('walk'), { ...pay, hoverId: 'walk' });
+    await view.tick();
+    await view.answer(view.waiting('hoverDetail'), detail);
+    await view.answer(view.waiting('frame'), { hover: null, boxes: { picked: null } });
+    expect(view.tag()?.textContent).toContain('padding 8 12');
+    expect(view.of('hoverDetail')).toHaveLength(1);
+  });
+
+  it('방향키로 더 갈 곳이 없으면 대기하던 같은 요소의 수치를 유지한다', async () => {
+    const view = await mount();
+    await view.start();
+    await view.key(view.surface(), { key: 'ArrowDown' });
+    await view.answer(view.waiting('walk'), { ...pay, hoverId: 'last' });
+    await view.key(view.surface(), { key: 'ArrowRight' });
+    await view.answer(view.waiting('hoverDetail'), detail);
+    await view.answer(view.waiting('walk'), null);
+    expect(view.tag()?.textContent).toContain('padding 8 12');
+    expect(view.of('hoverDetail')).toHaveLength(1);
+  });
+
+  it('긴 토큰 이름이 수치나 두 색상 값을 가리지 않고, 짧은 길이 토큰은 같은 값 옆에 붙는다', async () => {
+    vi.stubGlobal('innerWidth', 560);
+    const view = await mount();
+    await view.start();
+    await frame(view, 'long');
+    await wait(250);
+    const long = `--${'x'.repeat(98)}`;
+    await view.answer(view.waiting('hoverDetail'), {
+      ...detail,
+      background: '#fefffe',
+      tokens: { '1px': long, '16px': long, '#1a1a1a': long },
+    });
+    expect(view.tag()?.textContent).not.toContain(long);
+    expect(view.tag()?.textContent).toContain('border 1 · padding 8 12');
+    expect(view.tag()?.textContent).toContain('16px / 24px');
+    expect(view.tag()?.textContent).toContain('color #1a1a1a');
+    expect(view.tag()?.textContent).toContain('background #fefffe');
+    await frame(view, 'short');
+    await wait(250);
+    const zero = [0, 0, 0, 0];
+    await view.answer(view.waiting('hoverDetail'), {
+      ...detail,
+      margin: zero,
+      border: zero,
+      padding: [8, 8, 8, 8],
+      radius: zero,
+      lineHeight: null,
+      fontWeight: 400,
+      color: null,
+      tokens: { '8px': '--gap' },
+    });
+    expect(view.tag()?.textContent).toBe(`${pay.label}padding 8 = --gap`);
+  });
+
+  it('포인터가 프레임보다 빨리 움직여도 새 요소에 이전 요소의 수치를 붙이지 않는다', async () => {
+    const view = await mount();
+    await view.start();
+    await frame(view, 'first');
+    await wait(250);
+    await view.answer(view.waiting('hoverDetail'), detail);
+    await view.pointer('pointermove', 160, 210);
+    await view.tick();
+    await view.pointer('pointermove', 175, 210);
+    await view.answer(view.waiting('frame'), {
+      hover: { ...pay, hoverId: 'next', label: 'button.next 120×32' },
+      boxes: {},
+    });
+    expect(view.tag()?.textContent).toBe('button.next 120×32');
+    expect(view.container.querySelector('[data-annotate="bands"]')).toBeNull();
+  });
+
+  it('좁은 화면에서는 이름의 양끝과 상자 수치만 남기고, 드래그와 작성 중에는 읽지 않는다', async () => {
+    vi.stubGlobal('innerWidth', 559);
+    const view = await mount();
+    await view.start();
+    await view.pointer('pointermove', 150, 210);
+    await view.tick();
+    const label = `button.${'x'.repeat(65)}-pay 120×32`;
+    await view.answer(view.waiting('frame'), {
+      hover: { ...pay, label, hoverId: 'long' },
+      boxes: {},
+    });
+    await wait(250);
+    await view.answer(view.waiting('hoverDetail'), detail);
+    expect(view.tag()?.textContent).toMatch(/^button\.x+…x+-pay 120×32/);
+    expect(view.tag()?.textContent).toContain('padding 8 12');
+    expect(view.tag()?.textContent).not.toMatch(/16px|#1a1a1a/);
+    await view.pointer('pointermove', 155, 210, { buttons: 1 });
+    expect(view.outline()).toBeNull();
+    await view.tick();
+    await wait(500);
+    expect(view.of('frame')).toHaveLength(1);
+    await frame(view, 'again');
+    await view.open();
+    await view.type('Keep this note');
+    await wait(500);
+    expect(view.outline()).toBeNull();
+    expect(view.of('hoverDetail')).toHaveLength(1);
+  });
+});
+
 describe('키보드로 옮기기', () => {
   it('방향키는 테두리를 옮기고 이름표와 접근 이름을 알린다', async () => {
     const view = await mount();

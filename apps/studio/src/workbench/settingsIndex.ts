@@ -109,6 +109,12 @@ export function findSettings(query: string, available: Availability): SettingRow
             (m) => m.Desktop.appWorkspace,
             'switch workspace 작업공간',
           ),
+          row(
+            'crash-records',
+            'about',
+            (m) => m.CrashRecords.title,
+            'crash diagnostics export 진단 저장 장애',
+          ),
           row('about-workspace', 'about', (m) => m.Desktop.appWorkspace, 'folder 폴더'),
         ]
       : []),
@@ -131,6 +137,12 @@ export function findSettings(query: string, available: Availability): SettingRow
                   'project',
                   (m) => m.WorktreeCleanup.history,
                   'worktree cleanup receipts 워크트리 정리 기록',
+                ),
+                row(
+                  'project-instructions',
+                  'project',
+                  (m) => m.ProjectInstructions.title,
+                  'AGENTS.md CLAUDE.md project instructions trust Pi 지침 파일 신뢰',
                 ),
                 row(
                   'project-permissions',

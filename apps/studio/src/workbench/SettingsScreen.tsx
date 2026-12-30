@@ -1,4 +1,4 @@
-import { Button, cn, Select, SidebarProvider, shape, Tooltip } from '@corral/react/components';
+import { Button, cn, Select, SidebarProvider, Tooltip } from '@corral/react/components';
 import { ArrowLeft } from '@corral/react/icons';
 import { useNavigate } from '@tanstack/react-router';
 import { type KeyboardEvent, useState } from 'react';
@@ -25,7 +25,13 @@ const LAYER =
   '[role="dialog"], [role="alertdialog"], [data-slot="select-popup"], [data-slot="menu-popup"], [data-slot="popover-popup"]';
 
 /** Where focus goes when what opened settings is gone: the first of these that can be seen. */
-function fallbackFocus() {
+function fallbackFocus(opener: Element | null) {
+  if (opener?.hasAttribute('data-first-connection')) {
+    const next =
+      document.querySelector<HTMLElement>('[data-first-setup] :is(button:enabled, a)') ??
+      document.querySelector<HTMLElement>('[data-testid="project-request"] textarea');
+    if (usable(next)) return next;
+  }
   for (const selector of FOCUS_FALLBACKS)
     for (const element of document.querySelectorAll<HTMLElement>(selector))
       if (!element.closest(SCREEN) && element.getClientRects().length) return element;
@@ -57,7 +63,7 @@ function returnFocus(opener: Element | null) {
     )
       return true;
     if (document.activeElement === document.body)
-      (usable(opener) ?? fallbackFocus())?.focus({ preventScroll: true });
+      (usable(opener) ?? fallbackFocus(opener))?.focus({ preventScroll: true });
     return ++checks > 15;
   };
   view.setTimeout(() => {
@@ -73,6 +79,9 @@ let opener: Element | null = null;
 function holdScreen(screen: HTMLElement | null) {
   if (!screen) return;
   const release = holdPages();
+  const firstConnection = screen.hasAttribute('data-from-first-request')
+    ? document.querySelector('[data-first-connection]')
+    : null;
   if (!screen.contains(document.activeElement)) {
     opener = document.activeElement;
     (
@@ -93,7 +102,7 @@ function holdScreen(screen: HTMLElement | null) {
   return () => {
     document.removeEventListener('keydown', leaveWithoutFocus);
     release();
-    returnFocus(opener);
+    returnFocus(firstConnection ?? opener);
     queueMicrotask(() => {
       if (!screen.isConnected) dropCheck();
     });
@@ -142,6 +151,7 @@ export function SettingsScreen({
     <div
       ref={holdScreen}
       data-settings-screen=""
+      data-from-first-request={navigation.candidate === 'first-request' ? '' : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       onDoubleClick={({ target }) =>

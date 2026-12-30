@@ -345,6 +345,12 @@
     "check": "Review in conversation",
     "permissions": "Could not read permissions. Open the conversation to review them.",
     "model": "Connect a model to send your request.",
+    "connect": "Connect a model",
+    "useAgent": "Use {name}",
+    "more": "More",
+    "addAndUse": "Add and use",
+    "agentFailed": "Couldn’t add this agent. Check your model connections and try again.",
+    "pickFailed": "Couldn’t open the folder picker. Try again or enter a path.",
     "over": "Keep the request within {max, number} characters.",
     "worktree": "Worktree",
     "source": "Source folder",
@@ -1006,7 +1012,18 @@
     "simulation": "This demo uses a simulated model and an example workspace. Your files and model connections stay untouched.",
     "example": "Follow a request to fix a sign-in bug and see the changes and checks in the conversation.",
     "request": "Fix sign-in after logout and verify it with the login check.",
-    "start": "Run example"
+    "start": "Run example",
+    "finished": "View a finished example",
+    "check": "Sign in after logout",
+    "log": "Check log",
+    "before": "Before · Failed",
+    "after": "After · Passed",
+    "beforeLog": "Signing in again reused the previous session.",
+    "afterLog": "Logging out cleared the session. Signing in again worked.",
+    "current": "Current · {version}",
+    "change": "Change the example file",
+    "recheck": "Check again",
+    "reset": "Start over"
   },
   "RunCanvas": {
     "assigned": "{count, plural, one {# task delegated} other {# tasks delegated}}",
@@ -1262,7 +1279,11 @@
     "prReviewGhMissing": "GitHub CLI (gh) is not installed, so PR #{number} could not be read. Install gh, then open it again.",
     "prReviewGhSignedOut": "You are signed out of GitHub, so PR #{number} could not be read. Run {command} in a terminal, then open it again.",
     "prReviewReadFailed": "Could not read PR #{number} from GitHub. Open it again in a moment.",
-    "goWorkspace": "Open current project"
+    "goWorkspace": "Open current project",
+    "screenActions": "On this screen",
+    "recent": "Recent conversations",
+    "unavailableHere": "Unavailable here",
+    "noLongerAvailable": "No longer available"
   },
   "QuickOpen": {
     "title": "Quick open",
@@ -1325,7 +1346,8 @@
       "session": "Conversations and runs",
       "composer": "Request input"
     },
-    "queueNext": "Send a request for after the run"
+    "queueNext": "Send a request for after the run",
+    "viewBrief": "Open Brief"
   },
   "Compare": {
     "evidenceRange": "Evidence: {from} → {to}",
@@ -1808,7 +1830,8 @@
     "queueImageLimit": "Not moved. A request holds up to {max, number} images. Remove {over, number} from the draft, then try again.",
     "queueChangeUnknown": "Could not confirm the queue change. Check the queue before trying again.",
     "modelNotReady": "{model} is not connected",
-    "replyLabel": "Assistant reply"
+    "replyLabel": "Assistant reply",
+    "criteriaAppliesNext": "Applies from the next request."
   },
   "Files": {
     "folderHeading": "Project source folder",
@@ -1947,7 +1970,7 @@
     },
     "diffStopped": "Comparing took over 3 seconds and was stopped. Read the source or download it.",
     "computing": "Comparing…",
-    "demoFolder": "Demo: any path links an example folder kept in this page's memory (demo://example-repo). A reload starts it again.",
+    "demoFolder": "Demo: any path links an example folder kept in this page's memory ({folder}). A reload starts it again.",
     "checksServerOnly": "Checks run commands on your computer, so they need the local server.",
     "chooseFolder": "Choose folder…",
     "linkExample": "Link the example folder",
@@ -1961,6 +1984,8 @@
     "isolatedChecksNote": "Checks run in a temporary copy that excludes files ignored by Git, such as installed dependencies. In project settings, you can enable dependency installation before individual checks. This option is unavailable with Linux isolation ({isolation}).",
     "cancelCheck": "Stop check",
     "checkEvidence": "Execution evidence",
+    "isolationConfirmed": "Linux isolation confirmed",
+    "isolationNotRecorded": "Linux isolation: not recorded",
     "checkFingerprint": "Config r{revision} · fingerprint {hash} · tree {tree}",
     "preparation": {
       "heading": "Install dependencies before checks",
@@ -1982,7 +2007,10 @@
         "runtime_unavailable": "Corral couldn’t verify the required {version} executable. Check that its version matches the packageManager entry in {manifest}.",
         "preparation_inputs_unsupported": "The project configuration does not support dependency installation before this check. Check the exact {version} release in {manifest}, make sure Git tracks {lockfile}, and review the workspace and package manager settings."
       },
-      "isolated": "Linux isolation does not support installing dependencies before a check. Turn off dependency installation for this check in project settings."
+      "conflict": "Not started: conflicting settings",
+      "isolated": "Installing dependencies needs the network, but Linux isolation blocks it. Neither the installation nor the check ran.",
+      "isolatedNext": "Turn off dependency installation for this check, or use a model without Linux isolation for the next request.",
+      "withoutInstallation": "Without installation, the check runs without ignored files such as node_modules."
     },
     "checkCleanupUnknown": "Process cleanup could not be confirmed. This result cannot establish a pass.",
     "checkReportState": {
@@ -2077,7 +2105,9 @@
       "unknown": "Couldn’t load the check mode for this conversation. Try again before starting a check.",
       "busy": "Another operation is writing to the source folder. Wait for it to finish, then try again.",
       "limit": "The folder exceeds the snapshot limits of 10,000 files, 8 MiB per file or 64 MiB in total."
-    }
+    },
+    "discardDraft": "Discard draft",
+    "draftAdded": "Added {count, plural, one {# check} other {# checks}} from {manifest}. Not saved."
   },
   "Review": {
     "commentLine": "Comment on line {line}",
@@ -2257,8 +2287,8 @@
       "after": "After"
     },
     "openBrief": "View changes and evidence",
-    "guideSession": "AI review guide · All changes ({count, number})",
-    "guidePr": "AI review guide · Entire PR ({count, number})",
+    "guideSession": "Brief · Guide",
+    "guidePr": "Brief · PR guide",
     "apply": "Apply {count, plural, one {# file} other {# files}} to the source folder",
     "wholeWorktree": "This plan covers the entire current worktree.",
     "nothing": "Nothing to apply to the source folder.",
@@ -2323,7 +2353,10 @@
       "failed": "The apply could not be reverted.",
       "uncertain": "{count, plural, one {# file} other {# files}} could not be confirmed as reverted. Check the source folder."
     },
-    "setUpChecks": "Set up checks"
+    "setUpChecks": "Set up checks",
+    "runEvidence": "Run evidence",
+    "openRunBrief": "{label}, Run #{number, number}",
+    "briefLabel": "Brief"
   },
   "Goal": {
     "name": "Goal",
@@ -2396,6 +2429,7 @@
     "title": "In-app notifications",
     "close": "Close notification",
     "open": "Open conversation",
+    "viewBrief": "View Brief",
     "attention": "Needs you"
   },
   "RunNotifications": {
@@ -2932,6 +2966,11 @@
     "activeMessage": "Message the agent working on this request",
     "nextBadge": "Next request",
     "writeRequest": "Write your request after the command.",
+    "advice": {
+      "attachments": "Attachments: about {n} tokens",
+      "history": "Long history after a break",
+      "tools": "Tool definitions: about {n} tokens in the last request"
+    },
     "returnCompaction": {
       "label": "Compact",
       "hint": "Summarize earlier turns, then send"
@@ -2963,7 +3002,7 @@
       "settings": "Settings"
     },
     "openPanel": "Open {panel}",
-    "review": "Open the review screen",
+    "review": "Review changed files",
     "rename": "Rename conversation",
     "pin": "Pin conversation",
     "unpin": "Unpin conversation",
@@ -2974,7 +3013,9 @@
     "copyExists": "This conversation already has a worktree",
     "noFolder": "Link a project source folder first",
     "gitCommit": "Commit staged changes",
-    "projectSettings": "{name} settings"
+    "projectSettings": "{name} settings",
+    "brief": "Open Brief",
+    "briefStatus": "Open Brief, {status}"
   },
   "Refusal": {
     "signin": "The model this request uses is not connected. Sign in under Settings › Models, or send it with simulated agents.",
@@ -5079,7 +5120,8 @@
     "push": "Push",
     "children": "Sub-sessions",
     "more": "Show all",
-    "less": "Show fewer"
+    "less": "Show fewer",
+    "localBrief": "Open local Brief"
   },
   "SessionPanel": {
     "label": "Panel",
@@ -5346,7 +5388,8 @@
     "output": "Output",
     "draftFix": "Draft a fix request",
     "openProjectTools": "Open project settings",
-    "reviewSuggested": "Review {count, plural, one {# suggested check} other {# suggested checks}}"
+    "reviewSuggested": "Review {count, plural, one {# suggested check} other {# suggested checks}}",
+    "nextCriteria": "Set criteria for the next request"
   },
   "Materials": {
     "heading": "Instructions & memory",
@@ -5562,7 +5605,10 @@
     "staleEvidence": "Stale evidence. {detail}",
     "noChanges": "No changes to judge yet.",
     "noWorktree": "This conversation has no worktree, so there is no Brief.",
-    "region": "{name}, scrolls sideways"
+    "region": "{name}, scrolls sideways",
+    "readingView": "Open reading view",
+    "backToChanges": "Back to Changes",
+    "decideInChanges": "Decide in Changes."
   },
   "GitHunks": {
     "reviewBasis": "Review basis",
@@ -7711,6 +7757,46 @@
       "corral": "Added by Corral",
       "size": "Size"
     },
+    "project": {
+      "trusted": "Trusted project file",
+      "bytes": "{count, number} UTF-8 bytes",
+      "tokens": "Estimated section size · {count, number} tokens",
+      "assembled": "Assembled · no payload record",
+      "copy": "Copy file hash",
+      "method": "The estimate includes Corral’s guidance around the file. Pi counts one token per four UTF-16 code units, rounded up."
+    },
+    "toolOutput": {
+      "title": "Shortened output",
+      "excerpt": "Excerpt",
+      "summary": "Command summary",
+      "duplicate": "Repeated read",
+      "size": "Tool result → model input · {before, number} B → {after, number} B",
+      "moreRequests": "{count, plural, one {# more request} other {# more requests}}",
+      "moreResults": "{count, plural, one {# more result} other {# more results}}"
+    },
+    "comparison": {
+      "title": "Token changes since request {no}",
+      "compacted": "Corral compacted the context between these requests.",
+      "estimated": "Estimated input",
+      "addedMessages": "Message blocks added",
+      "removedMessages": "Message blocks removed",
+      "edited": "An edited block counts as one removal and one addition.",
+      "messages": "Messages",
+      "tools": "Tool schemas",
+      "skills": "Skill text",
+      "instructions": "Instructions",
+      "systemPrompt": "System prompt",
+      "memory": "Memory files",
+      "unattributed": "Unattributed",
+      "sameSize": "Changed · same size",
+      "total": "Total",
+      "reported": "Reported by provider",
+      "input": "Input",
+      "cached": "Cached input",
+      "cacheWrite": "Cache writes",
+      "cacheNote": "Cache reads and writes are included in input.",
+      "output": "Output"
+    },
     "role": "Agent instructions",
     "step": "Step instruction",
     "criteria": "{count, plural, one {# completion criterion} other {# completion criteria}}",
@@ -7757,7 +7843,7 @@
     },
     "changed": {
       "line": "Since request {no}: {parts}",
-      "none": "Nothing recorded differs from request {no}.",
+      "none": "The recorded input sizes match request {no}.",
       "directives": "{count, plural, one {# new instruction} other {# new instructions}}",
       "versions": "{count, plural, one {# new result} other {# new results}}",
       "messages": "messages {delta} tokens",
@@ -7770,6 +7856,7 @@
     "assembled": "Assembled {size}",
     "sent": "Sent {size}",
     "provider": "Provider counted {count} input tokens ({cached} from cache)",
+    "providerInput": "Provider counted {count} input tokens",
     "request": "Request text",
     "purpose": {
       "compaction": "Compaction",
@@ -8564,6 +8651,7 @@
   },
   "RunSummary": {
     "outputTruncated": "The command output was truncated.",
+    "outputBytes": "{captured, number} bytes captured · {retained, number} bytes retained",
     "outputSuppressed": "Command output was not retained.",
     "reportedTool": {
       "read": "Read",
@@ -8877,7 +8965,20 @@
     "commentsWaiting": "{count, number} sent",
     "commentsDone": "{count, number} settled",
     "proposalsWaiting": "{count, number} to review",
-    "proposalsDone": "{count, number} settled"
+    "proposalsDone": "{count, number} settled",
+    "runHeading": "Evidence from Run #{number, number}",
+    "notRun": "Checks not run",
+    "earlierChecks": "Checked an earlier version",
+    "newFindings": "{count, plural, =0 {No new structural findings} one {# new structural finding} other {# new structural findings}}",
+    "noVerdict": "{count, plural, one {# check without a verdict} other {# checks without a verdict}}",
+    "jump": "Brief: {standing}",
+    "files": "Changed files",
+    "briefFailed": "Couldn't read the Brief",
+    "previous": "Showing the previous Brief",
+    "retryBrief": "Try again: Brief",
+    "retryFiles": "Try again: file changes",
+    "unconfigured": "Not configured",
+    "structuralIncomplete": "Structural scan incomplete"
   },
   "ReviewBar": {
     "area": "Decision",
@@ -8933,5 +9034,60 @@
     "register": "Add to check draft",
     "registered": "Registered as a project check",
     "registrationFull": "This project has reached its limit of {max} checks."
+  },
+  "CrashRecords": {
+    "title": "Crash records",
+    "preview": "Review records",
+    "description": "Review local app, window and server events before saving a file.",
+    "count": "{count, plural, one {# record} other {# records}}",
+    "empty": "No crash records",
+    "save": "Save file",
+    "cancel": "Cancel",
+    "saved": "Saved",
+    "changed": "New records were added. Review them and save again.",
+    "readError": "Couldn't read crash records.",
+    "saveError": "Couldn't save the file. Try again.",
+    "main": "App",
+    "renderer": "Window",
+    "server": "Server",
+    "crashed": "Crashed",
+    "killed": "Killed",
+    "oom": "Out of memory",
+    "launch-failed": "Couldn't start",
+    "unexpected-exit": "Exited unexpectedly",
+    "unresponsive": "Not responding",
+    "reading": "Reading crash records…",
+    "lastStep": "Last recorded step: {step}",
+    "start-server": "Server start",
+    "open-workspace": "Open workspace",
+    "open-conversation": "Open conversation",
+    "open-brief": "Open Brief",
+    "open-settings": "Open settings",
+    "recover-window": "Window recovery"
+  },
+  "ProjectInstructions": {
+    "title": "Project instruction file",
+    "off": "Off",
+    "detail": "Choose a file in the linked folder. Native Pi uses only the version you trust.",
+    "scope": "These instructions do not grant any permissions.",
+    "trust": "Trust and use this version",
+    "view": "View",
+    "review": "Review changes",
+    "changed": "Left out of requests until reviewed.",
+    "previous": "Previously trusted version",
+    "refresh": "Check again",
+    "reading": "Reading instructions…",
+    "missing": "File not found in the project folder.",
+    "unlinked": "No linked folder",
+    "link": "Link folder",
+    "unsafe": "Choose a regular file in this folder.",
+    "too_large": "The file exceeds 64 KiB.",
+    "invalid_text": "Use a non-empty UTF-8 text file.",
+    "unsupported_import": "Only a single @AGENTS.md line in CLAUDE.md can import another file.",
+    "unavailable": "Couldn't read the instruction setting. Try again.",
+    "failed": "Couldn't save the instruction setting.",
+    "bytes": "{count, plural, one {# byte} other {# bytes}}",
+    "close": "Close",
+    "copyHash": "Copy SHA-256 {hash}"
   }
 }

@@ -135,6 +135,7 @@ export function overlayPreferences(preload: string, zoomFactor: number): WebPref
 /** The overlay's calls (annotate-preload.cjs), each on `annotate:<name>`. */
 export const ANNOTATE_CALLS = [
   'frame',
+  'hover-detail',
   'pick',
   'walk',
   'wheel',

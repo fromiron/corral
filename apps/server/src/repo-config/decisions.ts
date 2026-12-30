@@ -39,12 +39,12 @@ export interface ContentScope {
   reviewOrigin?: boolean;
   independentReview?: boolean;
 }
-export interface ContentDecision {
+export interface ContentDecision<T = ConfigInspection> {
   ref: string;
   hash: string;
   previous: string | null;
   reviewedAt: string;
-  snapshot: ConfigInspection;
+  snapshot: T;
 }
 export class ExecutionDecisions {
   readonly db: Db;
@@ -64,7 +64,7 @@ export class ExecutionDecisions {
         .get(scope) ?? 0,
     );
   }
-  version(ref: string | null): ContentDecision | null {
+  version<T = ConfigInspection>(ref: string | null): ContentDecision<T> | null {
     if (!ref) return null;
     const row = this.db
       .prepare<
@@ -88,22 +88,22 @@ export class ExecutionDecisions {
         }
       : null;
   }
-  active(key: string) {
-    return this.version(
+  active<T = ConfigInspection>(key: string) {
+    return this.version<T>(
       this.db
         .prepare('SELECT active_ref FROM execution_review_scopes WHERE scope_key=?')
         .pluck()
         .get(key) as string | null,
     );
   }
-  write(
+  write<T extends { contentHash?: string }>(
     scope: ContentScope,
-    view: ConfigInspection,
+    view: T,
     expected: string,
     inherited?: ContentDecision | null,
   ) {
     const key = scope.key;
-    const old = this.active(key);
+    const old = this.active<T>(key);
     if (old?.hash === expected) return old;
     const ref = 'review_' + this.id();
     const previous =

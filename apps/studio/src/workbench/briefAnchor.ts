@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext } from 'react';
 
 export type CriterionTarget = {
   criterion: number;
@@ -6,34 +6,50 @@ export type CriterionTarget = {
   versionId: string | null;
   number: number | undefined;
 };
-export type BriefAnchor =
-  (CriterionTarget & { at: number }) | { criterion?: never; guide: true; at: number };
+export type BriefTarget = CriterionTarget | 'guide';
+export type BriefAnchor = {
+  at: number;
+  reveal?: (node: HTMLElement | null) => void;
+} & (CriterionTarget | { criterion?: never; guide?: true });
 
-let held: { sessionId: string; anchor: BriefAnchor } | null = null;
-let opened = 0;
-const listeners = new Set<() => void>();
-
-export function anchorBrief(sessionId: string, criterion: CriterionTarget | 'guide' | undefined) {
-  opened += 1;
-  held =
-    criterion === undefined
-      ? null
-      : {
-          sessionId,
-          anchor:
-            criterion === 'guide' ? { guide: true, at: opened } : { ...criterion, at: opened },
-        };
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export const BriefAnchorContext = createContext<{ sessionId: string; anchor: BriefAnchor } | null>(
+  null,
+);
 
 export function useBriefAnchor(sessionId: string): BriefAnchor | null {
-  const read = () => (held?.sessionId === sessionId ? held.anchor : null);
-  return useSyncExternalStore(subscribe, read, read);
+  const held = useContext(BriefAnchorContext);
+  return held?.sessionId === sessionId ? held.anchor : null;
+}
+
+export function briefAnchor(at: number, target?: BriefTarget, tabId?: string): BriefAnchor {
+  const from = document.activeElement;
+  let pending = true;
+  return {
+    at,
+    ...(target === 'guide' ? { guide: true as const } : target),
+    reveal(node) {
+      if (!node || !pending) return;
+      queueMicrotask(function focusAfterPanelOpens() {
+        if (
+          !pending ||
+          !node.isConnected ||
+          node.closest('[hidden], [inert]') ||
+          node.checkVisibility?.() === false
+        )
+          return;
+        pending = false;
+        const focused = document.activeElement;
+        if (
+          focused &&
+          focused !== document.body &&
+          focused !== from &&
+          focused.id !== tabId &&
+          focused !== node.closest('[data-slot="side-panel-side"]')
+        )
+          return;
+        node.focus({ preventScroll: true });
+        node.scrollIntoView?.({ block: target ? 'center' : 'start', inline: 'nearest' });
+      });
+    },
+  };
 }

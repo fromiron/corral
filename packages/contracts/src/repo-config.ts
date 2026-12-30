@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { ContentHash, ResourcePath } from './harness.ts';
+import {
+  ContentHash,
+  type ProjectInstructionRef,
+  ProjectInstructionSource,
+  ResourcePath,
+} from './harness.ts';
 import { McpServerDraft } from './harness-management.ts';
 import { Identifier } from './ids.ts';
 import { RegisteredCheck } from './project-tools.ts';
@@ -32,6 +37,22 @@ export const SharedRegistrationPreview = z.discriminatedUnion('kind', [
 ]);
 export type SharedRegistrationPreview = z.infer<typeof SharedRegistrationPreview>;
 export const TrustSharedConfig = z.strictObject({ expectedHash: ContentHash });
+export const PreviewProjectInstructions = z.strictObject({ source: ProjectInstructionSource });
+export const TrustProjectInstructions = PreviewProjectInstructions.extend({
+  expectedHash: ContentHash,
+});
+export const RevokeProjectInstructions = z.strictObject({ revision: ContentHash });
+export interface ProjectInstructionsStatus {
+  state: 'off' | 'trusted' | 'changed' | 'unavailable';
+  approved: ProjectInstructionRef | null;
+  revision: string;
+  reason?: 'unlinked' | 'missing' | 'unsafe' | 'too_large' | 'invalid_text' | 'unsupported_import';
+}
+export interface ProjectInstructionsPreview extends ProjectInstructionRef {
+  trusted: boolean;
+  text: string;
+  expectedHash: string;
+}
 export type ContentLaunchOwner =
   | { operationId: string; side?: 'base' | 'head' }
   | { runId: string; executionId: string; attemptNo: number; effectId: string };

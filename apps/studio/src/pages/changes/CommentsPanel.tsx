@@ -577,8 +577,8 @@ export function CommentsPanel({
         {blocked}
         {said}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <div className="min-w-32 flex-1">{destination}</div>
-          <div className="ml-auto flex flex-wrap justify-end gap-2">
+          <div className="min-w-[min(8rem,100%)] flex-1">{destination}</div>
+          <div className="ml-auto flex min-w-0 max-w-full flex-wrap justify-end gap-2 @max-[18rem]/review:[&>button]:h-auto @max-[18rem]/review:[&>button]:min-h-9 @max-[18rem]/review:[&>button]:max-w-full @max-[18rem]/review:[&>button]:whitespace-normal @max-[18rem]/review:[&>button]:wrap-anywhere">
             {discussButton}
             {request.onRecordOnly && !pending ? (
               <Button

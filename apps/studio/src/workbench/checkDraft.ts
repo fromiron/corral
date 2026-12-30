@@ -128,3 +128,23 @@ export function appendCheck(text: string, candidate: CheckRegistrationCandidate)
   const kept = !text || text.endsWith('\n') ? text : `${text}\n`;
   return { ok: true, text: kept + added, line: kept.split('\n').length - 1 };
 }
+
+export function appendChecks(text: string, candidates: readonly CheckRegistrationCandidate[]) {
+  let first: number | undefined;
+  const added: CheckRegistrationCandidate[] = [];
+  let problem: Extract<AppendedCheck, { ok: false }> = { ok: false, reason: 'invalid' };
+  for (const candidate of candidates) {
+    const next = appendCheck(text, candidate);
+    if (!next.ok) {
+      if (next.reason !== 'invalid') problem = next;
+      if (next.reason === 'limit') break;
+      continue;
+    }
+    first ??= next.line;
+    text = next.text;
+    added.push(candidate);
+  }
+  return first === undefined
+    ? problem
+    : { ok: true as const, text, line: first, added, limited: problem.reason === 'limit' };
+}

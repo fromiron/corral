@@ -1,4 +1,3 @@
-import type { ReviewPrOrigin } from '@corral/contracts';
 import {
   Button,
   Card,
@@ -11,17 +10,29 @@ import {
 } from '@corral/react/components';
 import { Folder, ScanEye } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { useCallback, useContext, useId, useRef, useState } from 'react';
-import { useLocale, useTranslations } from 'use-intl';
+import { useCallback, useContext, useId, useMemo, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
 import { useRegisterCommands } from '../../commandRegistry.ts';
-import { useServices } from '../../services.tsx';
+import { type StudioServices, useServices } from '../../services.tsx';
+import { useBriefReading } from '../briefReading.ts';
+import { checkStanding, useStandingLabel } from '../briefStanding.ts';
 import { useSettingsNavigation } from '../navigation.ts';
 import { sessionPresences } from '../sessionList.ts';
 import { SessionListUpdates } from '../useConversationSignals.ts';
-import { useChecksVersion } from '../workspaceEvents.ts';
+import {
+  readSessionReviewAgain,
+  useChecksVersion,
+  useWorkspaceVersion,
+} from '../workspaceEvents.ts';
 import { useWorkspaceReading } from '../workspaceReading.ts';
 import { resolveSessionDetailsCardLayout } from './sessionDetailsCardLayout.ts';
-import { type BriefAction, type DetailsTarget, SessionWork } from './WorkEntry.tsx';
+import {
+  type BriefAction,
+  BriefFeedback,
+  type DetailsTarget,
+  type SessionLinks,
+  SessionWork,
+} from './WorkEntry.tsx';
 
 export const DETAILS_COMMAND = 'session:details';
 const titleMenu = () => document.querySelector<HTMLElement>('[data-title-menu]');
@@ -32,12 +43,25 @@ type DetailsProps = {
   version: string;
   folder: string | undefined;
   mode: 'copy' | 'direct' | 'none' | 'loading' | 'failed';
-  origin?: ReviewPrOrigin | null | undefined;
+  links: SessionLinks;
   waiting?: boolean;
   workArea: number | null;
   panelOpen: boolean;
   onOpen: (target: DetailsTarget) => void;
 };
+
+function checkActivity(workspaces: StudioServices['workspaces'], sessionId: string) {
+  let pending: string[] = [];
+  return async () => {
+    if (!workspaces?.verifications) return null;
+    const records = await workspaces.verifications(sessionId);
+    const running = records.filter((r) => r.state === 'running' && !r.stale && !r.configChanged);
+    if (pending.some((id) => !running.some((r) => r.verificationId === id)))
+      readSessionReviewAgain(workspaces, sessionId);
+    pending = running.map((r) => r.verificationId);
+    return running.map((r) => r.commandId);
+  };
+}
 
 function BriefSummary({
   sessionId,
@@ -53,45 +77,34 @@ function BriefSummary({
 }) {
   const t = useTranslations('SessionDetails');
   const pr = useTranslations('PullRequests');
-  const { workspaces } = useServices();
-  const locale = useLocale() === 'ko' ? 'ko' : 'en';
+  const { workspaces, workspaceId } = useServices();
   const checks = useChecksVersion();
+  const workspace = useWorkspaceVersion();
+  const source = useMemo(
+    () => ({
+      revision: JSON.stringify([workspace, checks, version]),
+      read: checkActivity(enabled ? workspaces : null, sessionId),
+    }),
+    [workspace, checks, version, enabled, workspaces, sessionId],
+  );
   const [checksAttempt, retryChecks] = useState(0);
   const [briefAttempt, retryBrief] = useState(0);
   const [decisionAttempt, retryDecisions] = useState(0);
   const activity = useWorkspaceReading(
-    ['details-checks', sessionId, String(enabled)],
-    JSON.stringify([checks, version, checksAttempt]),
-    async () => {
-      if (!enabled || !workspaces?.verifications) return null;
-      const records = await workspaces.verifications(sessionId);
-      return records
-        .filter((r) => r.state === 'running' && !r.stale && !r.configChanged)
-        .map((r) => r.commandId);
-    },
+    ['details-checks', workspaceId ?? '', sessionId, String(enabled)],
+    `${source.revision}:${checksAttempt}`,
+    source.read,
     (running) => !!running?.length,
   );
-  const summary = useWorkspaceReading(
-    ['details-brief', sessionId, locale, String(enabled)],
-    JSON.stringify([checks, version, briefAttempt, activity.value ?? []]),
-    async () => {
-      if (!enabled || !workspaces?.proofBrief) return null;
-      const brief = await workspaces.proofBrief(sessionId, locale);
-      return {
-        from: brief.baseTree,
-        to: brief.headTree,
-        source: brief.overallProvenance,
-        verdict: brief.latestVerdict,
-        checks: brief.checksCompare.rows.map(({ commandId, head }) => ({
-          commandId,
-          verdict: head.verdict,
-        })),
-        captured: brief.visualCompare.pairs.length > 0,
-      };
-    },
+  const { read: summary } = useBriefReading(
+    sessionId,
+    version,
+    enabled && !!workspaces?.proofBrief,
+    briefAttempt,
+    { running: !!activity.value?.length },
   );
   const decisions = useWorkspaceReading(
-    ['details-decisions', sessionId, String(enabled)],
+    ['details-decisions', workspaceId ?? '', sessionId, String(enabled)],
     JSON.stringify([version, decisionAttempt]),
     async () => {
       if (!enabled || !workspaces?.decisions) return null;
@@ -103,11 +116,12 @@ function BriefSummary({
   );
   const value = summary.state === 'ready' ? summary.value : null;
   const running = activity.state === 'ready' ? activity.value : null;
-  const rows = value?.checks.filter((row) => !running?.includes(row.commandId));
+  const rows = value?.checksCompare.rows.filter((row) => !running?.includes(row.commandId));
+  const standing = useStandingLabel(value ? checkStanding(value) : null);
   const latest = decisions.state === 'ready' ? decisions.value : null;
   const decision =
     value && latest
-      ? latest.stale || latest.from !== value.from || latest.to !== value.to
+      ? latest.stale || latest.from !== value.baseTree || latest.to !== value.headTree
         ? 'earlierDecision'
         : latest.decision === 'approved'
           ? 'approved'
@@ -142,24 +156,29 @@ function BriefSummary({
           {enabled && summary.state === 'loading' ? t('loading') : null}
           {value ? (
             <span className="flex flex-wrap items-center gap-1">
-              {value.source.kind === 'unavailable' ? (
+              {!running?.length ? <span>{standing}</span> : null}
+              {value.overallProvenance.kind === 'unavailable' ? (
                 t('unobserved')
               ) : (
-                <Provenance provenance={value.source} />
+                <Provenance provenance={value.overallProvenance} />
               )}
-              {value.verdict ? <span>{t(value.verdict)}</span> : null}
+              {value.latestVerdict ? <span>{t(value.latestVerdict)}</span> : null}
             </span>
           ) : null}
           {decision ? <span>{t(decision)}</span> : null}
           {enabled && decisions.state === 'loading' ? <span>{t('decisionsLoading')}</span> : null}
           {enabled && waiting ? <span>{t('waiting')}</span> : null}
           {enabled && activity.state === 'loading' ? <span>{t('checksLoading')}</span> : null}
-          {running ? (
+          {running?.length ? (
             <span className="tabular-nums">
               {rows
                 ? t('checks', {
-                    passed: rows.filter((row) => row.verdict === 'pass').length,
-                    failed: rows.filter((row) => row.verdict === 'fail').length,
+                    passed: rows.filter(
+                      (row) => row.head.provenance.kind !== 'stale' && row.head.verdict === 'pass',
+                    ).length,
+                    failed: rows.filter(
+                      (row) => row.head.provenance.kind !== 'stale' && row.head.verdict === 'fail',
+                    ).length,
                     running: running.length,
                   })
                 : t('running', { count: running.length })}
@@ -167,24 +186,12 @@ function BriefSummary({
           ) : null}
           {value ? (
             <span className="text-muted-foreground">
-              {t(value.captured ? 'captured' : 'noCapture')}
+              {t(value.visualCompare.pairs.length ? 'captured' : 'noCapture')}
             </span>
           ) : null}
         </span>
       </Button>
-      {action.state === 'checking' ? (
-        <div role="status" className="text-caption">
-          {t('checkingPr')}
-        </div>
-      ) : null}
-      {action.state === 'failed' ? (
-        <div role="alert" className="text-caption">
-          {t('linkFailed')}{' '}
-          <Button variant="tertiary" onClick={action.open}>
-            {t('retryBrief')}
-          </Button>
-        </div>
-      ) : null}
+      <BriefFeedback action={action} />
       {summary.state === 'failed' ? failure('briefFailed', () => retryBrief((n) => n + 1)) : null}
       {activity.state === 'failed'
         ? failure('checksFailed', () => retryChecks((n) => n + 1))
@@ -268,7 +275,7 @@ export function SessionDetailsCard({
   panelOpen,
   version,
   onOpen,
-  origin,
+  links,
 }: DetailsProps) {
   const t = useTranslations('SessionDetails');
   const commands = useTranslations('Commands');
@@ -350,7 +357,7 @@ export function SessionDetailsCard({
           active={activated}
           shown={shown}
           copy={mode === 'copy'}
-          origin={origin}
+          links={links}
           open={open}
         >
           {(git, brief) => {

@@ -1,10 +1,10 @@
-import type { VerificationResultView } from '@corral/client';
+import type { VerificationResultView, WorkspaceBindingView } from '@corral/client';
 import { verificationReason } from '@corral/core';
 import { Button, cn, useUnconfirmedChecks } from '@corral/react/components';
-import { Check, CircleDashed, X } from '@corral/react/icons';
+import { Check, CircleDashed, ShieldCheck, X } from '@corral/react/icons';
 import type { ReactElement, ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
-import { CheckPreparation, disclosure, touchTarget } from './CheckPreparation.tsx';
+import { CheckPreparation, disclosure, isolationAdvice, touchTarget } from './CheckPreparation.tsx';
 import { commandLine } from './commandLine.ts';
 
 const reasonOf = ({ report, timedOut, signal }: VerificationResultView) =>
@@ -13,6 +13,28 @@ const reasonOf = ({ report, timedOut, signal }: VerificationResultView) =>
 export const checkFailed = (result: VerificationResultView) =>
   !reasonOf(result) &&
   (result.report ? result.report.verdict === 'fail' : result.state === 'failed');
+
+export function checkIsolation(
+  { report, configChanged }: VerificationResultView,
+  binding: WorkspaceBindingView | null | undefined,
+) {
+  if (report?.reason === 'isolation_unconfirmed') {
+    if (report.preparationRefusal === 'preparation_isolation_unsupported') return 'conflict';
+    if (report.exitCode !== null || report.signal || report.isolation) return 'unconfirmed';
+    if (
+      !report.preparation &&
+      !configChanged &&
+      binding?.checksRevision === report.configRevision &&
+      binding.verifyCommands.some(
+        (command) => command.id === report.commandId && command.preparation === 'pnpm_frozen',
+      )
+    )
+      return 'conflict';
+    return 'unknown';
+  }
+  if (report?.isolation === 'linux-bwrap') return 'confirmed';
+  if (report?.state === 'completed') return 'not_recorded';
+}
 
 const TONES = {
   success: [Check, 'text-success'],
@@ -33,10 +55,12 @@ function Outcome({ tone, children }: { tone: keyof typeof TONES | null; children
 
 export function CheckOutcome({
   result,
+  isolation,
   missingCommand,
   advisory,
 }: {
   result: VerificationResultView;
+  isolation: ReturnType<typeof checkIsolation>;
   missingCommand?: string | undefined;
   advisory?: ReactNode;
 }) {
@@ -44,6 +68,8 @@ export function CheckOutcome({
   const unconfirmedChecks = useUnconfirmedChecks();
   const { name, report, state } = result;
   const reason = reasonOf(result);
+  if (isolation === 'conflict')
+    return <Outcome tone="warning">{t('preparation.conflict')}</Outcome>;
   if (reason || report?.state === 'error')
     return (
       <Outcome tone="warning">
@@ -90,12 +116,12 @@ export function CheckOutcome({
 export function CheckDetails({
   sessionId,
   result,
-  preparing,
+  isolation,
   tools,
 }: {
   sessionId: string;
   result: VerificationResultView;
-  preparing: boolean;
+  isolation: ReturnType<typeof checkIsolation>;
   tools: ReactElement | undefined;
 }) {
   const t = useTranslations('Files');
@@ -104,22 +130,35 @@ export function CheckDetails({
   const { argv, output, report, tree, verificationId } = result;
   const reason = reasonOf(result);
   const preparation = report?.preparation;
-  const isolated = reason === 'isolation_unconfirmed' && !preparation && preparing;
-  const next = isolated
-    ? t('preparation.isolated')
-    : unconfirmedChecks.next(
-        preparation?.state === 'failed' && (reason === 'timed_out' || reason === 'signal')
-          ? 'setup_failed'
-          : reason,
-      );
+  const conflict = isolation === 'conflict';
+  const next =
+    conflict || isolation === 'unknown'
+      ? null
+      : unconfirmedChecks.next(
+          preparation?.state === 'failed' && (reason === 'timed_out' || reason === 'signal')
+            ? 'setup_failed'
+            : reason,
+        );
   return (
     <>
       <code className="break-all font-mono text-muted-foreground">{commandLine(argv)}</code>
       {report || next ? (
-        <details className="text-muted-foreground open:[&>summary]:mb-1.5">
+        <details
+          open={conflict}
+          className="text-muted-foreground wrap-anywhere open:[&>summary]:mb-1.5"
+        >
           <summary className={disclosure}>{t('checkEvidence')}</summary>
+          {isolation === 'confirmed' ? (
+            <p className="flex items-center gap-1">
+              <ShieldCheck aria-hidden className="size-3.5 shrink-0" />
+              {t('isolationConfirmed')}
+            </p>
+          ) : isolation === 'not_recorded' ? (
+            <p>{t('isolationNotRecorded')}</p>
+          ) : null}
+          {conflict ? <IsolationConflict /> : null}
           {next ? <p className="text-foreground">{next}</p> : null}
-          {(reason === 'start_failed' || isolated) && tools ? (
+          {(reason === 'start_failed' || conflict) && tools ? (
             <Button variant="tertiary" className={cn('my-1.5', touchTarget)} render={tools}>
               {tk('openProjectTools')}
             </Button>
@@ -158,5 +197,16 @@ export function CheckDetails({
         </details>
       ) : null}
     </>
+  );
+}
+
+function IsolationConflict() {
+  const [cause, next, consequence] = isolationAdvice(useTranslations('Files'));
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-warning">{cause}</p>
+      <p className="text-foreground">{next}</p>
+      <p>{consequence}</p>
+    </div>
   );
 }

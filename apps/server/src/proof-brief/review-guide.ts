@@ -182,6 +182,7 @@ export class ReviewGuideService {
     trees: ProofComparisonTrees,
     criteria: readonly string[],
     locale: ReviewGuideLocale,
+    runGit = this.runGit,
   ): Promise<Pick<ProofBriefView, 'reviewGuide' | 'guideContext'>> {
     const { copy, directory, baseTree, headTree } = trees;
     const readTree = trees.reviewComparison ? null : (trees.readTree ?? null);
@@ -198,7 +199,7 @@ export class ReviewGuideService {
         ? null
         : reviewGuide?.status === 'current'
           ? reviewGuide.coverage.totalFiles
-          : await reviewGuidePaths(directory, base, headTree, this.runGit).then(
+          : await reviewGuidePaths(directory, base, headTree, runGit).then(
               (paths) => paths.length,
               () => null,
             );

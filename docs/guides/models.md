@@ -2,6 +2,8 @@
 
 [한국어](models.ko.md)
 
+In an empty project, choose **Connect a model** beside your first draft. If Corral finds `agy`, `codex-acp` or `claude-agent-acp` on PATH, you can review the command and choose **Add and use**. Detection checks for the executable without running it. An external agent runs under your host account and may access files beyond the worktree. [External agent limits](../specs/llm-runtime.md) still apply.
+
 Open **Settings → Models → Connections → Add provider**. Choose a provider, an OpenAI-compatible address or an external ACP agent. After connecting, pick a model in the composer.
 
 From a [source checkout](../../README.md#build-from-source), use `pnpm serve` for a fresh build or `pnpm corral dev` to reuse a built Studio. For hot reload, run `pnpm dev --live` and open the terminal’s `http://localhost:5173/#bootstrap=…` link. Keep that link private. Plain `pnpm dev` uses simulated responses.

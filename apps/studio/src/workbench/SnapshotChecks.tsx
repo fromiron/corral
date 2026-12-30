@@ -13,7 +13,7 @@ import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
 import { checkTurns, useCheckTurn } from './backgroundChecks.ts';
 import { touchTarget } from './CheckPreparation.tsx';
-import { CheckDetails, CheckOutcome } from './CheckRecord.tsx';
+import { CheckDetails, CheckOutcome, checkIsolation } from './CheckRecord.tsx';
 import { checkTime } from './checkTime.ts';
 import { readWorkspaceAgain } from './workspaceEvents.ts';
 import { useWorkspaceReading } from './workspaceReading.ts';
@@ -247,6 +247,7 @@ export function SnapshotChecks({
         <ul aria-label={t('snapshot.records')} className="flex flex-col gap-1">
           {records.map((record) => {
             const result = asResult(record);
+            const isolation = checkIsolation(result, binding);
             return (
               <li
                 key={record.verificationId}
@@ -260,7 +261,7 @@ export function SnapshotChecks({
                   >
                     {record.name}
                   </span>
-                  <CheckOutcome result={result} />
+                  <CheckOutcome result={result} isolation={isolation} />
                   {active(record) ? (
                     <Button
                       variant="tertiary"
@@ -291,9 +292,7 @@ export function SnapshotChecks({
                 <CheckDetails
                   sessionId={sessionId}
                   result={result}
-                  preparing={Boolean(
-                    commands.find((command) => command.id === record.commandId)?.preparation,
-                  )}
+                  isolation={isolation}
                   tools={tools}
                 />
               </li>

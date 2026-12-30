@@ -4,23 +4,35 @@ type Handoff = {
   reference: string;
   projectId: string;
   bindingId: string;
-  candidate: CheckRegistrationCandidate;
+  checksRevision: number;
+  candidates: readonly CheckRegistrationCandidate[];
+  manifest?: boolean;
 };
 let held: Handoff | null = null;
 
-export function holdCheck(handoff: Omit<Handoff, 'reference'>): string {
-  held = { ...handoff, reference: `candidate_${crypto.randomUUID()}` };
-  return held.reference;
+export function holdCheck(
+  handoff: Omit<Handoff, 'reference'>,
+  reference = checkReference(),
+): string {
+  held = { ...handoff, reference };
+  return reference;
 }
 
-export function takeCheck(reference: string | undefined, projectId: string, bindingId: string) {
+export const checkReference = () => 'candidate_' + crypto.randomUUID();
+
+export function takeCheck(
+  reference: string | undefined,
+  projectId: string,
+  bindingId: string,
+  checksRevision: number,
+) {
+  if (!reference || !held || held.reference !== reference) return null;
   const offered = held;
   held = null;
-  return offered &&
-    offered.reference === reference &&
-    offered.projectId === projectId &&
-    offered.bindingId === bindingId
-    ? offered.candidate
+  return offered.projectId === projectId &&
+    offered.bindingId === bindingId &&
+    offered.checksRevision === checksRevision
+    ? offered
     : null;
 }
 

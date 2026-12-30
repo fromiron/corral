@@ -275,7 +275,9 @@ export function maximizeAvailable(state: PanelState): boolean {
 
 function byAddress(room: boolean, requested?: SessionSearch): Presentation {
   if (room) return 'beside';
-  return requested?.panel === 'pr' || (requested?.panel === 'changes' && requested.review)
+  return requested?.panel === 'pr' ||
+    (requested?.panel === 'run' && requested.view === 'run' && !!requested.run) ||
+    (requested?.panel === 'changes' && (requested.review || requested.brief))
     ? 'drawer'
     : 'withdrawn';
 }

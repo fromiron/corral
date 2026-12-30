@@ -46,6 +46,32 @@ version=$(node -p "require('./apps/desktop/package.json').version")
 pnpm --filter @corral/desktop exec node scripts/app-smoke.ts "release/Corral-$version-x86_64.AppImage"
 ```
 
+The startup check uses a fresh profile with simulated models, completes the assistant setup, opens Settings, verifies that Studio uses the saved loopback port and requires a clean exit within two minutes of closing the window.
+
+### Measure the packaged app
+
+Add `--performance` to the [startup check](scripts/app-smoke.ts) on Linux or Windows. Use a display and Git. Linux also needs `ps`, `getconf` and access to the app’s entries in `/proc`. Windows uses Windows PowerShell and CIM. Leave the checkout unchanged between preparation and measurement. The check compares the running package’s source candidate with the working tree and measures the files in that running installation.
+
+```sh
+version=$(node -p "require('./apps/desktop/package.json').version")
+pnpm --filter @corral/desktop exec node scripts/app-smoke.ts "release/Corral-$version-x86_64.AppImage" --performance
+```
+
+The [Linux distribution workflow](../../.github/workflows/linux-distribution.yml) runs this check on the AppImage before accepting the package. It saves the report separately as `desktop-measurements-linux-x64`, including when a measured limit fails.
+
+The report goes to `test-results/desktop/app-smoke-<platform>-<arch>-<format>.json` at the repository root. It includes individual samples, counts, nearest-rank p50 and p95, maxima and the limits in effect. With five samples the p95 is the largest observation. Keep the report before running the same format again.
+
+- Five independent profiles give launch-to-sidebar and launch-to-Settings timings, including extraction and test interaction. OS caches can stay warm. Initial payload counts completed navigation and resource bodies reported by Chromium when the sidebar appears. JavaScript bytes use decoded `.js` bodies.
+- On the last launch, the check samples idle CPU and memory over five intervals of at least two seconds. CPU sums process time for the app and descendants present at both ends of an interval, with 100% equal to one busy core. RSS or Windows working set can count shared pages more than once. The renderer’s JavaScript heap is reported separately.
+- A temporary Git repository and worktree supply one changed file. A single document receives 20 simulated requests over at least two minutes. Each must finish successfully. Use `--session-seconds=1800` to spread the same workload over half an hour. Memory changes include retained history and garbage collection.
+- The check clicks **Open reading view** and **Back to Changes** 20 times each in the same document. `briefSwitchMs` and `sessionSwitchMs` measure from the click to the first animation frame with the destination Brief or timeline visible in the viewport. Other content can still be loading. The local p95 target is 150 ms for each direction. The report lists this target separately from the distribution limits.
+- It then alternates 20 full navigations each to the Brief reader and the populated session. It measures from navigation start to the first visible Brief or timeline at an animation-frame poll. The first empty session’s composer timing is separate. The inventory separates packaged runtime components, the app archive and the remaining installation files from the launch executable’s own size.
+- Both navigation series start actions at least three seconds apart. The pause between actions is outside the latency samples. The report counts API GET requests during each series, including background reads. A local HTTP 429 fails the check. Use a baseline with the same cadence and sample counts. This workload measures repeated reading and return visits. It does not test rapid bursts of clicks.
+
+Each launch must reach Settings in under four minutes. The Linux x64 limits of 330 MiB for the AppImage and 704 MiB for its unpacked runtime allow about 15% growth over the 0.0.1-alpha.3 measurements of 300,489,674 and 638,752,254 bytes. To check for regressions on the same machine, add `--baseline=baseline.json` with a saved report from the same package format and workload. The [comparison](scripts/app-performance.ts) allows 50% growth on sampled timing p95s, 25% on byte metrics and the larger of two percentage points or 50% on idle CPU p95. Absolute limits still apply.
+
+### Check recovery on Linux
+
 For the longer Linux lifecycle check, choose the prepared development app or pass the packaged AppImage.
 
 Use a display with a window manager so the check can maximize the window. If FUSE mounting is blocked, run the packaged check with `APPIMAGE_EXTRACT_AND_RUN=1`, `NO_CLEANUP=1` and a private temporary `TMPDIR`. The second launch otherwise removes files still in use by the first. Remove that temporary directory after both instances exit.
@@ -78,6 +104,10 @@ Terminal launches and development servers skip the shell lookup. Windows uses it
 In the native **Background** menu, closing to tray is off by default and requires a working tray. The app keeps the machine awake during active work by default. Keeping it awake while paused or awaiting input is a separate choice. These preferences persist in `desktop.json`. Select a tray entry to open its conversation or confirm cancellation.
 
 Quit and workspace changes ask for confirmation during active work. If the server cannot confirm cleanup within 15 seconds, the app stays open and retains ownership of the workspace.
+
+## Local diagnostics
+
+Open **Settings → About** to preview recent desktop incidents. The [local history](../../docs/specs/desktop-contract.md#로컬-장애-기록) covers all workspaces in this profile. It keeps up to 50 entries containing the UTC time, version, affected process and reason. When known, the last recorded step is a [fixed label](src/diagnostics-bridge.ts) such as opening a conversation. It does not identify the conversation or establish why the incident occurred. The app sends nothing automatically. Choose a JSON file in the system save dialog to export the reviewed records. If a new incident arrives, review the updated list before saving.
 
 ## Optional web search
 

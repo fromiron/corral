@@ -17,6 +17,7 @@ import type {
 } from './events.ts';
 import type { ExternalAgentDetail } from './evidence.ts';
 import type {
+  ApprovedProjectInstructions,
   CompactionReport,
   EffectiveHarnessSnapshot,
   ExtensionUiNotice,
@@ -293,6 +294,7 @@ export interface AgentHost {
     bytes?: number,
   ): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
+  projectInstructions?(): ApprovedProjectInstructions | null;
   reportCompaction?(
     report: CompactionReport,
     summary?: import('./session-continuity.ts').ConversationSummary,

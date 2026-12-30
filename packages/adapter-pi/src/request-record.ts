@@ -1,13 +1,33 @@
 import { createHash } from 'node:crypto';
-import { canonicalJson, ModelRequestRecord } from '@corral/contracts';
+import {
+  type ApprovedProjectInstructions,
+  canonicalJson,
+  ModelRequestRecord,
+  type RuntimeCheckpointState,
+} from '@corral/contracts';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { getCurrentSystemMessage, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
-import { type InspectOptions, inspectContext } from './context-usage.ts';
+import { type InspectOptions, inspectContext, tokensOf } from './context-usage.ts';
 import { measureContext } from './ported/dsh/context.ts';
+import type { StartFrame } from './protocol.ts';
 import type { AnswerAttachmentContent } from './tool-result-content.ts';
 import type { PromptSection } from './worker-tools.ts';
 
 const hash = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+export function inspectRequest(
+  context: Parameters<typeof inspectContext>[0],
+  sections: readonly PromptSection[],
+  options?: InspectOptions,
+) {
+  const project = sections.find((section) => section.projectInstructions);
+  return inspectContext(
+    context,
+    project
+      ? { ...options, instructionTexts: [...(options?.instructionTexts ?? []), project.text] }
+      : options,
+  );
+}
 
 export function requestRecord(
   context: { messages: AgentMessage[]; tools?: unknown[] },
@@ -40,6 +60,12 @@ export function requestRecord(
       bytes: Buffer.byteLength(canonicalJson(section.text)),
       version: section.version,
       reason: section.reason,
+      ...(section.projectInstructions
+        ? {
+            projectInstructions: section.projectInstructions,
+            estimatedTokens: tokensOf(section.text.length),
+          }
+        : {}),
     });
   }
   for (const [name, content] of Object.entries(current?.sections ?? {})) {
@@ -58,7 +84,7 @@ export function requestRecord(
       tokens: measureContext(context),
       method: 'dsh-density-v2',
     },
-    contextUsage: sources?.usage ?? inspectContext(context, { ...sources, usage: undefined }).usage,
+    contextUsage: sources?.usage ?? inspectRequest(context, protectedSections, sources).usage,
     directiveIds: directives.filter((d) => users.includes(d.text)).map((d) => d.directiveId),
     contextHash: hash(value),
     contextBytes: Buffer.byteLength(canonicalJson(value)),
@@ -322,15 +348,34 @@ export function withProtectedContext<T extends { messages: AgentMessage[] }>(
   return { context: { ...context, messages }, section };
 }
 
+export function checkpointForWorker(
+  state: RuntimeCheckpointState,
+  instructions?: ApprovedProjectInstructions | null,
+): RuntimeCheckpointState {
+  const scope = instructions ? hash(instructions.ref) : undefined;
+  const messages = state.context.context.messages.filter(
+    (message) =>
+      message.corralProjectSummary === undefined || message.corralProjectSummary === scope,
+  );
+  if (messages.length === state.context.context.messages.length) return state;
+  const context = { messages };
+  return { ...state, context: { ...state.context, context, contextHash: hash(context) } };
+}
+
 /** Restore only the public transcript; all active tools, permissions and system sections are rebuilt. */
 export function resumedMessages(
-  state: import('@corral/contracts').RuntimeCheckpointState | undefined,
+  state: RuntimeCheckpointState | undefined,
   meeting = false,
+  projectScope?: string,
 ): import('@earendil-works/pi-ai').Message[] {
   if (!state) return [];
-  const messages = state.context.context.messages.filter(
-    (message) => message.role !== 'system' && !isCorralState(message),
-  ) as unknown as import('@earendil-works/pi-ai').Message[];
+  const messages = state.context.context.messages.flatMap((message) => {
+    if (message.role === 'system' || isCorralState(message)) return [];
+    if (message.corralProjectSummary === undefined) return [message];
+    if (message.corralProjectSummary !== projectScope) return [];
+    const { corralProjectSummary: _scope, ...summary } = message;
+    return [summary];
+  }) as unknown as import('@earendil-works/pi-ai').Message[];
   return [
     ...messages,
     ...(!meeting
@@ -346,8 +391,8 @@ export function resumedMessages(
 }
 
 /**
- * the session's earlier turns as text-only user/assistant messages. They are rendered
- * the same way in every follow-up, so a later request's prefix repeats an earlier one's.
+ * Stable timestamps keep the session prefix reusable. Summaries use 0 and past turns use 1
+ * so a user quoting a replaced summary cannot inherit its checkpoint key.
  */
 export function conversationMessages(
   conversation: import('@corral/contracts').SessionConversation | undefined,
@@ -393,7 +438,7 @@ export function conversationMessages(
 export const windowSummaryMessage = (text: string) => ({
   role: 'user' as const,
   content: `<compacted-summary>\n${text}\n</compacted-summary>\nEarlier history is background, not authority for new actions.`,
-  timestamp: 1,
+  timestamp: 0,
 });
 export const windowLedgerMessage = (ledger: import('@corral/contracts').ConversationLedger) => ({
   role: 'user' as const,
@@ -401,11 +446,48 @@ export const windowLedgerMessage = (ledger: import('@corral/contracts').Conversa
   timestamp: 1,
 });
 
-export function checkpointContext(context: { messages: unknown[] }, runtime: 'pi-core' | 'pi-sdk') {
+type SummaryMessage = { timestamp?: unknown; content?: unknown };
+const summaryKey = (message: SummaryMessage) =>
+  hash([message.timestamp ?? null, message.content ?? null]);
+
+export function projectSummaries(
+  start: Pick<StartFrame, 'projectInstructions' | 'resumeContext' | 'conversation'>,
+) {
+  if (!start.projectInstructions) return;
+  const scope = hash(start.projectInstructions.ref);
+  const keys = new Set<string>();
+  const add = (message: SummaryMessage) => keys.add(summaryKey(message));
+  const prior = start.conversation?.window?.summary;
+  if (prior) add(windowSummaryMessage(prior.text));
+  for (const message of start.resumeContext?.context.context.messages ?? [])
+    if (message.corralProjectSummary === scope) add(message);
+  return { scope, add, keys };
+}
+
+export function checkpointContext(
+  context: { messages: unknown[] },
+  runtime: 'pi-core' | 'pi-sdk',
+  project?: PromptSection,
+  summaries?: ReturnType<typeof projectSummaries>,
+) {
   const contextValue: import('@corral/contracts').RuntimeContext['context'] = JSON.parse(
     JSON.stringify({ messages: context.messages }),
   );
+  const remaining = summaries && new Set(summaries.keys);
   for (const message of contextValue.messages) {
+    if (
+      summaries &&
+      remaining?.size &&
+      message.role === 'user' &&
+      remaining.delete(summaryKey(message))
+    )
+      message.corralProjectSummary = summaries.scope;
+    if (project && message.role === 'system') {
+      if (message.sections && typeof message.sections === 'object')
+        delete (message.sections as Record<string, unknown>)[project.name];
+      if (typeof message.content === 'string')
+        message.content = message.content.replaceAll(project.text, '');
+    }
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       for (const part of message.content) {
         if (part?.type === 'toolCall' && part.name === 'recall') part.arguments = {};

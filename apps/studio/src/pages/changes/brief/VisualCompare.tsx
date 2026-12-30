@@ -1,4 +1,5 @@
-import type { ProofAuthProfile, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
+import type { BriefScenarioView } from '@corral/client';
+import type { ProofAuthProfile, VisualCompareBlock } from '@corral/contracts';
 import {
   Button,
   fontWeights,
@@ -33,7 +34,7 @@ export function VisualCompare({
   setupAction,
 }: {
   block: VisualCompareBlock;
-  scenarios?: readonly VisualScenarioConfig[];
+  scenarios?: readonly BriefScenarioView[];
   imageUrl: (captureId: string) => string;
   onCapture?: ((scenarioId: string, profileId?: string) => Promise<unknown>) | undefined;
   onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;

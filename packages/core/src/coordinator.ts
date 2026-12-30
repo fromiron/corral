@@ -18,6 +18,7 @@ import {
   type AgentStartInput,
   type AnswerExtensionUiCommand,
   type AnswerUserCommand,
+  type ApprovedProjectInstructions,
   type Assignment,
   BinaryArtifact,
   type BrokerFileToolName,
@@ -736,6 +737,10 @@ export interface CoordinatorDeps {
 
 /** Resolves immutable, trusted revisions without importing extension code. */
 export interface HarnessResolver {
+  projectInstructions?(
+    sessionId: string,
+    revision?: string,
+  ): { revision: string; instructions: ApprovedProjectInstructions } | null;
   projectAgent?(
     agent: AgentConfig,
     sessionId: string,
@@ -1916,12 +1921,23 @@ export class Coordinator {
       ? (JSON.parse(canonicalJson(checkpointForReplay(recovery.state))) as RuntimeCheckpointState)
       : undefined;
     if (state) {
+      const projectCompactions = new Set<string>();
       for (const event of history) {
         if (event.runSeq > selected.runSeq) break;
+        if (
+          event.type === 'model.request_recorded' &&
+          event.payload.purpose === 'compaction' &&
+          source.snapshot.projectInstructionsRevision
+        )
+          projectCompactions.add(event.payload.modelCallId);
         let ref: string | null = null,
           body: string | null = null;
         if (event.type === 'artifact.version_created') ref = event.payload.artifactVersionId;
-        else if (event.type === 'model.finished') ref = event.payload.responseRef;
+        else if (
+          event.type === 'model.finished' &&
+          !projectCompactions.has(event.payload.modelCallId)
+        )
+          ref = event.payload.responseRef;
         else if (event.type === 'user_input.answered' || event.type === 'extension.ui_answered')
           ref = event.payload.answerRef;
         else if (
@@ -2816,6 +2832,19 @@ export class Coordinator {
       main.harness = { ...sessionHarness };
     const externalRules = new Map<string, ExternalRules>();
     const resolver = this.harnesses;
+    const priorInstructions = original?.snapshot.projectInstructionsRevision;
+    const projectInstructionsRevision =
+      sessionId &&
+      request.mode === 'live' &&
+      !main.externalAgentId &&
+      !models[main.modelProfile]?.workerIsolation &&
+      !aside &&
+      !meeting &&
+      !reviewOnly &&
+      !request.evaluation &&
+      (!original || priorInstructions)
+        ? resolver?.projectInstructions?.(sessionId, priorInstructions)?.revision
+        : undefined;
     if (sessionHarness && resolver && request.mode === 'live' && main.externalAgentId && !meeting) {
       const { mcpTools: _externalSelection, ...policyAgent } = main;
       externalRules.set(
@@ -3164,6 +3193,7 @@ export class Coordinator {
         ? { recoveryOf: { sourceRunId: continuation.work.sourceRunId, mode: continuation.mode } }
         : {}),
       ...(invocation ? { invokedSkill: invocation } : {}),
+      ...(projectInstructionsRevision ? { projectInstructionsRevision } : {}),
       ...(sessionHarness && main.externalAgentId ? { externalPolicy: sessionHarness } : {}),
       ...(meetingHandoff ? { meetingHandoff } : {}),
       ...(branch
@@ -6170,6 +6200,22 @@ export class Coordinator {
     };
   }
 
+  private prepareConversation(input: AgentStartInput, snapshot: RunSnapshot) {
+    if (input.purpose !== 'main' || input.resumeContext || input.item) return;
+    if (snapshot.conversation)
+      input.conversation = SessionConversation.parse(
+        JSON.parse(this.store.getArtifactText(input.runId, SESSION_CONVERSATION) ?? 'null'),
+      );
+    prepareSessionWindow(
+      this.store,
+      input,
+      snapshot,
+      input.sessionId ? this.goals?.view(input.sessionId).goal?.criteria : undefined,
+      (sessionId, through) => this.sessionTurns(sessionId, through),
+      this.draftConversation,
+    );
+  }
+
   /** The Task, Execution and start effect of one step, child or responder; not committed. */
   private prepareExecution(run: LiveRun, spec: ExecutionSpec): PreparedExecution {
     const { purpose } = spec;
@@ -6226,13 +6272,6 @@ export class Coordinator {
         (run.snapshot.meeting?.contextSource ? 'meeting_context' : undefined))
       : undefined;
     const images = primary ? (run.snapshot.input.images ?? []) : [];
-    // the session's turns go with the brief to the run's own scheduled agents.
-    const conversation =
-      run.snapshot.conversation && !contextRef && !item && primary
-        ? SessionConversation.parse(
-            JSON.parse(this.store.getArtifactText(run.runId, SESSION_CONVERSATION) ?? 'null'),
-          )
-        : undefined;
     const materials: ResolvedInput[] = [];
     if (primary) {
       materials.push({
@@ -6269,7 +6308,6 @@ export class Coordinator {
       this.store.putArtifactText(run.runId, PROVIDER_HANDOFF, handoffText);
     const input: AgentStartInput = {
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
-      ...(conversation ? { conversation } : {}),
       ...(run.snapshot.meeting ? { meeting: run.snapshot.meeting } : {}),
       ...(run.meetingAcp ? { meetingAcp: run.meetingAcp } : {}),
       ...(contextRef
@@ -6331,14 +6369,7 @@ export class Coordinator {
         ...materials,
       ],
     };
-    prepareSessionWindow(
-      this.store,
-      input,
-      run.snapshot,
-      input.sessionId ? this.goals?.view(input.sessionId).goal?.criteria : undefined,
-      (sessionId, through) => this.sessionTurns(sessionId, through),
-      this.draftConversation,
-    );
+    this.prepareConversation(input, run.snapshot);
     if (run.continuationInputs && primary) {
       input.inputs.push(...run.continuationInputs);
       delete run.continuationInputs;
@@ -9247,7 +9278,28 @@ export class Coordinator {
       );
       return outcome;
     };
+    const revision = run.snapshot.projectInstructionsRevision;
+    const sessionId = input.sessionId;
     const host: AgentHost & { submitFinalAnswer(settlement: AgentSettlement): Promise<void> } = {
+      ...(revision &&
+      sessionId &&
+      !input.agent.externalAgentId &&
+      !input.model.workerIsolation &&
+      (input.purpose === 'main' || input.purpose === 'inspect')
+        ? {
+            projectInstructions: () => {
+              requireOwned();
+              const approved = this.harnesses?.projectInstructions?.(sessionId, revision);
+              // A summary selected before the worker started may carry the old instructions.
+              if (!approved && input.conversation?.window)
+                this.prepareConversation(input, {
+                  ...run.snapshot,
+                  projectInstructionsRevision: undefined,
+                });
+              return approved?.instructions ?? null;
+            },
+          }
+        : {}),
       ...(input.agent.externalAgentId
         ? this.externalHostFor(run, input, agent, requireOwned, () =>
             lastCall &&
@@ -9864,6 +9916,14 @@ export class Coordinator {
           if (record && !harness && (record.runtime !== 'pi-core' || input.mode !== 'live'))
             throw new Error('unexpected worker request record');
           if (harness && record?.runtime === 'pi-core') throw new Error('worker runtime changed');
+          if (
+            input.model.workerIsolation &&
+            record?.sections.some(
+              (section) =>
+                section.projectInstructions || section.name === 'corral_project_instructions',
+            )
+          )
+            throw new Error('isolated workers cannot report project instructions');
           for (const id of record?.directiveIds ?? []) {
             const directive = run.projection.directives[id];
             if (

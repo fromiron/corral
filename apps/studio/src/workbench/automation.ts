@@ -7,6 +7,10 @@ import { useExternalAgentsVersion, useSharedConfigVersion } from './workspaceEve
 
 export type ProjectAutomationClient = Pick<
   ProjectAutomationApi,
+  | 'projectInstructions'
+  | 'previewProjectInstructions'
+  | 'trustProjectInstructions'
+  | 'revokeProjectInstructions'
   | 'sharedConfig'
   | 'trustSharedConfig'
   | 'revokeSharedConfig'
@@ -62,11 +66,13 @@ export function useSharedConfig(projectId: string, version: string): Read<Shared
   );
 }
 
-export function useExternalAgents(): Read<ExternalAgentList> {
+export function useExternalAgents(includePath = false): Read<ExternalAgentList> {
   const { automation } = useServices();
   const saved = useExternalAgentsVersion();
-  return useReading('external-agents', String(saved), () =>
-    automation ? automation.externalAgents() : Promise.resolve({ agents: [], presets: [] }),
+  return useReading('external-agents', `${saved}:${includePath}`, () =>
+    automation
+      ? automation.externalAgents(includePath)
+      : Promise.resolve({ agents: [], presets: [] }),
   );
 }
 

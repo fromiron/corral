@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BrowserBridge } from '../../desktop/src/browser-bridge.ts';
 import type { CliPathReceipt } from '../../desktop/src/cli-path.ts';
+import type { DesktopDiagnosticsBridge } from '../../desktop/src/diagnostics-bridge.ts';
 import type { EditorBridge } from '../../desktop/src/editor-bridge.ts';
 import type { DesktopNotificationTarget } from './workbench/notifications.ts';
 import { useSettingsRowTarget } from './workbench/settingsRowTarget.ts';
@@ -43,6 +44,7 @@ interface DesktopBridge extends PreviewBridge {
     bindings: Partial<
       Record<string, { key: string; mod?: boolean; shift?: boolean; alt?: boolean }>
     >,
+    views?: readonly string[],
   ): Promise<void>;
   revealWorkspace(): Promise<void>;
   openExternal(url: string): Promise<void>;
@@ -59,6 +61,7 @@ interface DesktopBridge extends PreviewBridge {
   /** The session panel's browser tab (features/browser-tab.md); absent in older shells. */
   browser?: BrowserBridge;
   editors?: EditorBridge;
+  diagnostics?: DesktopDiagnosticsBridge;
 }
 declare global {
   interface Window {

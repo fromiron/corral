@@ -10,7 +10,11 @@ import {
   type CompactionReport,
   canonicalJson,
   type EffectiveHarnessSnapshot,
+  type ModelRequestRecord,
+  type ProviderPayloadRecord,
   ROLE_SKILLS_MINIMAL_BINDING,
+  type RuntimeCheckpointState,
+  type RuntimeContext,
   type ToolProposal,
   WorkTool,
 } from '@corral/contracts';
@@ -49,6 +53,11 @@ import {
   StartFrame,
   WorkerTool,
 } from '../src/protocol.ts';
+import {
+  checkpointForWorker,
+  resumedMessages,
+  windowSummaryMessage,
+} from '../src/request-record.ts';
 import { runSdkWorker } from '../src/sdk-worker.ts';
 import { runWorker } from '../src/worker.ts';
 import {
@@ -1744,6 +1753,8 @@ describe('SDK worker through the product adapter (H2)', () => {
   it('automatic threshold compaction uses permits and mandatory skills remain in the following turn', async () => {
     const protectedText =
       'Coordinator state: private plan, unanswered question, exact criterion and resource hash.';
+    const guidance = 'CONFIRMED_POLICY_FOR_THIS_WORKER';
+    const { ref } = approvedGuidance(guidance);
     const protectedValue = {
       version: 1 as const,
       text: protectedText,
@@ -1763,6 +1774,7 @@ describe('SDK worker through the product adapter (H2)', () => {
       `export default pi => { let round=0; pi.on('agent_before_settle', ()=>{ if(round<3){ pi.sendUserMessage(round++<2?'Context history. '.repeat(3500):'Continue briefly.',{deliverAs:'followUp'}); } }); };`,
       {
         protectedContext: () => protectedValue,
+        projectInstructions: () => (seen.length ? null : { ref, text: guidance }),
         reportCompaction: async (report) => {
           reports.push(report);
         },
@@ -1788,6 +1800,13 @@ describe('SDK worker through the product adapter (H2)', () => {
     });
     expect(seen.at(-1)?.text).toContain(protectedText);
     expect(seen.at(-1)?.text).toContain(instructions);
+    for (const [index, request] of seen.entries()) {
+      expect(request.text.split(guidance)).toHaveLength(2);
+      expect(run.requests[index]).toMatchObject({
+        sections: expect.arrayContaining([expect.objectContaining({ projectInstructions: ref })]),
+      });
+    }
+    expect(JSON.stringify(run.frames)).not.toContain(guidance);
     expect(run.credentials).toHaveBeenCalledTimes(seen.length);
     expect(run.calls.filter((call) => call.startsWith('observe'))).toHaveLength(seen.length);
     // Each automatic compaction reports its start and its result once, without a command.
@@ -1827,6 +1846,8 @@ describe('SDK worker through the product adapter (H2)', () => {
       let turns = 0,
         summaryCalls = 0;
       const marker = 'Keep this precise requirement.';
+      const guidance = approvedGuidance('Guidance while compacting.');
+      const checkpoints: RuntimeContext[] = [];
       const responses: FauxResponseStep[] = Array.from({ length: 10 }, () => async (context) => {
         const purpose = (run.requests.at(-1) as { purpose: string }).purpose;
         if (purpose === 'compaction') {
@@ -1856,6 +1877,11 @@ describe('SDK worker through the product adapter (H2)', () => {
         responses,
         `export default pi => { let round=0; pi.on('agent_before_settle', () => { if (round++ === 0) pi.sendUserMessage('Older history. '.repeat(6000), {deliverAs:'followUp'}); }); };`,
         {
+          projectInstructions: () => guidance,
+          checkpointContext: async (value) => {
+            checkpoints.push(value);
+            return null;
+          },
           reportCompaction: async (report) => {
             phases.push(report.phase);
           },
@@ -1884,6 +1910,15 @@ describe('SDK worker through the product adapter (H2)', () => {
         mode === 'cancel' ? ['started'] : ['started', fail ? 'failed' : 'completed'],
       );
       expect(turns).toBe(mode === 'cancel' ? 2 : 3);
+      if (mode === 'success') {
+        const state = instructionCheckpoint(run.input, checkpoints);
+        expect(JSON.stringify(checkpointForWorker(state, guidance))).toContain(
+          'A compact summary.',
+        );
+        expect(JSON.stringify(checkpointForWorker(state, null))).not.toContain(
+          'A compact summary.',
+        );
+      }
     },
   );
   it('projects only a prior identical Pi read while retaining the new display and source', async () => {
@@ -2524,6 +2559,113 @@ it.each([
       ),
     );
     expect(dispatched).toEqual(retry ? [2] : []);
+  },
+);
+
+it.each(['sdk', 'core'] as const)(
+  'records only the tool projection and message changes in the final payload (%s worker)',
+  async (worker) => {
+    const toolName = worker === 'core' ? 'list_files' : 'run_command';
+    const output =
+      worker === 'core'
+        ? { files: ['완료'.repeat(26000)] }
+        : {
+            state: 'completed',
+            cleanupConfirmed: true,
+            exitCode: 0,
+            timedOut: false,
+            signal: null,
+            output: { text: '완료\n'.repeat(800), truncated: false },
+          };
+    const records: ProviderPayloadRecord[] = [];
+    let excerpt = '';
+    const respond: FauxResponseStep = async (context, options, _state, model) => {
+      const result = context.messages.find((message) => message.role === 'toolResult');
+      const part = result?.content[0];
+      if (part?.type === 'text') excerpt = part.text;
+      await options?.onPayload?.(
+        {
+          system: getCurrentSystemPrompt(context.messages),
+          tools: getCurrentTools(context.messages),
+          messages: [
+            { role: 'user', content: 'same' },
+            ...(result
+              ? [{ role: 'tool', content: excerpt }]
+              : [{ role: 'user', content: 'same' }]),
+          ],
+        },
+        model,
+      );
+      return result
+        ? fauxAssistantMessage('Done.')
+        : fauxAssistantMessage(
+            [
+              fauxToolCall(
+                toolName,
+                worker === 'core' ? {} : { command: 'echo hello', cwd: '.', timeoutMs: 1000 },
+              ),
+            ],
+            { stopReason: 'toolUse' },
+          );
+    };
+    const run = runtime([respond, respond], '', {
+      executeTool: async (toolCallId) => ({
+        ok: true,
+        toolCallId,
+        result: { ...output, contextSource: { toolCallId } },
+      }),
+      recordProviderPayload: async (record) => void records.push(record),
+    });
+    run.input.agent.allowedWorkTools = [toolName];
+    if (!run.input.harness) throw new Error('test harness is missing');
+    run.input.harness.allowedTools = [toolName];
+    let adapter = run.adapter;
+    if (worker === 'core') {
+      delete run.input.harness;
+      delete run.input.agent.harness;
+      const faux = createFauxCore({});
+      faux.setResponses([respond, respond]);
+      adapter = new PiAgentAdapter({
+        spawn: () => {
+          const pair = memoryChannelPair();
+          runWorker(pair.worker, {
+            streamFn: faux.streamSimple,
+            resolveModel: () => faux.getModel(),
+          });
+          return pair.host;
+        },
+        credentials: async () => ACCESS_TOKEN,
+      });
+    }
+    expect(await (await adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+    });
+    expect(excerpt).toContain('read_artifact');
+    expect(records.map((record) => record.contextUsage?.completeness)).toEqual([
+      'complete',
+      'complete',
+    ]);
+    expect(records[0]).not.toHaveProperty('toolOutputs');
+    expect(records[1]).toMatchObject({
+      toolOutputs: [
+        {
+          toolCallId: 'tool_1',
+          kind: worker === 'core' ? 'excerpt' : 'summary',
+          originalBytes: Buffer.byteLength(
+            JSON.stringify(
+              worker === 'core' ? { ...output, contextSource: { toolCallId: 'tool_1' } } : output,
+            ),
+          ),
+          projectedBytes: Buffer.byteLength(excerpt),
+        },
+      ],
+      inputChanges: {
+        previousModelCallId: 'call_1',
+        addedMessageTokens: Math.ceil(excerpt.length / 4),
+        removedMessageTokens: 1,
+      },
+    });
+    expect(JSON.stringify(records)).not.toMatch(/완료|read_artifact|same/);
   },
 );
 
@@ -3475,6 +3617,288 @@ it('core worker applies context policy and old IPC versions are rejected', async
   expect(StartFrame.safeParse({ ...(frame as object), protocolVersion: 3 }).success).toBe(false);
   expect(SdkStartFrame.safeParse({ ...(frame as object), protocolVersion: 4 }).success).toBe(false);
   expect(SDK_PROTOCOL_VERSION).not.toBe(CORE_PROTOCOL_VERSION);
+});
+
+function approvedGuidance(text: string) {
+  return {
+    text,
+    ref: {
+      source: 'AGENTS.md' as const,
+      hash: createHash('sha256').update(text).digest('hex'),
+      bytes: Buffer.byteLength(text),
+    },
+  };
+}
+
+function instructionCheckpoint(
+  start: AgentStartInput,
+  saved: RuntimeContext[],
+): RuntimeCheckpointState {
+  const context = saved.at(-1);
+  if (!context) throw new Error('missing checkpoint');
+  const text = 'Previous task progress.';
+  return {
+    version: 1,
+    agent: start.agent,
+    criteria: 'Preserve the task.',
+    context,
+    protectedContext: {
+      version: 1,
+      text,
+      hash: createHash('sha256').update(canonicalJson(text)).digest('hex'),
+    },
+    sources: [{ sourceRef: 'source_original', text: 'Original artifact.' }],
+  };
+}
+
+function instructionWorker(
+  kind: 'pi-core' | 'pi-sdk',
+  responses: FauxResponseStep[],
+  overrides: Partial<AgentHost>,
+) {
+  const faux = createFauxCore({ models: [{ id: 'faux-1', contextWindow: 32768 }] });
+  faux.setResponses(responses);
+  const start = input();
+  if (kind === 'pi-sdk') start.harness = { ...snapshot, resources: [], policy: 'strict' };
+  else {
+    delete start.harness;
+    delete start.agent.harness;
+  }
+  const deps = { resolveModel: () => faux.getModel(), streamFn: faux.streamSimple };
+  const frames: unknown[] = [];
+  const channel = () => {
+    const pair = memoryChannelPair();
+    pair.worker.onFrame((frame) => {
+      if ((frame as { type: string }).type === 'start') frames.push(frame);
+    });
+    return pair;
+  };
+  const adapter = new PiAgentAdapter({
+    credentials: async () => ACCESS_TOKEN,
+    harness: async () => ({ extensions: [], skills: [], startupCommands: [], bundles: [] }),
+    spawn: () => {
+      const pair = channel();
+      runWorker(pair.worker, deps);
+      return pair.host;
+    },
+    spawnSdk: () => {
+      const pair = channel();
+      const directory = mkdtempSync(join(tmpdir(), 'corral-instructions-'));
+      scratch.push(directory);
+      pair.worker.onFrame((frame) => {
+        const resources = (frame as { resources?: SdkResources }).resources;
+        if (resources?.cwd === '/home/worker') resources.cwd = join(directory, 'work');
+      });
+      runSdkWorker(pair.worker, { ...deps, directory, now: () => 1000 });
+      return pair.host;
+    },
+  });
+  const checkpoints: RuntimeContext[] = [];
+  const { host } = recordingHost({
+    reportHarness: async () => {},
+    pendingDirectives: () => [],
+    beginNativeTool: async () => {},
+    finishNativeTool: async () => {},
+    checkpointContext: async (value) => {
+      checkpoints.push(value);
+      return null;
+    },
+    ...overrides,
+  });
+  return {
+    adapter,
+    input: start,
+    host,
+    frames,
+    checkpoint: () => instructionCheckpoint(start, checkpoints),
+  };
+}
+
+describe.each(['pi-core', 'pi-sdk'] as const)('%s project instructions', (kind) => {
+  it('keeps the instructions out of isolated worker input and request evidence', async () => {
+    let sent = '';
+    const records: ModelRequestRecord[] = [];
+    const projectInstructions = vi.fn(() => approvedGuidance('HOST_ONLY_GUIDANCE'));
+    const run = instructionWorker(
+      kind,
+      [
+        (context) => {
+          sent = JSON.stringify(context.messages);
+          return fauxAssistantMessage('Done.');
+        },
+      ],
+      {
+        projectInstructions,
+        prepareModelRequest: async (record) => {
+          if (record) records.push(record);
+          return {
+            modelCallId: 'call_1',
+            contextSnapshotId: 'ctx_1',
+            profile: 'model-a',
+            maxOutputTokens: 256,
+            directives: [],
+          };
+        },
+      },
+    );
+    run.input.model.workerIsolation = 'linux-bwrap';
+    expect(await (await run.adapter.start(run.input, run.host)).waitForSettlement()).toMatchObject({
+      outcome: 'succeeded',
+    });
+    expect(JSON.stringify(run.frames)).not.toContain('HOST_ONLY_GUIDANCE');
+    expect(sent.includes('HOST_ONLY_GUIDANCE')).toBe(false);
+    expect(records).toHaveLength(1);
+    expect(records[0]?.sections.some((section) => section.projectInstructions)).toBe(false);
+    expect(projectInstructions).not.toHaveBeenCalled();
+  });
+
+  it.each(['region', 'conversation'])(
+    'replays a generated summary only under its original project approval (%s)',
+    async (source) => {
+      const original = approvedGuidance('PROJECT_RULE_47: use the blue file.');
+      const derived = 'Remember PROJECT_RULE_47 and open blue.';
+      const calls: string[] = [];
+      const run = instructionWorker(
+        kind,
+        [
+          (context) => {
+            calls.push(getCurrentSystemPrompt(context.messages));
+            return fauxAssistantMessage(derived);
+          },
+          (context) => {
+            calls.push(JSON.stringify(context.messages));
+            return fauxAssistantMessage('Ordinary assistant answer.');
+          },
+        ],
+        {
+          projectInstructions: () => original,
+          reportCompaction: async () => {},
+        },
+      );
+      if (source === 'conversation')
+        run.input.conversation = {
+          omittedTurns: 0,
+          turns: [
+            {
+              runId: 'history',
+              request: 'Look at the files.',
+              answer: 'Earlier findings. '.repeat(500),
+              status: 'succeeded',
+            },
+          ],
+          window: {
+            scopeHash: hash,
+            ledger: { goal: [], files: [], pins: [] },
+            hardLimit: 20000,
+            requestHeadroom: 8000,
+            repositoryTokens: 0,
+            compact: true,
+          },
+        };
+      else
+        run.input.inputs = [
+          {
+            name: 'brief',
+            kind: 'run_input',
+            artifactVersionId: null,
+            text: 'Large initial request. '.repeat(4200),
+          },
+        ];
+      expect(
+        await (await run.adapter.start(run.input, run.host)).waitForSettlement(),
+      ).toMatchObject({
+        outcome: 'succeeded',
+      });
+      expect(calls[0]).toContain(original.text);
+      expect(calls[1]).toContain(derived);
+      let state = run.checkpoint();
+      expect(JSON.stringify(state.context)).not.toContain(original.text);
+      expect(JSON.stringify(resumedMessages(state))).not.toContain(derived);
+      for (const [current, isolated] of [
+        [original, false],
+        [null, false],
+        [approvedGuidance('REPLACEMENT_POLICY'), false],
+        [original, true],
+      ] as const) {
+        let sent = '';
+        const resumed = instructionWorker(
+          kind,
+          [
+            (context) => {
+              sent = JSON.stringify(context.messages);
+              return fauxAssistantMessage('Continued.');
+            },
+          ],
+          { projectInstructions: () => current },
+        );
+        resumed.input.resumeContext = state;
+        if (isolated) resumed.input.model.workerIsolation = 'linux-bwrap';
+        const handle = await resumed.adapter.start(resumed.input, resumed.host);
+        expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+        const sameApproval = current === original && !isolated;
+        expect(JSON.stringify(resumed.frames).includes(derived)).toBe(sameApproval);
+        expect(sent).toContain('Ordinary assistant answer.');
+        expect(sent).toContain('Previous task progress.');
+        expect(sent.includes(derived)).toBe(sameApproval);
+        if (current && !isolated) expect(sent).toContain(current.text);
+        if (sameApproval) state = resumed.checkpoint();
+      }
+    },
+  );
+
+  it.each([false, true])('keeps a user quote on revocation (replaced=%s)', async (replace) => {
+    const summary = 'A quoted history example.';
+    const quote = windowSummaryMessage(summary).content;
+    const replacement = 'Updated project summary.';
+    const responses = [fauxAssistantMessage('Done.')];
+    if (replace) responses.unshift(fauxAssistantMessage(replacement));
+    const run = instructionWorker(kind, responses, {
+      projectInstructions: () => approvedGuidance('Approved guidance.'),
+      reportCompaction: async () => {},
+    });
+    run.input.conversation = {
+      omittedTurns: 1,
+      turns: [
+        {
+          runId: 'older',
+          request: 'Check the files.',
+          answer: 'Earlier findings. '.repeat(500),
+          status: 'succeeded',
+        },
+        {
+          runId: 'quoted',
+          request: quote,
+          answer: 'The user is quoting a summary.',
+          status: 'succeeded',
+        },
+      ],
+      window: {
+        scopeHash: hash,
+        summary: { text: summary, throughRunId: 'earlier' },
+        ledger: { goal: [], files: [], pins: [] },
+        hardLimit: 20000,
+        requestHeadroom: 8000,
+        repositoryTokens: 0,
+        ...(replace ? { compact: true as const } : {}),
+      },
+    };
+    const handle = await run.adapter.start(run.input, run.host);
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+    const state = run.checkpoint();
+    const replay = checkpointForWorker(state, null);
+    const updated = windowSummaryMessage(replacement).content;
+    const matching = (checkpoint: RuntimeCheckpointState) =>
+      checkpoint.context.context.messages
+        .map((message) => message.content)
+        .filter((content) => content === quote || content === updated);
+    expect(matching(state)).toEqual([replace ? updated : quote, quote]);
+    expect(matching(replay)).toEqual([quote]);
+    expect(JSON.stringify(replay.context.context)).toContain('The user is quoting a summary.');
+    expect(replay.sources).toEqual(state.sources);
+    expect(replay.context.contextHash).toBe(
+      createHash('sha256').update(canonicalJson(replay.context.context)).digest('hex'),
+    );
+  });
 });
 
 it('compaction preserves the summary without reinserting the original large input', async () => {

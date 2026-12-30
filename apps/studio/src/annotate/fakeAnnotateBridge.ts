@@ -2,12 +2,13 @@
 // that answers waits until the test answers it.
 import type { AnnotateBridge, AnnotateEvent } from '../../../desktop/src/annotate-bridge.ts';
 
-type Answering = 'frame' | 'pick' | 'walk' | 'inspect' | 'consoleFor' | 'preview' | 'submit';
+type Answering =
+  'frame' | 'hoverDetail' | 'pick' | 'walk' | 'inspect' | 'consoleFor' | 'preview' | 'submit';
 
 export interface FakeCall {
   name: keyof AnnotateBridge;
   args: unknown[];
-  /** Answers a call that waits (frame, pick, walk, inspect, consoleFor, preview, submit). */
+  /** Answers a call that waits. */
   answer(value: unknown): void;
   answered: boolean;
 }
@@ -43,6 +44,7 @@ export function createFakeAnnotateBridge() {
       record(name, args, false) as never;
   const bridge: AnnotateBridge = {
     frame: waiting('frame'),
+    hoverDetail: waiting('hoverDetail'),
     pick: waiting('pick'),
     walk: waiting('walk'),
     inspect: waiting('inspect'),

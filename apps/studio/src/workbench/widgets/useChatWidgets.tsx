@@ -41,7 +41,7 @@ import { useQuestionNotice } from '../questionNotice.ts';
 import { readRunView } from '../readRunView.ts';
 import { isAbsent } from '../runResult.ts';
 import { type AttachedReference, attachedReferences } from './attachedReferences.ts';
-import { contextCalls } from './contextCalls.ts';
+import { contextCalls, lastTurnTools } from './contextCalls.ts';
 import {
   type actionRequired,
   activityLine,
@@ -115,7 +115,18 @@ export interface ChatWidgetModel {
 }
 
 const ChatWidgetContext = createContext<ChatWidgetModel | null>(null);
+const LastTurnTools = createContext<
+  | (NonNullable<ReturnType<typeof lastTurnTools>> & {
+      sessionId: string;
+      runId: string;
+    })
+  | null
+>(null);
 const NO_TEXTS: Readonly<Record<string, string>> = {};
+
+export function useLastTurnTools() {
+  return useContext(LastTurnTools);
+}
 
 export function useChatWidget() {
   return useContext(ChatWidgetContext);
@@ -137,8 +148,18 @@ export function ChatWidgetProvider({
   entries?: readonly SessionEntry[];
   children: ReactNode;
 }) {
-  const model = useChatWidgetState(sessionId, presentationRunId, live, runIds, entries);
-  return <ChatWidgetContext.Provider value={model}>{children}</ChatWidgetContext.Provider>;
+  const { model, estimate } = useChatWidgetState(
+    sessionId,
+    presentationRunId,
+    live,
+    runIds,
+    entries,
+  );
+  return (
+    <ChatWidgetContext.Provider value={model}>
+      <LastTurnTools value={estimate}>{children}</LastTurnTools>
+    </ChatWidgetContext.Provider>
+  );
 }
 
 const NO_ENTRIES: readonly SessionEntry[] = [];
@@ -149,7 +170,7 @@ function useChatWidgetState(
   live: boolean,
   runIds: readonly string[],
   entries: readonly SessionEntry[],
-): ChatWidgetModel {
+) {
   const { runFor, sessionFor, retainRun, transport, readHistory, workspaces, mode } = useServices();
   const prices = useModelPrices();
   const session = presentationRunId ? runFor(presentationRunId) : sessionFor(sessionId);
@@ -164,6 +185,7 @@ function useChatWidgetState(
     session,
     useShallow((state) => ({
       runId: state.runId,
+      loading: state.initialLoadSeq !== undefined,
       projection: state.projection,
       snapshot: state.snapshot,
       events: state.events,
@@ -216,13 +238,19 @@ function useChatWidgetState(
   const currentChanges =
     changeRead?.target === target && changeRead.source === workspaces ? changeRead : null;
   const changes = currentChanges?.value ?? null;
+  const liveProjection = live ? projection : null;
   const { revision: fileRevision, poll: pollChanges } = useMemo(
-    () => fileChangeSignals(Object.values(projection?.toolCalls ?? {}), projection?.status, live),
-    [projection?.toolCalls, projection?.status, live],
+    () =>
+      fileChangeSignals(
+        Object.values(liveProjection?.toolCalls ?? {}),
+        liveProjection?.status,
+        live,
+      ),
+    [liveProjection?.toolCalls, liveProjection?.status, live],
   );
   useEffect(() => {
     void fileRevision;
-    void projection?.status;
+    void liveProjection?.status;
     if (!presentationRunId || !workspaces) return;
     let current = true;
     let pending = false;
@@ -280,7 +308,7 @@ function useChatWidgetState(
     sessionId,
     presentationRunId,
     live,
-    projection?.status,
+    liveProjection?.status,
     fileRevision,
     pollChanges,
   ]);
@@ -368,6 +396,12 @@ function useChatWidgetState(
     sharedMissingRunId: live || usingLive ? shared.missingRunId : null,
     archiveFailed: Boolean(snapshot?.target === target && snapshot.failed),
   });
+  const loaded = readState === 'ready' && (!usingLive || !shared.loading);
+  const estimate = useMemo(() => {
+    if (!loaded || !presentationRunId || !main || projection?.mode !== 'live') return null;
+    const tools = lastTurnTools(calls, main.executionId);
+    return tools && { sessionId, runId: presentationRunId, ...tools };
+  }, [loaded, presentationRunId, main, projection?.mode, calls, sessionId]);
   const retryCurrentRead = () => {
     if ((live || usingLive) && presentationRunId) {
       const current = session.getState();
@@ -491,7 +525,7 @@ function useChatWidgetState(
   ]
     .filter(Boolean)
     .join(' ');
-  return {
+  const model: ChatWidgetModel = {
     sessionId,
     runIds,
     runId: presentationRunId,
@@ -564,6 +598,7 @@ function useChatWidgetState(
     },
     notice,
   };
+  return { model, estimate };
 }
 
 function compactionControl(

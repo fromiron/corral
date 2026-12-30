@@ -28,11 +28,14 @@ import { buildRunRequest } from '../src/execution.ts';
 import {
   Coordinator,
   type CoordinatorDeps,
+  exportRunArchive,
   type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   type ModelResolver,
+  openRunArchive,
   type RunProjection,
+  sha256Hex,
   usageTotals,
   waitForProjection,
 } from '../src/index.ts';
@@ -278,6 +281,135 @@ describe('text stream frames', () => {
 });
 
 describe('model profiles per run mode', () => {
+  it('refuses a project instruction claim from an isolated worker', async () => {
+    const agent = new ManualAgent();
+    const transport = setup(agent, {
+      models: {
+        resolve: (profile) => ({
+          ok: true,
+          snapshot: {
+            profile,
+            provider: 'openai',
+            modelId: 'fixture',
+            auth: 'api_key',
+            workerIsolation: 'linux-bwrap',
+          },
+        }),
+      },
+    });
+    const { runId } = await runOnce(transport, 'live');
+    if (!runId) throw new Error('fixture run was refused');
+    await agent.started.wait();
+    const hash = 'a'.repeat(64);
+    if (!agent.host) throw new Error('fixture agent has no host');
+    const claimed = agent.host.prepareModelRequest({
+      runtime: 'pi-core',
+      purpose: 'turn',
+      directiveIds: [],
+      contextHash: hash,
+      contextBytes: 128,
+      sections: [
+        {
+          name: 'corral_project_instructions',
+          source: 'corral',
+          hash,
+          bytes: 64,
+          projectInstructions: { source: 'AGENTS.md', hash, bytes: 16 },
+        },
+      ],
+    });
+    try {
+      await expect(claimed).rejects.toThrow(/project instructions/i);
+    } finally {
+      agent.finish('failed');
+      await waitForProjection(transport, runId, settled);
+    }
+  });
+
+  it.each(['host', 'isolated', 'isolated inspection'] as const)(
+    'only exposes project instructions to eligible workers (%s)',
+    async (mode) => {
+      const entered = new Gate();
+      const release = new Gate();
+      const instructions = {
+        text: 'Project guidance',
+        ref: { source: 'AGENTS.md' as const, hash: sha256Hex('Project guidance'), bytes: 16 },
+      };
+      const revision = 'b'.repeat(64);
+      const projectInstructions = vi.fn(() => ({ revision, instructions }));
+      const received = new Map<string, string | undefined>();
+      const store = new InMemoryRunStore();
+      const coordinator = new Coordinator({
+        store,
+        clock: new FakeClock(),
+        ids: new SequentialIdFactory(),
+        harnesses: { resolve: () => null, projectInstructions },
+        models: {
+          resolve: (profile) => ({
+            ok: true,
+            snapshot: {
+              profile,
+              provider: 'openai',
+              modelId: 'fixture',
+              auth: 'api_key',
+              ...(mode === 'isolated' || profile === 'isolated'
+                ? { workerIsolation: 'linux-bwrap' as const }
+                : {}),
+            },
+          }),
+        },
+        agents: new ScriptedAgentAdapter({
+          collaborate: true,
+          turns: 1,
+          script: async (input, host) => {
+            received.set(input.purpose, host.projectInstructions?.()?.text);
+            if (input.purpose === 'main') {
+              entered.open();
+              await release.wait();
+            }
+            return null;
+          },
+        }),
+      });
+      const { runId, receipt } = coordinator.startRun(
+        investigationRequest({ mode: 'live', sessionId: 'session_instructions' }),
+      );
+      if (!runId) throw new Error(receipt.error?.message);
+      await entered.wait();
+      if (mode === 'isolated inspection')
+        expect(
+          coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: 'patch_inspection',
+            runId,
+            type: 'patch',
+            expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+            payload: { kind: 'execution_future', purpose: 'inspect', modelProfile: 'isolated' },
+          }).status,
+        ).toBe('applied');
+      release.open();
+      await waitForProjection(new InProcessTransport(coordinator), runId, settled);
+      expect(coordinator.getRunSnapshot(runId)?.projectInstructionsRevision).toBe(
+        mode === 'isolated' ? undefined : revision,
+      );
+      expect(received).toEqual(
+        new Map([
+          ['main', mode === 'isolated' ? undefined : instructions.text],
+          ['inspect', mode === 'host' ? instructions.text : undefined],
+        ]),
+      );
+      if (mode === 'isolated') expect(projectInstructions).not.toHaveBeenCalled();
+      if (mode === 'host') {
+        const archive = exportRunArchive(store, runId, { privateTranscript: true });
+        expect(JSON.stringify(archive)).not.toContain(instructions.text);
+        const history = openRunArchive(archive);
+        expect(history.visibility === 'private' && history.projection).toEqual(
+          coordinator.getSnapshot(runId).projection,
+        );
+      }
+    },
+  );
+
   it('later executions use the Run model snapshot, while explicit model patches pin their own resolution', async () => {
     for (const patch of [false, true]) {
       let modelId = 'initial';

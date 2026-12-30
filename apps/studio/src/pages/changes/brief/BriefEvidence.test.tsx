@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import type { ProofBriefView } from '@corral/contracts';
 import { act } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
-import { anchorBrief } from '../../../workbench/briefAnchor.ts';
+import { expect, it, vi } from 'vitest';
+import type { BriefTarget } from '../../../workbench/briefAnchor.ts';
+import { checkStanding } from '../../../workbench/briefStanding.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
-import { BriefEvidence, checkStanding } from './BriefEvidence.tsx';
+import { BriefEvidence } from './BriefEvidence.tsx';
 import {
   BASE,
   briefView,
@@ -36,7 +37,11 @@ const check = (name: string, verdict: Check['head']['verdict'], old = false): Ch
   head: { verdict, provenance: old ? stale(OLDER, HEAD) : observed(HEAD) },
   change: 'only_on_head',
 });
-const mount = (brief: ProofBriefView | null, reading: Partial<ProofBriefReading> = {}) =>
+const mount = (
+  brief: ProofBriefView | null,
+  reading: Partial<ProofBriefReading> = {},
+  target?: BriefTarget,
+) =>
   render(
     <BriefEvidence
       sessionId="session"
@@ -55,13 +60,12 @@ const mount = (brief: ProofBriefView | null, reading: Partial<ProofBriefReading>
     >
       <p data-evidence="writes">writes</p>
     </BriefEvidence>,
+    target,
   );
 const row = (container: HTMLElement, name: string) =>
   container.querySelector<HTMLElement>(`[data-evidence="${name}"]`);
 const head = (container: HTMLElement, name: string) =>
   row(container, name)?.querySelector<HTMLButtonElement>('button[aria-expanded]');
-
-beforeEach(() => anchorBrief('session', undefined));
 
 it.each([
   [
@@ -80,7 +84,8 @@ it.each([
   ['the only one, by name', ['unit'], ['pass'], 'unit passed'],
   ['how many passed', ['unit', 'lint'], ['pass', 'pass'], '2 passed'],
   ['how many of the registered ones ran', ['unit', 'lint'], ['pass', 'not_run'], '1 of 2 passed'],
-  ['that none ran', [], [], 'Not run'],
+  ['that none ran', ['unit'], ['not_run'], 'Not run'],
+  ['that none are configured', [], [], 'Not configured'],
 ] as const)('says on the closed checks row %s', async (_what, names, verdicts, said) => {
   const rows = names.map((name, index) => check(name, verdicts[index] as 'pass'));
   const { container } = await mount(briefView({ checksCompare: checksBlock({ rows }) }));
@@ -142,6 +147,26 @@ it('never counts a check of an earlier version as this one passing', async () =>
   expect(textOf(head(container, 'checks'))).toBe('ChecksEarlier version only');
 });
 
+it.each([
+  [stale(OLDER, HEAD), 'Earlier version only'],
+  [unavailable('not_run'), 'Not run'],
+] as const)(
+  'distinguishes earlier checks from checks never run when Head has no report (%s)',
+  async (provenance, label) => {
+    const missing = { verdict: 'not_run' as const, provenance: unavailable('not_run') };
+    const rows: Check[] = [
+      { commandId: 'unit', name: 'Unit', base: missing, head: missing, change: 'not_run' },
+    ];
+    const { container } = await mount(
+      briefView({
+        overallProvenance: { ...stale(), sourceKind: 'capture' },
+        checksCompare: checksBlock({ rows, provenance }),
+      }),
+    );
+    expect(textOf(head(container, 'checks'))).toBe('Checks' + label);
+  },
+);
+
 it('unfolds a row in place, and the checks lead to their records', async () => {
   const onOpenChecks = vi.fn();
   const rows = [check('unit', 'fail')];
@@ -165,6 +190,43 @@ it('unfolds a row in place, and the checks lead to their records', async () => {
   );
   expect(onOpenChecks).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  [true, 'No new structural findings'],
+  [false, 'Structural scan incomplete'],
+] as const)(
+  'separates the structural scan from the absence of registered checks (%s)',
+  async (complete, label) => {
+    const scan = {
+      verdict: 'pass' as const,
+      files: 1,
+      errors: 0,
+      unsupported: 0,
+      findings: [],
+      rules: [],
+    };
+    const { container } = await mount(
+      briefView({
+        criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+        checksCompare: checksBlock({
+          provenance: { ...observed(), sourceKind: 'structural_scan' },
+          structural: {
+            baseTree: BASE,
+            headTree: HEAD,
+            sourceId: 'scan',
+            recordedAt: observed().recordedAt,
+            base: scan,
+            head: complete ? scan : { ...scan, verdict: 'inconclusive', errors: 1 },
+            changes: complete ? { added: [], existing: [], resolved: [] } : null,
+          },
+        }),
+      }),
+    );
+    expect(textOf(head(container, 'checks'))).toBe('ChecksNot configured · ' + label);
+    expect(textOf(row(container, 'absent'))).not.toContain('Checks');
+    expect(textOf(row(container, 'absent'))).toContain('Not configured · Criteria');
+  },
+);
 
 it('gathers what has nothing to show in one last line instead of empty rows', async () => {
   const { container } = await mount(
@@ -223,13 +285,12 @@ const earlier = () =>
 
 it('reads an older criterion and verdict by run and version even when the same index has been reassigned', async () => {
   runResultBundle.mockResolvedValueOnce(earlier());
-  anchorBrief('session', old);
-  const { container } = await mount(recent());
+  const { container, anchorBrief } = await mount(recent(), {}, old);
   expect(textOf(head(container, 'criteria'))).toContain('Criteria from Run #2');
   expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Old wording');
   expect(textOf(row(container, 'criteria'))).toContain('Latest review: Pass');
   expect(textOf(row(container, 'criteria'))).not.toContain('Current wording');
-  await act(async () => anchorBrief('session', latest));
+  await anchorBrief('session', latest);
   expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Current wording');
   expect(textOf(head(container, 'criteria'))).not.toContain('Criteria from Run #');
   expect(textOf(row(container, 'criteria'))).toContain('Latest review: Revise');
@@ -237,8 +298,7 @@ it('reads an older criterion and verdict by run and version even when the same i
 
 it('labels older criteria even if the conversation has not supplied a run number', async () => {
   runResultBundle.mockResolvedValueOnce(earlier());
-  anchorBrief('session', { ...old, number: undefined });
-  const { container } = await mount(recent());
+  const { container } = await mount(recent(), {}, { ...old, number: undefined });
   expect(textOf(head(container, 'criteria'))).toContain('Criteria from the selected run');
   expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Old wording');
 });
@@ -251,8 +311,7 @@ it.each(['wrong run', 'wrong version', 'unreadable'] as const)(
     if (cause === 'wrong version') record.criteria.versionId = 'later';
     if (cause === 'unreadable') runResultBundle.mockRejectedValueOnce(new Error('offline'));
     else runResultBundle.mockResolvedValueOnce(record);
-    anchorBrief('session', old);
-    const { container } = await mount(recent());
+    const { container } = await mount(recent(), {}, old);
     expect(container.querySelector('[aria-current="true"]')).toBeNull();
     expect(textOf(container.querySelector('[role="status"]'))).toContain(
       'This run’s criteria can’t be read. Showing the current criteria.',
@@ -263,11 +322,12 @@ it.each(['wrong run', 'wrong version', 'unreadable'] as const)(
 
 it('does not promise to show current criteria when neither version is available', async () => {
   runResultBundle.mockRejectedValueOnce(new Error('offline'));
-  anchorBrief('session', old);
   const { container } = await mount(
     briefView({
       criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
     }),
+    {},
+    old,
   );
   expect(row(container, 'criteria')).toBeNull();
   expect(textOf(row(container, 'criteria-unavailable'))).toBe('This run’s criteria can’t be read.');
@@ -294,24 +354,23 @@ it('explains a missing answer criterion even when there is no current brief', as
 it('never lets a late criteria read replace a newer selection', async () => {
   const pending = Promise.withResolvers<ReturnType<typeof earlier>>();
   runResultBundle.mockReturnValueOnce(pending.promise);
-  anchorBrief('session', old);
-  const { container } = await mount(recent());
+  const { container, anchorBrief } = await mount(recent(), {}, old);
   expect(container.querySelector('[aria-current="true"]')).toBeNull();
-  await act(async () => anchorBrief('session', latest));
+  await anchorBrief('session', latest);
   await act(async () => pending.resolve(earlier()));
   expect(textOf(container.querySelector('[aria-current="true"]'))).toContain('Current wording');
   expect(textOf(container)).not.toContain('Old wording');
 });
 
 it('opens the criteria when a link asks for one, again after they were closed', async () => {
-  const { container } = await mount(recent());
+  const { container, anchorBrief } = await mount(recent());
   const open = () => head(container, 'criteria')?.getAttribute('aria-expanded');
   expect(open()).toBe('false');
-  await act(async () => anchorBrief('session', latest));
+  await anchorBrief('session', latest);
   expect(open()).toBe('true');
   await click(head(container, 'criteria'));
   expect(open()).toBe('false');
-  await act(async () => anchorBrief('session', latest));
+  await anchorBrief('session', latest);
   expect(open()).toBe('true');
 });
 

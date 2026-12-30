@@ -35,7 +35,7 @@ import { InspectionReturn } from '../../workbench/InspectionReturn.tsx';
 import { modalConfirmationOpen } from '../../workbench/modalConfirmation.ts';
 import { panelKey, type SessionPanel } from '../../workbench/panels/registry.ts';
 import { type SessionSearch, sessionPanelDescriptor } from '../../workbench/panels/routes.ts';
-import { heldReview, type ReviewOpening } from '../../workbench/runReview.ts';
+import { heldReview, type ReviewOpening, useReviewHistory } from '../../workbench/runReview.ts';
 import { inspectionTarget } from '../../workbench/traceInspection.ts';
 import {
   useConversationVisit,
@@ -49,6 +49,12 @@ import { useServices } from '../../services.tsx';
 import { ArchivedSessionNotice } from '../../workbench/ArchivedSessionNotice.tsx';
 import { openAnswerFile } from '../../workbench/answerHost.ts';
 import {
+  type BriefAnchor,
+  BriefAnchorContext,
+  type BriefTarget,
+  briefAnchor,
+} from '../../workbench/briefAnchor.ts';
+import {
   BrowserAnnotateProvider,
   BrowserAnnouncer,
   ComposerAnnotateContext,
@@ -59,6 +65,7 @@ import { BrowserTab } from '../../workbench/browser/BrowserTab.tsx';
 import { BrowserTabsProvider, useBrowserTabs } from '../../workbench/browser/browserTabs.tsx';
 import { type PreviewTabs, PreviewTabsContext } from '../../workbench/browser/previewTabs.tsx';
 import { usePageHoldSwitch } from '../../workbench/browser/usePageStill.ts';
+import { CheckSetupContext } from '../../workbench/CheckSetup.tsx';
 import {
   type AttachmentCapture,
   appendComposerAttachment,
@@ -76,6 +83,7 @@ import {
   type OpenDocumentRequest,
 } from '../../workbench/FilePanel.tsx';
 import { forgetTreeState } from '../../workbench/fileTreeState.ts';
+import { readWorkingCopy } from '../../workbench/folderReads.ts';
 import { renderCanvas } from '../../workbench/InteractiveCanvasCard.tsx';
 import {
   type LivePreviews,
@@ -143,6 +151,11 @@ import {
   useSessionDockArea,
 } from '../../workbench/session/useSessionDockArea.tsx';
 import { useUnsavedTabs } from '../../workbench/session/useUnsavedTabs.ts';
+import {
+  BriefFeedback,
+  useBriefAction,
+  useSessionLinks,
+} from '../../workbench/session/WorkEntry.tsx';
 import { RunTabShownContext } from '../../workbench/shownRunView.ts';
 import { OpenTerminalContext } from '../../workbench/TerminalWriterNotice.tsx';
 import { terminalStore } from '../../workbench/terminals/store.ts';
@@ -228,9 +241,9 @@ function useCurrentCopy(sessionId: string) {
   useEffect(() => {
     if (!workspaces || mode !== 'server') return;
     let latest = 0;
-    const ask = () => {
+    const ask = (event?: Event) => {
       const request = ++latest;
-      void workspaces.worktree(sessionId).then(
+      void readWorkingCopy(workspaces, sessionId, event).then(
         (copy) => {
           if (request !== latest) return;
           setRead({
@@ -307,7 +320,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const { session } = sessionRoute.useLoaderData();
   const search = sessionRoute.useSearch();
   const router = useRouter();
-  const { runs, active, refresh, lost, listed, sessionReads } = useSessionRuns(
+  const { runs, runVersion, active, refresh, lost, listed, sessionReads } = useSessionRuns(
     session.sessionId,
     search.run,
     session.revision,
@@ -381,6 +394,33 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   sessionNow.current = session.sessionId;
   // The conversation's Paddock as read since entering it: a 문서 tab belongs to it alone.
   const copyNow = useCurrentCopy(session.sessionId);
+  const checkSetup = useMemo(
+    () =>
+      services.mode === 'server' &&
+      binding &&
+      !binding.missing &&
+      !copyNow.failed &&
+      !session.archivedAt &&
+      !withAssistant
+        ? {
+            binding,
+            sessionId: session.sessionId,
+            copy: copyNow.known ? copyNow.copy : undefined,
+            hasCriteria: !!session.criteria?.length,
+          }
+        : null,
+    [
+      binding,
+      copyNow.copy,
+      copyNow.known,
+      copyNow.failed,
+      session.archivedAt,
+      session.criteria,
+      session.sessionId,
+      services.mode,
+      withAssistant,
+    ],
+  );
   const workspaceMode = () => {
     if (copyNow.failed) return 'failed';
     if (copyNow.copy) return 'copy';
@@ -421,7 +461,37 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   const dockAreaRef = useRef<ReturnType<typeof useSessionDockArea> | null>(null);
   const previews = useSessionPreviews(session.sessionId);
   const workspaceVersion = useWorkspaceVersion();
+  const visit = router.state.location.state;
+  const [reviewOpening, setReviewOpening] = useState<ReviewOpening | undefined>(() =>
+    heldReview(visit, session.sessionId),
+  );
+  const openingForVisit = useReviewHistory(
+    services.workspaces,
+    session,
+    search,
+    visit,
+    reviewOpening,
+  );
   const [reviewOrigin, setReviewOrigin] = useState<string>();
+  const [landing, setLanding] = useState<{
+    sessionId: string;
+    instance: number;
+    anchor: BriefAnchor;
+  } | null>(null);
+  const landingId = useRef(0);
+  const landAtBrief = (next: PanelState, target?: BriefTarget) => {
+    const tab = next.tabs.find((tab) => tabKey(tab) === next.selected);
+    if (!tab || !panelOnScreen(next.presentation)) return;
+    setLanding({
+      sessionId: session.sessionId,
+      instance: tab.instance,
+      anchor: briefAnchor(
+        ++landingId.current,
+        target,
+        tabsClosableIds(PANEL_ID_PREFIX, tabKey(tab)).tab,
+      ),
+    });
+  };
   const frame = usePanelFrame({
     returnToChatAt: reviewOrigin,
     origin: {
@@ -448,6 +518,14 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     onDockAddress: (target, focus) => dockAreaRef.current?.openAddressed(target, focus),
     // The tree shared by the 파일 tab and the tree column is one visit's.
     onEnter: forgetTreeState,
+    onEvidenceAddress: (next, arrived) => {
+      if (!arrived.review) return landAtBrief(next);
+      const opening = heldReview(router.state.location.state, session.sessionId);
+      if (!opening || ('runId' in opening && opening.runId !== arrived.runId)) return;
+      setReviewOrigin(undefined);
+      setReviewOpening(opening);
+      if ('evidence' in opening && opening.evidence) landAtBrief(next);
+    },
     onBringForward: (arrived) => {
       if (arrived.respond) revealPendingTray(tray, session.sessionId, arrived.run);
     },
@@ -570,6 +648,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     target: Partial<SessionSearch> & { panel: SessionPanel; lease?: string },
     from: 'way' | 'plus' | 'history' = 'way',
     place?: 'tree',
+    briefTarget?: BriefTarget | 'evidence',
   ): boolean => {
     if (heldByConfirmation()) return false;
     const { panel, run, terminal, lease, trace, followRun, repository, pr, ...rest } = target;
@@ -624,6 +703,9 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       },
       own,
     );
+    if (target.brief || target.prView === 'brief' || briefTarget === 'evidence')
+      landAtBrief(next, briefTarget === 'evidence' ? undefined : briefTarget);
+    else setLanding(null);
     const leaseTab =
       Boolean(lease) &&
       next.tabs.some(
@@ -658,14 +740,35 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   // per conversation, opening through the latest `open`.
   const openNow = useRef(open);
   openNow.current = open;
-  const [reviewOpening, setReviewOpening] = useState(() =>
-    heldReview(router.state.location.state, session.sessionId),
+  const links = useSessionLinks(
+    session.sessionId,
+    runVersion,
+    session.reviewPrOrigin,
+    !withAssistant,
   );
+  const brief = useBriefAction(links, true, (target, place) => {
+    setReviewOrigin(undefined);
+    setReviewOpening(undefined);
+    open(target, 'way', undefined, place);
+  });
+  const requestBrief = useRef(brief.request);
+  requestBrief.current = brief.request;
   const openFromChat = useCallback(
-    (panel: SessionPanel, run?: Partial<SessionSearch>, opening?: ReviewOpening) => {
+    (panel: SessionPanel, run?: Partial<SessionSearch>, request?: ReviewOpening | BriefTarget) => {
+      if (run?.brief) {
+        return requestBrief.current(
+          request && (request === 'guide' || !('notice' in request)) ? request : undefined,
+        );
+      }
+      const opening = request && request !== 'guide' && 'notice' in request ? request : undefined;
       setReviewOrigin(opening ? router.state.location.state.__TSR_key : undefined);
       setReviewOpening(opening);
-      openNow.current({ ...run, panel });
+      openNow.current(
+        { ...run, panel },
+        'way',
+        undefined,
+        opening && 'evidence' in opening && opening.evidence ? 'evidence' : undefined,
+      );
     },
     [router],
   );
@@ -1112,6 +1215,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
   );
   const selectedTab = state.tabs.find((tab) => tabKey(tab) === state.selected);
   const selectedKind = selectedTab?.kind ?? null;
+  if (
+    landing &&
+    (!onScreen ||
+      landing.sessionId !== session.sessionId ||
+      landing.instance !== selectedTab?.instance)
+  )
+    setLanding(null);
   const readingTrace = onScreen && selectedTab?.kind === 'run';
   const traceRunId = readingTrace ? selectedTab.runId : (currentRunId ?? runIds?.at(-1));
   const changesFront =
@@ -1157,8 +1267,8 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             session={session}
             visible={onScreen && selectedKind === 'changes' && !auxiliary}
             checksRunId={checksRunId}
-            copyChanged={runStates(runs)}
-            opening={reviewOpening}
+            copyChanged={runVersion}
+            opening={openingForVisit}
             reviewSearch={
               search.review && selectedKind === 'changes'
                 ? {
@@ -1180,6 +1290,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             }
             mergeBranch={search.merge}
             onReviewChange={(review) => {
+              setLanding(null);
               frame.writeTab({
                 panel: 'changes',
                 review: review ? true : undefined,
@@ -1193,6 +1304,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
               });
             }}
             onViewChange={(next) => {
+              setLanding(null);
               const view = next === 'checks' || next === 'git' ? next : 'changes';
               frame.writeTab({
                 panel: view,
@@ -1295,12 +1407,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           runs={runs}
           visible={selected && onScreen}
           search={selected ? search : (frame.tabSearch(tabKey(tab)) ?? {})}
-          onView={(prView, prFile) =>
+          onView={(prView, prFile) => {
+            setLanding(null);
             frame.writeTab(
               { panel: 'pr', repository: tab.repository, pr: tab.number, prView, prFile },
               { replace: true },
-            )
-          }
+            );
+          }}
           onDocument={(doc) => openDocument(doc)}
           onReviewRefresh={() => void router.invalidate()}
         />
@@ -1519,9 +1632,17 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           }
           dockToggle={withAssistant ? undefined : dockArea.toggle}
           canOpenSubSession={Boolean(copyNow.copy)}
+          onOpenBrief={copyNow.copy || links.linked ? brief.open : undefined}
+          briefRevision={runVersion}
+          briefBusy={brief.state === 'checking'}
           activeCopy={copyNow.copy}
           previews={livePreviews}
         />
+        {brief.requested ? (
+          <div className="px-4 py-1">
+            <BriefFeedback action={brief} dismissible />
+          </div>
+        ) : null}
         {state.noRun && runIds?.length === 0 ? (
           <div className="flex flex-wrap items-center gap-x-2 px-4 py-1 text-caption">
             <p role="status" className="m-0 text-muted-foreground">
@@ -1618,6 +1739,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           }}
         >
           <SessionContexts
+            checkSetup={checkSetup}
             runNumber={runNumber}
             answerHost={answerHost}
             composerAnnotate={composerAnnotate}
@@ -1681,10 +1803,10 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                       folder={binding?.path.split(/[\\/]/).filter(Boolean).at(-1)}
                                       mode={workspaceMode()}
                                       waiting={active?.status === 'awaiting_user'}
-                                      origin={session.reviewPrOrigin}
+                                      links={links}
                                       workArea={workArea}
                                       panelOpen={onScreen}
-                                      version={runStates(runs)}
+                                      version={runVersion}
                                       onOpen={open}
                                     />
                                   )
@@ -1693,6 +1815,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                                 connection={connection}
                                 session={session}
                                 runs={runs}
+                                runVersion={runVersion}
                                 active={active}
                                 liveRunId={liveRunId}
                                 canOpenDelegation={Boolean(copyNow.copy)}
@@ -1772,7 +1895,13 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                               onMaximize={() => {
                                 if (!heldByConfirmation()) frame.dispatch({ type: 'maximize' });
                               }}
-                              renderTab={renderTab}
+                              renderTab={(tab, column) => (
+                                <BriefAnchorContext
+                                  value={landing?.instance === tab.instance ? landing : null}
+                                >
+                                  {renderTab(tab, column)}
+                                </BriefAnchorContext>
+                              )}
                             />
                           </PreviewTabsContext.Provider>
                         </BrowserTabsProvider>
@@ -1845,12 +1974,14 @@ function RunTab({
 }
 
 function SessionContexts({
+  checkSetup,
   runNumber,
   answerHost,
   composerAnnotate,
   livePreviews,
   children,
 }: {
+  checkSetup: import('../../workbench/CheckSetup.tsx').SessionSetup | null;
   runNumber: (runId: string) => number | null;
   answerHost: AnswerHost;
   composerAnnotate: ComposerAnnotateRegistry;
@@ -1862,14 +1993,10 @@ function SessionContexts({
       <AnswerHostContext.Provider value={answerHost}>
         <ComposerAnnotateContext.Provider value={composerAnnotate}>
           <LivePreviewsContext.Provider value={livePreviews}>
-            {children}
+            <CheckSetupContext value={checkSetup}>{children}</CheckSetupContext>
           </LivePreviewsContext.Provider>
         </ComposerAnnotateContext.Provider>
       </AnswerHostContext.Provider>
     </RunNumberContext.Provider>
   );
 }
-
-/** Each run of the session with its state: it changes when a run starts or ends. */
-const runStates = (runs: readonly RunSummary[]) =>
-  runs.map((run) => `${run.runId}:${run.status}`).join(',');

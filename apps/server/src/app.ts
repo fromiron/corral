@@ -2123,13 +2123,10 @@ async function createCorralServer(
   });
   prBlockInputs = new PrBlockInputs({
     db,
-    bundle: (sessionId, runId) => bundles.read(sessionId, runId),
+    bundle: (sessionId, runId) => bundles.read(sessionId, runId, { scope: 'run' }),
     checks: pullRequestChecks,
     git: gitText,
-    proof: async (sessionId) => {
-      const session = await corrals.getSession(sessionId);
-      return session ? proofBriefs.view(sessionId, session.projectId) : null;
-    },
+    proof: (bundle) => proofBriefs.recordCompletion(bundle),
   });
   const prBlockSource = prBlockInputs;
   const bodySettings = (projectId: string) => readPrBodySettings(db, projectId);
@@ -4492,12 +4489,26 @@ async function createCorralServer(
     }
   });
   app.get<SessionParams>('/api/v1/sessions/:sessionId/proof-brief', async (request, reply) => {
-    const query = z.strictObject({ locale: ReviewGuideLocale.optional() }).safeParse(request.query);
-    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid guide locale.');
+    const query = z
+      .strictObject({
+        locale: ReviewGuideLocale.optional(),
+        readOnly: z.literal('true').optional(),
+        includeDetails: z.literal('true').optional(),
+      })
+      .refine(({ readOnly, includeDetails }) => !includeDetails || readOnly === 'true')
+      .safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid proof brief query.');
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
       reply.header('cache-control', 'private, no-store');
+      if (query.data.readOnly)
+        return await proofBriefs.readOnly(
+          session.sessionId,
+          session.projectId,
+          query.data.locale,
+          query.data.includeDetails === 'true',
+        );
       return await proofBriefs.view(session.sessionId, session.projectId, query.data.locale);
     } catch (error) {
       return workspaceFail(reply, error);
@@ -4827,8 +4838,18 @@ async function createCorralServer(
   );
   app.get<{ Params: { sessionId: string; runId: string } }>(
     '/api/v1/sessions/:sessionId/runs/:runId/result-bundle',
-    guarded(async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>) =>
-      bundles.read(request.params.sessionId, request.params.runId, { observedCommands: true }),
+    guarded(
+      async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>, reply) => {
+        const query = z
+          .strictObject({ scope: z.literal('run').optional() })
+          .safeParse(request.query);
+        if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid run evidence query.');
+        reply.header('cache-control', 'private, no-store');
+        return bundles.read(request.params.sessionId, request.params.runId, {
+          observedCommands: true,
+          ...(query.data.scope ? { scope: query.data.scope } : {}),
+        });
+      },
     ),
   );
   type CheckDiff = { Params: { sessionId: string; runId: string; verificationId: string } };
@@ -5142,7 +5163,7 @@ async function createCorralServer(
         await sessionTriage.refreshList(projectId);
         return reply
           .header('Cache-Control', 'private, no-store')
-          .send(signals.rows(projectId ?? null, null, true));
+          .send(signals.sidebar(projectId ?? null));
       }
       if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
       if (request.query.view === 'titles')

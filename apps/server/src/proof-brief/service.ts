@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtempDisposable, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { ProofBriefDetails } from '@corral/client';
 import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
@@ -10,12 +12,21 @@ import {
   type ReviewGuideFileRequest,
   type ReviewGuideLocale,
   type ReviewGuideRequest,
+  type RunResultBundle,
   type Scheduler,
   StructuralPair,
+  TERMINAL_RUN_STATUSES,
   VisualCompareBlock,
 } from '@corral/contracts';
-import { externalTurnViews, publicProof, type RunStore, ToolRefusal } from '@corral/core';
+import {
+  externalTurnViews,
+  publicProof,
+  type RunStore,
+  type StoredRun,
+  ToolRefusal,
+} from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { git, gitText } from '../files/git.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
@@ -26,7 +37,7 @@ import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
 import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
-import { proofReports } from './reports.ts';
+import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { extraBlocks } from './visual-artifacts.ts';
 
@@ -59,11 +70,14 @@ export class ProofBriefService {
       ),
     );
   }
-  private async trees(sessionId: string): Promise<ProofComparisonTrees> {
+  private async trees(
+    sessionId: string,
+    objects?: Parameters<WorkspaceService['treeAsItStands']>[2],
+  ) {
     const { files } = this.deps;
     const copy = files.copyOf(sessionId);
     const worktree = files.worktreeView(sessionId);
-    const headTree = await files.treeAsItStands(sessionId, 'linux-bwrap');
+    const headTree = await files.treeAsItStands(sessionId, 'linux-bwrap', objects);
     if (!copy || !headTree)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     let reviewComparison: ProofBriefView['reviewComparison'];
@@ -97,17 +111,20 @@ export class ProofBriefService {
       comparisonBaseCommit: copy.comparisonBaseCommit,
       directory: copy.worktree,
       copy: worktree,
-    };
+    } satisfies ProofComparisonTrees;
   }
-  private review(sessionId: string) {
+  private latestRun(sessionId: string) {
     const { db, store } = this.deps;
     const latest = db
       .prepare(
         `SELECT id FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1 ORDER BY started_at DESC,rowid DESC LIMIT 1`,
       )
       .get(sessionId) as { id: string } | undefined;
-    const run = latest ? store.getRun(latest.id) : null;
-    const inputs = run
+    return latest ? store.getRun(latest.id) : null;
+  }
+  private review(run: StoredRun | null) {
+    const { store } = this.deps;
+    return run
       ? reviewInputs(
           run.projection,
           run.snapshot.input,
@@ -123,7 +140,6 @@ export class ProofBriefService {
           itemMap: [],
           defaultCriteria: false,
         };
-    return { run, inputs };
   }
   generateReviewGuide(sessionId: string, input?: ReviewGuideRequest) {
     if (!this.deps.reviewGuides)
@@ -131,7 +147,7 @@ export class ProofBriefService {
     return this.deps.reviewGuides.generate(
       sessionId,
       () => this.trees(sessionId),
-      () => this.review(sessionId).inputs.lines,
+      () => this.review(this.latestRun(sessionId)).lines,
       input,
     );
   }
@@ -148,18 +164,167 @@ export class ProofBriefService {
     projectId: string,
     locale: ReviewGuideLocale = 'en',
   ): Promise<ProofBriefView> {
-    const { db, files, store } = this.deps;
     const trees = await this.trees(sessionId);
+    const run = this.latestRun(sessionId);
+    const { view } = await this.project(sessionId, projectId, trees, run, { locale });
+    if (run) this.record(run.runId, view);
+    return view;
+  }
+  async readOnly(
+    sessionId: string,
+    projectId: string,
+    locale: ReviewGuideLocale = 'en',
+    includeDetails = false,
+  ): Promise<ProofBriefView & { details?: ProofBriefDetails }> {
+    const copy = this.deps.files.copyOf(sessionId);
+    if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
+    await using scratch = await mkdtempDisposable(join(tmpdir(), 'corral-brief-'));
+    const original = await gitText(copy.worktree, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'objects',
+    ]);
+    const objects = {
+      GIT_OBJECT_DIRECTORY: scratch.path,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(original),
+    };
+    const trees = await this.trees(sessionId, objects);
+    const runGit: typeof git = (cwd, args, options) =>
+      git(cwd, args, { ...options, env: { ...options?.env, ...objects } });
+    const projection = this.project(sessionId, projectId, trees, this.latestRun(sessionId), {
+      locale,
+      runGit,
+    });
+    if (!includeDetails) return (await projection).view;
+    const [brief, files, head] = await Promise.allSettled([
+      projection,
+      this.deps.files.recordedTreeChanges(
+        sessionId,
+        null,
+        trees.directory,
+        trees.baseTree,
+        trees.headTree,
+        { objects, commandWindows: true },
+      ),
+      gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], {
+        ...objects,
+        GIT_NO_LAZY_FETCH: '1',
+        GIT_NO_REPLACE_OBJECTS: '1',
+      }),
+    ]);
+    if (brief.status === 'rejected') throw brief.reason;
+    const workingHead = head.status === 'fulfilled' ? head.value : null;
+    const worktree = trees.copy;
+    if (files.status === 'fulfilled' && worktree && !trees.reviewComparison) {
+      await this.deps.files.markPulledIn(
+        trees.directory,
+        trees.baseTree,
+        trees.headTree,
+        files.value,
+        async () => ({
+          capturedAt: worktree.createdAt,
+          startHead: worktree.baseCommit,
+          endHead: workingHead,
+        }),
+        runGit,
+      );
+    }
+    const { view, scenarios } = brief.value;
+    return {
+      ...view,
+      details: {
+        ...(files.status === 'fulfilled' ? { files: files.value } : {}),
+        workingHead,
+        reports: briefReportDetails(this.deps.db, sessionId, view.checksCompare),
+        scenarios,
+      },
+    };
+  }
+  async recordCompletion(bundle: RunResultBundle): Promise<ProofBriefView | null> {
+    const { sessionId, runId, source, target, changes, reviewComparison } = bundle;
+    if (
+      (source !== 'worktree' && source !== 'pr_review') ||
+      changes.kind !== 'snapshot' ||
+      !target ||
+      !('copyGeneration' in target) ||
+      target.sessionId !== sessionId
+    )
+      return null;
+    const { files, store } = this.deps;
+    const run = store.getRun(runId);
+    const worktree = files.worktreeView(sessionId);
+    const copy = files.copyOf(sessionId);
+    if (
+      !run ||
+      run.sessionId !== sessionId ||
+      run.snapshot.aside ||
+      run.projection.runId !== runId ||
+      run.projection.status !== bundle.status ||
+      !TERMINAL_RUN_STATUSES.has(run.projection.status) ||
+      !copy ||
+      !worktree ||
+      worktree.missing ||
+      worktree.bindingId !== target.bindingId ||
+      worktree.copyGeneration !== target.copyGeneration ||
+      (source === 'pr_review' &&
+        (!reviewComparison ||
+          reviewComparison.baseTree !== copy.baseTree ||
+          reviewComparison.headTree !== copy.pinnedHeadTree ||
+          changes.to !== reviewComparison.headTree))
+    )
+      return null;
+    const trees = {
+      baseTree: copy.baseTree,
+      headTree: changes.to,
+      directory: copy.worktree,
+      copy: worktree,
+    };
+    const { view } = await this.project(sessionId, target.projectId, trees, run, {
+      completion: bundle,
+    });
+    this.record(runId, view);
+    return view;
+  }
+  private record(runId: string, view: ProofBriefView) {
+    const proof = JSON.stringify(publicProof(view));
+    this.deps.db
+      .prepare(`INSERT INTO run_public_proofs(run_id,proof_json)
+      SELECT @id,@proof WHERE @proof IS NOT (
+        SELECT proof_json FROM run_public_proofs WHERE run_id=@id ORDER BY id DESC LIMIT 1
+      )`)
+      .run({ id: runId, proof });
+  }
+  private async project(
+    sessionId: string,
+    projectId: string,
+    trees: ProofComparisonTrees,
+    run: StoredRun | null,
+    options: { locale: ReviewGuideLocale; runGit?: typeof git } | { completion: RunResultBundle },
+  ): Promise<{ view: ProofBriefView; scenarios: ProofBriefDetails['scenarios'] }> {
+    const { db, files, store } = this.deps;
+    const completion = 'completion' in options ? options.completion : null;
+    const runGit = 'runGit' in options ? options.runGit : undefined;
     const { baseTree, headTree, directory } = trees;
-    const { run, inputs } = this.review(sessionId);
-    const config = files.projectTools.latest(projectId);
-    const reports = proofReports(db, sessionId, baseTree, headTree, 'brief');
+    const inputs = this.review(run);
+    const revision =
+      completion &&
+      db
+        .prepare<[string], { config_revision: number }>(
+          'SELECT config_revision FROM run_check_revisions WHERE run_id=?',
+        )
+        .get(completion.runId);
+    const config = completion
+      ? revision && files.projectTools.get(projectId, revision.config_revision)
+      : files.projectTools.latest(projectId);
+    const reports = proofReports(db, sessionId, baseTree, headTree, 'brief', completion?.runId);
     const extras = await extraBlocks(
       directory,
       headTree,
       metricRecords(baseTree, headTree, config?.checks ?? [], reports),
       store,
       run,
+      runGit,
     );
     const criteria = criteriaMatrix(
       inputs.lines,
@@ -196,6 +361,20 @@ export class ProofBriefService {
       pair?.success && pair.data.sourceId === structural?.id ? pair.data : undefined,
     );
     const blocks = (config?.visualScenarios ?? []).map((scenario) => {
+      if (completion) {
+        const pairs = completion.captures.filter(
+          (pair) =>
+            !pair.private &&
+            pair.scenarioId === scenario.scenarioId &&
+            pair.scenarioRevision === scenario.revision &&
+            pair.baseTree === baseTree &&
+            pair.headTree === headTree,
+        );
+        const block: VisualCompareBlock = pairs[0]
+          ? { kind: 'visual_compare', pairs, provenance: pairs[0].provenance }
+          : unavailable('not_run');
+        return { scenario, block };
+      }
       const saved = db
         .prepare(
           'SELECT scenario_revision,block_json FROM proof_captures WHERE session_id=? AND scenario_id=? ORDER BY id DESC LIMIT 1',
@@ -259,14 +438,16 @@ export class ProofBriefService {
             currentTree: reviewComparison.workingTree,
           }
         : overall;
-    const authProfiles = blocks.flatMap(({ scenario }) => {
-      const auth = this.deps.auth?.describe({
-        projectId,
-        sessionId,
-        scenarioId: scenario.scenarioId,
-      });
-      return auth ? [auth] : [];
-    });
+    const authProfiles = completion
+      ? []
+      : blocks.flatMap(({ scenario }) => {
+          const auth = this.deps.auth?.describe({
+            projectId,
+            sessionId,
+            scenarioId: scenario.scenarioId,
+          });
+          return auth ? [auth] : [];
+        });
     const view = ProofBriefView.parse({
       ...(authProfiles.length ? { authProfiles } : {}),
       ...(reviewComparison ? { reviewComparison } : {}),
@@ -284,18 +465,16 @@ export class ProofBriefService {
       checksCompare: checks,
       visualCompare: visual,
       extraBlocks: extras,
-      ...((await this.deps.reviewGuides?.view(sessionId, trees, inputs.lines, locale)) ?? {
-        reviewGuide: null,
-      }),
+      ...('locale' in options && this.deps.reviewGuides
+        ? await this.deps.reviewGuides.view(sessionId, trees, inputs.lines, options.locale, runGit)
+        : { reviewGuide: null }),
     });
-    if (run) {
-      const proof = JSON.stringify(publicProof(view));
-      db.prepare(`INSERT INTO run_public_proofs(run_id,proof_json)
-        SELECT @id,@proof WHERE @proof IS NOT (
-          SELECT proof_json FROM run_public_proofs WHERE run_id=@id ORDER BY id DESC LIMIT 1
-        )`).run({ id: run.runId, proof });
-    }
-    return view;
+    const scenarios = blocks.map(({ scenario: { scenarioId, name, revision } }) => ({
+      scenarioId,
+      name,
+      revision,
+    }));
+    return { view, scenarios };
   }
   async capture(
     sessionId: string,

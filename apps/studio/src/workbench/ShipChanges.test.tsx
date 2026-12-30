@@ -16,6 +16,7 @@ import messages from '../../../../packages/react/src/messages/en.json' with { ty
 import { registeredCommands } from '../commandRegistry.ts';
 import { ShipChanges } from './ShipChanges.tsx';
 import { DETAILS_COMMAND, SessionDetailsCard } from './session/SessionDetailsCard.tsx';
+import { useSessionLinks } from './session/WorkEntry.tsx';
 
 const f = vi.hoisted(() => ({ services: {} as object }));
 vi.mock('../services.tsx', () => ({ useServices: () => f.services }));
@@ -55,6 +56,23 @@ const toggleDetails = () =>
       .find(({ id }) => id === DETAILS_COMMAND)
       ?.run(),
   );
+
+function Details({ width }: { width: number }) {
+  const links = useSessionLinks('session', '');
+  return (
+    <SessionDetailsCard
+      links={links}
+      sessionId="session"
+      projectId="project"
+      folder="project"
+      mode="copy"
+      workArea={width}
+      panelOpen={false}
+      version=""
+      onOpen={() => {}}
+    />
+  );
+}
 
 async function setup(branch = 'feature', unknown = false, insideCard = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -219,16 +237,7 @@ async function setup(branch = 'feature', unknown = false, insideCard = false) {
         root.render(
           <IntlProvider locale="en" messages={messages}>
             {insideCard ? (
-              <SessionDetailsCard
-                sessionId="session"
-                projectId="project"
-                folder="project"
-                mode="copy"
-                workArea={width}
-                panelOpen={false}
-                version=""
-                onOpen={() => {}}
-              />
+              <Details width={width} />
             ) : (
               <ShipChanges sessionId="session" view={view()} />
             )}

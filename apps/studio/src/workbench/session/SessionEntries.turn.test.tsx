@@ -77,7 +77,7 @@ vi.mock('../RunResult.tsx', () => ({
       data-run={runId}
       data-held={String(held)}
       data-number={runNumber(runId)}
-      onClick={onOpenBrief}
+      onClick={() => onOpenBrief()}
     >
       Open Brief
     </button>

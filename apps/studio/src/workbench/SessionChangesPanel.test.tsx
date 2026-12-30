@@ -25,6 +25,7 @@ vi.mock('@tanstack/react-router', () => ({
     to,
     params,
     search,
+    ...rest
   }: {
     children?: ReactNode;
     to: string;
@@ -32,7 +33,8 @@ vi.mock('@tanstack/react-router', () => ({
     search?: Record<string, string>;
   }) => (
     <a
-      href={`${to.replace('$feature', params?.feature ?? '')}?${new URLSearchParams(search).toString()}`}
+      {...rest}
+      href={`${to.replace('$feature', params?.feature ?? '').replace('$sessionId', params?.sessionId ?? '')}?${new URLSearchParams(search).toString()}`}
     >
       {children}
     </a>
@@ -380,6 +382,20 @@ it('marks the whole copy read from the more menu and tells the open views', asyn
   await act(async () => item?.click());
   expect(markReviewed).toHaveBeenCalledExactlyOnceWith('session');
   expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it('offers the reading view of this conversation only from a whole comparison', async () => {
+  const view = await mount({ review: { scope: 'session' } });
+  await openMore(view);
+  const reader = document.querySelector<HTMLElement>('a[href^="/review/session"]');
+  expect(reader?.textContent).toContain('ProofBrief.readingView');
+});
+
+it('keeps a past run separate from the conversation reading view', async () => {
+  const view = await mount({ review: { scope: 'run', runId: 'past' } });
+  await openMore(view);
+  expect(document.body.textContent).not.toContain('ProofBrief.readingView');
+  expect(document.body.textContent).not.toContain('ProofBrief.copyLink');
 });
 
 it('copies the address of the Brief reader from the more menu', async () => {

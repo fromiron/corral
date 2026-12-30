@@ -204,13 +204,16 @@ compile(cliSource, cliOutput);
 cpSync(join(desktop, 'cli-bin'), join(staging, 'bin'), { recursive: true });
 compile(join(desktop, 'src'), dist);
 cpSync(join(desktop, 'src/sidecar.mjs'), join(staging, 'server/sidecar.mjs'));
+cpSync(join(dist, 'diagnostic-watch.js'), join(staging, 'server/diagnostic-watch.js'));
 // The server entry is also the deployed root package, not a dependency of itself.
 const sidecar = join(staging, 'server/sidecar.mjs');
 for (const [path, before] of sourceManifests)
   assert.equal(readFileSync(path, 'utf8'), before, `packaging changed a source manifest: ${path}`);
 writeFileSync(
   sidecar,
-  readFileSync(sidecar, 'utf8').replace("from '@corral/server'", "from './src/index.js'"),
+  readFileSync(sidecar, 'utf8')
+    .replace("from '@corral/server'", "from './src/index.js'")
+    .replace("from './diagnostic-watch.ts'", "from './diagnostic-watch.js'"),
 );
 const bundledNode = join(staging, target.node);
 cpSync(process.execPath, bundledNode);

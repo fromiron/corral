@@ -17,11 +17,12 @@ import {
 import { useTranslations } from 'use-intl';
 import type {
   AnnotateBridge,
+  AnnotateHoverDetail,
+  AnnotateOutline,
   AnnotatePick,
   AnnotatePoint,
   AnnotateRect,
   AnnotateSubmitResult,
-  AnnotateTarget,
   AnnotateTokens,
   StyleChange,
   StyleProperty,
@@ -38,6 +39,8 @@ import {
   stylePlace,
   tagPlace,
 } from './geometry.ts';
+import { BoxBands, HoverCard } from './HoverCard.tsx';
+import { createHoverReader } from './hoverDetail.ts';
 import { NoteCard, type NoteView } from './NoteCard.tsx';
 import type {
   AnnotateContext,
@@ -181,6 +184,7 @@ export function Overlay({
   busy,
   ending,
   navigation,
+  zoomChange,
   focusRequest,
   onExited,
 }: {
@@ -192,6 +196,7 @@ export function Overlay({
   busy: boolean;
   ending: boolean;
   navigation: number;
+  zoomChange: number;
   focusRequest: number;
   onExited: () => void;
 }) {
@@ -201,9 +206,10 @@ export function Overlay({
   const surface = useRef<HTMLElement>(null);
   const { said, announce } = useAnnouncer();
   const [outline, setOutline] = useState<{
-    target: AnnotateTarget;
+    target: AnnotateOutline;
     from: 'pointer' | 'keys';
   } | null>(null);
+  const [detail, setDetail] = useState<AnnotateHoverDetail | null>(null);
   const [boxes, setBoxes] = useState<Record<string, AnnotateRect | null>>({});
   const [view, setView] = useState<Size | null>(null);
   const [note, setNoteState] = useState<Note | null>(null);
@@ -253,8 +259,10 @@ export function Overlay({
   const live = useRef({
     pointer: null as AnnotatePoint | null,
     stale: false,
+    dragging: false,
     pending: false,
     epoch: 0,
+    zoomChange,
     stopped: false,
     hoverOff: false,
     track: [] as string[],
@@ -265,6 +273,20 @@ export function Overlay({
     ...(note ? [note.pick.pickId] : []),
     ...context.markers.map((marker) => marker.pickId).filter((id) => id !== note?.pick.pickId),
   ];
+  const details = useMemo(
+    () =>
+      createHoverReader(bridge, setDetail, () => {
+        const state = live.current;
+        return (
+          !state.stopped &&
+          !state.hoverOff &&
+          !state.dragging &&
+          (!state.pending || state.stale) &&
+          !document.hidden
+        );
+      }),
+    [bridge],
+  );
 
   useEffect(() => {
     const state = live.current;
@@ -281,18 +303,24 @@ export function Overlay({
           state.pending = false;
           // Null: the read was skipped or the page didn't answer; what is drawn stays.
           if (!mounted || !answer) return;
-          if (pointer && epoch === state.epoch && !state.stopped && !state.hoverOff)
+          if (pointer && epoch === state.epoch && !state.stopped && !state.hoverOff) {
+            details.confirm(
+              answer.hover?.hoverId,
+              pointer === state.pointer ? 'pointer' : 'moving',
+            );
             setOutline((last) => {
               const hover = answer.hover;
               if (!hover) return null;
               if (
                 last?.from === 'pointer' &&
+                last.target.hoverId === hover.hoverId &&
                 last.target.label === hover.label &&
                 sameRect(last.target.box, hover.box)
               )
                 return last;
               return { target: hover, from: 'pointer' };
             });
+          }
           setBoxes((last) => (sameBoxes(last, answer.boxes) ? last : answer.boxes));
           if (answer.view)
             setView((last) =>
@@ -308,9 +336,11 @@ export function Overlay({
     });
     return () => {
       mounted = false;
+      state.epoch++;
+      details.clear();
       stop();
     };
-  }, [bridge, frames]);
+  }, [bridge, frames, details]);
 
   const tell = (message: AnnotateMessage) => void bridge.tell(message);
   const focusArea = () => surface.current?.focus();
@@ -343,11 +373,13 @@ export function Overlay({
   });
 
   useEffect(() => {
-    if (!busy) return;
+    if (!busy && !ending && !hoverOff && live.current.zoomChange === zoomChange) return;
+    live.current.zoomChange = zoomChange;
     live.current.epoch++;
+    details.clear();
     setOutline(null);
-    announce(t('busy'));
-  }, [busy, t, announce]);
+    if (busy) announce(t('busy'));
+  }, [busy, ending, hoverOff, zoomChange, t, announce, details]);
 
   useLayoutEffect(() => {
     const line = busyLine.current?.getBoundingClientRect();
@@ -596,6 +628,7 @@ export function Overlay({
   useEffect(() => {
     if (navigation === 0) return;
     live.current.epoch++;
+    details.clear();
     setOutline(null);
     setSent(null);
     const current = noteRef.current;
@@ -672,10 +705,16 @@ export function Overlay({
 
   const walk = (direction: 'up' | 'down' | 'left' | 'right') => {
     live.current.stale = true;
-    live.current.epoch++;
+    const epoch = ++live.current.epoch;
+    details.hold();
     void bridge.walk(direction).then((target) => {
-      if (!target || live.current.stopped) return;
+      if (live.current.stopped || live.current.epoch !== epoch || live.current.hoverOff) return;
+      if (!target) {
+        if (outline?.from === 'keys') details.confirm(outline.target.hoverId, 'keys');
+        return;
+      }
       setOutline({ target, from: 'keys' });
+      details.confirm(target.hoverId, 'keys');
       announce(target.name ? `${target.label}, ${target.name}` : target.label);
     });
   };
@@ -893,12 +932,31 @@ export function Overlay({
         tabIndex={-1}
         className="absolute inset-0 outline-none"
         onPointerMove={(event) => {
+          if (event.buttons) {
+            live.current.dragging = true;
+            live.current.pointer = null;
+            live.current.epoch++;
+            details.clear();
+            setOutline(null);
+            return;
+          }
+          if (live.current.stale) live.current.epoch++;
+          live.current.dragging = false;
+          details.hold();
+          live.current.pointer = { x: event.clientX, y: event.clientY };
+          live.current.stale = false;
+        }}
+        onPointerUp={(event) => {
+          if (!live.current.dragging || event.buttons) return;
+          live.current.dragging = false;
           live.current.pointer = { x: event.clientX, y: event.clientY };
           live.current.stale = false;
         }}
         onPointerLeave={() => {
+          live.current.dragging = false;
           live.current.pointer = null;
           live.current.epoch++;
+          if (!live.current.stale) details.clear();
           setOutline((last) => (last?.from === 'pointer' ? null : last));
         }}
         onClick={(event) => {
@@ -925,7 +983,7 @@ export function Overlay({
           const direction = ARROWS[event.key as keyof typeof ARROWS];
           if (direction && !event.altKey && !event.ctrlKey && !event.metaKey) {
             event.preventDefault();
-            if (!noteRef.current) walk(direction);
+            if (!noteRef.current && !live.current.dragging) walk(direction);
           } else if (event.key === 'Enter' && !noteRef.current && outline?.from === 'keys') {
             event.preventDefault();
             const box = outline.target.box;
@@ -948,7 +1006,9 @@ export function Overlay({
           className={`pointer-events-none absolute left-0 top-0 border-2 border-emphasis ${RING} forced-colors:border-[Highlight]`}
         />
       )}
-      {outline && !busy && !ending && !hoverOff && <Outline target={outline.target} area={area} />}
+      {outline && !busy && !ending && !hoverOff && (
+        <Outline target={outline.target} detail={detail} area={area} />
+      )}
       {!ending && (
         <div aria-hidden="true" className="pointer-events-none absolute inset-0">
           {markers.map((marker) => (
@@ -1153,7 +1213,15 @@ function PageFrame({
 }
 
 /** The outline 3px outside the element's border box, and its name tag. */
-function Outline({ target, area }: { target: AnnotateTarget; area: Size }) {
+function Outline({
+  target,
+  detail,
+  area,
+}: {
+  target: AnnotateOutline;
+  detail: AnnotateHoverDetail | null;
+  area: Size;
+}) {
   const rect = outlineRect(target.box);
   const tag = useRef<HTMLSpanElement>(null);
   const [tagSize, setTagSize] = useState<Size>({ width: 0, height: 18 });
@@ -1165,6 +1233,7 @@ function Outline({ target, area }: { target: AnnotateTarget; area: Size }) {
   const place = tagPlace(rect, tagSize, area);
   return (
     <>
+      {detail && <BoxBands box={target.box} detail={detail} />}
       <div
         data-annotate="outline"
         style={{
@@ -1177,10 +1246,11 @@ function Outline({ target, area }: { target: AnnotateTarget; area: Size }) {
       <span
         ref={tag}
         data-annotate="tag"
+        aria-hidden="true"
         style={{ transform: `translate(${place.x}px, ${place.y}px)` }}
-        className="pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded-sm bg-emphasis px-1.5 py-0.5 font-mono text-micro text-background ring-1 ring-background transition-transform duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
+        className="pointer-events-none absolute left-0 top-0 w-max max-w-[min(280px,100%)] overflow-hidden whitespace-nowrap rounded-sm bg-background font-mono text-micro text-foreground ring-1 ring-background transition-transform duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none forced-colors:border forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
       >
-        {target.label}
+        <HoverCard label={target.label} detail={detail} width={area.width} />
       </span>
     </>
   );

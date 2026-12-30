@@ -1,7 +1,7 @@
 import type { EventOf, ModelProfileSnapshot, RunEvent } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { expect, it } from 'vitest';
-import { contextCalls } from './contextCalls.ts';
+import { contextCalls, lastTurnTools } from './contextCalls.ts';
 import { presentContext } from './selectors.ts';
 
 const initial: ModelProfileSnapshot = {
@@ -63,6 +63,50 @@ const payload = (modelCallId: string) =>
       parts: [{ category: 'messages', tokens: 400 }],
     },
   });
+
+it('takes tool definitions from the last main turn, never a compaction, peer or older measurement', () => {
+  const sent = payload('first');
+  const measured = sent.payload.contextUsage;
+  if (!measured) throw new Error('Expected measured payload');
+  measured.parts = [
+    { category: 'system_tools', tokens: 240 },
+    { category: 'mcp_tools', tokens: 100 },
+    { category: 'messages', tokens: 60 },
+  ];
+  const compact = request('compact');
+  compact.payload.purpose = 'compaction';
+  const read = (next: RunEvent[] = []) =>
+    lastTurnTools(
+      contextCalls(
+        [
+          request('first'),
+          sent,
+          compact,
+          payload('compact'),
+          request('peer'),
+          payload('peer'),
+          ...next,
+        ],
+        {
+          first: call('main', 'first'),
+          compact: call('main', 'compact'),
+          peer: call('other', 'peer'),
+          last: call('main', 'last'),
+        },
+        { shared: { ...initial, auth: 'api_key' } },
+        [],
+      ),
+      'main',
+    );
+  expect(read()?.tokens).toBe(340);
+  expect(read([request('last')])).toBeNull();
+  measured.completeness = 'partial';
+  measured.parts[0] = { category: 'system_tools', tokens: 240, omission: 'unmeasured_tool' };
+  expect(read()).toBeNull();
+  measured.parts[0] = { category: 'system_tools', tokens: 240 };
+  measured.parts[2] = { category: 'messages', tokens: 60, omission: 'measurement_error' };
+  expect(read()).toBeNull();
+});
 
 it('compares consecutive complete payloads of the same execution without filling an intervening measurement gap', () => {
   const one = payload('first');

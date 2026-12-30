@@ -375,6 +375,11 @@ interface ManagedWrite {
   at: string;
 }
 
+type GitObjectDirectories = {
+  GIT_OBJECT_DIRECTORY: string;
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: string;
+};
+
 export interface FileChange {
   commandWindow?: true;
   path: string;
@@ -4959,12 +4964,13 @@ export class WorkspaceService implements FileTools {
     };
   }
 
-  private async markPulledIn(
+  async markPulledIn(
     cwd: string,
     from: string,
     to: string,
     files: FileChange[],
     moved: () => Promise<HeadMove>,
+    runGit = git,
   ) {
     if (!files.some((file) => file.provenance === 'external_observed')) return;
     const { capturedAt, startHead, endHead } = await moved();
@@ -4974,7 +4980,7 @@ export class WorkspaceService implements FileTools {
     const key = canonicalJson([cwd, range]);
     let authored = this.authoredPaths.get(key);
     if (!authored) {
-      authored = (await listAuthoredPaths(cwd, range).catch(() => null)) ?? undefined;
+      authored = (await listAuthoredPaths(cwd, range, runGit).catch(() => null)) ?? undefined;
       if (!authored) return;
       if (this.authoredPaths.size >= 1000)
         this.authoredPaths.delete(this.authoredPaths.keys().next().value as string);
@@ -5501,9 +5507,11 @@ export class WorkspaceService implements FileTools {
       path?: string;
       maxBuffer?: number;
       commandWindows?: boolean;
+      objects?: GitObjectDirectories;
     } = {},
   ) {
     const env = {
+      ...options.objects,
       GIT_NO_LAZY_FETCH: '1',
       GIT_NO_REPLACE_OBJECTS: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
@@ -7828,9 +7836,21 @@ export class WorkspaceService implements FileTools {
   }
 
   /** The worktree's tree as it stands, for a read: it does not wait for a command running in it. */
-  async treeAsItStands(sessionId: string, isolation?: 'linux-bwrap'): Promise<string | null> {
+  async treeAsItStands(
+    sessionId: string,
+    isolation?: 'linux-bwrap',
+    objects?: GitObjectDirectories,
+  ): Promise<string | null> {
     const row = this.availableWorktree(sessionId);
-    return row ? this.snapshotTree(row.worktree_path, isolation) : null;
+    if (!row) return null;
+    return this.snapshotTree(
+      row.worktree_path,
+      isolation,
+      objects && {
+        env: { ...(await checkGitEnvironment(row.worktree_path)), ...objects },
+        excluded: [],
+      },
+    );
   }
 
   async contentScope(sessionId: string, root?: string, tree?: string) {

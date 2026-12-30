@@ -30,6 +30,10 @@
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
               },
+              "destination": {
+                "type": "string",
+                "const": "brief"
+              },
               "outcome": {
                 "type": "string",
                 "enum": [
@@ -89,6 +93,10 @@
               "runId": {
                 "type": "string",
                 "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              },
+              "destination": {
+                "type": "string",
+                "const": "brief"
               },
               "outcome": {
                 "type": "string",

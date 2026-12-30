@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspacesApi } from '@corral/client';
+import { RunCompletionFact } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import {
   FakeClock,
@@ -406,7 +407,9 @@ it.each(['success', 'invalid report', 'failed analysis', 'stop', 'refused', 'bud
       ).toBe(404);
       expect((await f.client().markSessionOpened(sessionId, ref)).unread).toBe(false);
     } else {
-      expect(final.facts).toEqual([{ sessionId, runId: expect.any(String), outcome }]);
+      expect(final.facts).toEqual([
+        { sessionId, runId: expect.any(String), outcome, destination: 'brief' },
+      ]);
       const runId = final.facts[0]!.runId;
       expect(await f.read(sessionId)).toMatchObject({ latestRunId: runId, unread: true });
       expect(await f.opened(sessionId, runId)).toMatchObject({ unread: false });
@@ -466,7 +469,11 @@ it('keeps a later collaborative failure unread when the last participant in the 
     f.clock.advance(1000);
     await post('joint', { collaboration: 'verify' });
     const [last, first] = (await read())[1]!.answers;
-    participants.get(first!.participantId)!.open();
+    assert(first && last);
+    const firstGate = participants.get(first.participantId);
+    const lastGate = participants.get(last.participantId);
+    assert(firstGate && lastGate);
+    firstGate.open();
     await vi.waitFor(async () => expect((await read())[1]?.answers[1]?.status).toBe('failed'));
     f.clock.advance(1000);
     normal.open();
@@ -475,17 +482,33 @@ it('keeps a later collaborative failure unread when the last participant in the 
     expect((await f.opened(sessionId, id)).unread).toBe(false);
     const { cursor } = await f.client().runCompletions();
     f.clock.advance(1000);
-    participants.get(last!.participantId)!.open();
+    lastGate.open();
     await vi.waitFor(async () => expect((await read()).some((r) => r.active)).toBe(false));
-    expect(await f.read(sessionId)).toMatchObject({ latestRunId: last!.runId, unread: true });
+    expect(await f.read(sessionId)).toMatchObject({ latestRunId: last.runId, unread: true });
     expect((await f.client().runCompletions(cursor)).facts).toEqual([
-      { sessionId, runId: last!.runId, outcome: 'failed' },
+      { sessionId, runId: last.runId, outcome: 'failed', destination: 'brief' },
     ]);
-    expect((await f.opened(sessionId, last!.runId)).unread).toBe(false);
+    expect((await f.opened(sessionId, last.runId)).unread).toBe(false);
   } finally {
     normal.open();
     for (const gate of participants.values()) gate.open();
   }
+});
+
+it('accepts only a fixed Brief destination for a named run and accepts legacy completions', () => {
+  const legacy = { sessionId: 'session_a', runId: 'run_1', outcome: 'failed' };
+  const brief = { ...legacy, destination: 'brief' };
+  const refused = { ...legacy, runId: null, roundId: 'round_1' };
+  expect(RunCompletionFact.parse(legacy)).toEqual(legacy);
+  expect(RunCompletionFact.parse(refused)).toEqual(refused);
+  expect(RunCompletionFact.safeParse(brief).success).toBe(true);
+  for (const invalid of [
+    { ...brief, runId: null, roundId: 'round_1' },
+    { ...brief, reviewId: 'run_2' },
+    { ...brief, destination: '/private/notes' },
+    { ...brief, body: secretBody },
+  ])
+    expect(RunCompletionFact.safeParse(invalid).success).toBe(false);
 });
 
 it('gives web and desktop one private fact per success or failure and suppresses initial, disabled and repeated notifications', async () => {
@@ -514,8 +537,8 @@ it('gives web and desktop one private fact per success or failure and suppresses
     cursor: expect.any(String),
     mode: 'notifications-and-sound',
     facts: [
-      { sessionId: id, runId: success, outcome: 'succeeded' },
-      { sessionId: id, runId: failed, outcome: 'failed' },
+      { sessionId: id, runId: success, outcome: 'succeeded', destination: 'brief' },
+      { sessionId: id, runId: failed, outcome: 'failed', destination: 'brief' },
     ],
   });
   expect(JSON.stringify(page)).not.toContain(secretBody);
@@ -553,8 +576,8 @@ it('baselines in-app notifications and delivers only new visible completions whi
     cursor: expect.any(String),
     facts: [],
     inAppFacts: [
-      { sessionId, runId: success, outcome: 'succeeded' },
-      { sessionId, runId: failed, outcome: 'failed' },
+      { sessionId, runId: success, outcome: 'succeeded', destination: 'brief' },
+      { sessionId, runId: failed, outcome: 'failed', destination: 'brief' },
     ],
   });
   expect(await api.runCompletions(initial.cursor, { inApp: false })).toEqual({
@@ -579,14 +602,14 @@ it('keeps in-app completions across OS opt-in and separates events tied at the o
   await api.setRunNotificationMode('notifications', 0);
   const after = await s.run(sessionId, 'success');
   const page = await api.runCompletions(cursor, { inApp: true });
-  const latest = { sessionId, runId: after, outcome: 'succeeded' };
+  const latest = { sessionId, runId: after, outcome: 'succeeded', destination: 'brief' };
   expect(page).toEqual({
     mode: 'notifications',
     cursor: expect.any(String),
     facts: [latest],
     inAppFacts: [
-      { sessionId, runId: early, outcome: 'succeeded' },
-      { sessionId, runId: before, outcome: 'failed' },
+      { sessionId, runId: early, outcome: 'succeeded', destination: 'brief' },
+      { sessionId, runId: before, outcome: 'failed', destination: 'brief' },
       latest,
     ],
   });
@@ -596,7 +619,7 @@ it('keeps in-app completions across OS opt-in and separates events tied at the o
     inAppFacts: [],
   });
   const next = await s.run(sessionId, 'failure');
-  const tied = { sessionId, runId: next, outcome: 'failed' };
+  const tied = { sessionId, runId: next, outcome: 'failed', destination: 'brief' };
   expect(await api.runCompletions(page.cursor, { inApp: true })).toMatchObject({
     facts: [tied],
     inAppFacts: [tied],
@@ -670,7 +693,9 @@ it('preserves a new short completion when the conversation at the notification c
   ).toBe(204);
   const newId = await s.run(kept, 'new short one');
   const next = await s.ok(feed + '?after=' + encodeURIComponent(before.cursor));
-  expect(next.facts).toEqual([{ sessionId: kept, runId: newId, outcome: 'succeeded' }]);
+  expect(next.facts).toEqual([
+    { sessionId: kept, runId: newId, outcome: 'succeeded', destination: 'brief' },
+  ]);
   expect((await s.ok(feed + '?after=' + encodeURIComponent(next.cursor))).facts).toEqual([]);
 });
 

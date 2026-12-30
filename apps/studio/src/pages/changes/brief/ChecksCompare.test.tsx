@@ -74,7 +74,10 @@ it('names structural regressions and exact locations even without a command repo
   const { container } = await render(
     <ChecksCompare baseTree={BASE} headTree={HEAD} block={checksBlock({ rows: [], structural })} />,
   );
-  expect(textOf(container)).toContain('Structural checks');
+  expect(textOf(container.querySelector('[data-testid="brief-checks"] h3'))).toBe(
+    'Structural checks',
+  );
+  expect(textOf(container).match(/Structural checks/g)).toHaveLength(1);
   expect(textOf(container)).toContain('Introduced');
   expect(textOf(container)).toContain('no-debugger');
   expect(textOf(container)).toContain('src/a.ts:7:4');

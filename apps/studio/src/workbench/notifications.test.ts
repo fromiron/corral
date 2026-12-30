@@ -7,6 +7,7 @@ import {
   notificationDestination,
   presentRunCompletion,
 } from './notifications.ts';
+import { bundleCheck, resultBundle } from './runResult.fixture.ts';
 
 const decision: NeedsYouItem = {
   projectId: 'project_a',
@@ -87,7 +88,131 @@ it('opens the conversation from a completion even when there is no inbox item', 
       source,
     ),
   ).toBe('/sessions/session_a');
+  expect(
+    await notificationDestination(
+      { kind: 'completion', sessionId: 'session_a', runId: null, roundId: 'refused' },
+      source,
+    ),
+  ).toBe('/sessions/session_a');
   expect(source.inbox).not.toHaveBeenCalled();
+});
+
+const brief = {
+  kind: 'completion',
+  sessionId: session.sessionId,
+  runId: 'run_a',
+  destination: 'brief',
+} as const;
+const copy = {
+  sessionId: session.sessionId,
+  projectId: session.projectId,
+  hostId: 'host',
+  bindingId: 'binding',
+  copyGeneration: 1,
+};
+
+it('opens a late completion with only its own recorded review, without a file in the address', async () => {
+  const run = resultBundle({
+    sessionId: session.sessionId,
+    runId: brief.runId,
+    target: copy,
+    checks: [bundleCheck('private check', 'fail')],
+    observedCommands: [
+      {
+        operationId: 'check_1',
+        outcome: 'exited',
+        exitCode: 0,
+        signal: null,
+        durationMs: 20,
+        endedAt: '2026-12-01T00:00:00.000Z',
+        changedDuring: false,
+        differsFromEnd: false,
+        display: 'pnpm test',
+        cwd: '.',
+        kind: 'test',
+        registrationCandidate: { name: 'test', argv: ['pnpm', 'test'] },
+        earlier: [],
+        truncated: false,
+      },
+    ],
+    observedCommandsTruncated: true,
+    source: 'pr_review',
+    reviewComparison: {
+      baseTree: 'a'.repeat(40),
+      headTree: 'b'.repeat(40),
+      baseSha: '1'.repeat(40),
+      headSha: '2'.repeat(40),
+      mergeBase: '3'.repeat(40),
+    },
+  });
+  const source = {
+    getSession: async () => ({ ...session, readState: { latestRunId: 'newer' } }),
+    runResultBundle: vi.fn(async () => run),
+    inbox: vi.fn(async () => []),
+  };
+  expect(await notificationDestination(brief, source)).toEqual({
+    href: '/sessions/session_a?panel=changes&review=true&scope=run&runId=run_a',
+    opening: {
+      sessionId: session.sessionId,
+      runId: brief.runId,
+      from: 'a'.repeat(40),
+      to: 'b'.repeat(40),
+      notice: null,
+      evidence: true,
+      checks: run.checks,
+      checkQueue: run.checkQueue,
+      criteria: run.criteria,
+      observedCommands: run.observedCommands,
+      observedCommandsTruncated: true,
+    },
+  });
+  expect(source.runResultBundle.mock.calls).toEqual([['session_a', 'run_a', { scope: 'run' }]]);
+  expect(source.inbox).not.toHaveBeenCalled();
+});
+
+it('keeps direct and missing comparisons on the exact run and refuses unrelated or cancelled evidence', async () => {
+  const run = resultBundle({ sessionId: session.sessionId, runId: brief.runId });
+  const source = {
+    getSession: vi.fn(async () => session),
+    runResultBundle: vi.fn(async () => run),
+    inbox: vi.fn(async () => []),
+  };
+  for (const recorded of [
+    resultBundle({ ...run, source: 'direct', status: 'failed' }),
+    resultBundle({
+      ...run,
+      source: 'none',
+      changes: { kind: 'unavailable', reason: 'no_workspace' },
+    }),
+    resultBundle({
+      ...run,
+      target: copy,
+      changes: { kind: 'unavailable', reason: 'copy_replaced' },
+    }),
+  ]) {
+    source.runResultBundle.mockResolvedValueOnce(recorded);
+    expect(await notificationDestination(brief, source)).toEqual({
+      href: '/sessions/session_a?panel=run&view=run&run=run_a',
+    });
+  }
+  for (const unrelated of [
+    resultBundle({ ...run, runId: 'newer' }),
+    resultBundle({ ...run, sessionId: 'foreign' }),
+    resultBundle({ ...run, target: { ...copy, projectId: 'other' } }),
+    resultBundle({ ...run, target: { ...copy, sessionId: 'foreign' } }),
+    resultBundle({ ...run, status: 'cancelled' }),
+    resultBundle({ ...run, status: 'interrupted' }),
+  ]) {
+    source.runResultBundle.mockResolvedValueOnce(unrelated);
+    expect(await notificationDestination(brief, source)).toBeNull();
+  }
+  expect(
+    await notificationDestination(brief, { getSession: source.getSession, inbox: source.inbox }),
+  ).toBeNull();
+  source.getSession.mockResolvedValueOnce({ ...session, archivedAt: 'later' });
+  source.runResultBundle.mockClear();
+  expect(await notificationDestination(brief, source)).toBeNull();
+  expect(source.runResultBundle).not.toHaveBeenCalled();
 });
 
 it('presents success and failure with the conversation title, a silent OS alert and only the selected cue', async () => {
@@ -119,7 +244,12 @@ it('presents success and failure with the conversation title, a silent OS alert 
   const labels = { succeeded: 'Run finished', failed: 'Run failed' };
   const surface = { labels, name: async () => 'Design review', focused: () => focused, play, open };
   const success = { sessionId: 'session_one', runId: 'run_one', outcome: 'succeeded' } as const;
-  const failure = { ...success, runId: 'run_two', outcome: 'failed' } as const;
+  const failure = {
+    ...success,
+    runId: 'run_two',
+    outcome: 'failed',
+    destination: 'brief',
+  } as const;
   try {
     await presentRunCompletion(success, 'off', surface);
     expect(events).toHaveLength(0);
@@ -141,6 +271,7 @@ it('presents success and failure with the conversation title, a silent OS alert 
       kind: 'completion',
       sessionId: 'session_one',
       runId: 'run_two',
+      destination: 'brief',
     });
     expect(play).toHaveBeenCalledWith('failed');
     focused = true;
@@ -151,10 +282,14 @@ it('presents success and failure with the conversation title, a silent OS alert 
     await presentRunCompletion(failure, 'sound', surface);
     expect(events).toHaveLength(1);
     expect(play).toHaveBeenCalledTimes(3);
-    await presentRunCompletion({ ...failure, runId: null, roundId: 'question' }, 'notifications', {
-      ...surface,
-      native,
-    });
+    await presentRunCompletion(
+      { ...success, outcome: 'failed', runId: null, roundId: 'question' },
+      'notifications',
+      {
+        ...surface,
+        native,
+      },
+    );
     expect(native).toHaveBeenLastCalledWith('Run failed', 'Design review', {
       kind: 'completion',
       sessionId: 'session_one',
@@ -203,7 +338,13 @@ it('shows only safe background completions in the foreground, independently of O
     play,
     native,
     open: vi.fn(),
-    toast: { add, pathname: () => path, activate: vi.fn(), actionLabel: 'Open conversation' },
+    toast: {
+      add,
+      pathname: () => path,
+      activate: vi.fn(),
+      actionLabel: 'Open conversation',
+      briefLabel: 'View Brief',
+    },
   };
   const fact = { sessionId: 'session_a', runId: 'run_a', outcome: 'succeeded' } as const;
   for (path of [
@@ -219,12 +360,22 @@ it('shows only safe background completions in the foreground, independently of O
   expect(add.mock.calls[0]![0]).toMatchObject({ type: 'success', title: 'Done' });
   expect(add.mock.calls[0]![0].description).toBeUndefined();
   expect(play).not.toHaveBeenCalled();
+  await presentRunCompletion({ ...fact, destination: 'brief' }, 'off', surface);
+  expect(add.mock.lastCall?.[0].actionLabel).toBe('View Brief');
+  await add.mock.lastCall?.[0].onAction();
+  expect(surface.toast.activate).toHaveBeenCalledWith(brief);
   await presentRunCompletion(
     { ...fact, runId: null, roundId: 'round_a', outcome: 'failed' },
     'notifications-and-sound',
     surface,
   );
-  expect(add).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'error', title: 'Failed' }));
+  expect(add).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      type: 'error',
+      title: 'Failed',
+      actionLabel: 'Open conversation',
+    }),
+  );
   expect(native).not.toHaveBeenCalled();
   expect(play.mock.calls).toEqual([['failed']]);
 });

@@ -57,7 +57,7 @@ export interface PrBlockInputDeps {
   bundle(sessionId: string, runId: string): Promise<RunResultBundle>;
   checks(sessionId: string): RecordedChecks;
   git(root: string, args: string[]): Promise<string>;
-  proof?(sessionId: string): Promise<ProofBriefView | null>;
+  proof?(bundle: RunResultBundle): Promise<ProofBriefView | null>;
   fileOrigins?(
     sessionId: string,
     runId: string,
@@ -197,7 +197,7 @@ export class PrBlockInputs {
         v: 1,
         asOf: recordedAt,
         testing,
-        proofBrief: proofBriefFact((await this.deps.proof?.(sessionId).catch(() => null)) ?? null),
+        proofBrief: proofBriefFact((await this.deps.proof?.(bundle).catch(() => null)) ?? null),
         attempt,
         files: {
           state: 'ready',
@@ -224,7 +224,9 @@ export class PrBlockInputs {
            VALUES (?, ?, ?, ?, ?, ?)
            ON CONFLICT(session_id, end_tree) DO UPDATE SET run_id=excluded.run_id,
              input_json=excluded.input_json, input_hash=excluded.input_hash,
-             recorded_at=excluded.recorded_at`,
+             recorded_at=excluded.recorded_at
+           WHERE (SELECT rowid FROM runs WHERE id=excluded.run_id) >=
+             (SELECT rowid FROM runs WHERE id=pr_block_inputs.run_id)`,
         )
         .run(sessionId, endTree, runId, JSON.stringify(input), blockInputHash(input), recordedAt);
     } catch {

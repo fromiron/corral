@@ -10,6 +10,8 @@ import { MeetingJudgeSettings } from './MeetingJudgeSettings.tsx';
 import { ModelConnections } from './ModelConnections.tsx';
 import { ModelRoles } from './ModelRoles.tsx';
 
+export { AgentRegisterFace } from './ExternalAgentsSettings.tsx';
+
 /** Sign-in happens on the provider's own page, opened by the person; no token is ever sent here. */
 export function ModelSettingsPage() {
   const t = useTranslations('Models');

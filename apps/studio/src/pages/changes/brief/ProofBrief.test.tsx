@@ -4,9 +4,10 @@ import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
+import { useRunResultBundle } from '../../../workbench/runResultData.ts';
 import { UnavailableNotice } from './BriefBlock.tsx';
+import { BriefEvidence } from './BriefEvidence.tsx';
 import {
   agentSummary,
   BASE,
@@ -22,8 +23,10 @@ import {
   stale,
   textOf,
   unavailable,
+  visualBlock,
 } from './brief.fixture.tsx';
 import { ProofBrief, ProofBriefPanel } from './ProofBrief.tsx';
+import { useProofBrief } from './useProofBrief.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('@tanstack/react-router', async () => (await import('./brief.fixture.tsx')).routerMock());
@@ -115,15 +118,11 @@ it('leads with the file changes in a sticky header and explains stale evidence',
   const header = container.querySelector('[data-testid="proof-brief"] > header');
   expect(header?.className).toContain('sticky');
   expect(header?.className).toContain('top-0');
-  const order = [...(header?.children ?? [])].map(
-    (item) =>
-      item.getAttribute('data-testid') ??
-      item.querySelector('[data-testid]')?.getAttribute('data-testid') ??
-      item.getAttribute('data-provenance'),
-  );
-  expect(order[0]).toBe('brief-change-summary');
+  expect(header?.firstElementChild?.getAttribute('data-testid')).toBe('brief-change-summary');
   expect(textOf(header?.firstElementChild)).toContain('Changes recorded');
-  expect(order).toEqual(expect.arrayContaining(['brief-verdict', 'brief-range', 'stale']));
+  expect(header?.querySelector('[data-testid="brief-verdict"]')).toBeTruthy();
+  expect(header?.querySelector('[data-testid="brief-range"]')).toBeTruthy();
+  expect(header?.querySelector('[data-provenance="stale"]')).toBeTruthy();
   expect(textOf(header?.querySelector('[data-testid="brief-stale-detail"]'))).toBe(
     `Stale evidence. Recorded on ${short(OLDER)}; the target is now ${short(HEAD)}`,
   );
@@ -225,8 +224,8 @@ it('lays the blocks out in order, each with its own provenance, then the extra b
   expect(root?.className).toContain('gap-6');
   expect(parts(container)).toEqual([
     'header',
-    'brief-criteria',
     'brief-checks',
+    'brief-criteria',
     'brief-visual',
     'brief-extra',
   ]);
@@ -281,7 +280,7 @@ it('draws a chart and a diagram after the three blocks and opens a bound file at
 
 it('leaves out the extra blocks and the external turns when the brief has none', async () => {
   const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
-  expect(parts(container)).toEqual(['header', 'brief-criteria', 'brief-checks', 'brief-visual']);
+  expect(parts(container)).toEqual(['header', 'brief-checks', 'brief-criteria', 'brief-visual']);
 });
 
 it('sets an external agent turn apart and never shows an unreported count as 0', async () => {
@@ -352,10 +351,52 @@ function services(overrides: Record<string, unknown> = {}) {
 it('reads the brief for the session with its check reports and the decision bar', async () => {
   const workspaces = services();
   const { container } = await render(<ProofBriefPanel session={session} />);
-  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en');
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en', { readOnly: true });
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
+});
+
+it('shows unconfigured inline evidence without loading unrelated plans, reports or tools', async () => {
+  const wholeCopyPlan = vi.fn(async () => null);
+  const projectTools = vi.fn(async () => ({ visualScenarios: [] }));
+  const api = services({
+    proofBrief: async () =>
+      briefView({
+        checksCompare: checksBlock({ provenance: unavailable('not_run') }),
+        visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+      }),
+    gitStatus: async () => ({ head: { oid: HEAD } }),
+    wholeCopyPlan,
+  });
+  fixture.services.harnesses = { projectTools };
+  function Inline() {
+    const reading = useProofBrief({ session, inline: true });
+    return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
+  }
+  const { container } = await render(<Inline />);
+  expect(textOf(container.querySelector('[data-evidence="checks"]'))).toContain('Not configured');
+  expect(textOf(container.querySelector('[data-evidence="commits"]'))).toContain(short(HEAD));
+  expect.soft(api.verifications).not.toHaveBeenCalled();
+  expect.soft(projectTools).not.toHaveBeenCalled();
+  expect(wholeCopyPlan).not.toHaveBeenCalled();
+});
+
+it('keeps a failed refresh readable without offering a decision or a new capture for the previous Brief', async () => {
+  const api = services();
+  const { container, rerender } = await render(<ProofBriefPanel session={session} />);
+  expect(container.querySelector('[data-testid=decision]')).not.toBeNull();
+  api.proofBrief.mockRejectedValueOnce(new Error('offline'));
+  await rerender(<ProofBriefPanel session={session} copyChanged="next" />);
+  expect(textOf(container)).toContain('Showing the previous Brief');
+  expect(textOf(container)).toContain('1 check failed');
+  expect(container.querySelector('[data-testid=decision]')).toBeNull();
+  expect(container.querySelector('[data-testid=brief-decision]')).toBeNull();
+  expect(container.querySelector('[data-testid=proof-brief]')?.textContent).not.toContain(
+    'Capture again',
+  );
+  await click(container.querySelector('[aria-label="Try again: Brief"]'));
+  expect(container.querySelector('[data-testid=decision]')).not.toBeNull();
 });
 
 it('renders the recorded guide while the independent original-apply plan is still pending', async () => {
@@ -606,10 +647,10 @@ it('lists the changed files in the row the review uses, each opening the review 
   expect(rows()).toHaveLength(10);
   expect(parts(container).slice(0, 6)).toEqual([
     'header',
-    'brief-review-guide',
-    'brief-criteria',
     'brief-checks',
+    'brief-criteria',
     'brief-visual',
+    'brief-review-guide',
     'brief-files',
   ]);
 });
@@ -638,7 +679,7 @@ it('consolidates unconfigured proof and keeps an actionable setup link', async (
       imageUrl={imageUrl}
     />,
   );
-  expect(textOf(container)).toContain('Not configured · Criteria · Checks · Visual comparison');
+  expect(textOf(container)).toContain('Not configured · Checks · Criteria · Visual comparison');
   expect(container.querySelector('a')?.getAttribute('href')).toBe('/project/checks');
   expect(container.querySelector('[data-testid="unavailable-visual"]')).toBeNull();
 });
@@ -695,24 +736,20 @@ it('keeps the linked PR verdict and criteria current after reading an older answ
         },
       }),
   });
-  anchorBrief(session.sessionId, old);
-  try {
-    const { container } = await render(
-      <ProofBriefPanel
-        session={session}
-        fileLink={(path) => <button type="button">{path}</button>}
-      />,
-    );
-    expect(textOf(container.querySelector('[data-testid="brief-verdict"]'))).toBe(
-      'Latest review: Revise',
-    );
-    expect(textOf(container.querySelector('[data-testid="brief-criteria"]'))).toContain(
-      'Current wording',
-    );
-    expect(container.querySelector('[aria-current="true"]')).toBeNull();
-  } finally {
-    await act(async () => anchorBrief(session.sessionId, undefined));
-  }
+  const { container } = await render(
+    <ProofBriefPanel
+      session={session}
+      fileLink={(path) => <button type="button">{path}</button>}
+    />,
+    old,
+  );
+  expect(textOf(container.querySelector('[data-testid="brief-verdict"]'))).toBe(
+    'Latest review: Revise',
+  );
+  expect(textOf(container.querySelector('[data-testid="brief-criteria"]'))).toContain(
+    'Current wording',
+  );
+  expect(container.querySelector('[aria-current="true"]')).toBeNull();
 });
 
 it('opens at the criterion a result row named, and at the top again when opened without one', async () => {
@@ -736,23 +773,24 @@ it('opens at the criterion a result row named, and at the top again when opened 
         briefView({ criteriaRef, criteriaMatrix: criteriaBlock({ rows: [rowOf(1), rowOf(2)] }) }),
       ),
     });
-    await act(async () => anchorBrief('session', target(2)));
-    const { container, rerender } = await render(<ProofBriefPanel session={session} shown />);
+    const { container, rerender, anchorBrief } = await render(
+      <ProofBriefPanel session={session} shown />,
+      target(2),
+    );
     expect(new Set(brought)).toEqual(new Set(['2']));
     const before = brought.length;
-    await act(async () => anchorBrief('another_session', target(1)));
+    await anchorBrief('another_session', target(1));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown={false} />);
-    await act(async () => anchorBrief('session', target(1)));
+    await anchorBrief('session', target(1));
     expect(brought).toHaveLength(before);
     await rerender(<ProofBriefPanel session={session} shown />);
     for (let i = 0; i < 3; i++) await act(async () => {});
     expect(new Set(brought.slice(before))).toEqual(new Set(['1']));
-    await act(async () => anchorBrief('session', undefined));
+    await anchorBrief('session', undefined);
     expect(container.querySelector('[aria-current="true"]')).toBeNull();
   } finally {
     Element.prototype.scrollIntoView = scrollIntoView;
-    anchorBrief('session', undefined);
   }
 });
 
@@ -766,6 +804,95 @@ const guideButton = (container: HTMLElement, name: string) =>
   [
     ...container.querySelectorAll<HTMLButtonElement>('[data-testid="brief-review-guide"] button'),
   ].find((el) => textOf(el).includes(name));
+
+it('refreshes the settled answer after saving the first full guide, even after closing Changes', async () => {
+  let saved = false;
+  const runResultBundle = vi.fn(async (sessionId: string, runId: string) =>
+    resultBundle({
+      sessionId,
+      runId,
+      sessionReview:
+        runId === 'run_1'
+          ? null
+          : {
+              check: null,
+              integration: null,
+              pullRequest: null,
+              guide: sessionId === session.sessionId && saved,
+            },
+    }),
+  );
+  const proofBrief = vi.fn(async () => briefView(saved ? { reviewGuide } : {}));
+  services({
+    runResultBundle,
+    proofBrief,
+    generateReviewGuide: async () => {
+      saved = true;
+      return reviewGuide;
+    },
+  });
+  function Answers() {
+    const answer = useRunResultBundle(session.sessionId, 'run_2');
+    useRunResultBundle('other', 'other_run');
+    useRunResultBundle(session.sessionId, 'run_1');
+    return <output>{String(answer.value?.sessionReview?.guide)}</output>;
+  }
+  const { container, rerender } = await render(
+    <>
+      <Answers />
+      <ProofBriefPanel session={session} />
+    </>,
+  );
+  const guided = () => textOf(container.querySelector('output'));
+  expect(guided()).toBe('false');
+  expect(runResultBundle.mock.calls.map(([, id]) => id).sort()).toEqual([
+    'other_run',
+    'run_1',
+    'run_2',
+  ]);
+  runResultBundle.mockClear();
+  await click(guideButton(container, 'Generate review guide'));
+  expect(textOf(container)).toContain('Read the parser');
+  await rerender(<Answers />);
+  expect(guided()).toBe('true');
+  expect(proofBrief).toHaveBeenCalledTimes(2);
+  expect(runResultBundle).toHaveBeenCalledExactlyOnceWith(session.sessionId, 'run_2');
+});
+
+it('keeps a late guide save in its own workspace when session and answer IDs match', async () => {
+  const saving = Promise.withResolvers<typeof reviewGuide>();
+  const answer = (guideFiles: number) =>
+    resultBundle({
+      sessionReview: { check: null, integration: null, pullRequest: null, guideFiles },
+    });
+  services({
+    generateReviewGuide: () => saving.promise,
+    runResultBundle: async () => answer(5),
+  });
+  fixture.services.workspaceId = 'first';
+  function Screen() {
+    const result = useRunResultBundle(session.sessionId, 'run_2');
+    return (
+      <>
+        <output>{result.value?.sessionReview?.guideFiles}</output>
+        <ProofBriefPanel session={session} />
+      </>
+    );
+  }
+  const { container, rerender } = await render(<Screen />);
+  const files = () => textOf(container.querySelector('output'));
+  expect(files()).toBe('5');
+  await click(guideButton(container, 'Generate review guide'));
+  const otherAnswer = vi.fn(async () => answer(2));
+  const other = services({ runResultBundle: otherAnswer });
+  fixture.services.workspaceId = 'second';
+  await rerender(<Screen />);
+  await act(async () => saving.resolve(reviewGuide));
+  expect(files()).toBe('2');
+  expect(textOf(container)).not.toContain('Read the parser');
+  expect(otherAnswer).toHaveBeenCalledTimes(1);
+  expect(other.proofBrief).toHaveBeenCalledTimes(1);
+});
 
 it('changes just the AI scope and opens uncovered files within the same range', async () => {
   const full = {
@@ -792,7 +919,7 @@ it('changes just the AI scope and opens uncovered files within the same range', 
     return delta;
   });
   services({ proofBrief, generateReviewGuide });
-  const { container } = await render(<ProofBriefPanel session={session} />);
+  const { container, anchorBrief } = await render(<ProofBriefPanel session={session} />);
   expect(textOf(container)).toContain('Full summary');
   expect(textOf(container)).toContain('New token handling');
   expect(textOf(container)).toContain('Check empty input');
@@ -810,10 +937,9 @@ it('changes just the AI scope and opens uncovered files within the same range', 
   expect(
     container.querySelector('[data-testid="brief-review-guide"] details a')?.getAttribute('href'),
   ).toContain('scope=review');
-  await act(async () => anchorBrief('session', 'guide'));
+  await anchorBrief('session', 'guide');
   expect(textOf(container)).toContain('Full summary');
   expect(textOf(document.activeElement)).toBe('AI review guide');
-  anchorBrief('session', undefined);
 });
 
 it('marks only the viewed copy read after an explicit action and clears the delta choice', async () => {

@@ -183,6 +183,44 @@ function reviewWorkspace() {
   };
 }
 
+it('checks the working copy before opening the latest answer’s Brief', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenBrief, onOpenChanges } = await mount(api, vi.fn(), { latest: true });
+  const brief = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+  if (!brief) throw new Error('Missing Brief action');
+  api.changes.mockResolvedValueOnce({
+    from: 'a'.repeat(40),
+    to: 'c'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => brief.click());
+  expect(api.runResultBundle).toHaveBeenLastCalledWith('session', 'run_2', { scope: 'run' });
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'run', runId: 'run_2', file: 'src/notes/summary.md' },
+    expect.objectContaining({
+      notice: 'changed',
+      evidence: true,
+      checks: [bundleCheck('lint', 'pass')],
+    }),
+  );
+  expect(onOpenBrief).not.toHaveBeenCalled();
+  const target = wholeCopyPlan([]).target;
+  api.worktree.mockResolvedValueOnce({
+    ...target,
+    missing: false,
+    copyGeneration: target.copyGeneration + 1,
+  });
+  await act(async () => brief.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session' },
+    { sessionId: 'session', notice: 'replaced' },
+  );
+  expect(onOpenBrief).not.toHaveBeenCalled();
+  await act(async () => brief.click());
+  expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  expect(onOpenChanges).toHaveBeenCalledTimes(2);
+});
+
 it('compares the files on press, forgets a later edit once restored and names earlier changes separately', async () => {
   const api = reviewWorkspace();
   const { container, onOpenChanges } = await mount(api);
@@ -903,8 +941,8 @@ const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
 ];
 
-it('counts the changed lines beside the files and offers one way to them', async () => {
-  const { container } = await mount(
+it('offers Brief beside the file review without promising a guide for eligible files', async () => {
+  const { container, onOpenBrief, onOpenChanges } = await mount(
     server(async () =>
       resultBundle({
         verdict: evaluated,
@@ -916,7 +954,13 @@ it('counts the changed lines beside the files and offers one way to them', async
   );
   expect(line(container)?.textContent).toContain('+42 −7');
   const beside = [...(line(container)?.parentElement?.querySelectorAll('button') ?? [])];
-  expect(beside.map((button) => button.textContent).slice(1)).toEqual(['RunVerdict.review']);
+  expect(beside.map((button) => button.textContent).slice(1)).toEqual([
+    'RunResult.briefLabel',
+    'RunVerdict.review',
+  ]);
+  await act(async () => beside[1]?.click());
+  expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  expect(onOpenChanges).not.toHaveBeenCalled();
 });
 
 const conditions: WorkOutcome = {
@@ -996,7 +1040,9 @@ it('says a finished run’s result in one line and reads no plan until the perso
       },
     }),
   );
-  const { container, onOpenBrief, onOpenChanges } = await mount(workspaces);
+  const { container, onOpenBrief, onOpenChanges } = await mount(workspaces, vi.fn(), {
+    latest: true,
+  });
   expect(line(container)?.textContent).toBe(
     'Workbench.changeCount{"count":2}+42 −7·RunResult.checks.fail{"count":1}·Criteria.last{"verdict":"Artifact.verdict.revise"}',
   );
@@ -1655,12 +1701,18 @@ it('marks private comparison images in the completed run result', async () => {
 });
 
 it.each(['worktree', 'pr_review'] as const)(
-  'leaves the full guide to the opened latest %s result, also after a no-change check',
+  'opens the full guide from the collapsed latest %s result, also after a no-change check',
   async (source) => {
     const bundle = resultBundle({
       source,
       changes: { kind: 'snapshot', from: 'a', to: 'a', files: [] },
-      sessionReview: { check: null, integration: null, pullRequest: null, guideFiles: 3 },
+      sessionReview: {
+        check: null,
+        integration: null,
+        pullRequest: null,
+        guideFiles: 3,
+        guide: true,
+      },
     });
     const { container, onOpenBrief } = await mount(
       server(async () => bundle),
@@ -1669,20 +1721,45 @@ it.each(['worktree', 'pr_review'] as const)(
     );
     const guide = () =>
       container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
-    expect(guide()).toBeNull();
-    await open(container);
-    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
-    expect(guide()?.textContent).toContain('3');
+    expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
+    expect(guide()?.closest('button button')).toBeNull();
+    expect(guide()?.textContent).toBe(
+      source === 'pr_review' ? 'RunResult.guidePr' : 'RunResult.guideSession',
+    );
     await act(async () => guide()?.click());
     expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith('guide');
+    await open(container);
+    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
     const older = await mount(server(async () => bundle));
-    expect(older.container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
+    expect(
+      older.container.querySelector('[data-testid="run-result-brief"]')?.textContent,
+    ).toContain('RunResult.runEvidence');
     await open(older.container);
     expect(older.container.querySelector('[data-testid="run-result-brief"]')).not.toBeNull();
   },
 );
 
-it('keeps a plain expanded Brief action if the conversation has no guide comparison', async () => {
+it.each([0, 3])(
+  'opens the Brief itself when there are %i eligible files but no known saved guide',
+  async (guideFiles) => {
+    const { container, onOpenBrief } = await mount(
+      server(async () =>
+        resultBundle({
+          source: 'worktree',
+          sessionReview: { check: null, integration: null, pullRequest: null, guideFiles },
+        }),
+      ),
+      vi.fn(),
+      { latest: true },
+    );
+    const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+    expect(entry?.textContent).toBe('RunResult.briefLabel');
+    await act(async () => entry?.click());
+    expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  },
+);
+
+it('keeps a plain Brief action outside the disclosure if the conversation has no guide comparison', async () => {
   const { container } = await mount(
     server(async () =>
       resultBundle({
@@ -1693,11 +1770,10 @@ it('keeps a plain expanded Brief action if the conversation has no guide compari
     vi.fn(),
     { latest: true },
   );
-  expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
-  await open(container);
   expect(container.querySelector('[data-testid="run-result-brief"]')?.textContent).toContain(
-    'RunResult.openBrief',
+    'RunResult.briefLabel',
   );
+  expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
 });
 
 const ranCommand = (more: Partial<ObservedRunCommand> = {}): ObservedRunCommand => ({

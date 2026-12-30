@@ -105,6 +105,7 @@ export interface CheckExecution {
 }
 export const VerificationReport = z.strictObject({
   isolation: z.literal('linux-bwrap').optional(),
+  preparationRefusal: z.literal('preparation_isolation_unsupported').optional(),
   reason: VerificationReason.optional(),
   preparation: z
     .strictObject({

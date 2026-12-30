@@ -310,8 +310,10 @@ export class VerificationRunner {
       ensureActive();
       if (input.isolation && command.preparation) {
         failure = 'isolation_unconfirmed';
+        const preparationRefusal = 'preparation_isolation_unsupported';
+        report = { ...report, preparationRefusal };
         throw new PreparationRefusal(
-          'preparation_isolation_unsupported',
+          preparationRefusal,
           'Frozen installation is unavailable with Linux network isolation.',
         );
       }

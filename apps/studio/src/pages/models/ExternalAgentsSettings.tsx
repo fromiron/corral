@@ -22,7 +22,7 @@ import {
   Textarea,
 } from '@corral/react/components';
 import { ChevronRight } from '@corral/react/icons';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { failureText, useExternalAgents } from '../../workbench/automation.ts';
@@ -752,6 +752,7 @@ export function AgentRegisterFace({
   onRegister,
   onTyped,
   back,
+  submitLabel,
 }: {
   preset: AgentPreset;
   alternative?: ExistingConnection;
@@ -759,6 +760,7 @@ export function AgentRegisterFace({
   onRegister: (input: RegisterExternalAgent) => Promise<void>;
   onTyped: (typed: boolean) => void;
   back: ReactNode;
+  submitLabel?: string;
 }) {
   const t = useTranslations('ExternalAgents');
   const [text, setText] = useState('');
@@ -766,9 +768,11 @@ export function AgentRegisterFace({
   const [error, setError] = useState('');
   const chosen = presets.find((item) => item.preset === preset);
   const argv = chosen ? chosen.command : argvOf(text);
+  const submitting = useRef(false);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!argv.length || busy) return;
+    if (!argv.length || submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
@@ -780,6 +784,7 @@ export function AgentRegisterFace({
     } catch (failure) {
       setError(failureText(failure));
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
@@ -829,7 +834,7 @@ export function AgentRegisterFace({
       <div className="flex items-center justify-between gap-2">
         {back}
         <Button type="submit" variant="primary" loading={busy} disabled={!argv.length}>
-          {t('register')}
+          {submitLabel ?? t('register')}
         </Button>
       </div>
     </form>

@@ -4,7 +4,9 @@ import { type ReactNode, useId, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { type AssembledMessage, assembledMessages } from '../run/assembled-context.ts';
 import type { RequestInputs, RequestSkill } from '../run/request-inputs.ts';
+import type { TraceCall } from '../run/trace.ts';
 import type { TranscriptEntry } from '../run/transcript.ts';
+import { CopyTextButton } from './CopyTextButton.tsx';
 import { Badge, Button, Collapse, cn, DisclosureChevron, focusRing, fontWeights } from './index.ts';
 import { ReasoningLevelLabel, ReasoningSummary } from './ReasoningSummary.tsx';
 import { useReleasedWords } from './RunObservation.tsx';
@@ -297,7 +299,7 @@ export function RequestCarried({
   const t = useTranslations('RequestInputs');
   const tt = useTranslations('Transcript');
   const later = inputs.changed !== null;
-  const { request, role, criteria, directives } = inputs.instructions;
+  const { request, role, criteria, directives, project } = inputs.instructions;
   const { material } = inputs;
   const toolNames = [...new Set(material.toolResults.map((tool) => tool.name))];
   const hasMaterial =
@@ -310,7 +312,8 @@ export function RequestCarried({
   return (
     <div className="flex flex-col gap-3 text-caption">
       {inputs.changed ? <Changed inputs={inputs} t={t} /> : null}
-      {request || role || criteria || directives.length ? (
+      {inputs.comparison ? <TokenChanges comparison={inputs.comparison} /> : null}
+      {request || role || criteria || directives.length || project ? (
         <Group label={t('group.instructions')}>
           {directives.map((directive) => (
             <Row
@@ -340,6 +343,7 @@ export function RequestCarried({
           {role ? (
             <Row quiet={later} name={t('role')} state={bytes(role.bytes)} body={role.text} />
           ) : null}
+          {project ? <ProjectFile inputs={inputs} /> : null}
           {criteria ? (
             criteria.changed ? (
               <Row quiet={later} name={t('criteriaChanged')} />
@@ -421,6 +425,7 @@ export function RequestCarried({
           ) : null}
         </Group>
       ) : null}
+      <ToolOutputs requests={[inputs]} />
       {inputs.corral.length ? (
         <Group label={t('group.corral')}>
           <Row
@@ -456,6 +461,151 @@ export function RequestCarried({
   );
 }
 
+export function TraceRequestEvidence({
+  requests,
+  call,
+}: {
+  requests: readonly RequestInputs[];
+  call: Pick<TraceCall, 'kind' | 'callId'>;
+}) {
+  const t = useTranslations('RequestInputs');
+  if (call.kind === 'tool') return <ToolOutputs requests={requests} toolCallId={call.callId} />;
+  const inputs = requests.find((request) => request.modelCallId === call.callId);
+  if (!inputs?.recorded) return null;
+  return (
+    <>
+      {inputs.comparison ? <TokenChanges comparison={inputs.comparison} /> : null}
+      {inputs.instructions.project ? (
+        <Group label={t('group.instructions')}>
+          <ProjectFile inputs={inputs} />
+        </Group>
+      ) : null}
+      <ToolOutputs requests={[inputs]} />
+    </>
+  );
+}
+
+function ProjectFile({ inputs }: { inputs: RequestInputs }) {
+  const t = useTranslations('RequestInputs.project');
+  const file = inputs.instructions.project;
+  if (!file) return null;
+  return (
+    <Row
+      name={
+        <span className="wrap-anywhere">
+          {file.source}
+          {file.imported ? ` → ${file.imported}` : ''} · <code>{file.hash.slice(0, 12)}</code>
+        </span>
+      }
+      state={[
+        t('trusted'),
+        t('bytes', { count: file.bytes }),
+        file.estimatedTokens === undefined ? null : t('tokens', { count: file.estimatedTokens }),
+        inputs.sent ? null : t('assembled'),
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      body={
+        <div className="grid gap-1">
+          <div className="flex items-center gap-2">
+            <span>SHA-256</span>
+            <CopyTextButton label={t('copy')} text={file.hash} code />
+          </div>
+          <code className="min-w-0 select-all wrap-anywhere font-mono text-foreground">
+            {file.hash}
+          </code>
+          {file.estimatedTokens === undefined ? null : <p>{t('method')}</p>}
+        </div>
+      }
+    />
+  );
+}
+
+function ToolOutputs({
+  requests,
+  toolCallId,
+}: {
+  requests: readonly RequestInputs[];
+  toolCallId?: string;
+}) {
+  const t = useTranslations('RequestInputs.toolOutput');
+  const requestLabel = useTranslations('Transcript');
+  const outputs = requests.flatMap(({ no, toolOutputs }) =>
+    toolOutputs
+      .filter((output) => !toolCallId || output.toolCallId === toolCallId)
+      .map((output) => ({ no, output })),
+  );
+  const [first, ...others] = outputs;
+  if (!first) return null;
+  const item = ({ no, output }: (typeof outputs)[number]) => (
+    <li key={`${no}:${output.toolCallId}`} className="grid min-w-0 gap-0.5 wrap-anywhere">
+      <p>
+        {toolCallId ? requestLabel('request', { no }) : output.name} · {t(output.kind)}
+      </p>
+      <p className="tabular-nums">
+        {t('size', { before: output.originalBytes, after: output.projectedBytes })}
+      </p>
+      <p className="text-muted-foreground">
+        <code>read_artifact · {output.toolCallId}</code>
+        {toolCallId ? ` · ${output.resultRef}` : null}
+      </p>
+    </li>
+  );
+  return (
+    <Group label={t('title')}>
+      {item(first)}
+      {others.length ? (
+        <Row
+          name={t(toolCallId ? 'moreRequests' : 'moreResults', { count: others.length })}
+          body={<ul className="grid gap-2">{others.map(item)}</ul>}
+        />
+      ) : null}
+    </Group>
+  );
+}
+
+function TokenChanges({ comparison }: { comparison: NonNullable<RequestInputs['comparison']> }) {
+  const t = useTranslations('RequestInputs.comparison');
+  const format = useFormatter();
+  const { estimated, reported, previousNo, compacted } = comparison;
+  const { total, ...parts } = estimated;
+  const title = t('title', { no: previousNo });
+  const group = (label: string, values: typeof estimated | typeof reported) => (
+    // biome-ignore lint/a11y/useSemanticElements: These are read-only counts, not form fields.
+    <div role="group" aria-label={label} className="grid min-w-0 gap-1">
+      <h5 className="text-muted-foreground">{label}</h5>
+      <dl className="grid gap-0.5">
+        {Object.entries(values).map(([key, value]) => (
+          <div key={key} className="flex flex-wrap justify-between gap-x-2">
+            <dt>{t(key as keyof typeof estimated | keyof typeof reported)}</dt>
+            <dd className="ml-auto text-right tabular-nums">
+              {value === 0
+                ? key === 'total'
+                  ? '0'
+                  : t('sameSize')
+                : `${value < 0 ? '−' : '+'}${format.number(Math.abs(value))}`}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+  return (
+    <section aria-label={title} className="grid min-w-0 gap-2 text-caption">
+      <h4 style={{ fontVariationSettings: fontWeights.semibold }}>{title}</h4>
+      {compacted ? <p>{t('compacted')}</p> : null}
+      {Object.keys(parts).length ? group(t('estimated'), { ...parts, total }) : null}
+      {parts.addedMessages && parts.removedMessages ? (
+        <p className="text-muted-foreground">{t('edited')}</p>
+      ) : null}
+      {Object.keys(reported).length ? group(t('reported'), reported) : null}
+      {reported.cached !== undefined || reported.cacheWrite !== undefined ? (
+        <p className="text-muted-foreground">{t('cacheNote')}</p>
+      ) : null}
+    </section>
+  );
+}
+
 function Changed({ inputs, t }: { inputs: RequestInputs; t: Text }) {
   const changed = inputs.changed;
   if (!changed) return null;
@@ -468,7 +618,9 @@ function Changed({ inputs, t }: { inputs: RequestInputs; t: Text }) {
     inputs.fresh.versions.length
       ? t('changed.versions', { count: inputs.fresh.versions.length })
       : null,
-    changed.messagesDelta ? t('changed.messages', { delta: signed(changed.messagesDelta) }) : null,
+    !inputs.comparison && changed.messagesDelta
+      ? t('changed.messages', { delta: signed(changed.messagesDelta) })
+      : null,
     ...changed.sections.map((name) =>
       t('changed.section', {
         name: SECTION_NAMES.has(name)
@@ -477,23 +629,27 @@ function Changed({ inputs, t }: { inputs: RequestInputs; t: Text }) {
             ? t('role')
             : name === 'skills'
               ? t('skillList')
-              : name,
+              : name === 'corral_project_instructions'
+                ? t('project.trusted')
+                : name,
       }),
     ),
   ].filter((part): part is string => part !== null);
+  if (!parts.length && (inputs.comparison || changed.messagesDelta === null)) return null;
+  const no = changed.previousNo ?? inputs.no - 1;
   return (
     <p data-request-changed className="text-foreground">
       {parts.length
-        ? t('changed.line', { no: inputs.no - 1, parts: parts.join(' · ') })
-        : t('changed.none', { no: inputs.no - 1 })}
+        ? t('changed.line', { no, parts: parts.join(' · ') })
+        : t('changed.none', { no })}
     </p>
   );
 }
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section aria-label={label} className="flex flex-wrap gap-x-3 gap-y-1">
-      <h4 className="w-28 shrink-0 whitespace-nowrap text-muted-foreground">{label}</h4>
+    <section aria-label={label} className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-caption">
+      <h4 className="w-28 max-w-full shrink-0 text-muted-foreground">{label}</h4>
       <ul className="flex min-w-[min(100%,14rem)] flex-1 flex-col gap-1">{children}</ul>
     </section>
   );
@@ -636,6 +792,7 @@ function SkillRow({
 
 function Size({ inputs, t }: { inputs: RequestInputs; t: Text }) {
   const w = useTranslations('Widgets');
+  const format = useFormatter();
   const { usage, stage, assembledBytes, sentBytes, provider } = inputs.size;
   const whole = usage?.coverage === 'request' && usage.completeness === 'complete';
   const parts = (usage?.parts.filter((part) => part.tokens > 0) ?? []).toSorted(
@@ -646,6 +803,7 @@ function Size({ inputs, t }: { inputs: RequestInputs; t: Text }) {
     <>
       {whole && total > 0 ? (
         <li className="flex flex-col gap-1.5 pt-0.5">
+          <span className="text-muted-foreground">{w('measurementFull')}</span>
           <span aria-hidden className="flex h-1.5 max-w-80 gap-px overflow-hidden rounded-full">
             {parts.map((part) => (
               <span
@@ -678,10 +836,12 @@ function Size({ inputs, t }: { inputs: RequestInputs; t: Text }) {
       <li className="flex flex-wrap gap-x-3 text-muted-foreground tabular-nums">
         {provider?.inputTokens == null ? null : (
           <span>
-            {t('provider', {
-              count: kilo(provider.inputTokens),
-              cached: kilo(provider.cachedInputTokens ?? 0),
-            })}
+            {provider.cachedInputTokens == null || provider.cachedInputTokens > provider.inputTokens
+              ? t('providerInput', { count: format.number(provider.inputTokens) })
+              : t('provider', {
+                  count: format.number(provider.inputTokens),
+                  cached: format.number(provider.cachedInputTokens),
+                })}
           </span>
         )}
         {assembledBytes === null ? null : (

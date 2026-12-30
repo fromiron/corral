@@ -74,8 +74,11 @@
     border-bottom: 1px solid var(--border);
     padding-block: 16px;
   }
-  [data-settings-match] {
+  [data-settings-match]:not(:has(:focus)) {
     @apply focus-ring;
+  }
+  section[data-settings-match]:not(:has(:focus)) {
+    @apply focus-ring-outside;
   }
   .settings-row:last-child {
     border-bottom: 0;

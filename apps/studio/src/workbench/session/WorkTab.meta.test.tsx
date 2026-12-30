@@ -165,12 +165,12 @@ async function show(
     root.unmount();
     container.remove();
   });
-  const redraw = () =>
+  const redraw = (next = entries) =>
     act(async () =>
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
           <WorkTab
-            session={session(entries)}
+            session={session(next)}
             runs={[]}
             active={null}
             liveRunId={null}
@@ -258,12 +258,13 @@ it('keeps a search-selected parent message pending until its row mounts and rece
   const between = Array.from({ length: 30 }, (_, index) =>
     entry(`between-${index}`, { intent: 'next', runId: null }),
   );
-  const { container } = await show([
+  const initial = [
     entry('m1', { intent: 'next', runId: 'run_one' }),
     entry('origin', { intent: 'next', runId: 'run_origin' }),
-    ...between,
-    entry('m2', { intent: 'next', runId: 'run_two' }),
-  ]);
+  ];
+  const { container, redraw } = await show(initial);
+  expect(readDelegationReturn('session_meta')).toEqual(departure);
+  await redraw([...initial, ...between, entry('m2', { intent: 'next', runId: 'run_two' })]);
   const row = () => container.querySelector('[data-chat-item="m2"]');
   expect(row()).toBeNull();
   expect(readDelegationReturn('session_meta')).toEqual(departure);

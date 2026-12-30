@@ -38,17 +38,36 @@ const EMPTY = shape(EMPTY_PANEL);
 const memoryOf = { tabs: [files, run('run_1')], selected: 'run:run_1' as const, open: true };
 
 describe('opening tabs (여는 길)', () => {
-  it('opens explicit Review addresses on a narrow screen without restoring drawers for ordinary history', () => {
-    const review = { panel: 'changes', review: true } as const;
-    const closedMemory = { ...memoryOf, open: false };
-    const presentation = (event: PanelEvent) =>
-      reducePanel(EMPTY_PANEL, event, narrow()).state.presentation;
-    expect(presentation(enter(review, closedMemory, 'address'))).toBe('drawer');
-    expect(presentation({ type: 'follow', search: review, source: 'outside' })).toBe('drawer');
-    expect(presentation(enter(review, closedMemory, 'history'))).toBe('withdrawn');
-    expect(presentation({ type: 'history', search: review })).toBe('withdrawn');
-    expect(presentation(enter({ panel: 'changes' }, closedMemory, 'address'))).toBe('withdrawn');
-    expect(presentation(enter({}, memoryOf, 'address'))).toBe('withdrawn');
+  it.each([{ review: true }, { brief: true }] as const)(
+    'opens explicit Changes addresses on a narrow screen without restoring drawers for history: %j',
+    (destination) => {
+      const review = { panel: 'changes', ...destination } as const;
+      const closedMemory = { ...memoryOf, open: false };
+      const presentation = (event: PanelEvent) =>
+        reducePanel(EMPTY_PANEL, event, narrow()).state.presentation;
+      expect(presentation(enter(review, closedMemory, 'address'))).toBe('drawer');
+      expect(presentation({ type: 'follow', search: review, source: 'outside' })).toBe('drawer');
+      expect(presentation(enter(review, closedMemory, 'history'))).toBe('withdrawn');
+      expect(presentation({ type: 'history', search: review })).toBe('withdrawn');
+      expect(presentation(enter({ panel: 'changes' }, closedMemory, 'address'))).toBe('withdrawn');
+      expect(presentation(enter({}, memoryOf, 'address'))).toBe('withdrawn');
+    },
+  );
+
+  it('reveals an explicit completion record on narrow screens, but leaves history withdrawn', () => {
+    const search = { panel: 'run', view: 'run', run: 'run_1' } as const;
+    for (const event of [
+      enter(search, memoryOf, 'address'),
+      { type: 'follow', search, source: 'outside' } as const,
+    ]) {
+      expect(reducePanel(EMPTY_PANEL, event, narrow()).state).toMatchObject({
+        selected: 'run:run_1',
+        presentation: 'drawer',
+      });
+    }
+    expect(
+      reducePanel(EMPTY_PANEL, enter(search, memoryOf, 'history'), narrow()).state.presentation,
+    ).toBe('withdrawn');
   });
 
   it('opens a closed tab at the right end and selects it', () => {

@@ -8,7 +8,9 @@ export function registerExternalAgents(
 ) {
   const path = '/api/v1/external-agents';
   type Params = { Params: { agentId: string } };
-  app.get(path, () => registry.list());
+  app.get<{ Querystring: { onPath?: string } }>(path, (req) =>
+    registry.list(req.query.onPath === '1'),
+  );
   app.post(path, (req, reply) => respond(reply, () => registry.register(req.body)));
   app.get(`${path}/registry`, (_req, reply) => respond(reply, () => registry.listRegistry()));
   app.post(`${path}/registry/install`, (req, reply) =>

@@ -42,6 +42,7 @@ import {
   DESKTOP_COMMANDS,
   desktopAccelerators,
   desktopCommand,
+  desktopViews,
   notificationText,
   recentWorkspaces,
   themeColors,
@@ -53,12 +54,22 @@ it('the menu sends only known command names to the page', () => {
     expect(desktopCommand(value)).toBeNull();
 });
 
+it('only exposes the registered conversation views to the menu', () => {
+  expect(desktopViews(undefined).size).toBe(0);
+  expect([...desktopViews(['panel:changes', 'view.brief', 'panel:checks', 'panel:trace'])]).toEqual(
+    ['panel:changes', 'view.brief', 'panel:checks', 'panel:trace'],
+  );
+  for (const value of ['view.brief', ['settings'], ['panel:changes', 42], ['session:delete']])
+    expect(() => desktopViews(value)).toThrow();
+});
+
 it('native shortcuts cannot bind unknown commands, edit keys or duplicate chords', () => {
   expect(desktopAccelerators({ palette: { mod: true, shift: true, key: 'k' } })).toEqual({
     palette: 'CommandOrControl+Shift+K',
   });
   expect(desktopAccelerators({})).toEqual({});
   for (const value of [
+    { 'panel:checks': { mod: true, key: 'y' } },
     { quit: { mod: true, key: 'b' } },
     { palette: { key: 'k' } },
     { palette: { mod: true, key: 'q' } },
@@ -79,6 +90,7 @@ it("the studio's whole default map reaches the native menu; a chord the menu can
     'session.next': 'CommandOrControl+Shift+]',
     'view.sidebar': 'CommandOrControl+B',
     'view.panel': 'CommandOrControl+Alt+B',
+    'view.brief': 'CommandOrControl+Alt+E',
     'composer.focus': 'CommandOrControl+L',
     settings: 'CommandOrControl+,',
     'nav.back': 'CommandOrControl+[',
@@ -226,9 +238,20 @@ it('refuses finished-result identities as native notification targets', async ()
 it('accepts only a session and exactly one Run or refused meeting question for completion clicks', () => {
   const target = { kind: 'completion', sessionId: 'session_1', runId: 'run_2' };
   expect(notificationTarget(target)).toEqual(target);
+  const brief = { ...target, destination: 'brief' };
+  expect(notificationTarget(brief)).toEqual(brief);
   const refused = { ...target, runId: null, roundId: 'round_1' };
   expect(notificationTarget(refused)).toEqual(refused);
   for (const value of [
+    { ...refused, destination: 'brief' },
+    { ...brief, kind: 'decision' },
+    { ...brief, runId: null, kind: 'uncertain_write' },
+    { ...brief, runId: null, kind: 'uncertain_terminal', terminalId: 'pty_1' },
+    { ...brief, destination: 'https://example.com' },
+    { ...brief, destination: undefined },
+    { ...brief, destination: 'latest' },
+    { ...brief, reviewId: 'run_3' },
+    { ...brief, runId: '../other' },
     { ...refused, kind: 'decision' },
     { ...refused, terminalId: 'other' },
     { ...refused, roundId: '/private/folder' },

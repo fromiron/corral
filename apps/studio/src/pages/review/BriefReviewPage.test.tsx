@@ -39,6 +39,8 @@ function services() {
     proofBrief: vi.fn(async () =>
       briefView({ visualCompare: visualBlock({ provenance: unavailable('not_run') }) }),
     ),
+    changes: vi.fn(async () => null),
+    gitStatus: vi.fn(async () => null),
     verifications: vi.fn(async () => []),
     proofCaptureImageUrl: (_: string, captureId: string) => `/captures/${captureId}.png`,
     captureProofBrief: vi.fn(async () => ({})),
@@ -80,11 +82,11 @@ async function show(worktree: boolean) {
   return { ...view, crumbs, actions };
 }
 
-const linkTo = (scope: Element | null, label: string) =>
-  [...(scope?.querySelectorAll('a') ?? [])]
-    .find((link) => textOf(link) === label)
-    ?.getAttribute('href')
-    ?.split('?')[0];
+function linkTo(scope: Element | null, label: string) {
+  const link = [...(scope?.querySelectorAll('a') ?? [])].find((a) => textOf(a) === label);
+  if (!link) throw new Error(`Missing link to ${label}`);
+  return new URL(link.href);
+}
 
 it('reads the conversation and whether it has a worktree', async () => {
   const worktree = vi.fn(async () => ({ missing: false }));
@@ -126,14 +128,17 @@ it('says there is no Brief without a worktree and leads back to the conversation
   const { container } = await show(false);
   const empty = container.querySelector('[data-slot="empty-state"]');
   expect(textOf(empty?.querySelector('b'))).toBe(messages.ProofBrief.noWorktree);
-  expect(linkTo(empty, messages.ProofBrief.openConversation)).toBe('/sessions/session');
+  expect(linkTo(empty, messages.ProofBrief.openConversation).pathname).toBe('/sessions/session');
   expect(container.querySelector('[data-testid="proof-brief"]')).toBeNull();
 });
 
 it('reads the Brief alone in the page frame, with no capture or setup action', async () => {
   const workspaces = services();
   const { container, crumbs, actions } = await show(true);
-  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en');
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
   expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
   const visual = container.querySelector('[data-testid="brief-visual"]');
   expect(visual?.querySelector('[data-testid="unavailable-visual"]')).not.toBeNull();
@@ -143,7 +148,63 @@ it('reads the Brief alone in the page frame, with no capture or setup action', a
   expect(textOf(crumbs.querySelector('[data-testid="review-session-title"]'))).toBe(
     'Tighten the parser',
   );
-  expect(linkTo(actions, messages.ProofBrief.openConversation)).toBe('/sessions/session');
+  expect(document.activeElement).toBe(container.querySelector('[data-slot="page-title"]'));
+  const back = linkTo(actions, messages.ProofBrief.backToChanges);
+  expect(back.pathname).toBe('/sessions/session');
+  expect(Object.fromEntries(back.searchParams)).toEqual({ panel: 'changes', brief: 'true' });
+  expect(container.querySelector('[data-testid="brief-decision"]')).toBeNull();
+  expect(container.querySelector('[data-testid="review-decision"]')).toBeNull();
+  expect(textOf(container)).not.toContain(messages.ProofBrief.readOnly);
+  expect(workspaces.decisions).not.toHaveBeenCalled();
+  expect(workspaces.verifications).not.toHaveBeenCalled();
+  expect(workspaces.gitStatus).not.toHaveBeenCalled();
+  expect(workspaces.changes).not.toHaveBeenCalled();
+  expect((fixture.services.transport as { listRuns: unknown }).listRuns).not.toHaveBeenCalled();
+});
+
+it('links the files in the read-only comparison without asking Git to pin a second snapshot', async () => {
+  const workspaces = services();
+  const result = {
+    ...briefView(),
+    details: {
+      workingHead: HEAD,
+      reports: [],
+      scenarios: [],
+      files: [
+        {
+          path: 'src/reader.ts',
+          status: 'modified',
+          additions: 2,
+          deletions: 1,
+          binary: false,
+          provenance: 'external_observed',
+          beforeBlob: 'a',
+          afterBlob: 'b',
+        },
+      ],
+    },
+  };
+  workspaces.proofBrief.mockResolvedValue(result);
+  const { container } = await show(true);
+  const link = container.querySelector<HTMLAnchorElement>('a[data-review-file="src/reader.ts"]');
+  if (!link) throw new Error('Missing reader file link');
+  expect(link.pathname).toBe('/sessions/session');
+  expect(new URL(link.href).searchParams.get('file')).toBe('src/reader.ts');
+  expect(workspaces.changes).not.toHaveBeenCalled();
+});
+
+it('uses the request begun on entry only once and lets a failed reader retry', async () => {
+  const workspaces = services();
+  Object.assign(workspaces, { worktree: async () => ({ missing: false }) });
+  const repository = { getSession: async () => session };
+  workspaces.proofBrief.mockRejectedValueOnce(new Error('Offline'));
+  const entry = await loadBriefReview({ repository, workspaces } as never, 'session', 'en');
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
+  const { container } = await render(<BriefReview {...entry} />);
+  expect(textOf(container.querySelector('[role=alert]'))).toContain('Offline');
+  await click(container.querySelector('[role=alert] button'));
+  expect(container.querySelector('[data-testid=proof-brief]')).not.toBeNull();
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
 
 it('shows the saved review guide on the reader without a generation action', async () => {

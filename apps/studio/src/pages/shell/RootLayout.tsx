@@ -631,6 +631,7 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
                 </div>
               </div>
               <CommandLayer
+                inboxItems={sidebar.inboxItems}
                 runs={sidebar.runs}
                 sessions={sidebar.sessions}
                 projects={sidebar.projects}

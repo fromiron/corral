@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { useServices } from '../services.tsx';
 import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
+import { useSessionReviewVersion } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 export function useRunResultBundle(
@@ -7,12 +9,15 @@ export function useRunResultBundle(
   runId: string,
   revision: string | number = 0,
 ) {
-  const { workspaces } = useServices();
-  const checks = JSON.stringify([sessionId, runId]);
+  const { workspaces, workspaceId } = useServices();
+  const checks = JSON.stringify([workspaceId, sessionId, runId]);
   const turn = useCheckTurn(checks);
-  return useWorkspaceReading(
-    ['result-bundle', sessionId ?? '', runId],
-    `${revision}:${turn}`,
+  const [past, setPast] = useState<{ key: string; version: number } | null>(null);
+  const historical = past?.key === checks;
+  const review = useSessionReviewVersion(workspaces, historical ? null : sessionId);
+  const read = useWorkspaceReading(
+    ['result-bundle', checks],
+    `${revision}:${turn}:${historical ? past.version : review}`,
     () =>
       sessionId
         ? serverResult(workspaces?.runResultBundle?.(sessionId, runId)).then((bundle) => {
@@ -21,6 +26,11 @@ export function useRunResultBundle(
           })
         : Promise.resolve(null),
   );
+  if (read.state === 'ready' && read.value) {
+    if (read.value.sessionReview === null && !historical) setPast({ key: checks, version: review });
+    else if (read.value.sessionReview && historical) setPast(null);
+  }
+  return read;
 }
 
 export function useWholeCopyPlan(

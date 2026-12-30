@@ -81,6 +81,10 @@ export const DESKTOP_COMMANDS = [
   'session.next',
   'view.sidebar',
   'view.panel',
+  'view.brief',
+  'panel:changes',
+  'panel:checks',
+  'panel:trace',
   'settings',
   'composer.focus',
   'nav.back',
@@ -108,6 +112,23 @@ const PAGE_ONLY_SHORTCUTS = [
   'browser.annotate',
 ];
 
+const VIEW_COMMANDS: readonly DesktopCommand[] = [
+  'panel:changes',
+  'view.brief',
+  'panel:checks',
+  'panel:trace',
+];
+
+export function desktopViews(value: unknown = []): Set<DesktopCommand> {
+  if (
+    !Array.isArray(value) ||
+    value.length > VIEW_COMMANDS.length ||
+    !value.every((id) => VIEW_COMMANDS.includes(id))
+  )
+    throw new Error('Invalid session views');
+  return new Set(value);
+}
+
 /** Validate the renderer's command IDs/chords before they become native accelerators. */
 export function desktopAccelerators(value: unknown): Partial<Record<DesktopCommand, string>> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -115,7 +136,7 @@ export function desktopAccelerators(value: unknown): Partial<Record<DesktopComma
   const accelerators: Partial<Record<DesktopCommand, string>> = {};
   const seen = new Set<string>();
   for (const [id, raw] of Object.entries(value)) {
-    if (!desktopCommand(id) && !PAGE_ONLY_SHORTCUTS.includes(id))
+    if (id.startsWith('panel:') || (!desktopCommand(id) && !PAGE_ONLY_SHORTCUTS.includes(id)))
       throw new Error('Unknown shortcut command');
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
       throw new Error('Invalid shortcut chord');
@@ -204,18 +225,31 @@ export function notificationTarget(value: unknown): {
   runId: string | null;
   roundId?: string;
   terminalId?: string;
+  destination?: 'brief';
 } | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   if (
     Object.keys(value).some(
-      (key) => !['kind', 'sessionId', 'runId', 'terminalId', 'roundId'].includes(key),
+      (key) =>
+        !['kind', 'sessionId', 'runId', 'terminalId', 'roundId', 'destination'].includes(key),
     )
   )
     return null;
-  const { kind, sessionId, runId, terminalId, roundId } = value as Record<string, unknown>;
+  const { kind, sessionId, runId, terminalId, roundId, destination } = value as Record<
+    string,
+    unknown
+  >;
   const identifier = (id: unknown): id is string =>
     typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id);
   if (!identifier(sessionId) || typeof kind !== 'string') return null;
+  if (Object.hasOwn(value, 'destination'))
+    return kind === 'completion' &&
+      destination === 'brief' &&
+      identifier(runId) &&
+      !Object.hasOwn(value, 'terminalId') &&
+      !Object.hasOwn(value, 'roundId')
+      ? { kind, sessionId, runId, destination }
+      : null;
   if (Object.hasOwn(value, 'roundId'))
     return kind === 'completion' &&
       runId === null &&

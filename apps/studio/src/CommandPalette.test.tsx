@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { ApiError } from '@corral/client';
+import type { NeedsYouItem } from '@corral/contracts';
 import type { ProjectSummary, WorkSession } from '@corral/core';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -138,23 +139,26 @@ async function mount(
     await act(async () => root.unmount());
     container.remove();
   });
-  await act(async () => {
-    root.render(
-      <IntlProvider locale={locale} messages={catalogue} timeZone="UTC">
-        <Palette
-          onClose={() => {}}
-          onHelp={() => {}}
-          sessions={sessions}
-          projects={projects}
-          projectId="alpha"
-          {...props}
-        />
-      </IntlProvider>,
-    );
-  });
+  const redraw = async (next: Partial<ComponentProps<typeof Palette>>) =>
+    act(async () => {
+      root.render(
+        <IntlProvider locale={locale} messages={catalogue} timeZone="UTC">
+          <Palette
+            onClose={() => {}}
+            onHelp={() => {}}
+            sessions={sessions}
+            projects={projects}
+            projectId="alpha"
+            {...props}
+            {...next}
+          />
+        </IntlProvider>,
+      );
+    });
+  await redraw({});
   const dialog = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].at(-1);
   if (!dialog) throw new Error('Missing palette dialog');
-  return dialog;
+  return Object.assign(dialog, { redraw });
 }
 
 const options = (container: HTMLElement) =>
@@ -334,6 +338,98 @@ it.each([
 
 // workbench.md 대화 찾기: with nothing typed, the conversations this device used last come first,
 // by when each was last entered here or last changed, whichever is later.
+const waiting = (n: number): NeedsYouItem => ({
+  kind: 'decision',
+  projectId: 'alpha',
+  sessionId: 's' + n,
+  sessionTitle: 'Decision ' + n,
+  runId: 'r' + n,
+  since: `2026-11-0${n}T00:00:00.000Z`,
+  waits: ['approval'],
+  detail: null,
+});
+
+it('leads with three oldest pending decisions, the inbox, Brief, recent conversations and navigation', async () => {
+  const openBrief = vi.fn();
+  setCommands('session', [
+    { id: 'go:settings', title: 'Go to settings', group: 'Go to', run() {} },
+    {
+      id: 'session:blocked',
+      title: 'Cannot start',
+      group: 'Session',
+      disabled: true,
+      hint: 'No folder',
+      run() {},
+    },
+    { id: 'session:brief', title: 'Open Brief', group: 'Session', run: openBrief },
+  ]);
+  try {
+    const dialog = await mount({
+      inboxItems: [
+        waiting(4),
+        { ...waiting(1), projectId: 'beta', sessionTitle: 'Other project' },
+        waiting(3),
+        waiting(1),
+        waiting(2),
+      ],
+    });
+    const labels = options(dialog);
+    expect(labels.slice(0, 7)).toEqual([
+      expect.stringContaining('Decision 1'),
+      expect.stringContaining('Decision 2'),
+      expect.stringContaining('Decision 3'),
+      'Needs you',
+      'Open Brief',
+      expect.stringContaining('Release checklist'),
+      'Go to settings',
+    ]);
+    expect(labels.filter((label) => label?.includes('Decision'))).toHaveLength(3);
+    expect(labels.at(-1)).toContain('No folder');
+    await act(async () =>
+      dialog
+        .querySelector('input')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    );
+    expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 's1' },
+      search: { panel: 'run', view: 'run', run: 'r1', respond: true },
+    });
+    expect(openBrief).not.toHaveBeenCalled();
+  } finally {
+    setCommands('session', null);
+  }
+});
+
+it('holds the selected pending request through a live update and never activates a different run', async () => {
+  const dialog = await mount({ inboxItems: [waiting(3), waiting(2)] });
+  const input = dialog.querySelector<HTMLInputElement>('input[role=combobox]');
+  if (!input) throw new Error('Missing palette search');
+  const key = async (key: string) =>
+    act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+  await key('ArrowDown');
+  const selected = () =>
+    document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.textContent;
+  expect(selected()).toContain('Decision 3');
+  await dialog.redraw({ inboxItems: [waiting(1), waiting(2), waiting(3)] });
+  expect(selected()).toContain('Decision 3');
+  expect(options(dialog)[0]).toContain('Decision 2');
+  await dialog.redraw({ inboxItems: [waiting(1), waiting(2), { ...waiting(3), runId: 'other' }] });
+  await key('Enter');
+  expect(fixture.navigate).not.toHaveBeenCalled();
+  const type = async (query: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, query);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  await type('Release');
+  expect(options(dialog)[0]).toContain('Release checklist');
+  await type('');
+  expect(options(dialog)[0]).toContain('Decision 1');
+});
+
 it('lists recently visited or changed conversations first while nothing is typed', async () => {
   const at = (day: number) => `2026-11-${String(day).padStart(2, '0')}T00:00:00.000Z`;
   const used = [

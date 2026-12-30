@@ -4,13 +4,14 @@ import {
 } from '@corral/contracts';
 
 /** Same chars/4 heuristic as Pi 1.3.0 `estimateTokens`. CJK is often under-counted. */
-const tokensOf = (chars: number) => Math.ceil(chars / 4);
+export const tokensOf = (chars: number) => Math.ceil(chars / 4);
 
 export interface ContextProbe {
   category: ContextUsageSnapshot['parts'][number]['category'];
   text: string;
   /** A structural tool identity, never inferred from prompt text. */
   toolName?: string;
+  sourceToolCallId?: string;
 }
 
 export interface InspectOptions {
@@ -106,6 +107,19 @@ export function inspectContext(
         if (read.images) omissions.set('messages', 'unmeasured_image');
         if (read.unsupported) omissions.set('other', 'unsupported_payload');
         addText('messages', read.text);
+        if (
+          role === 'toolResult' &&
+          'details' in message &&
+          'isError' in message &&
+          message.isError === false
+        ) {
+          const details = message.details as
+            | { contextSource?: { toolCallId?: unknown } }
+            | undefined;
+          const id = details?.contextSource?.toolCallId;
+          const probe = probes.at(-1);
+          if (typeof id === 'string' && probe?.text === read.text) probe.sourceToolCallId = id;
+        }
       }
     }
 
@@ -226,6 +240,10 @@ export function reconcileContextUsage(
   usage: ContextUsageSnapshot,
   probes: readonly ContextProbe[],
   serializedPayload: string,
+  observe?: {
+    part: (category: Category, value: string, tokens: number) => void;
+    toolResult: (value: string) => void;
+  },
 ): ContextUsageSnapshot {
   if (usage.completeness === 'error') return usage;
   const buckets = new Map<Category, number>();
@@ -239,9 +257,13 @@ export function reconcileContextUsage(
     ['skills', 'memory_files', 'instructions'].includes(probe.category),
   );
   const add = (category: Category, text: string) => {
-    if (text) buckets.set(category, (buckets.get(category) ?? 0) + tokensOf(text.length));
+    if (!text) return;
+    const tokens = tokensOf(text.length);
+    buckets.set(category, (buckets.get(category) ?? 0) + tokens);
+    observe?.part(category, text, tokens);
   };
-  const text = (value: string, category: Category) => {
+  const text = (value: string, category: Category, toolResult = false) => {
+    if (toolResult) observe?.toolResult(value);
     actualTexts.push(value);
     partitionText(value, category, classified, add);
   };
@@ -265,8 +287,8 @@ export function reconcileContextUsage(
     if (name) actualTools.add(name);
     add(category, JSON.stringify(definition));
   };
-  const content = (value: unknown, category: Category) => {
-    if (typeof value === 'string') return text(value, category);
+  const content = (value: unknown, category: Category, toolResult = false) => {
+    if (typeof value === 'string') return text(value, category, toolResult);
     if (value == null) return;
     if (!Array.isArray(value)) return unsupported();
     for (const entry of value) {
@@ -280,7 +302,7 @@ export function reconcileContextUsage(
         typeof part.text === 'string' &&
         ['text', 'input_text', 'output_text', undefined].includes(part.type as string | undefined)
       )
-        text(part.text, category);
+        text(part.text, category, toolResult);
       else if (
         ['image', 'image_url', 'input_image'].includes(String(part.type)) ||
         part.inlineData ||
@@ -291,7 +313,7 @@ export function reconcileContextUsage(
       else if (part.type === 'thinking' && typeof part.thinking === 'string') {
         text(part.thinking, category);
         if (part.signature) unsupported();
-      } else if (part.type === 'tool_result') content(part.content, category);
+      } else if (part.type === 'tool_result') content(part.content, category, true);
       else if (part.type === 'tool_use')
         text(String(part.name) + JSON.stringify(part.input), category);
       else if (part.functionCall) text(JSON.stringify(part.functionCall), category);
@@ -299,6 +321,8 @@ export function reconcileContextUsage(
         const response = object(part.functionResponse);
         if (!response) unsupported();
         else {
+          const output = object(response.response)?.output;
+          if (typeof output === 'string') observe?.toolResult(output);
           text(JSON.stringify({ name: response.name, response: response.response }), category);
           if (response.parts) content(response.parts, category);
         }
@@ -327,12 +351,16 @@ export function reconcileContextUsage(
       if (message.type === 'function_call') {
         text(String(message.name) + String(message.arguments), category);
       } else if (message.type === 'function_call_output') {
-        content(message.output, category);
+        content(message.output, category, true);
       } else if (['additional_tools', 'tool_search_output'].includes(String(message.type))) {
         if (Array.isArray(message.tools)) message.tools.forEach(tool);
         else unsupported();
       } else if (message.content !== undefined || message.parts !== undefined) {
-        content(message.content ?? message.parts, category);
+        content(
+          message.content ?? message.parts,
+          category,
+          message.role === 'tool' || message.role === 'toolResult',
+        );
         if (Array.isArray(message.tool_calls))
           for (const call of message.tool_calls) {
             const fn = object(object(call)?.function);

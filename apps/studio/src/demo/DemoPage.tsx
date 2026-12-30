@@ -7,6 +7,9 @@ import { projectsChanged } from '../projects.ts';
 import { useServices } from '../services.tsx';
 import { newCommandId } from '../sessionActions.ts';
 import { prepareSessionScreen } from '../sessionPageEntry.ts';
+import { touchTarget } from '../workbench/CheckPreparation.tsx';
+import { DemoBrief } from './DemoBrief.tsx';
+import { EXAMPLE_FOLDER_PATH } from './examples.ts';
 
 export function DemoPage() {
   const t = useTranslations('Demo');
@@ -25,7 +28,7 @@ export function DemoPage() {
       const created = await repository.createSession({ projectId, title: text, autoTitle: true });
       if (!created.ok) throw new Error(created.message);
       const { sessionId } = created.session;
-      await workspaces.bind(projectId, 'demo://example-repo');
+      await workspaces.bind(projectId, EXAMPLE_FOLDER_PATH);
       await workspaces.createWorktree(sessionId);
       const commandId = newCommandId();
       const { runId, receipt } = await transport.startRun({
@@ -63,13 +66,17 @@ export function DemoPage() {
           <p className="text-body text-muted-foreground">{t('simulation')}</p>
           <p className="text-body">{t('example')}</p>
           <blockquote className="border-l-2 pl-4 text-body">{t('request')}</blockquote>
-          <Button
-            variant="primary"
-            disabled={pending || mode !== 'browser' || !workspaces}
-            onClick={() => void start()}
-          >
-            {t('start')}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              disabled={pending || mode !== 'browser' || !workspaces}
+              onClick={() => void start()}
+              className={touchTarget}
+            >
+              {t('start')}
+            </Button>
+            {mode === 'browser' ? <DemoBrief disabled={pending} /> : null}
+          </div>
           {error ? (
             <p role="alert" className="text-body text-destructive">
               {error}

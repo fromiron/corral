@@ -8,6 +8,8 @@ import { FRESH_TREE, treeState, updateTreeState } from '../../workbench/fileTree
 import { panelMemoryKey, serializePanelMemory } from '../../workbench/panel/memory.ts';
 import type { PanelTab, TabKey } from '../../workbench/panel/tabs.ts';
 import { planFile, resultBundle, wholeCopyPlan } from '../../workbench/runResult.fixture.ts';
+import { holdReview } from '../../workbench/runReview.ts';
+import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { briefView, criteriaBlock } from '../changes/brief/brief.fixture.tsx';
 import {
   createShellWorld,
@@ -2240,7 +2242,12 @@ async function checksThenReview() {
   expect(changesView()).toBe('review');
 }
 
-async function answerReview(replaced = false) {
+async function answerReview({
+  replaced = false,
+  setup = false,
+  scanned = false,
+  failedLink = false,
+} = {}) {
   const world = await createShellWorld({ folder: true, server: true });
   const { sessionId, projectId } = world;
   const first = await world.startRun();
@@ -2284,9 +2291,51 @@ async function answerReview(replaced = false) {
   if (!workspaces) throw new Error('Missing workspace fixture');
   const copy = await workspaces.worktree(sessionId);
   const target = { ...plan.target, projectId, sessionId };
+  const candidates = vi.fn(async () => ({
+    bindingId: target.bindingId,
+    checksRevision: 0,
+    packageManager: 'pnpm' as const,
+    candidates: [
+      { name: 'test', argv: ['pnpm', 'run', 'test'] },
+      { name: 'lint', argv: ['pnpm', 'run', 'lint'] },
+      { name: 'bad', argv: ['pnpm', 'run', 'oops\nNew = other'] },
+    ],
+  }));
+  const configure = vi.fn();
+  if (setup) {
+    const bound = await workspaces.binding(projectId);
+    Object.assign(workspaces, {
+      binding: async () => ({
+        ...bound,
+        projectId,
+        bindingId: target.bindingId,
+        checksRevision: 0,
+        verifyCommands: [],
+        path: 'project',
+        isGit: true,
+        missing: false,
+      }),
+      checkCandidates: candidates,
+      configure,
+    });
+  }
+  const scan = {
+    verdict: 'pass' as const,
+    files: 1,
+    errors: 0,
+    unsupported: 0,
+    rules: [],
+    findings: [],
+  };
+  const recordedAt = '2026-01-01T00:00:00Z';
   const current = { ...target, copyGeneration: replaced ? 2 : 1 };
   Object.assign(workspaces, {
-    worktree: async () => ({ ...copy, copyGeneration: current.copyGeneration }),
+    ...(failedLink ? { pullRequestPassive: async () => ({ kind: 'read_failed' }) } : {}),
+    worktree: async () => ({
+      ...copy,
+      ...(setup ? { bindingId: target.bindingId } : {}),
+      copyGeneration: current.copyGeneration,
+    }),
     runResultBundle: async (_id: string, runId: string) =>
       resultBundle({
         sessionId,
@@ -2296,7 +2345,7 @@ async function answerReview(replaced = false) {
         criteria: {
           versionId: runId,
           candidateVersionId: null,
-          rows: [entry(runId)],
+          rows: setup ? [{ ...entry(runId), isDefault: true }] : [entry(runId)],
           latestVerdict: null,
         },
         verdict: {
@@ -2318,6 +2367,34 @@ async function answerReview(replaced = false) {
         criteriaRef: { runId: last, versionId: last },
         latestVerdict: null,
         criteriaMatrix: criteriaBlock({ rows: [entry(last)] }),
+        ...(setup
+          ? {
+              checksCompare: {
+                kind: 'checks_compare',
+                rows: [],
+                ...(scanned
+                  ? {
+                      provenance: {
+                        kind: 'observed',
+                        sourceKind: 'structural_scan',
+                        sourceId: 'scan',
+                        recordedAt,
+                        tree: now,
+                      },
+                      structural: {
+                        sourceId: 'scan',
+                        baseTree: from,
+                        headTree: now,
+                        recordedAt,
+                        base: scan,
+                        head: scan,
+                        changes: { added: [], existing: [], resolved: [] },
+                      },
+                    }
+                  : { provenance: { kind: 'unavailable', reason: 'not_run' } }),
+              },
+            }
+          : {}),
       }),
     changes: async (_id: string, scope: { kind: string; runId?: string }) =>
       changes(scope.kind === 'run' && scope.runId === first),
@@ -2330,8 +2407,141 @@ async function answerReview(replaced = false) {
   const shell = await open(world, `/sessions/${sessionId}`);
   const answer = () => main()?.querySelector<HTMLElement>('[data-testid="run-result"]');
   await until(() => Boolean(answer()));
-  return { shell, first, answer };
+  const activateCompletion = async (runId: string) => {
+    const run = await (
+      workspaces.runResultBundle as (
+        session: string,
+        id: string,
+      ) => Promise<ReturnType<typeof resultBundle>>
+    )(sessionId, runId);
+    if (run.changes.kind !== 'snapshot') throw new Error('Expected a comparison');
+    const state = holdReview({
+      ...run,
+      evidence: true,
+      notice: null,
+      from: run.changes.from,
+      to: run.changes.to,
+    });
+    await act(async () => {
+      await shell.router.navigate({
+        to: '/sessions/$sessionId',
+        params: { sessionId },
+        search: { panel: 'changes', review: true, scope: 'run', runId } as never,
+        state: (prior) => ({ ...prior, ...state, corralEntry: 'outside' }),
+      });
+    });
+    await settle();
+  };
+  return {
+    shell,
+    first,
+    last,
+    answer,
+    workspaces,
+    sessionId,
+    candidates,
+    configure,
+    activateCompletion,
+  };
 }
+
+const briefHeading = () => side()?.querySelector<HTMLElement>('[data-testid="review-evidence"] h3');
+const lastBrief = () =>
+  [...(main()?.querySelectorAll<HTMLElement>('[data-testid="run-result-brief"]') ?? [])].at(-1);
+
+it('the desktop View menu opens the active session’s checks, changes and Brief', async () => {
+  desktopShell.commands = [];
+  const world = await createShellWorld({ server: true, folder: true });
+  giveCopy(world);
+  const shell = await open(world, `/sessions/${world.sessionId}`, NARROW);
+  for (const [id, panel] of [
+    ['panel:checks', 'checks'],
+    ['panel:changes', 'changes'],
+    ['view.brief', 'changes'],
+  ] as const) {
+    await act(async () => {
+      for (const listener of [...(desktopShell.commands ?? [])]) listener(id);
+    });
+    await settle();
+    expect(search(shell).panel).toBe(panel);
+    expect(!!search(shell).brief).toBe(id === 'view.brief');
+  }
+});
+
+it('keeps /review distinct and routes /brief to the same linked PR as the details card', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const copy = giveCopy(world);
+  Object.assign(world.services, {
+    automation: { prImages: async () => ({ originRepository: 'acme/widgets' }) },
+  });
+  const pullRequestPassive = vi.fn(async () => ({
+    kind: 'open',
+    branch: 'feature',
+    base: 'main',
+    head: 'a'.repeat(40),
+    pr: { number: 12, url: 'https://github.com/acme/widgets/pull/12', title: 'Fix' },
+  }));
+  Object.assign(copy, { pullRequestPassive });
+  const shell = await open(world, `/sessions/${world.sessionId}`, NARROW);
+  const commands = registeredCommands();
+  const command = commands.find((c) => c.slash === 'brief');
+  expect(command?.shortcutId).toBe('view.brief');
+  expect(command?.disabled).toBeFalsy();
+  expect(commands.find((c) => c.slash === 'review')?.id).toBe('session:review');
+  await act(async () => command?.run());
+  await settle();
+  expect(search(shell)).toMatchObject({
+    panel: 'pr',
+    repository: 'acme/widgets',
+    pr: 12,
+    prView: 'brief',
+  });
+  expect(presentation()).toBe('drawer');
+  expect(pullRequestPassive).toHaveBeenCalledTimes(1);
+});
+
+it('places focus beyond the drawer container at the Brief on a narrow direct link', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = giveCopy(world);
+  Object.assign(api, {
+    proofBrief: async () => briefView({ sessionId: world.sessionId }),
+    changes: async () => ({ files: [], from: 'a'.repeat(40), to: 'b'.repeat(40) }),
+    verifications: async () => [],
+    decisions: async () => [],
+  });
+  await open(world, `/sessions/${world.sessionId}?panel=changes&brief=true`, NARROW);
+  await until(() => !!briefHeading());
+  expect(presentation()).toBe('drawer');
+  expect(document.activeElement).toBe(briefHeading());
+});
+
+it('lands at the Brief once per explicit opening, including the same address', async () => {
+  const { shell } = await answerReview();
+  await press(lastBrief());
+  await until(() => !!briefHeading());
+  expect(search(shell)).toMatchObject({ panel: 'changes', brief: true });
+  expect(document.activeElement).toBe(briefHeading());
+  const checks = side()?.querySelector<HTMLElement>('[data-evidence="checks"] button');
+  await press(checks);
+  expect(document.activeElement).toBe(checks);
+  await press(lastBrief());
+  expect(document.activeElement).toBe(briefHeading());
+});
+
+it('keeps user focus when a pending Brief arrives after the user returned to the composer', async () => {
+  const { workspaces } = await answerReview();
+  const pending = Promise.withResolvers<ReturnType<typeof briefView>>();
+  const read = vi.fn(() => pending.promise);
+  Object.assign(workspaces, { proofBrief: read });
+  await press(lastBrief());
+  await until(() => read.mock.calls.length > 0);
+  expect(read).toHaveBeenCalled();
+  const input = composer()?.querySelector('textarea');
+  await act(async () => input?.focus());
+  await act(async () => pending.resolve(briefView()));
+  expect(briefHeading()).toBeTruthy();
+  expect(document.activeElement).toBe(input);
+});
 
 it('opens the old files with their criterion and restores current evidence on View all changes', async () => {
   const { shell, first, answer } = await answerReview();
@@ -2350,8 +2560,234 @@ it('opens the old files with their criterion and restores current evidence on Vi
   expect(side()?.textContent).not.toContain('Check checkout');
 });
 
+it('opens evidence from a completion in an active conversation and on repeated navigation to the same run', async () => {
+  const { first, activateCompletion } = await answerReview();
+  await activateCompletion(first);
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #1');
+  expect(document.activeElement).toBe(briefHeading());
+  await act(async () => composer()?.querySelector('textarea')?.focus());
+  await activateCompletion(first);
+  expect(document.activeElement).toBe(briefHeading());
+});
+
+async function checkFirstRunCriteria() {
+  const row = side()?.querySelector<HTMLElement>('[data-evidence="criteria"]');
+  await press(row?.querySelector<HTMLElement>('button[aria-expanded="false"]'));
+  expect(row?.textContent).toContain('Check checkout');
+  expect(row?.textContent).not.toContain('Check cart');
+}
+
+it('a cancelled PR lookup leaves the older answer’s evidence intact', async () => {
+  const { shell, first, answer } = await answerReview({ failedLink: true });
+  await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-brief"]'));
+  await until(() => briefHeading()?.textContent === 'Evidence from Run #1');
+  await press(lastBrief());
+  await until(() => !!buttons(messages.SessionDetails.localBrief).length);
+  const alert = buttons(messages.SessionDetails.localBrief)[0]?.closest('[role="alert"]');
+  await press(buttons(messages.Sessions.cancel, alert)[0]);
+  expect(search(shell)).toMatchObject({ scope: 'run', runId: first });
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #1');
+  await checkFirstRunCriteria();
+});
+
+it('restores each run’s recorded evidence across history between completion notifications', async () => {
+  const { shell, first, last, activateCompletion } = await answerReview();
+  await activateCompletion(first);
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #1');
+  await activateCompletion(last);
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #2');
+  const input = composer()?.querySelector('textarea');
+  await act(async () => input?.focus());
+  await back(shell);
+  expect(search(shell)).toMatchObject({ scope: 'run', runId: first });
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #1');
+  expect(document.activeElement).toBe(input);
+  await checkFirstRunCriteria();
+  await act(async () => input?.focus());
+  await act(async () => shell.history.forward());
+  await settle();
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #2');
+  expect(document.activeElement).toBe(input);
+  await press(lastBrief());
+  await until(() => search(shell).brief === true);
+  expect(search(shell).brief).toBe(true);
+  await back(shell);
+  expect(search(shell)).toMatchObject({ scope: 'run', runId: last });
+  expect(briefHeading()?.textContent).toBe('Evidence from Run #2');
+});
+
+it('proposes safe checks under only the latest changed answer and fills an unsaved, discardable draft', async () => {
+  const { candidates, configure } = await answerReview({ setup: true });
+  const rows = () => main()?.querySelectorAll('[data-testid="run-result-setup"]');
+  await until(() => rows()?.length === 1);
+  expect(rows()).toHaveLength(1);
+  const setup = rows()?.[0];
+  expect(setup?.closest('[data-testid=run-result]')).toBe(
+    lastBrief()?.closest('[data-testid=run-result]'),
+  );
+  expect(candidates).toHaveBeenCalledTimes(1);
+  const result = setup?.closest('[data-testid="run-result"]');
+  await press(result?.querySelector<HTMLElement>('[data-testid="run-result-line"]'));
+  expect(result?.querySelector('[data-testid="run-result-set-up-checks"]')).toBeNull();
+  await press(buttons('Set criteria for the next request', setup)[0]);
+  const dialog = () => document.querySelector('[role=dialog]');
+  await until(() => !!dialog()?.querySelector('textarea'));
+  expect(dialog()?.querySelector('textarea')?.value).toBe('');
+  expect(dialog()?.textContent).toContain('Applies from the next request.');
+  await press(buttons('Cancel', dialog())[0]);
+  await press(buttons('Review 2 suggested checks', setup)[0]);
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>('[data-settings-row=checks] textarea');
+  await until(() => !!field()?.value);
+  expect(field()?.value).toBe('test = pnpm run test\nlint = pnpm run lint');
+  const area = field();
+  if (!area) throw new Error('Missing check draft');
+  expect(area.value.slice(area.selectionStart, area.selectionEnd)).toBe('test = pnpm run test');
+  const group = area.closest('[data-settings-row=checks]');
+  expect(group?.querySelector('[role=status]')?.textContent).toContain(
+    'Added 2 checks from package.json. Not saved.',
+  );
+  expect(group?.querySelector('[role=switch][aria-checked=true]')).toBeNull();
+  await press(buttons('Discard draft', group)[0]);
+  expect(field()?.value).toBe('');
+  expect(group?.querySelector('[role=status]')).toBeNull();
+  expect(configure).not.toHaveBeenCalled();
+});
+
+it('keeps suggested checks available after the background structural scan finishes', async () => {
+  await answerReview({ setup: true, scanned: true });
+  const topbar = document.querySelector<HTMLElement>('[data-session-brief]');
+  await press(topbar);
+  await until(() => !!briefHeading());
+  expect(topbar?.getAttribute('aria-label')).toContain('Checks not configured');
+  expect(buttons('Review 2 suggested checks', side())).toHaveLength(1);
+  const toggle = side()?.querySelector<HTMLElement>(
+    '[data-evidence="checks"] button[aria-expanded]',
+  );
+  await press(toggle);
+  expect(side()?.querySelector('[data-testid="brief-checks"]')?.textContent).toContain(
+    'Structural checks',
+  );
+});
+
+it('offers the same unsaved suggestions in an unconfigured Brief and the empty Checks view', async () => {
+  const { candidates, configure } = await answerReview({ setup: true });
+  const api = document.querySelector<HTMLElement>('[data-session-brief]');
+  await press(api);
+  await until(() => !!briefHeading());
+  const entry = () => buttons('Review 2 suggested checks', side())[0];
+  await until(() => !!entry());
+  expect(entry()).toBeDefined();
+  expect(candidates).toHaveBeenCalledTimes(1);
+  await showChecks();
+  const link = () => side()?.querySelector<HTMLElement>('[data-testid=checks-empty] a');
+  await until(() => !!link());
+  expect(link()?.textContent).toContain('Review 2 suggested checks');
+  await press(link());
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>('[data-settings-row=checks] textarea');
+  await until(() => !!field()?.value);
+  expect(field()?.value).toBe('test = pnpm run test\nlint = pnpm run lint');
+  expect(configure).not.toHaveBeenCalled();
+});
+
+it('opens the Brief from the bar without requesting a hidden projection or reusing a failed refresh', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = giveCopy(world);
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(briefView({ sessionId: world.sessionId }))
+    .mockRejectedValueOnce(new Error('offline'));
+  Object.assign(api, {
+    proofBrief: read,
+    changes: async () => ({ files: [], from: 'a'.repeat(40), to: 'b'.repeat(40) }),
+    verifications: async () => [],
+  });
+  const shell = await open(world, `/sessions/${world.sessionId}`);
+  const button = () => document.querySelector<HTMLButtonElement>('[data-session-brief]');
+  await until(() => !!button());
+  expect(read).not.toHaveBeenCalled();
+  expect(button()?.getAttribute('aria-label')).toBe('Open Brief');
+  await press(button());
+  await until(() => !!briefHeading());
+  expect(document.activeElement).toBe(briefHeading());
+  expect(search(shell)).toMatchObject({ panel: 'changes', brief: true });
+  expect(button()?.getAttribute('aria-label')).toBe('Open Brief, Checks not configured');
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => readWorkspaceAgain());
+  await settle();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(button()?.getAttribute('aria-label')).toBe('Open Brief');
+});
+
+it('returning from the reader does not refresh unchanged PR links twice for a settled run', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const runId = await world.startRun();
+  await world.releaseReplies();
+  await world.runReaches(runId, ['succeeded']);
+  const api = giveCopy(world);
+  const passive = vi.fn(async () => ({ kind: 'hidden', reason: 'not_github' }));
+  const pullRequest = vi.fn(async () => ({ kind: 'hidden', reason: 'not_github' }));
+  Object.assign(api, {
+    pullRequestPassive: passive,
+    pullRequest,
+    proofBrief: async () => briefView({ sessionId: world.sessionId }),
+    changes: async () => ({ files: [], from: 'a'.repeat(40), to: 'b'.repeat(40) }),
+    verifications: async () => [],
+  });
+  const shell = await open(world, `/review/${world.sessionId}`);
+  await until(() => !!document.querySelector('[data-testid="proof-brief"]'));
+  await act(async () => {
+    await shell.router.navigate({
+      to: '/sessions/$sessionId',
+      params: { sessionId: world.sessionId },
+      search: { panel: 'changes', brief: true },
+    });
+  });
+  await until(() => !!briefHeading());
+  await settle();
+  expect(passive).toHaveBeenCalledTimes(1);
+  expect(pullRequest).toHaveBeenCalledTimes(1);
+});
+
+it('shares the live Brief between Changes and session details and invalidates on a new workspace version', async () => {
+  const world = await createShellWorld({ server: true, folder: true });
+  const api = giveCopy(world);
+  const proof = vi.fn(async () => briefView({ sessionId: world.sessionId }));
+  Object.assign(api, {
+    proofBrief: proof,
+    changes: async () => ({ files: [], from: 'a'.repeat(40), to: 'b'.repeat(40) }),
+    verifications: async () => [],
+    decisions: async () => [],
+  });
+  await open(world, `/sessions/${world.sessionId}?panel=changes&brief=true`);
+  await until(() => !!briefHeading());
+  await pressDetails();
+  await until(() => !!document.querySelector('[data-session-details] [data-details-brief]'));
+  expect(proof).toHaveBeenCalledTimes(1);
+  expect(proof).toHaveBeenCalledWith(world.sessionId, 'en', { readOnly: true });
+  await act(async () => readWorkspaceAgain());
+  await settle();
+  expect(proof).toHaveBeenCalledTimes(2);
+});
+
+it('opens a previous answer at that run’s evidence without expanding the answer', async () => {
+  const { shell, first, answer } = await answerReview();
+  await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-brief"]'));
+  await until(() => !!briefHeading());
+  expect(search(shell)).toMatchObject({
+    panel: 'changes',
+    review: true,
+    scope: 'run',
+    runId: first,
+  });
+  expect(side()?.querySelector('[data-review-file="checkout.ts"]')).not.toBeNull();
+  expect(side()?.querySelector('[data-review-file="cart.ts"]')).toBeNull();
+  expect(document.activeElement).toBe(briefHeading());
+});
+
 it('keeps the replacement warning and a current apply plan after Checks and Back', async () => {
-  const { answer } = await answerReview(true);
+  const { answer } = await answerReview({ replaced: true });
   await press(buttons(messages.RunVerdict.review, answer() ?? null)[0]);
   const apply = () => side()?.querySelector<HTMLButtonElement>('[data-testid="apply-original"]');
   await until(() => Boolean(apply()));

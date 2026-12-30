@@ -1,5 +1,10 @@
-import { ApiError, type FileChangeView, type VerificationResultView } from '@corral/client';
-import type { ProofBriefView, VisualScenarioConfig } from '@corral/contracts';
+import {
+  ApiError,
+  type BriefReportView,
+  type BriefScenarioView,
+  type FileChangeView,
+} from '@corral/client';
+import type { ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import {
   AnswerHostContext,
@@ -18,6 +23,8 @@ import { Link } from '@tanstack/react-router';
 import { lazy, type ReactElement, type ReactNode, Suspense, useContext, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import type { BriefAnchor } from '../../../workbench/briefAnchor.ts';
+import type { PreparedReader } from '../../../workbench/briefReading.ts';
+import { BriefSetup } from '../../../workbench/CheckSetup.tsx';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
@@ -26,11 +33,12 @@ import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
-import { noCriteria } from './BriefEvidence.tsx';
+import { noChecks, noCriteria } from './BriefEvidence.tsx';
+import { BriefFacts } from './BriefFacts.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
-import { useBriefSelection, useProofBrief } from './useProofBrief.tsx';
+import { noVisual, useBriefSelection, useProofBrief } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -103,6 +111,8 @@ export function ProofBrief({
   application,
   fileLink,
   anchor,
+  refreshFailed = false,
+  suggest = false,
   criteriaUnavailable,
   staleSaidBelow = false,
 }: {
@@ -112,10 +122,12 @@ export function ProofBrief({
   workingHead?: string | null | undefined;
   application?: 'applyReady' | 'applied' | null | undefined;
   fileLink?: ((path: string) => ReactElement) | undefined;
+  refreshFailed?: boolean;
+  suggest?: boolean;
   anchor?: BriefAnchor | null | undefined;
   criteriaUnavailable?: boolean;
-  reports?: ReadonlyMap<string, VerificationResultView>;
-  scenarios?: readonly VisualScenarioConfig[];
+  reports?: ReadonlyMap<string, BriefReportView>;
+  scenarios?: readonly BriefScenarioView[];
   imageUrl: (captureId: string) => string;
   onCapture?: (scenarioId: string, profileId?: string) => Promise<unknown>;
   onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
@@ -126,18 +138,9 @@ export function ProofBrief({
 }) {
   const { openFile } = useContext(AnswerHostContext);
   const t = useTranslations('ProofBrief');
-  const tc = useTranslations('Criteria');
   const te = useTranslations('ReviewEvidence');
-  const tv = useTranslations('Artifact.verdict');
   const verdict = useTranslations('RunVerdict');
-  const results = useTranslations('RunResult');
   const totalFiles = brief.guideContext?.totalFiles ?? files?.length;
-  const failing = brief.checksCompare.rows.filter(
-    ({ head }) =>
-      head.verdict === 'fail' &&
-      head.provenance.kind === 'observed' &&
-      head.provenance.tree === brief.headTree,
-  ).length;
   const checkSource = brief.checksCompare.provenance;
   const checkCommit =
     (checkSource.kind === 'observed' || checkSource.kind === 'stale') &&
@@ -158,22 +161,15 @@ export function ProofBrief({
       : shortTree(sha);
   const criteriaEmpty = noCriteria(brief);
   const visibleCriteria = shownCriteria(brief.criteriaMatrix.rows);
-  const checksEmpty =
-    !brief.checksCompare.rows.length &&
-    brief.checksCompare.provenance.kind === 'unavailable' &&
-    brief.checksCompare.provenance.reason === 'not_run';
-  const visualEmpty =
-    !brief.visualCompare.pairs.length &&
-    brief.visualCompare.provenance.kind === 'unavailable' &&
-    brief.visualCompare.provenance.reason === 'scenario_not_configured';
+  const checksEmpty = noChecks(brief);
+  const visualEmpty = noVisual(brief);
   const absent = [
-    criteriaEmpty && verdict('criteria'),
     checksEmpty && verdict('checks'),
+    criteriaEmpty && verdict('criteria'),
     visualEmpty && verdict('visual'),
   ].filter(Boolean);
   const remoteMoved = prComparisonDrift(brief) === 'prRemote';
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
-  const labels = useProvenanceLabels();
   const nothing =
     brief.baseTree === brief.headTree &&
     !brief.latestVerdict &&
@@ -186,7 +182,13 @@ export function ProofBrief({
       className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44"
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-background py-2">
-        <p data-testid="brief-change-summary" className="m-0 text-body" style={semibold}>
+        <h3
+          tabIndex={-1}
+          ref={anchor?.criterion === undefined && !anchor?.guide ? anchor?.reveal : undefined}
+          data-testid="brief-change-summary"
+          className="m-0 text-body"
+          style={semibold}
+        >
           {nothing
             ? t('noChanges')
             : totalFiles !== undefined
@@ -195,36 +197,19 @@ export function ProofBrief({
                 ? verdict('changed', { count: 0 })
                 : verdict('recorded')}
           {application ? ` · ${verdict(application)}` : null}
-          {failing ? (
-            <span className="text-destructive">
-              {' '}
-              · {results('checks.fail', { count: failing })}
-            </span>
-          ) : null}
-        </p>
+        </h3>
+        <BriefFacts
+          brief={brief}
+          failed={refreshFailed}
+          remoteMoved={remoteMoved ? staleEvidence : null}
+        />
         {nothing ? null : (
-          <>
-            <p data-testid="brief-verdict" className="m-0 text-caption">
-              {brief.latestVerdict
-                ? tc('last', { verdict: tv(brief.latestVerdict) })
-                : tc('notReviewed')}
-            </p>
-            <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground @max-[36rem]/brief:order-1 @max-[36rem]/brief:basis-full">
-              <span data-testid="brief-range" className="font-mono">
-                {t('range', { base: shortTree(brief.baseTree), head: shortTree(brief.headTree) })}
-              </span>
-              <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
+          <span className="inline-flex min-w-0 items-center gap-1 text-caption text-muted-foreground @max-[36rem]/brief:order-1 @max-[36rem]/brief:basis-full">
+            <span data-testid="brief-range" className="font-mono">
+              {t('range', { base: shortTree(brief.baseTree), head: shortTree(brief.headTree) })}
             </span>
-            <Provenance
-              provenance={brief.overallProvenance}
-              className="ms-auto"
-              labels={
-                remoteMoved && staleEvidence
-                  ? { ...labels, staleDetail: () => staleEvidence }
-                  : labels
-              }
-            />
-          </>
+            <CopyTextButton text={`${brief.baseTree} ${brief.headTree}`} code />
+          </span>
         )}
         {staleEvidence && !remoteMoved && !staleSaidBelow ? (
           <p
@@ -235,6 +220,40 @@ export function ProofBrief({
           </p>
         ) : null}
       </header>
+      {(!checksEmpty || brief.checksCompare.structural) && (
+        <ChecksCompare
+          block={brief.checksCompare}
+          baseTree={brief.baseTree}
+          headTree={brief.headTree}
+          {...(reports ? { reports } : {})}
+        />
+      )}
+      {criteriaUnavailable ? (
+        <p role="status" className="m-0 text-caption text-warning">
+          {te(visibleCriteria.length ? 'criteriaUnavailable' : 'criteriaUnavailableEmpty')}
+        </p>
+      ) : null}
+      {!criteriaEmpty && (
+        <CriteriaMatrix
+          block={{ ...brief.criteriaMatrix, rows: visibleCriteria }}
+          sessionId={brief.sessionId}
+          source={brief.criteriaSource}
+          {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
+          criterionActions={criterionActions}
+          anchor={anchor ?? null}
+        />
+      )}
+      {!visualEmpty && (
+        <VisualCompare
+          block={brief.visualCompare}
+          imageUrl={imageUrl}
+          onCapture={onCapture}
+          profiles={brief.authProfiles}
+          onForget={onForget}
+          setupAction={setupAction}
+          {...(scenarios ? { scenarios } : {})}
+        />
+      )}
       {!nothing &&
       (brief.reviewGuide ||
         brief.guideContext?.sinceRead?.reviewGuide ||
@@ -243,7 +262,7 @@ export function ProofBrief({
           key={brief.sessionId}
           brief={brief}
           actions={guideActions}
-          focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
+          focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
         />
       ) : null}
       {!nothing && (workingHead || haveCommit) ? (
@@ -262,46 +281,6 @@ export function ProofBrief({
           {!haveCommit && <p>{verdict('recordedTreeOnly')}</p>}
         </details>
       ) : null}
-      {!nothing && absent.length ? (
-        <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-          {verdict('unconfiguredGroups', { groups: absent.join(' · ') })}
-          {visualEmpty ? setupAction : null}
-        </div>
-      ) : null}
-      {criteriaUnavailable ? (
-        <p role="status" className="m-0 text-caption text-warning">
-          {te(visibleCriteria.length ? 'criteriaUnavailable' : 'criteriaUnavailableEmpty')}
-        </p>
-      ) : null}
-      {!criteriaEmpty && (
-        <CriteriaMatrix
-          block={{ ...brief.criteriaMatrix, rows: visibleCriteria }}
-          sessionId={brief.sessionId}
-          source={brief.criteriaSource}
-          {...(renderCriterionEnd ? { renderCriterionEnd } : {})}
-          criterionActions={criterionActions}
-          anchor={anchor ?? null}
-        />
-      )}
-      {!checksEmpty && (
-        <ChecksCompare
-          block={brief.checksCompare}
-          baseTree={brief.baseTree}
-          headTree={brief.headTree}
-          {...(reports ? { reports } : {})}
-        />
-      )}
-      {!visualEmpty && (
-        <VisualCompare
-          block={brief.visualCompare}
-          imageUrl={imageUrl}
-          onCapture={onCapture}
-          profiles={brief.authProfiles}
-          onForget={onForget}
-          setupAction={setupAction}
-          {...(scenarios ? { scenarios } : {})}
-        />
-      )}
       {files?.length && fileLink ? <ChangedFiles files={files} fileLink={fileLink} /> : null}
       {brief.extraBlocks.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-2">
@@ -327,6 +306,15 @@ export function ProofBrief({
           <ExternalTurns turns={brief.externalTurns} />
         </div>
       ) : null}
+      {!nothing && absent.length ? (
+        <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+          {verdict('unconfiguredGroups', { groups: absent.join(' · ') })}
+          {suggest && (checksEmpty || criteriaEmpty) ? (
+            <BriefSetup sessionId={brief.sessionId} checks={checksEmpty} criteria={criteriaEmpty} />
+          ) : null}
+          {visualEmpty ? setupAction : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -336,6 +324,7 @@ export function ProofBriefPanel({
   shown = true,
   copyChanged,
   frame = 'panel',
+  prepared,
   readOnly = false,
   prRefresh,
   fileLink,
@@ -345,15 +334,27 @@ export function ProofBriefPanel({
   shown?: boolean;
   copyChanged?: string | undefined;
   frame?: 'panel' | 'page';
+  prepared?: PreparedReader | undefined;
   readOnly?: boolean;
   prRefresh?: GuideActions['prRefresh'];
 }) {
   const t = useTranslations('ProofBrief');
   const tf = useTranslations('Files');
+  const te = useTranslations('ReviewEvidence');
   const harnessShown = useHarnessActionsShown();
-  const { binding, failed: folderFailed } = useBinding(session.projectId);
   const desk = frame === 'panel';
-  const reading = useProofBrief({ session, shown, copyChanged, desk, readOnly, prRefresh });
+  const { binding, failed: folderFailed } = useBinding(
+    desk && !readOnly ? session.projectId : null,
+  );
+  const reading = useProofBrief({
+    session,
+    shown,
+    copyChanged,
+    readOnly: readOnly || !desk,
+    prepared,
+    prRefresh,
+  });
+  const editable = desk && !readOnly && !!reading.current;
   const { read, again, brief, loaded } = reading;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const selection = useBriefSelection(
@@ -391,15 +392,17 @@ export function ProofBriefPanel({
             role="alert"
             className="flex flex-wrap items-center gap-2 text-body text-destructive"
           >
-            {t('readFailed', { message: read.message })}
-            <Button variant="tertiary" onClick={again}>
+            {te('previous')}
+            <Button variant="tertiary" aria-label={te('retryBrief')} onClick={again}>
               {tf('retry')}
             </Button>
           </div>
         ) : null}
         <ProofBrief
           brief={brief}
-          staleSaidBelow={!readOnly && !unchanged}
+          suggest={editable}
+          refreshFailed={read.state === 'failed'}
+          staleSaidBelow={editable && !unchanged}
           {...(loaded ? { reports: loaded.reports, scenarios: loaded.scenarios } : {})}
           files={loaded?.files}
           workingHead={loaded?.workingHead}
@@ -421,13 +424,16 @@ export function ProofBriefPanel({
           onForget={reading.onForget}
           guideActions={reading.guideActions}
           criterionActions={
-            harnessShown && !readOnly
+            harnessShown && editable
               ? (row) => <CriterionHarnessActions sessionId={session.sessionId} row={row} />
               : undefined
           }
           setupAction={reading.setupAction}
         />
-        {readOnly ? null : (
+        {!desk && !readOnly ? (
+          <p className="m-0 text-caption text-muted-foreground">{t('decideInChanges')}</p>
+        ) : null}
+        {editable ? (
           <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
             <DecisionPanel
               key={`decision:${session.sessionId}`}
@@ -458,9 +464,9 @@ export function ProofBriefPanel({
               barSlot={barSlot}
             />
           </div>
-        )}
+        ) : null}
       </div>
-      {unchanged && !readOnly ? null : (
+      {readOnly || (editable && !unchanged) ? (
         <DecisionBar
           provenance={brief.overallProvenance}
           remoteMoved={prComparisonDrift(brief) === 'prRemote'}
@@ -468,7 +474,7 @@ export function ProofBriefPanel({
           padded={desk}
           slot={setBarSlot}
         />
-      )}
+      ) : null}
     </div>
   );
 }

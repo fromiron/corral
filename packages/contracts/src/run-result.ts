@@ -149,6 +149,7 @@ export interface BundlePoint {
 }
 export interface SessionResultReview {
   guideFiles?: number | null;
+  guide?: boolean;
   check: {
     verificationId: string;
     reason?: VerificationReport['reason'];

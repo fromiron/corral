@@ -1,5 +1,6 @@
 import { DiagramDiffBlock, ProofBriefView } from '@corral/contracts';
 import type { RunStore, StoredRun } from '@corral/core';
+import type { git } from '../files/git.ts';
 import { MAX_EXTRA_BLOCKS, proofLabel, resolveExtraBlock } from './extra-block.ts';
 import { fencedJson } from './fences.ts';
 import type { metricRecords } from './metrics.ts';
@@ -61,6 +62,7 @@ export async function extraBlocks(
   records: ReturnType<typeof metricRecords>,
   store: RunStore,
   run: StoredRun | null,
+  runGit?: typeof git,
 ) {
   const text = new Map<string, string | null>();
   const host = {
@@ -68,7 +70,7 @@ export async function extraBlocks(
     readText: async (tree: string, path: string) => {
       if (!text.has(path)) {
         if (text.size >= 64) return null;
-        text.set(path, await treeText(directory, tree, path));
+        text.set(path, await treeText(directory, tree, path, runGit));
       }
       return text.get(path) ?? null;
     },

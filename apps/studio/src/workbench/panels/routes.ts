@@ -203,6 +203,7 @@ export function patchSessionSearch(
     ...current,
     // Only the change that asks to respond carries the request.
     respond: undefined,
+    ...(patch.brief ? { review: undefined } : {}),
     ...('run' in patch && patch.run !== current.run
       ? {
           execution: undefined,

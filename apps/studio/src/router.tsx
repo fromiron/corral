@@ -219,9 +219,16 @@ export const reviewRoute = createRoute({
 export const briefReviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/review/$sessionId',
-  loader: async ({ context, params }) => {
+  gcTime: 0,
+  loader: async ({ context, params, cause }) => {
     const { loadBriefReview } = await import('./pages/review/BriefReviewPage.tsx');
-    return loadBriefReview(context.services, params.sessionId);
+    const locale =
+      cause === 'enter' && context.services.mode === 'server'
+        ? document.documentElement.lang === 'ko'
+          ? 'ko'
+          : 'en'
+        : undefined;
+    return loadBriefReview(context.services, params.sessionId, locale);
   },
   component: lazyRouteComponent(
     () => import('./pages/review/BriefReviewPage.tsx'),

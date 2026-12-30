@@ -30,6 +30,7 @@ import {
   ExecutionDecisions,
 } from './decisions.ts';
 import { type ConfigInspection, inspectConfig } from './inspect.ts';
+import { ProjectInstructions } from './instructions.ts';
 import { inspectReviewTree, reviewTreeBytes } from './review-tree.ts';
 import { conflict, missing } from './routes.ts';
 
@@ -39,6 +40,7 @@ export type ReviewRequest = z.infer<typeof TrustSharedConfig>;
 type Binding = { id: string; root_path: string; setup_command: string | null };
 export class SharedConfig {
   readonly decisions: ExecutionDecisions;
+  readonly instructions: ProjectInstructions;
   private readonly knownScopes = new Map<string, ContentScope>();
   private readonly db: Db;
   private readonly tools: SqliteProjectToolStore;
@@ -50,6 +52,7 @@ export class SharedConfig {
     this.db = db;
     this.tools = tools;
     this.decisions = new ExecutionDecisions(db, options);
+    this.instructions = new ProjectInstructions(this);
   }
   projectScope(projectId: string, root?: string | null): ContentScope | null {
     const b = this.db

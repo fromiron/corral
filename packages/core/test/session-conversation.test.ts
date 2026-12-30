@@ -17,10 +17,12 @@ import {
   createTextAttachment,
   exportRunArchive,
   type FileTools,
+  type HarnessResolver,
   InMemoryRunStore,
   InProcessTransport,
   openRunArchive,
   SPEC_HARD_CAPS,
+  sha256Hex,
   waitForProjection,
 } from '../src/index.ts';
 import { buildProviderHandoff, continuationTarget } from '../src/provider-handoff.ts';
@@ -41,6 +43,7 @@ function setup(
     namespace?: string;
     providers?: true;
     resolveModel?: (profile: string) => ModelProfileSnapshot;
+    projectInstructions?: HarnessResolver['projectInstructions'];
     checkpoint?: boolean;
     answer?: string;
   } = {},
@@ -53,6 +56,9 @@ function setup(
     // A second Coordinator on the same store needs its own IDs.
     ids: new SequentialIdFactory(options.namespace),
     ...(options.files ? { files: options.files } : {}),
+    ...(options.projectInstructions
+      ? { harnesses: { resolve: () => null, projectInstructions: options.projectInstructions } }
+      : {}),
     ...(options.checkpoint ? { runtimeRecovery: { confirm: async () => {} } } : {}),
     ...(options.providers || options.resolveModel
       ? {
@@ -85,6 +91,7 @@ function setup(
         if (input.inputs.some((i) => i.text === 'HOLD')) await options.gate?.wait();
       },
       script: async (input, host) => {
+        host.projectInstructions?.();
         if (options.checkpoint && host.checkpointContext) {
           const context = {
             messages: [{ role: 'user', content: input.runId, timestamp: 1 }],
@@ -151,6 +158,53 @@ const started = (s: Setup, runId: string) =>
   s.store.readEvents(runId, 0)[0]?.payload as Record<string, unknown>;
 
 describe('session conversation continuity', () => {
+  it('restores original turns if the project approval expires while the worker starts', async () => {
+    let revokedAtStart = false;
+    const revision = 'a'.repeat(64);
+    const s = setup({
+      providers: true,
+      projectInstructions: (_session, pinned) =>
+        pinned && revokedAtStart
+          ? null
+          : {
+              revision,
+              instructions: {
+                text: 'Project guidance',
+                ref: { source: 'AGENTS.md', hash: sha256Hex('Project guidance'), bytes: 16 },
+              },
+            },
+    });
+    const first = await turn(s, 'first', 'Original user request', { mode: 'live' });
+    const next = await turn(s, 'next', 'Second request', {
+      mode: 'live',
+      conversation: { throughRunId: first.runId },
+    });
+    const window = startOf(s, next.runId)[0]?.conversation?.window;
+    if (!window) throw new Error('missing conversation window');
+    s.store.putConversationSummary(next.runId, window.scopeHash, {
+      summary: { text: 'Copied project guidance', throughRunId: first.runId },
+      ledger: window.ledger,
+    });
+    const current = await turn(s, 'same', 'Continue', {
+      mode: 'live',
+      conversation: { throughRunId: next.runId },
+    });
+    expect(startOf(s, current.runId)[0]?.conversation?.window?.summary?.text).toBe(
+      'Copied project guidance',
+    );
+    revokedAtStart = true;
+    const revoked = await turn(s, 'revoked', 'Continue', {
+      mode: 'live',
+      conversation: { throughRunId: current.runId },
+    });
+    const history = startOf(s, revoked.runId)[0]?.conversation;
+    expect(history?.window?.summary).toBeUndefined();
+    expect(history?.turns[0]).toMatchObject({
+      request: 'Original user request',
+      answer: 'Answer to: Original user request',
+    });
+  });
+
   it('hands off the authored request without a short attachment or referenced result body', async () => {
     const s = setup({ providers: true, answer: 'Recorded reply' });
     const old = await turn(s, 'reference_source', 'Produce a reference', { profile: 'first' });

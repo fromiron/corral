@@ -3,6 +3,7 @@ import type { MeetingRoundRequest, MeetingView } from '@corral/contracts';
 import { createTextAttachment, type MeetingResult, type WorkSession } from '@corral/core';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createFormatter } from 'use-intl/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NEW_MEETING, type NewMeetingRequest } from '../../workbench/newMeetingRequest.ts';
 
@@ -20,6 +21,7 @@ vi.mock('use-intl', () => ({
   useLocale: () => 'en',
   useTranslations: () => translate,
   useFormatter: () => ({
+    ...createFormatter({ locale: 'en', timeZone: 'UTC' }),
     dateTime: () => 'local-date',
     list: (items: string[]) => items.join(', '),
   }),
@@ -1073,9 +1075,14 @@ it('starts with a compact composer; evidence is attached from its add menu and s
   expect(chosen()).toBeNull();
 });
 
-async function paste(box: HTMLTextAreaElement, files: File[], text = '', types: string[] = []) {
+function pasteEvent(files: File[], text: string, types: string[] = []) {
   const event = new Event('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'clipboardData', { value: { files, types, getData: () => text } });
+  return event;
+}
+
+async function paste(box: HTMLTextAreaElement, files: File[], text = '', types: string[] = []) {
+  const event = pasteEvent(files, text, types);
   await act(async () => {
     box.dispatchEvent(event);
   });
@@ -1169,8 +1176,17 @@ it('attaches no more than five texts when long pastes arrive before the page red
   const f = await mount(view());
   await f.type('Read these');
   await act(async () => {
-    for (let index = 0; index < 7; index++) void paste(f.box, [], String(index).repeat(20_001));
+    for (let index = 0; index < 7; index++)
+      f.box.dispatchEvent(pasteEvent([], String(index).repeat(20_001)));
   });
+  const advice = () => f.container.querySelector('[data-testid="send-advice"]');
+  expect(advice()?.textContent).toBe('attachments');
+  expect(await paste(f.box, [], 'next'.repeat(5_001))).toBe(true);
+  expect(f.container.textContent).toContain('paste.full');
+  expect(advice()).toBeNull();
+  await f.type('Read these notes');
+  expect(advice()?.textContent).toBe('attachments');
+  expect(advice()?.querySelector('button')).toBeNull();
   await f.press({});
   expect(f.meetings.send.mock.calls[0]?.[1]).toMatchObject({
     attachments: ['0', '1', '2', '3', '4'].map((digit) => ({ text: digit.repeat(20_001) })),

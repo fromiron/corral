@@ -55,6 +55,7 @@ const frameParams = (search: SessionSearch) => {
 
 interface LocationState {
   corralPanelWrite?: string;
+  corralReviewOpening?: string;
   corralEntry?: 'outside';
 }
 
@@ -82,6 +83,7 @@ export interface PanelFrameInput {
   leaseIds?: readonly string[] | null;
   /** Makes a browser tab's ID (features/browser-tab.md 계약: meaningless, made on opening). */
   browserId?: () => string;
+  onEvidenceAddress?: (state: PanelState, search: SessionSearch) => void;
   /**
    * An address the bottom dock opens arrived (entering or followed, never Back or Forward):
    * `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
@@ -315,6 +317,9 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
       return typeof mark === 'string' ? mark : null;
     },
   });
+  const reviewId = useRouterState({
+    select: (s) => (s.location.state as LocationState).corralReviewOpening,
+  });
   const outside = useRouterState({
     select: (s) => (s.location.state as LocationState).corralEntry === 'outside',
   });
@@ -335,6 +340,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     seen.current = { key: locationKey, sessionId, search };
     lastWritten.current = null;
     const action = historyActionOf(router.history, locationKey);
+    const held = search.review && typeof reviewId === 'string';
+    const evidence = (state: PanelState) => {
+      if (search.brief || search.prView === 'brief' || held)
+        latest.current.input.onEvidenceAddress?.(state, search);
+    };
     const back = travelled(action);
     const before = heldRef.current?.sessionId === sessionId ? heldRef.current.state : EMPTY_PANEL;
     // Only a panel address opens a way to a tab: a request to respond, or an address without
@@ -364,6 +374,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         memory: readPanelMemory(deviceStorage(), sessionId),
         via,
       });
+      if (via !== 'history') evidence(result.state);
       if (via === 'link') linked(result.state);
       if (via !== 'history') docked(result.state, via === 'link');
       return;
@@ -379,9 +390,10 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     else if (!outside && ownMark?.startsWith(`${nonce}:`)) return;
     // The address shown already (or a change only to what the frame does not read): no way
     // opened anything, so no focus moves and no opener changes, whoever navigated.
-    else if (same(frameParams(previous.search), frameParams(search))) return;
+    else if (!held && same(frameParams(previous.search), frameParams(search))) return;
     else {
       const result = dispatch({ type: 'follow', search, source: outside ? 'outside' : 'in-app' });
+      evidence(result.state);
       if (!outside) linked(result.state);
       docked(result.state, !outside);
     }
@@ -390,6 +402,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     here,
     search,
     ownMark,
+    reviewId,
     outside,
     sessionId,
     room,
