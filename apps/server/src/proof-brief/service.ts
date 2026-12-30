@@ -6,6 +6,7 @@ import type { ProofBriefDetails } from '@corral/client';
 import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
+  type ProjectToolConfigRevision,
   ProofBriefView,
   type ProofCaptureOnceRequest,
   type ProofCaptureRequest,
@@ -14,9 +15,11 @@ import {
   type ReviewGuideLocale,
   type ReviewGuideRequest,
   type RunResultBundle,
+  type RunStatus,
   type Scheduler,
   StructuralPair,
   TERMINAL_RUN_STATUSES,
+  TreeHash,
   VisualCompareBlock,
   VisualScenarioConfig,
 } from '@corral/contracts';
@@ -28,7 +31,9 @@ import {
   ToolRefusal,
 } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { preparationInputs } from '../files/check-preparation.ts';
 import { git, gitText } from '../files/git.ts';
+import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
@@ -38,7 +43,7 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
-import { discoverCaptures } from './capture-options.ts';
+import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import { planPreparation, prepareCapture } from './capture-preparation.ts';
 import { captureReceipt, oneOffBlocks, oneOffPrefix, savedCaptures } from './capture-records.ts';
 import { metricRecords } from './metrics.ts';
@@ -48,11 +53,13 @@ import {
   briefExcerpts,
   briefSources,
   completionComparison,
+  matchesBriefCopy,
   type RunComparison,
 } from './presentation.ts';
 import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
-import { extraBlocks } from './visual-artifacts.ts';
+import { proofGitEnvironment } from './tree-file.ts';
+import { visualArtifacts } from './visual-artifacts.ts';
 
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
@@ -136,6 +143,71 @@ export class ProofBriefService {
       .get(sessionId) as { id: string } | undefined;
     return latest ? store.getRun(latest.id) : null;
   }
+  private recentEdits(
+    sessionId: string,
+    copy: NonNullable<ProofComparisonTrees['copy']>,
+    latestRunId: string,
+  ) {
+    return this.deps.db
+      .prepare<[string, string, string, number], { runId: string; number: number }>(
+        `WITH numbered AS (
+           SELECT id, session_id, row_number() OVER (ORDER BY started_at,rowid) AS number
+           FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
+         )
+         SELECT r.id AS runId, r.number FROM numbered r
+         JOIN result_run_targets t ON r.id=t.run_id AND r.session_id=t.session_id
+         JOIN run_snapshots b ON b.run_id=t.run_id AND b.session_id=t.session_id
+           AND b.phase='start' AND b.tree=t.start_tree
+         JOIN run_snapshots e ON e.run_id=t.run_id AND e.session_id=t.session_id
+           AND e.phase='end' AND e.tree=t.end_tree
+         WHERE t.source='worktree' AND t.end_confirmed=1 AND t.owner_unconfirmed=0
+           AND t.original_id=(SELECT original_id FROM result_run_targets WHERE run_id=?)
+           AND t.start_tree<>t.end_tree AND json_extract(t.target_json,'$.sessionId')=r.session_id
+           AND json_extract(t.target_json,'$.bindingId')=?
+           AND json_extract(t.target_json,'$.copyGeneration')=?
+         ORDER BY r.number DESC LIMIT 6`,
+      )
+      .all(sessionId, latestRunId, copy.bindingId, copy.copyGeneration);
+  }
+  private async precedingEdit(sessionId: string, latest: StoredRun, trees: ProofComparisonTrees) {
+    const { db, store, files } = this.deps;
+    if (
+      trees.reviewComparison ||
+      trees.headTree === trees.baseTree ||
+      latest.projection.status !== 'succeeded'
+    )
+      return null;
+    const recent = db
+      .prepare<[string], RunEvidenceRow & { id: string; status: RunStatus }>(
+        `SELECT r.id,r.status,t.* FROM runs r
+         LEFT JOIN result_run_targets t ON t.run_id=r.id AND t.session_id=r.session_id
+         WHERE r.session_id=? AND json_extract(r.snapshot_json,'$.aside') IS NOT 1
+         ORDER BY r.started_at DESC,r.rowid DESC`,
+      )
+      .iterate(sessionId);
+    const chain: RunEvidenceRow[] = [];
+    let first = true;
+    for (const row of recent) {
+      if (first) {
+        if (row.id !== latest.runId || row.start_tree !== trees.headTree) return null;
+        first = false;
+        continue;
+      }
+      if (
+        row.status !== 'succeeded' ||
+        row.source !== 'worktree' ||
+        row.owner_unconfirmed ||
+        !matchesBriefCopy(row, trees)
+      )
+        return null;
+      chain.push(row);
+      if (row.start_tree !== trees.headTree) break;
+    }
+    const edit = chain.at(-1);
+    if (!edit || edit.start_tree !== trees.baseTree || !(await files.retainedRunIntervals(chain)))
+      return null;
+    return store.getRun(edit.run_id);
+  }
   private review(run: StoredRun | null) {
     const { store } = this.deps;
     return run
@@ -209,16 +281,50 @@ export class ProofBriefService {
     const run = this.latestRun(sessionId);
     if (!includeDetails)
       return (await this.project(sessionId, projectId, trees, run, { locale, runGit })).view;
-    const changes = this.deps.files.recordedTreeChanges(
-      sessionId,
-      null,
+    const { base, config, scope } = await this.captureSettings(sessionId, projectId, trees).catch(
+      (error: unknown) => {
+        if (
+          !trees.reviewComparison ||
+          !(error instanceof ToolRefusal) ||
+          error.code !== 'CAPABILITY_DENIED'
+        )
+          throw error;
+        return { base: this.deps.files.projectTools.latest(projectId), config: null, scope: null };
+      },
+    );
+    const briefBlobs = new Map<string, Buffer>();
+    const changes =
+      !trees.reviewComparison && trees.baseTree === trees.headTree
+        ? Promise.resolve([])
+        : this.deps.files.recordedTreeChanges(
+            sessionId,
+            null,
+            trees.directory,
+            trees.baseTree,
+            trees.headTree,
+            { objects, commandWindows: true, briefBlobs },
+          );
+    const env = { ...objects, ...proofGitEnvironment };
+    const workingRefs = gitText(
       trees.directory,
-      trees.baseTree,
-      trees.headTree,
-      { objects, commandWindows: true },
+      ['rev-parse', '--revs-only', 'HEAD^{commit}', `refs/corral/${sessionId}/base`, '--'],
+      env,
+    ).then(
+      (text) => {
+        const [head, base, extra] = text.split('\n');
+        return head &&
+          base &&
+          extra === undefined &&
+          TreeHash.safeParse(head).success &&
+          TreeHash.safeParse(base).success
+          ? { head, base }
+          : null;
+      },
+      () => null,
     );
     const detailed = {
       ...trees,
+      workingRefs,
       changedPaths: changes.then(
         (files) =>
           files.some((file) => file.path.includes('\uFFFD'))
@@ -227,16 +333,25 @@ export class ProofBriefService {
         () => null,
       ),
     };
-    const diff = briefDiff(detailed, runGit);
-    const [brief, files, head, excerpts] = await Promise.allSettled([
-      this.project(sessionId, projectId, detailed, run, { locale, runGit, diff }),
-      changes,
-      gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], {
-        ...objects,
-        GIT_NO_LAZY_FETCH: '1',
-        GIT_NO_REPLACE_OBJECTS: '1',
+    const diff = briefDiff(detailed, runGit, briefBlobs);
+    const [brief, files, head, excerpts, capture] = await Promise.allSettled([
+      this.project(sessionId, projectId, detailed, run, {
+        locale,
+        runGit,
+        diff,
+        config: { checks: base?.checks ?? [], visualScenarios: config?.visualScenarios },
       }),
+      changes,
+      workingRefs.then(
+        (refs) =>
+          refs?.head ?? gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], env),
+      ),
       changes.then((files) => briefExcerpts(files, diff)),
+      scope
+        ? changes.then((files) =>
+            captureCandidateAvailable(trees, files, () => config, runGit, briefBlobs),
+          )
+        : undefined,
     ]);
     if (brief.status === 'rejected') throw brief.reason;
     const workingHead = head.status === 'fulfilled' ? head.value : null;
@@ -255,7 +370,7 @@ export class ProofBriefService {
         runGit,
       );
     }
-    const { view, scenarios, comparison } = brief.value;
+    const { view, scenarios, comparison, explanation, visualRun } = brief.value;
     const sources = await briefSources(view.extraBlocks, diff);
     const current = this.deps.files.worktreeView(sessionId);
     if (
@@ -265,32 +380,40 @@ export class ProofBriefService {
       current.copyGeneration !== worktree.copyGeneration
     )
       throw new WorkspaceError('REVISION_CONFLICT', 'The compared working copy changed.');
+    const provisional =
+      comparison === 'unconfirmed' ||
+      this.deps.files.hasUnsafeWorktreeOwner(sessionId) ||
+      Boolean(run && !TERMINAL_RUN_STATUSES.has(run.projection.status));
     return {
       ...view,
       details: {
         ...(comparison === 'run' && !trees.reviewComparison
-          ? { target: this.deps.files.workspaceTarget(sessionId) }
+          ? { target: this.deps.files.workspaceTarget(sessionId), worktree: current }
           : {}),
         presentation: {
           excerpts: excerpts.status === 'fulfilled' ? excerpts.value : [],
           sources,
           ...(comparison === 'combined' ? { combined: true } : {}),
+          ...(run && comparison === 'combined' && !provisional && trees.baseTree !== trees.headTree
+            ? { recentEdits: this.recentEdits(sessionId, current, run.runId) }
+            : {}),
           ...(comparison === 'unconfirmed' ? { ownerUnconfirmed: true } : {}),
-          provisional:
-            comparison === 'unconfirmed' ||
-            this.deps.files.hasUnsafeWorktreeOwner(sessionId) ||
-            Boolean(run && !TERMINAL_RUN_STATUSES.has(run.projection.status)),
-          ...(run
+          provisional,
+          ...(!provisional && explanation ? { explanation } : {}),
+          ...(visualRun
             ? {
                 run: {
-                  runId: run.runId,
-                  status: run.projection.status,
+                  runId: visualRun.runId,
+                  status: visualRun.projection.status,
                   matches: comparison === 'run',
                 },
               }
             : {}),
         },
         ...(files.status === 'fulfilled' ? { files: files.value } : {}),
+        ...(capture.status === 'fulfilled' && capture.value !== undefined
+          ? { captureCandidateAvailable: capture.value }
+          : {}),
         workingHead,
         reports: briefReportDetails(this.deps.db, sessionId, view.checksCompare),
         scenarios,
@@ -339,7 +462,7 @@ export class ProofBriefService {
     if (!listed)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
     const diff = briefDiff(trees);
-    const [{ view, comparison }, excerpts] = await Promise.all([
+    const [{ view, comparison, explanation }, excerpts] = await Promise.all([
       this.project(sessionId, target.projectId, trees, run, { completion: bundle, diff }),
       briefExcerpts(listed, diff),
     ]);
@@ -354,6 +477,7 @@ export class ProofBriefService {
         presentation: {
           excerpts,
           sources,
+          ...(explanation ? { explanation } : {}),
           provisional: comparison === 'unconfirmed',
           ...(comparison === 'unconfirmed' ? { ownerUnconfirmed: true } : {}),
           run: { runId, status: bundle.status, matches: comparison === 'run' },
@@ -421,13 +545,19 @@ export class ProofBriefService {
     trees: ProofComparisonTrees,
     run: StoredRun | null,
     options: (
-      | { locale: ReviewGuideLocale; runGit?: typeof git }
+      | {
+          locale: ReviewGuideLocale;
+          runGit?: typeof git;
+          config?: Pick<ProjectToolConfigRevision, 'checks' | 'visualScenarios'>;
+        }
       | { completion: RunResultBundle }
     ) & { diff?: ReturnType<typeof briefDiff> },
   ): Promise<{
     view: ProofBriefView;
     scenarios: ProofBriefDetails['scenarios'];
     comparison: RunComparison;
+    explanation: string | null;
+    visualRun: StoredRun | null;
   }> {
     const { db, files, store } = this.deps;
     const completion = 'completion' in options ? options.completion : null;
@@ -441,22 +571,29 @@ export class ProofBriefService {
           'SELECT config_revision FROM run_check_revisions WHERE run_id=?',
         )
         .get(completion.runId);
-    const config = completion
-      ? revision && files.projectTools.get(projectId, revision.config_revision)
-      : files.projectTools.latest(projectId);
+    const config =
+      'completion' in options
+        ? revision && files.projectTools.get(projectId, revision.config_revision)
+        : (options.config ?? files.projectTools.latest(projectId));
     const reports = proofReports(db, sessionId, baseTree, headTree, 'brief', completion?.runId);
-    const comparison = completion
+    const latestComparison = completion
       ? completionComparison(completion, trees)
       : run
         ? await this.deps.compareRun(run, trees)
         : null;
-    const extras = await extraBlocks(
+    const earlier =
+      !completion && options.diff && run && latestComparison === 'combined'
+        ? await this.precedingEdit(sessionId, run, trees)
+        : null;
+    const visualRun = earlier ?? run;
+    const comparison = earlier ? 'run' : latestComparison;
+    const { blocks: extras, explanation } = await visualArtifacts(
       directory,
       baseTree,
       headTree,
       metricRecords(baseTree, headTree, config?.checks ?? [], reports),
       store,
-      comparison === 'run' ? run : null,
+      comparison === 'run' ? visualRun : null,
       runGit,
       options.diff,
     );
@@ -593,7 +730,14 @@ export class ProofBriefService {
     const view = ProofBriefView.parse({
       ...(authProfiles.length ? { authProfiles } : {}),
       ...(reviewComparison ? { reviewComparison } : {}),
-      ...(run ? { externalTurns: externalTurnViews(run.projection.usage) } : {}),
+      ...(run
+        ? {
+            externalTurns: [
+              ...(earlier ? externalTurnViews(earlier.projection.usage) : []),
+              ...externalTurnViews(run.projection.usage),
+            ],
+          }
+        : {}),
       sessionId,
       baseTree,
       headTree,
@@ -616,7 +760,19 @@ export class ProofBriefService {
       name,
       revision,
     }));
-    return { view, scenarios, comparison };
+    return { view, scenarios, comparison, explanation, visualRun };
+  }
+  private async captureSettings(sessionId: string, projectId: string, trees: ProofComparisonTrees) {
+    const { files } = this.deps;
+    const scope = await files.contentScope(sessionId, undefined, trees.headTree);
+    if (
+      scope.projectId !== projectId ||
+      scope.copyGeneration !== trees.copy?.copyGeneration ||
+      scope.bindingId !== trees.copy?.bindingId
+    )
+      throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
+    const base = files.projectTools.latest(projectId);
+    return { scope, base, config: files.sharedConfig.effectiveConfig(scope, base) };
   }
   async captureOptions(sessionId: string, projectId: string) {
     const { files } = this.deps;
@@ -633,16 +789,11 @@ export class ProofBriefService {
       GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(original),
     };
     const trees = await this.trees(sessionId, objects);
-    const scope = await files.contentScope(sessionId, undefined, trees.headTree);
-    const config = files.sharedConfig.effectiveConfig(scope, files.projectTools.latest(projectId));
+    const { scope, config } = await this.captureSettings(sessionId, projectId, trees);
     const { options } = await discoverCaptures(trees, scope, config, (cwd, args, options) =>
       git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
     );
-    if (
-      scope.projectId !== projectId ||
-      scope.copyGeneration !== trees.copy?.copyGeneration ||
-      files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration
-    )
+    if (files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration)
       throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
     return options;
   }
@@ -824,15 +975,12 @@ export class ProofBriefService {
         authorizeLaunch();
         let pending: ContentReviewRequired | undefined;
         for (const side of ['base', 'head'] as const) {
+          const tree = side === 'base' ? trees.baseTree : trees.headTree;
           try {
-            scenarioContent(
-              side === 'base' ? trees.baseTree : trees.headTree,
-              scope.root,
-              true,
-              side,
-            );
+            scenarioContent(tree, scope.root, true, side);
           } catch (e) {
             if (!(e instanceof ContentReviewRequired)) throw e;
+            if (scenario.preparation) preparationInputs(scope.root, tree);
             pending ??= e;
           }
         }

@@ -5,9 +5,15 @@ import {
   ProofCaptureOptions,
   ResourcePath,
 } from '@corral/contracts';
-import { isSecretName, redactCredentials, redactPortableText } from '@corral/core';
+import {
+  hasVisualChanges,
+  isSecretName,
+  redactCredentials,
+  redactPortableText,
+} from '@corral/core';
 import { managerFor } from '../files/check-candidates.ts';
-import { git } from '../files/git.ts';
+import { git, readBlobBatch } from '../files/git.ts';
+import { decodeText, safeRelative } from '../files/service.ts';
 import { hashValue } from '../repo-config/content.ts';
 import type { ContentScope } from '../repo-config/decisions.ts';
 import type { ProofComparisonTrees } from './review-guide.ts';
@@ -18,6 +24,8 @@ type Manifest = { packageManager?: unknown; scripts?: Record<string, unknown> };
 type Service = NonNullable<ProjectToolConfigRevision['previewServices']>[number];
 type Suggestion = { service: Service; candidate: ProofCaptureCandidate };
 type Target = { route: string; relatedPath?: string };
+type Files = ReadonlyMap<string, string>;
+const manifestLimit = 512 * 1024;
 const scriptNames = [
   'dev',
   'start',
@@ -123,18 +131,18 @@ async function regularFiles(directory: string, tree: string, runGit: typeof git)
     env: proofGitEnvironment,
     maxBuffer: 8 * 1024 * 1024,
   });
-  const files = new Set<string>();
+  const files = new Map<string, string>();
   for (const entry of stdout.toString().split('\0')) {
-    const path = /^100(?:644|755) blob [a-f0-9]+\t(.+)$/.exec(entry)?.[1];
-    if (!path || /(?:^|\/)(?:\.git|\.corral(?:-state)?|node_modules)(?:\/|$)/.test(path)) continue;
-    files.add(path);
+    const [, oid, path] = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry) ?? [];
+    if (!oid || !path || /(?:^|\/)(?:\.git|\.corral(?:-state)?|node_modules)(?:\/|$)/.test(path))
+      continue;
+    files.set(path, oid);
   }
   return files;
 }
 
-async function manifest(directory: string, tree: string, cwd: string, runGit: typeof git) {
-  const text = await treeText(directory, tree, posix.join(cwd, 'package.json'), runGit);
-  if (!text || Buffer.byteLength(text) > 512 * 1024) return;
+function manifest(text: string | null) {
+  if (!text || Buffer.byteLength(text) > manifestLimit) return;
   try {
     const parsed: Manifest = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
@@ -144,6 +152,135 @@ async function manifest(directory: string, tree: string, cwd: string, runGit: ty
   } catch {
     return;
   }
+}
+
+function registeredPreview(service: Service) {
+  return !!service.command.trim() && redactPortableText(service.command) === service.command;
+}
+
+function changedFiles(paths: readonly string[], after: Files) {
+  return paths
+    .filter(
+      (path) =>
+        after.has(path) &&
+        !isSecretName(path) &&
+        ResourcePath.safeParse(path).success &&
+        redactCredentials(path) === path,
+    )
+    .slice(0, 256);
+}
+
+function packageDirectories(changed: readonly string[], after: Files) {
+  const directories = new Set<string>();
+  for (const path of changed) {
+    let cwd = posix.dirname(path);
+    while (cwd !== '.' && !after.has(cwd + '/package.json')) cwd = posix.dirname(cwd);
+    if (cwd !== '.') directories.add(cwd);
+    if (directories.size === 6) break;
+  }
+  directories.add('.');
+  return directories;
+}
+
+async function packagePreviews(
+  before: Files,
+  after: Files,
+  directories: Set<string>,
+  read: (cwd: string) => Promise<(Manifest | undefined)[]>,
+) {
+  const root = await read('.');
+  const previews = [];
+  for (const cwd of directories) {
+    const [base, head] = cwd === '.' ? root : await read(cwd);
+    if (!base || !head) continue;
+    const managers = await Promise.all(
+      [before, after].map((files, side) => {
+        const declared = (side ? head : base).packageManager;
+        const parent = root[side]?.packageManager;
+        if (declared && parent && declared !== parent) return null;
+        return managerFor(
+          declared ?? parent,
+          async (file) => files.has(file) || files.has(posix.join(cwd, file)),
+        );
+      }),
+    );
+    const manager = managers[0];
+    if (manager !== managers[1]) continue;
+    const frozen =
+      manager === 'pnpm' &&
+      before.has('pnpm-lock.yaml') &&
+      after.has('pnpm-lock.yaml') &&
+      root.every(
+        (manifest) =>
+          typeof manifest?.packageManager === 'string' &&
+          /^pnpm@12\.\d+\.\d+$/.test(manifest.packageManager),
+      );
+    for (const name of scriptNames) {
+      const info = scriptInfo(head.scripts, name);
+      if (!info || scriptInfo(base.scripts, name)?.entry !== info.entry) continue;
+      if (info.framework === 'Node.js') {
+        const path = posix.join(cwd, info.entry.slice('node '.length));
+        if (
+          !before.has(path) ||
+          !after.has(path) ||
+          isSecretName(path) ||
+          redactPortableText(path) !== path
+        )
+          continue;
+      } else if (!frozen) continue;
+      const command = info.flags ? `${info.entry} ${info.flags}` : info.entry;
+      const service = {
+        id: 'preview_' + hashValue([cwd, command]).slice(0, 24),
+        command,
+        ...(cwd !== '.' ? { cwd } : {}),
+        timeoutMs: 60000,
+      };
+      previews.push({ service, info, frozen });
+    }
+  }
+  return previews;
+}
+
+export async function captureCandidateAvailable(
+  trees: ProofComparisonTrees,
+  files: readonly { path: string }[],
+  readConfig: () => Pick<ProjectToolConfigRevision, 'previewServices' | 'visualScenarios'> | null,
+  runGit = git,
+  cached?: ReadonlyMap<string, Buffer>,
+) {
+  if (!hasVisualChanges(files)) return;
+  const config = readConfig();
+  if (config?.visualScenarios?.length) return;
+  if (config?.previewServices?.some(registeredPreview)) return true;
+  const { directory, baseTree, headTree } = trees;
+  const [before, after] = await Promise.all([
+    regularFiles(directory, baseTree, runGit),
+    regularFiles(directory, headTree, runGit),
+  ]);
+  const changed = changedFiles(
+    files.map(({ path }) => path),
+    after,
+  );
+  const directories = packageDirectories(changed, after);
+  const requested = new Map<string, { maxBytes: number }>();
+  for (const cwd of directories) {
+    const path = posix.join(cwd, 'package.json');
+    if (path.includes('\uFFFD') || safeRelative(path) !== path) return;
+    for (const side of [before, after]) {
+      const oid = side.get(path);
+      if (oid && !cached?.has(oid)) requested.set(oid, { maxBytes: manifestLimit });
+    }
+  }
+  const bodies = await readBlobBatch(directory, requested, { env: proofGitEnvironment }, runGit);
+  const previews = await packagePreviews(before, after, directories, async (cwd) =>
+    [before, after].map((side) => {
+      const oid = side.get(posix.join(cwd, 'package.json'));
+      if (!oid) return undefined;
+      const body = cached?.get(oid) ?? bodies.get(oid);
+      return body && manifest(decodeText(body, true));
+    }),
+  );
+  return previews.length > 0;
 }
 
 export async function discoverCaptures(
@@ -161,31 +298,8 @@ export async function discoverCaptures(
       maxBuffer: 1024 * 1024,
     }),
   ]);
-  const changed = diff.stdout
-    .toString()
-    .split('\0')
-    .filter(
-      (path) =>
-        after.has(path) &&
-        !isSecretName(path) &&
-        ResourcePath.safeParse(path).success &&
-        redactCredentials(path) === path,
-    )
-    .slice(0, 256);
-  const directories = new Set<string>();
-  for (const path of changed) {
-    let cwd = posix.dirname(path);
-    while (cwd !== '.' && !after.has(cwd + '/package.json')) cwd = posix.dirname(cwd);
-    if (cwd !== '.') directories.add(cwd);
-    if (directories.size === 6) break;
-  }
-  directories.add('.');
-  const read = (cwd: string) =>
-    Promise.all([
-      manifest(directory, baseTree, cwd, runGit),
-      manifest(directory, headTree, cwd, runGit),
-    ]);
-  const root = await read('.');
+  const changed = changedFiles(diff.stdout.toString().split('\0'), after);
+  const directories = packageDirectories(changed, after);
   const storyFiles = new Set(changed.filter((path) => /\.stories\.[jt]sx?$/.test(path)));
   for (const path of changed) {
     const prefix = path.replace(/\.(?:[jt]sx?|vue|svelte|css)$/, '');
@@ -264,8 +378,7 @@ export async function discoverCaptures(
     }
   };
   for (const service of config?.previewServices ?? []) {
-    if (redactPortableText(service.command) !== service.command || !service.command.trim())
-      continue;
+    if (!registeredPreview(service)) continue;
     const launcher = launchers.find(({ pattern }) => pattern.test(service.command.trim()));
     const storybook = /\bstorybook\b/.test(service.command);
     const port = Number(/(?:--port|-p|PORT)[= ](\d{1,5})\b/.exec(service.command)?.[1]);
@@ -276,55 +389,15 @@ export async function discoverCaptures(
       port && port <= 65535 ? port : storybook ? 6006 : launcher?.port,
     );
   }
-  for (const cwd of directories) {
-    const [base, head] = cwd === '.' ? root : await read(cwd);
-    if (!base || !head) continue;
-    const managers = await Promise.all(
-      [before, after].map((files, side) => {
-        const declared = (side ? head : base).packageManager;
-        const parent = root[side]?.packageManager;
-        if (declared && parent && declared !== parent) return null;
-        return managerFor(
-          declared ?? parent,
-          async (file) => files.has(file) || files.has(posix.join(cwd, file)),
-        );
-      }),
-    );
-    const manager = managers[0];
-    if (manager !== managers[1]) continue;
-    const frozen =
-      manager === 'pnpm' &&
-      before.has('pnpm-lock.yaml') &&
-      after.has('pnpm-lock.yaml') &&
-      root.every(
-        (manifest) =>
-          typeof manifest?.packageManager === 'string' &&
-          /^pnpm@12\.\d+\.\d+$/.test(manifest.packageManager),
-      );
-    for (const name of scriptNames) {
-      const info = scriptInfo(head.scripts, name);
-      if (!info || scriptInfo(base.scripts, name)?.entry !== info.entry) continue;
-      if (info.framework === 'Node.js') {
-        const path = posix.join(cwd, info.entry.slice('node '.length));
-        if (
-          !before.has(path) ||
-          !after.has(path) ||
-          isSecretName(path) ||
-          redactPortableText(path) !== path
-        )
-          continue;
-      } else if (!manager) continue;
-      const entry = !manager || manager === 'pnpm' ? info.entry : manager + ' run ' + name;
-      const command = entry + (info.flags ? (manager === 'npm' ? ' -- ' : ' ') + info.flags : '');
-      const service = {
-        id: 'preview_' + hashValue([cwd, command]).slice(0, 24),
-        command,
-        ...(cwd !== '.' ? { cwd } : {}),
-        timeoutMs: 60000,
-      };
-      add(service, 'package', info.framework, info.port, frozen);
-    }
-  }
+  const previews = await packagePreviews(before, after, directories, (cwd) =>
+    Promise.all(
+      [baseTree, headTree].map(async (tree) =>
+        manifest(await treeText(directory, tree, posix.join(cwd, 'package.json'), runGit)),
+      ),
+    ),
+  );
+  for (const { service, info, frozen } of previews)
+    add(service, 'package', info.framework, info.port, frozen);
   const selected = suggestions.slice(0, 32);
   const candidates = selected.map(({ candidate }) => candidate);
   const options = ProofCaptureOptions.parse({

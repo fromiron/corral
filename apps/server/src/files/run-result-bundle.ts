@@ -22,12 +22,7 @@ import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
 import { git } from './git.ts';
 import { treeEnv } from './integration-files.ts';
-import {
-  boundCheckTarget,
-  qualifiedEndCheck,
-  type RunEvidenceRow,
-  retainedRunStart,
-} from './run-end-evidence.ts';
+import { boundCheckTarget, qualifiedEndCheck, type RunEvidenceRow } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
 import { readGitBlob } from './user-git.ts';
 
@@ -77,13 +72,8 @@ export class ResultBundles {
       .get(runId, sessionId);
   }
   async interval(row: RunEvidenceRow) {
-    const root = this.files.retainedDirectory(row.session_id, row.original_id);
+    const root = await this.files.retainedRunIntervals([row]);
     if (!root || !row.start_tree || !row.end_tree) return null;
-    const [seal, start] = await Promise.all([
-      this.files.sealedRunEnd(row.session_id, row.run_id, { checkpoint: false }),
-      retainedRunStart(this.db, row, root),
-    ]);
-    if (!seal || !start) return null;
     return { root, from: row.start_tree, to: row.end_tree };
   }
   async changesSinceCheck(sessionId: string, runId: string, verificationId: string, path?: string) {

@@ -26,6 +26,7 @@ import {
 import { proofGitEnvironment, textLineCount, treeText } from './tree-file.ts';
 
 type GuideCopy = Pick<WorktreeView, 'bindingId' | 'baseCommit' | 'copyGeneration'>;
+type WorkingRefs = { head: string; base: string };
 export type ProofComparisonTrees = {
   reviewComparison?: ProofBriefView['reviewComparison'];
   reviewDrift?: 'head_changed' | 'base_changed' | 'files_changed' | null;
@@ -35,6 +36,7 @@ export type ProofComparisonTrees = {
   readTree?: string | null;
   headTree: string;
   changedPaths?: Promise<ReadonlySet<string> | null>;
+  workingRefs?: Promise<WorkingRefs | null>;
   copy: GuideCopy | null;
 };
 
@@ -118,9 +120,13 @@ export class ReviewGuideService {
     directory: string,
     scope: ReviewGuideScope,
     baseTree: string,
+    refs?: WorkingRefs | null,
   ) {
     const ref = `refs/corral/${sessionId}/${scope === 'since_read' ? 'reviewed' : 'base'}`;
-    const pin = await this.readRef(directory, ['rev-parse', '--verify', '--quiet', ref]);
+    const pin =
+      refs && scope === 'session'
+        ? refs.base
+        : await this.readRef(directory, ['rev-parse', '--verify', '--quiet', ref]);
     if (pin !== baseTree)
       throw new WorkspaceError(
         'REVISION_CONFLICT',
@@ -139,6 +145,7 @@ export class ReviewGuideService {
       copy,
       comparisonBaseCommit,
       reviewComparison,
+      workingRefs,
     }: ProofComparisonTrees,
     readCriteria: () => readonly string[],
     scope: ReviewGuideScope,
@@ -148,15 +155,18 @@ export class ReviewGuideService {
     if (!baseTree || (sinceRead && reviewComparison)) throw comparisonMoved();
     if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     const baseCommit = TreeHash.parse(copy.baseCommit);
+    const refs = await workingRefs;
     const headSha = comparisonBaseCommit
       ? baseCommit
-      : TreeHash.parse(await this.readRef(directory, ['rev-parse', '--verify', 'HEAD^{commit}']));
+      : TreeHash.parse(
+          refs?.head ?? (await this.readRef(directory, ['rev-parse', '--verify', 'HEAD^{commit}'])),
+        );
     const [headRef, mergeBase, baseRef] = await Promise.all([
       comparisonBaseCommit
         ? 'HEAD'
         : this.readRef(directory, ['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
       comparisonBaseCommit ?? this.readRef(directory, ['merge-base', baseCommit, headSha]),
-      this.checkedBase(sessionId, directory, scope, baseTree),
+      this.checkedBase(sessionId, directory, scope, baseTree, refs),
     ]);
     const criteria = readCriteria();
     return {
@@ -209,7 +219,10 @@ export class ReviewGuideService {
         : null;
       const pinned = saved
         ? !!target
-        : copy && (await this.checkedBase(sessionId, directory, scope, base).catch(() => null));
+        : copy &&
+          (await this.checkedBase(sessionId, directory, scope, base, await trees.workingRefs).catch(
+            () => null,
+          ));
       let reviewGuide: ReviewGuideView | null = null;
       if (saved) {
         const reason =

@@ -2,9 +2,10 @@ import type { BriefExcerpt, BriefLine, BriefPresentation, FileChangeView } from 
 import type { ProofBriefView, RunResultBundle } from '@corral/contracts';
 import { isSecretName, type StoredRun } from '@corral/core';
 import { git } from '../files/git.ts';
+import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
 import type { ResultBundles } from '../files/run-result-bundle.ts';
 import type { ProofComparisonTrees } from './review-guide.ts';
-import { verifiedDiff } from './review-guide-diff.ts';
+import { briefDiffs, type verifiedDiff } from './review-guide-diff.ts';
 
 type Diff = NonNullable<Awaited<ReturnType<typeof verifiedDiff>>>;
 type Comparison = Pick<
@@ -15,19 +16,26 @@ type Comparison = Pick<
 export function briefDiff(
   { directory, baseTree, headTree, changedPaths }: Comparison,
   runGit = git,
+  bodies?: ReadonlyMap<string, Buffer>,
 ) {
   const pending = new Map<string, ReturnType<typeof verifiedDiff>>();
-  const check = async (path: string) => {
-    const paths = await changedPaths;
-    if (paths && !paths.has(path)) return null;
-    return verifiedDiff(directory, baseTree, headTree, path, runGit);
+  const collect = () => {
+    const paths: string[] = [];
+    const result = Promise.resolve(changedPaths).then((changed) => {
+      if (batch?.paths === paths) batch = undefined;
+      const listed = changed ? paths.filter((path) => changed.has(path)) : paths;
+      return briefDiffs(directory, baseTree, headTree, listed, runGit, bodies);
+    });
+    return { paths, result };
   };
+  let batch: { paths: string[]; result: ReturnType<typeof briefDiffs> } | undefined;
   return (path: string) => {
-    let read = pending.get(path);
-    if (!read) {
-      read = check(path);
-      pending.set(path, read);
-    }
+    const previous = pending.get(path);
+    if (previous) return previous;
+    if (!batch || batch.paths.length >= 4) batch = collect();
+    batch.paths.push(path);
+    const read = batch.result.then((diffs) => diffs.get(path) ?? null);
+    pending.set(path, read);
     return read;
   };
 }
@@ -46,22 +54,27 @@ export function completionComparison(bundle: RunResultBundle, trees: Comparison)
     : null;
 }
 
+export function matchesBriefCopy(record: RunEvidenceRow, trees: ProofComparisonTrees) {
+  const target = record.target_json && JSON.parse(record.target_json);
+  return Boolean(
+    trees.copy &&
+      record.end_confirmed &&
+      record.end_tree === trees.headTree &&
+      target?.sessionId === record.session_id &&
+      target.bindingId === trees.copy.bindingId &&
+      target.copyGeneration === trees.copy.copyGeneration,
+  );
+}
+
 export async function comparedRun(
   bundles: Pick<ResultBundles, 'target' | 'interval'>,
   run: StoredRun,
   trees: ProofComparisonTrees,
 ): Promise<RunComparison> {
-  const { copy, baseTree, headTree, reviewComparison } = trees;
-  if (!run.sessionId || !copy) return null;
+  const { baseTree, headTree, reviewComparison } = trees;
+  if (!run.sessionId || !trees.copy) return null;
   const record = bundles.target(run.sessionId, run.runId);
-  if (!record?.end_confirmed || record.end_tree !== headTree) return null;
-  const target = record.target_json && JSON.parse(record.target_json);
-  if (
-    target?.sessionId !== run.sessionId ||
-    target.bindingId !== copy.bindingId ||
-    target.copyGeneration !== copy.copyGeneration
-  )
-    return null;
+  if (!record || !matchesBriefCopy(record, trees)) return null;
   if (record.owner_unconfirmed) return 'unconfirmed';
   if (reviewComparison) {
     const pr = record.comparison_json && JSON.parse(record.comparison_json);
@@ -95,6 +108,18 @@ function declarationLine(lines: Map<number, string>, start: number, end: number)
   return local ?? start;
 }
 
+function incidental({ path, before, after }: BriefExcerpt) {
+  if (
+    before.length === after.length &&
+    before.every((line, index) => line.text.trim() === after[index]?.text.trim())
+  )
+    return true;
+  const comment = /\.(?:py|rb|sh|ya?ml|toml)$/i.test(path)
+    ? /^\s*#/
+    : /^\s*(?:\/\/|\/\*|\*\s|\*\/|<!--)/;
+  return [...before, ...after].every(({ text }) => !text.trim() || comment.test(text));
+}
+
 function excerpt(path: string, diff: Diff): BriefExcerpt | null {
   const script = /\.[cm]?[jt]sx?$/i.test(path);
   let best: BriefExcerpt | null = null;
@@ -108,7 +133,7 @@ function excerpt(path: string, diff: Diff): BriefExcerpt | null {
     const startsWithImport =
       script &&
       [sample.before, sample.after].some((side) => staticImport.test(side[0]?.text ?? ''));
-    const rank = change + (startsWithImport ? 3 : 0);
+    const rank = change + (incidental(sample) ? 6 : startsWithImport ? 3 : 0);
     if (rank < bestRank) {
       best = sample;
       bestRank = rank;
@@ -155,9 +180,15 @@ function rangeExcerpt(
 
 function priority(file: FileChangeView) {
   const path = file.path;
+  const configuration =
+    /(?:^|\/)(?:\.github|\.circleci)\/|(?:^|\/)(?:Dockerfile|Makefile|Jenkinsfile)$|(?:^|\.)config\.[^/]+$|\.(?:ya?ml|toml|ini|jsonc?)$/i.test(
+      path,
+    );
   const secondary = /(?:^|\/)(?:tests?|__tests__|docs)\/|\.(test|spec)\.|\.mdx?$/i.test(path);
   const generated = /(?:^|\/)(?:dist|build|generated)\/|(?:lock|\.min|\.generated)\./i.test(path);
-  return (generated ? 8 : secondary ? 4 : 0) + (file.status === 'modified' ? 0 : 1);
+  return (
+    (generated ? 8 : secondary ? 4 : configuration ? 2 : 0) + (file.status === 'modified' ? 0 : 1)
+  );
 }
 
 export async function briefExcerpts(
@@ -174,7 +205,10 @@ export async function briefExcerpts(
       return changes && excerpt(path, changes);
     }),
   );
-  return previews.filter((item) => item !== null).slice(0, 3);
+  return previews
+    .filter((item) => item !== null)
+    .sort((a, b) => Number(incidental(a)) - Number(incidental(b)))
+    .slice(0, 3);
 }
 
 export async function briefSources(

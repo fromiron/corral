@@ -154,6 +154,7 @@ import {
 } from '@corral/contracts';
 import {
   type FileTools,
+  isSecretName,
   LanguageServerMissing,
   type OneShotCommandEnvironment,
   type RegisteredDispatch,
@@ -221,7 +222,7 @@ import {
   mergeHashlineEvidence,
   readHashline,
 } from './hashline.ts';
-import { observeOriginal } from './integration-files.ts';
+import { observeOriginal, treeEnv } from './integration-files.ts';
 import {
   checkLaunchFingerprint,
   ExecutableMissing,
@@ -516,6 +517,7 @@ async function blobHashes(
   directory: string,
   blobs: Set<string>,
   { env, maxBuffer }: { env?: Record<string, string>; maxBuffer?: number } = {},
+  bodies?: ReadonlyMap<string, Buffer>,
 ) {
   const hashes = new Map<string, string>();
   const readOne = async (id: string) => {
@@ -525,7 +527,12 @@ async function blobHashes(
     }).catch(() => null);
     if (result) hashes.set(id, sha256(result.stdout));
   };
-  const ids = [...blobs];
+  const ids: string[] = [];
+  for (const id of blobs) {
+    const body = bodies?.get(id);
+    if (body) hashes.set(id, sha256(body));
+    else ids.push(id);
+  }
   for (let i = 0; i < ids.length; i += 512) {
     const page = ids.slice(i, i + 512);
     const sizes =
@@ -2526,6 +2533,59 @@ export class WorkspaceService implements FileTools {
       .prepare(`UPDATE result_run_targets SET end_confirmed=1,direct_json=?,
       end_tree=CASE WHEN start_tree IS NOT NULL AND EXISTS(SELECT 1 FROM run_snapshots s WHERE s.run_id=result_run_targets.run_id AND s.session_id=result_run_targets.session_id AND s.phase='end' AND s.tree=?) THEN ? END WHERE run_id=?`)
       .run(direct ? canonicalJson(direct) : null, tree, tree, runId);
+  }
+  async retainedRunIntervals(rows: readonly RunEvidenceRow[]) {
+    const first = rows[0];
+    if (!first) return null;
+    for (const row of rows) {
+      if (row.session_id !== first.session_id || row.original_id !== first.original_id) return null;
+      const pending = this.waitRunEnd(row.run_id);
+      if (pending) await pending.catch(() => null);
+    }
+    const root = this.retainedDirectory(first.session_id, first.original_id);
+    if (!root) return null;
+    const saved = this.db.prepare(
+      `SELECT 1 FROM result_run_targets r
+       JOIN run_snapshots b ON b.run_id=r.run_id AND b.session_id=r.session_id
+         AND b.phase='start' AND b.tree=r.start_tree
+       JOIN run_snapshots e ON e.run_id=r.run_id AND e.session_id=r.session_id
+         AND e.phase='end' AND e.tree=r.end_tree
+       WHERE r.session_id=? AND r.run_id=? AND r.end_confirmed=1 AND r.source IN ('worktree','pr_review')
+         AND r.start_tree=? AND r.end_tree=? AND r.original_id=? AND r.source=?
+         AND r.target_json IS ? AND r.owner_unconfirmed=?`,
+    );
+    const batchSize = 32;
+    for (let offset = 0; offset < rows.length; offset += batchSize) {
+      const refs: string[] = [];
+      const expected: string[] = [];
+      for (const row of rows.slice(offset, offset + batchSize)) {
+        if (
+          !row.start_tree ||
+          !row.end_tree ||
+          !saved.get(
+            row.session_id,
+            row.run_id,
+            row.start_tree,
+            row.end_tree,
+            row.original_id,
+            row.source,
+            row.target_json,
+            row.owner_unconfirmed,
+          )
+        )
+          return null;
+        const ref = `refs/corral/${row.session_id}/runs/${row.run_id}`;
+        refs.push(`${ref}/start^{tree}`, `${ref}/end^{tree}`);
+        expected.push(row.start_tree, row.end_tree);
+      }
+      const retained = await gitText(
+        root,
+        ['rev-parse', '--revs-only', ...refs, '--'],
+        treeEnv,
+      ).catch(() => null);
+      if (retained !== expected.join('\n')) return null;
+    }
+    return root;
   }
   async sealedRunEnd(
     sessionId: string,
@@ -5512,6 +5572,7 @@ export class WorkspaceService implements FileTools {
       maxBuffer?: number;
       commandWindows?: boolean;
       objects?: GitObjectDirectories;
+      briefBlobs?: Map<string, Buffer>;
     } = {},
   ) {
     const env = {
@@ -5549,7 +5610,7 @@ export class WorkspaceService implements FileTools {
     };
     const metadata = async () => {
       const combined =
-        options.objects && !options.maxBuffer ? await read('--raw', '--numstat') : null;
+        (options.objects || runId) && !options.maxBuffer ? await read('--raw', '--numstat') : null;
       if (!combined || combined.truncated)
         return Promise.all([separate('--raw'), separate('--numstat')]);
       const rows = combined.stdout.toString('utf8').split('\0');
@@ -5595,8 +5656,31 @@ export class WorkspaceService implements FileTools {
       for (const file of files) {
         if (file.afterBlob && managed.has(file.path)) blobs.add(file.afterBlob);
       }
+      const { briefBlobs } = options;
+      if (briefBlobs && blobs.size && files.length <= 4) {
+        const requested = new Map<string, { maxBytes: number }>();
+        for (const file of files) {
+          if (
+            file.binary ||
+            file.status === 'type_changed' ||
+            isSecretName(file.path) ||
+            !file.afterBlob ||
+            !managed.has(file.path)
+          )
+            continue;
+          requested.set(file.afterBlob, { maxBytes: MAX_TEXT });
+          if (file.beforeBlob) requested.set(file.beforeBlob, { maxBytes: MAX_TEXT });
+        }
+        const bodies = await readBlobBatch(directory, requested, { env }).catch(() => null);
+        if (bodies) for (const [id, body] of bodies) briefBlobs.set(id, body);
+      }
       // Corral writes at most 1 MiB, so a larger result cannot be its write.
-      const hashes = await blobHashes(directory, blobs, { env, maxBuffer: MAX_TEXT + 1 });
+      const hashes = await blobHashes(
+        directory,
+        blobs,
+        { env, maxBuffer: MAX_TEXT + 1 },
+        briefBlobs,
+      );
       for (const file of files) {
         const write = managed.get(file.path);
         if (!write) continue;

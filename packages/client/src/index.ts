@@ -2882,16 +2882,20 @@ export interface BriefExcerpt {
 
 export interface BriefPresentation {
   excerpts: BriefExcerpt[];
+  explanation?: string;
   sources: (BriefLine & { path: string; side: 'base' | 'head' })[];
   provisional: boolean;
   combined?: true;
+  recentEdits?: { runId: string; number: number }[];
   ownerUnconfirmed?: true;
   run?: { runId: string; status: import('@corral/contracts').RunStatus; matches: boolean };
 }
 
 export interface ProofBriefDetails {
   target?: WorkspaceTarget;
+  worktree?: WorktreeView;
   presentation?: BriefPresentation;
+  captureCandidateAvailable?: boolean;
   workingHead: string | null;
   reports: BriefReportView[];
   scenarios: BriefScenarioView[];

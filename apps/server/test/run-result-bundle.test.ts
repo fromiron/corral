@@ -275,6 +275,73 @@ async function setup(
 
 type Fixture = Awaited<ReturnType<typeof setup>>;
 
+it('keeps the matching final answer explanation local and out of the public proof', async () => {
+  const s = await setup(true, {}, true);
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...(runId ? { runId } : {}),
+    });
+  const summary = 'Updated the retry delay. Slow connections get another second to respond.';
+  const first = await s.finishRun(
+    { 'base.txt': '1500\n' },
+    summary + '\n\nDetails in /home/someone/local-only.txt',
+  );
+  expect((await read()).details?.presentation?.explanation).toBe(summary);
+  expect((await read(first)).details?.presentation?.explanation).toBe(summary);
+  expect(
+    JSON.stringify(await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })),
+  ).not.toContain(summary);
+  await vi.waitFor(() => expect(s.count('run_public_proofs')).toBe(1), RUN_WAIT);
+  expect(
+    JSON.stringify(s.db.prepare('SELECT proof_json FROM run_public_proofs').all()),
+  ).not.toContain(summary);
+  writeFileSync(join(s.copy, 'base.txt'), '3000\n');
+  expect((await read()).details?.presentation?.explanation).toBeUndefined();
+  const second = await s.finishRun({ 'base.txt': '5000\n' }, 'Updated the second delay.');
+  expect((await read()).details?.presentation?.explanation).toBeUndefined();
+  expect((await read(second)).details?.presentation?.explanation).toBe('Updated the second delay.');
+});
+
+it('keeps the change and effect from a short final list and drops sensitive or incomplete summaries', async () => {
+  const s = await setup(true, {}, true);
+  const explain = async (reply: string) => {
+    const runId = await s.finishRun({ 'base.txt': String(reply.length) + '\n' }, reply);
+    const brief = await s.ws.proofBrief(s.sessionId, 'ko', {
+      readOnly: true,
+      includeDetails: true,
+      runId,
+    });
+    return brief.details?.presentation?.explanation;
+  };
+  expect(
+    await explain(
+      '## 변경 사항\n- 재시도 대기 시간을 **늘렸습니다**.\n- 응답을 1초 더 기다립니다.\n- 단위 검사를 통과했습니다.',
+    ),
+  ).toBe('재시도 대기 시간을 늘렸습니다. 응답을 1초 더 기다립니다.');
+  expect(
+    await explain('Updated the retry delay.\nSlow connections get another second to respond.'),
+  ).toBe('Updated the retry delay. Slow connections get another second to respond.');
+  for (const message of [
+    'Fixed the login error. Users no longer lose their session.',
+    '배송비 계산 오류를 수정했습니다. 5만 원 이상이면 배송비가 붙지 않습니다.',
+    'Updated the free shipping rule. Orders >= $50 qualify.',
+  ])
+    expect.soft(await explain(message)).toBe(message);
+  expect(await explain('Updated /home/someone/local.txt for retry timing.')).toBeUndefined();
+  expect(await explain('Updated the retry delay.\n\nThe verification failed.')).toBeUndefined();
+  expect(await explain('Updated the retry delay.\n\n검사를 실행하지 못했습니다.')).toBeUndefined();
+  expect(
+    await explain('재시도 대기 시간을 늘렸습니다.\n\n모바일에서는 동작하지 않습니다.'),
+  ).toBeUndefined();
+  expect(
+    await explain('주문 조회 쿼리를 개선했습니다.\n\n배포 전에 `npm run db:migrate`를 실행하세요.'),
+  ).toBeUndefined();
+  expect(await explain('Updated the tax calculation. I assumed a flat rate.')).toBeUndefined();
+  expect(await explain('Updated the retry delay. <img src="service">')).toBeUndefined();
+});
+
 function routingDiagram(path: string) {
   return [
     '```corral-visual',
@@ -291,6 +358,76 @@ function routingDiagram(path: string) {
   ].join('\n');
 }
 
+it('keeps a completed edit through unchanged questions only while every intervening run is confirmed', async () => {
+  const s = await setup(true, {}, true);
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...(runId ? { runId } : {}),
+    });
+  const explanation = 'Updated the route for local deliveries.';
+  const first = await s.finishRun(
+    { 'route.ts': 'dispatch()\n' },
+    explanation + '\n\n' + routingDiagram('route.ts'),
+  );
+  s.db
+    .prepare(
+      "UPDATE runs SET projection_json=json_set(projection_json,'$.usage.external',json(?)) WHERE id=?",
+    )
+    .run(
+      JSON.stringify({
+        kind: 'external_acp',
+        usageId: 'external_edit',
+        attemptNo: 1,
+        unobserved: ['model_request_payload', 'provider_cost', 'per_call_permits'],
+        inputTokens: null,
+        outputTokens: null,
+      }),
+      first,
+    );
+  const question = await s.finishRun({}, 'The route handles local deliveries.');
+  for (let i = 0; i < 8; i++) await s.finishRun({}, 'No further route changes.');
+  const latest = await s.finishRun({}, 'There are two zones.');
+  const whole = await read();
+  expect(whole.details?.presentation).toMatchObject({
+    run: { runId: first, matches: true },
+    explanation,
+    provisional: false,
+  });
+  expect(whole.details?.presentation?.combined).toBeUndefined();
+  expect(whole.extraBlocks).toMatchObject([{ kind: 'diagram_diff', title: 'Final route' }]);
+  expect.soft(whole.externalTurns).toMatchObject([{ executionId: 'external_edit' }]);
+  const answer = await read(latest);
+  expect(answer.externalTurns).toEqual([]);
+  expect(answer.details?.files).toEqual([]);
+  expect(answer.extraBlocks).toEqual([]);
+  expect(answer.details?.presentation?.explanation).toBeUndefined();
+  s.db
+    .prepare(
+      "UPDATE runs SET status='failed', projection_json=json_set(projection_json,'$.status','failed') WHERE id=?",
+    )
+    .run(latest);
+  const failed = await read();
+  expect.soft(failed.details?.presentation?.run).toMatchObject({ runId: latest, status: 'failed' });
+  expect.soft(failed.details?.presentation?.explanation).toBeUndefined();
+  s.db
+    .prepare(
+      "UPDATE runs SET status='succeeded', projection_json=json_set(projection_json,'$.status','succeeded') WHERE id=?",
+    )
+    .run(latest);
+  s.db.prepare('UPDATE result_run_targets SET owner_unconfirmed=1 WHERE run_id=?').run(question);
+  const uncertain = await read();
+  expect(uncertain.extraBlocks).toEqual([]);
+  expect(uncertain.details?.presentation?.explanation).toBeUndefined();
+  expect(uncertain.details?.presentation?.run?.matches).toBe(false);
+  s.db.prepare('UPDATE result_run_targets SET owner_unconfirmed=0 WHERE run_id=?').run(question);
+  execFileSync('git', ['update-ref', '-d', `refs/corral/${s.sessionId}/runs/${question}/start`], {
+    cwd: s.copy,
+  });
+  expect((await read()).extraBlocks).toEqual([]);
+});
+
 it('separates the final combined Brief from an earlier run and never substitutes the latest tree', async () => {
   const s = await setup(true, {}, true);
   const read = (runId?: string) =>
@@ -299,13 +436,15 @@ it('separates the final combined Brief from an earlier run and never substitutes
       includeDetails: true,
       ...(runId ? { runId } : {}),
     });
-  const first = await s.finishRun({ 'base.txt': 'first\n' });
+  const first = await s.finishRun({ 'base.txt': 'first\n' }, routingDiagram('base.txt'));
   const live = await read();
   const result = await s.ws.runResultBundle?.(s.sessionId, first, { scope: 'run' });
   expect(live.details?.target).toEqual(result?.target);
+  expect(live.details?.worktree).toEqual(await s.ws.worktree(s.sessionId));
   expect(live.details?.presentation?.run).toMatchObject({ runId: first, matches: true });
   const pinned = await read(first);
   expect(pinned.details?.target).toBeUndefined();
+  expect(pinned.details?.worktree).toBeUndefined();
   expect(pinned.details?.presentation).toMatchObject({
     provisional: false,
     run: { runId: first, matches: true },
@@ -332,6 +471,11 @@ it('separates the final combined Brief from an earlier run and never substitutes
   const combined = await read();
   expect(combined.extraBlocks).toEqual([]);
   expect(combined.details?.presentation?.combined).toBe(true);
+  expect(combined.details?.presentation?.recentEdits).toEqual([
+    { runId: second, number: 2 },
+    { runId: first, number: 1 },
+  ]);
+  expect(pinned.details?.presentation?.recentEdits).toBeUndefined();
   expect(combined.details?.presentation?.run).toMatchObject({ runId: second, matches: false });
   expect(combined.details?.files?.map((file) => file.path)).toEqual(['base.txt', 'feature.ts']);
   expect(combined.details?.presentation?.excerpts).toContainEqual(
@@ -342,12 +486,133 @@ it('separates the final combined Brief from an earlier run and never substitutes
     }),
   );
   const past = await read(first);
+  expect(past.extraBlocks).toMatchObject([
+    { kind: 'diagram_diff', fileBindings: [{ path: 'base.txt' }] },
+  ]);
   expect(past.headTree).toBe(pinned.headTree);
   expect(past.details?.presentation).toEqual(pinned.details?.presentation);
   expect(recorded.details?.presentation?.run?.matches).toBe(true);
   await expect(read('run_does_not_exist')).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
   writeFileSync(join(s.copy, 'base.txt'), 'initial\n');
   expect((await read()).details?.files?.map((file) => file.path)).toEqual(['feature.ts']);
+});
+
+it('numbers recent Brief edits like the Studio run list across a side question', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'base.txt': 'first\n' });
+  s.duringRun(() => {});
+  const aside = await s.post(s.api + '/runs/explain', {
+    commandId: 'cmd_side_question',
+    sessionId: s.sessionId,
+    question: 'What changed?',
+    modelProfile: 'model-a',
+    mode: 'mock',
+    aside: true,
+  });
+  expect(aside.status).toBe(201);
+  const { runId } = await aside.json();
+  await vi.waitFor(
+    () => expect(s.server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
+    RUN_WAIT,
+  );
+  const second = await s.finishRun({ 'base.txt': 'second\n' });
+  const runs = (await (await s.call(s.api + '/runs')).json()) as { runId: string }[];
+  expect(runs.map((run) => run.runId)).toEqual([second, first]);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true });
+  expect(brief.details?.presentation?.recentEdits).toEqual([
+    { runId: second, number: 2 },
+    { runId: first, number: 1 },
+  ]);
+});
+
+it('omits recent Brief links when the original or either snapshot is already unavailable', async () => {
+  const s = await setup();
+  const missingStart = await s.finishRun({ 'base.txt': 'first\n' });
+  const wrongEnd = await s.finishRun({ 'base.txt': 'second\n' });
+  const replaced = await s.finishRun({ 'base.txt': 'third\n' });
+  const latest = await s.finishRun({ 'base.txt': 'fourth\n' });
+  s.db.prepare("DELETE FROM run_snapshots WHERE run_id=? AND phase='start'").run(missingStart);
+  s.db
+    .prepare("UPDATE run_snapshots SET tree=? WHERE run_id=? AND phase='end'")
+    .run('a'.repeat(40), wrongEnd);
+  s.db
+    .prepare('UPDATE result_run_targets SET original_id=? WHERE run_id=?')
+    .run('b'.repeat(64), replaced);
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  for (const runId of [missingStart, wrongEnd, replaced])
+    await expect(read(runId)).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  expect((await read()).details?.presentation?.recentEdits).toEqual([{ runId: latest, number: 4 }]);
+});
+
+it('keeps managed Brief sources bound to the exact pinned edit across same-size rewrites and lost start refs', async () => {
+  const s = await setup(true, {}, true);
+  const path = 'base.txt';
+  const runId = await s.finishRun(async (host) => {
+    await host.invokeTool({ name: 'read_file', args: { path } });
+    await host.invokeTool({ name: 'write_file', args: { path, text: 'updated\n' } });
+  }, routingDiagram(path));
+  const read = () => s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true });
+  const pinned = await read();
+  expect(pinned.details).toMatchObject({
+    files: [{ path, provenance: 'managed_agent' }],
+    presentation: {
+      run: { runId, matches: true },
+      excerpts: [{ path, before: [{ text: 'initial' }], after: [{ text: 'updated' }] }],
+      sources: [{ path, side: 'head', line: 1, text: 'updated' }],
+    },
+  });
+  writeFileSync(join(s.copy, path), 'outside\n');
+  const dirty = await read();
+  expect(dirty.details).toMatchObject({
+    workingHead: pinned.details?.workingHead,
+    files: [{ path, provenance: 'mixed' }],
+    presentation: {
+      run: { runId, matches: false },
+      excerpts: [{ path, after: [{ text: 'outside' }] }],
+      sources: [],
+    },
+  });
+  expect(dirty.extraBlocks).toEqual([]);
+  writeFileSync(join(s.copy, path), 'updated\n');
+  const start = `refs/corral/${s.sessionId}/runs/${runId}/start`;
+  execFileSync('git', ['update-ref', start, pinned.headTree], { cwd: s.copy });
+  const moved = await read();
+  expect(moved.headTree).toBe(pinned.headTree);
+  expect(moved.details?.presentation).toMatchObject({ run: { matches: false }, sources: [] });
+  expect(moved.details?.target).toBeUndefined();
+  execFileSync('git', ['update-ref', '-d', start], { cwd: s.copy });
+  await expect(
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId }),
+  ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+});
+
+it('keeps redacted source links on the right path when another Brief excerpt exceeds its limit', async () => {
+  const s = await setup(true, {}, true);
+  const path = 'route [one].ts';
+  const runId = await s.finishRun(
+    {
+      [path]: '{"password":"synthetic private field"}\n',
+      'other.ts': 'export const other = true;\n',
+      'large.ts': 'x'.repeat(260 * 1024),
+    },
+    routingDiagram(path),
+  );
+  for (const options of [{}, { runId }]) {
+    const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...options,
+    });
+    expect(brief.details?.presentation?.sources).toEqual([
+      { path, side: 'head', line: 1, text: expect.stringContaining('credential redacted') },
+    ]);
+    expect(brief.details?.presentation?.excerpts.map((entry) => entry.path)).toEqual([
+      'other.ts',
+      path,
+    ]);
+    expect(JSON.stringify(brief)).not.toContain('synthetic private field');
+  }
 });
 
 function seedCheck(
@@ -3954,10 +4219,104 @@ it('previews the entire file-to-directory transition as conflicting before writi
   expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
 });
 
-it('discovers Brief capture commands and changed routes without executing or registering them', async () => {
+it('offers capture in a current UI Brief only while a preview candidate exists', async () => {
   const s = await setup(true, {
+    'Page.tsx': 'export const page = "before";',
     'package.json': JSON.stringify({
       packageManager: 'npm@10.0.0',
+      scripts: { dev: 'vite', start: 'node app.cjs' },
+    }),
+    'app.cjs': 'require("fs").writeFileSync("started", "yes")',
+  });
+  const read = async (runId?: string) =>
+    (await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId }))
+      .details;
+  const runId = await s.finishRun({ 'Page.tsx': 'export const page = "after";' });
+  expect((await read())?.captureCandidateAvailable).toBe(true);
+  expect(await read(runId)).not.toHaveProperty('captureCandidateAvailable');
+  rmSync(join(s.copy, 'app.cjs'));
+  expect((await read())?.captureCandidateAvailable).toBe(false);
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    { checks: [], lspServers: [], previewServices: [{ id: 'serve', command: 'echo fixture' }] },
+  );
+  expect((await read())?.captureCandidateAvailable).toBe(true);
+  await registerPageScenario(s);
+  const registered = await read();
+  expect(registered?.scenarios).toMatchObject([{ scenarioId: 'page' }]);
+  expect(registered).not.toHaveProperty('captureCandidateAvailable');
+  expect(existsSync(join(s.copy, 'started'))).toBe(false);
+  expect(s.count('proof_captures')).toBe(0);
+});
+
+it('uses the reviewed copy scenarios for both the Brief capture offer and capture options', async () => {
+  const s = await setup(true, { 'app.cjs': 'require("fs").writeFileSync("started", "yes")' });
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    { checks: [], lspServers: [], previewServices: [{ id: 'serve', command: 'node app.cjs' }] },
+  );
+  writeFileSync(join(s.copy, 'Page.tsx'), 'export const Page = () => null;');
+  const scenario = {
+    scenarioId: 'checkout',
+    revision: 1,
+    name: 'Checkout',
+    serviceCommandId: 'serve',
+    route: '/checkout',
+    viewports: [{ width: 390, height: 844, label: 'Mobile' }],
+    themes: ['light'],
+    readiness: { kind: 'text', value: 'Checkout', timeoutMs: 1000 },
+  };
+  const trust = async (root: string, base: string, scenarios: (typeof scenario)[]) => {
+    mkdirSync(join(root, '.corral'), { recursive: true });
+    writeFileSync(join(root, '.corral/scenarios.json'), JSON.stringify(scenarios));
+    const url = base + '/shared-config';
+    const { diskHash } = await (await s.call(url)).json();
+    expect((await s.post(url + '/trust', { expectedHash: diskHash })).ok).toBe(true);
+  };
+  const read = async () => {
+    const version = s.db.pragma('data_version', { simple: true });
+    const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+    });
+    expect(s.db.pragma('data_version', { simple: true })).toBe(version);
+    return brief.details;
+  };
+  await trust(s.copy, s.base, [scenario]);
+  writeFileSync(join(s.copy, '.corral/scenarios.json'), '[]');
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toMatchObject([
+    { source: 'registered', route: '/checkout' },
+  ]);
+  const configured = await read();
+  expect
+    .soft(configured?.scenarios)
+    .toEqual([{ scenarioId: 'checkout', revision: 1, name: 'Checkout' }]);
+  expect.soft(configured).not.toHaveProperty('captureCandidateAvailable');
+
+  await trust(s.original, s.api + '/projects/default', [scenario]);
+  await trust(s.copy, s.base, []);
+  expect((await s.harness.projectTools('default'))?.visualScenarios).toMatchObject([scenario]);
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toMatchObject([
+    { source: 'registered', route: '/' },
+  ]);
+  const unconfigured = await read();
+  expect.soft(unconfigured?.scenarios).toEqual([]);
+  expect.soft(unconfigured?.captureCandidateAvailable).toBe(true);
+  rmSync(join(s.copy, 'Page.tsx'));
+  writeFileSync(join(s.copy, 'base.txt'), 'ordinary change\n');
+  expect(await read()).not.toHaveProperty('captureCandidateAvailable');
+  expect(existsSync(join(s.copy, 'started'))).toBe(false);
+  expect(s.count('proof_captures')).toBe(0);
+});
+
+it('discovers Brief capture commands and changed routes without executing or registering them', async () => {
+  const s = await setup(true, {
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    'package.json': JSON.stringify({
+      packageManager: 'pnpm@12.0.0',
       scripts: {
         dev: 'next dev',
         start: 'node hidden.cjs && echo PRIVATE_MARKER',
@@ -3984,7 +4343,8 @@ it('discovers Brief capture commands and changed routes without executing or reg
     expect.arrayContaining([
       expect.objectContaining({
         source: 'package',
-        command: expect.stringContaining('npm run dev'),
+        command: expect.stringContaining('next dev'),
+        preparation: 'pnpm_frozen',
         port: 3000,
         route: '/login',
         relatedPath: page,
@@ -4028,6 +4388,29 @@ it('discovers Brief capture commands and changed routes without executing or reg
   await expect(s.ws.captureProofBriefOnce(s.sessionId, request)).rejects.toMatchObject({
     code: 'REVISION_CONFLICT',
   });
+  expect(s.count('proof_captures')).toBe(0);
+});
+
+it('explains unsupported preview preparation before offering a trust retry', async () => {
+  const s = await setup(true, {
+    'package.json': JSON.stringify({ packageManager: 'pnpm@12.0.0', scripts: { dev: 'vite' } }),
+    'pnpm-lock.yaml': "lockfileVersion: '5.0'\n",
+  });
+  writeFileSync(join(s.copy, 'preview.tsx'), 'export const label = "Checkout";');
+  const { candidates, fingerprint } = await s.ws.proofCaptureOptions(s.sessionId);
+  const [candidate] = candidates;
+  assert(candidate?.preparation === 'pnpm_frozen');
+  await expect(
+    s.ws.captureProofBriefOnce(s.sessionId, {
+      operationId: 'capture_invalid_inputs',
+      fingerprint,
+      candidateId: candidate.id,
+      route: candidate.route,
+      readiness: candidate.readiness,
+      viewports: candidate.viewports,
+      themes: candidate.themes,
+    }),
+  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', reason: 'preparation_inputs_unsupported' });
   expect(s.count('proof_captures')).toBe(0);
 });
 

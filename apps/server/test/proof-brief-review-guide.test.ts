@@ -1,4 +1,13 @@
-import { mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
@@ -214,6 +223,52 @@ it('shows the changed behavior before imports and keeps the exact line on each s
     after: [{ line: 1, text: changed.trim() }],
     partial: false,
   });
+});
+
+it('prefers a behavior change over a comment-only file, whitespace and a one-line comment', async () => {
+  const original = '// old delay\nconst enabled = true;\nif (enabled) {\n  delay(500);\n}\n';
+  const { sessionId, workspaces, copy } = await fixture(vi.fn(), original, 'timeout.ts');
+  await writeFile(join(copy, 'removed.txt'), '  removed  \n');
+  await writeFile(join(copy, 'a.ts'), '// new helper\n');
+  await writeFile(
+    join(copy, 'timeout.ts'),
+    original
+      .replace('old', 'new')
+      .replace('  delay(500);', '  const timeout = 1500;\n  delay(timeout);'),
+  );
+  const result = await workspaces.proofBrief(sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(result.details?.presentation?.excerpts[0]).toMatchObject({
+    path: 'timeout.ts',
+    before: [{ line: 4, text: '  delay(500);' }],
+    after: [
+      { line: 4, text: '  const timeout = 1500;' },
+      { line: 5, text: '  delay(timeout);' },
+    ],
+  });
+});
+
+it('keeps the order query ahead of workflow and build files even with a full excerpt budget', async () => {
+  const { sessionId, workspaces, copy } = await fixture(
+    vi.fn(),
+    'export default {};\n',
+    'build.config.ts',
+  );
+  await mkdir(join(copy, '.github/workflows'), { recursive: true });
+  await writeFile(join(copy, '.github/workflows/ci.yml'), 'name: test\n');
+  await writeFile(join(copy, 'build.config.ts'), 'export default { debug: false };\n');
+  await writeFile(join(copy, 'package.json'), '{"private":true}\n');
+  await writeFile(join(copy, 'tsconfig.json'), '{"strict":true}\n');
+  await writeFile(join(copy, 'orders.ts'), 'export const list = () => query("orders");\n');
+  const result = await workspaces.proofBrief(sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  const paths = result.details?.presentation?.excerpts.map(({ path }) => path);
+  expect(paths?.[0]).toBe('orders.ts');
+  expect(paths).toContain('build.config.ts');
 });
 
 it('keeps the correct sides for multibyte paths and omits unreadable or oversized source text', async () => {
@@ -432,6 +487,11 @@ it('compares the pinned PR Head even when the local review copy has drifted', as
     },
   });
   expect(brief.reviewComparison?.workingTree).not.toBe(headTree);
+  expect(brief.details?.scenarios).toEqual([]);
+  expect(brief.details).not.toHaveProperty('captureCandidateAvailable');
+  await expect(workspaces.proofCaptureOptions(sessionId)).rejects.toMatchObject({
+    code: 'CAPABILITY_DENIED',
+  });
 });
 
 it('keeps reads free of generation and computes coverage only from verified Head anchors', async () => {
