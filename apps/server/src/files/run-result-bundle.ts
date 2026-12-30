@@ -17,6 +17,7 @@ import { checkClaims } from '../evidence/claims.ts';
 import { observedCommands } from '../evidence/observed-commands.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
+import type { AutomaticCapture } from '../proof-brief/auto-capture.ts';
 import { savedCaptures } from '../proof-brief/capture-records.ts';
 import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
@@ -39,6 +40,7 @@ export class ResultBundles {
   readonly db: Db;
   readonly files: WorkspaceService;
   readonly store: RunStore;
+  private readonly automatic: AutomaticCapture;
   private readonly image: (sessionId: string, id: string) => Promise<Buffer>;
   private readonly evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>;
   private readonly waitForCheckQueue: (runId: string) => Promise<void> | undefined;
@@ -49,11 +51,13 @@ export class ResultBundles {
     image: (sessionId: string, id: string) => Promise<Buffer>,
     evidence: (runId: string) => Pick<RunEvidence, 'levels' | 'retention'>,
     waitForCheckQueue: (runId: string) => Promise<void> | undefined,
+    automatic: AutomaticCapture,
   ) {
     this.db = db;
     this.files = files;
     this.store = store;
     this.image = image;
+    this.automatic = automatic;
     this.evidence = evidence;
     this.waitForCheckQueue = waitForCheckQueue;
   }
@@ -268,6 +272,17 @@ export class ResultBundles {
       : null;
     const captures: RunResultBundle['captures'] = [];
     if (interval && target && 'copyGeneration' in target && target.sessionId === sessionId) {
+      if (source === 'worktree')
+        captures.push(
+          ...(await this.automatic.snapshots.automaticComparisons({
+            sessionId,
+            runId,
+            bindingId: target.bindingId,
+            copyGeneration: target.copyGeneration,
+            baseTree: interval.from,
+            headTree: interval.to,
+          })),
+        );
       const saved = savedCaptures(this.db, sessionId, target, 'all');
       for (const capture of saved) {
         const block = VisualCompareBlock.safeParse(JSON.parse(capture.block_json));
@@ -406,6 +421,9 @@ export class ResultBundles {
           : {}),
       },
       captures,
+      ...(row
+        ? { autoCapture: await this.automatic.briefAutoCapture(row.project_id, sessionId, runId) }
+        : {}),
       restorePoint: before
         ? {
             ...point(before),

@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import type { ProofProvenance, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
+import type {
+  ProofBriefAutoCapture,
+  ProofProvenance,
+  VisualCompareBlock,
+  VisualScenarioConfig,
+} from '@corral/contracts';
 import { PNG } from 'pngjs';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import { disposableTreeCommit } from '../files/verification.ts';
@@ -12,9 +17,22 @@ import type { ProofLogin } from './auth-state.ts';
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
   readonly reason: Reason;
-  constructor(reason: Reason) {
+  readonly stage: NonNullable<ProofBriefAutoCapture['failureStage']>;
+  constructor(
+    reason: Reason,
+    stage: CaptureFailure['stage'] = reason === 'cleanup_unconfirmed'
+      ? 'cleanup'
+      : reason === 'browser_unavailable'
+        ? 'browser'
+        : reason === 'readiness_failed'
+          ? 'readiness'
+          : reason === 'build_failed'
+            ? 'start'
+            : 'other',
+  ) {
     super(reason);
     this.reason = reason;
+    this.stage = stage;
   }
 }
 export interface CaptureInput {
@@ -54,8 +72,19 @@ async function reservePort() {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+type TreeCapture = Omit<CaptureInput, 'baseTree' | 'headTree' | 'scenario' | 'preflight'>;
+export async function captureTree(
+  input: TreeCapture,
+  scenario: VisualScenarioConfig,
+  tree: string,
+) {
+  await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
+  const reservation = await reservePort();
+  await reservation.close();
+  return captureSide(input, scenario, tree, reservation.port, 'head');
+}
 async function captureSide(
-  input: CaptureInput,
+  input: TreeCapture,
   scenario: VisualScenarioConfig,
   tree: string,
   port: number,
@@ -197,6 +226,7 @@ export async function capturePair(
       block: {
         ...privacy,
         ...unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+        failureStage: error instanceof CaptureFailure ? error.stage : 'other',
       },
       images: new Map(),
     };

@@ -11,6 +11,7 @@ import type {
   BackgroundCheckPlan,
   WorkspaceService,
 } from '../files/service.ts';
+import type { AutomaticCapture } from '../proof-brief/auto-capture.ts';
 import {
   directRunTree,
   isBaseCheck,
@@ -65,6 +66,7 @@ export class BackgroundChecks {
   private readonly newId: () => string;
   private readonly enqueuing = new Map<string, Promise<void>>();
   private readonly comparisons = new Set<() => void>();
+  private captures?: AutomaticCapture;
   private draining = false;
   private again = false;
   private held = false;
@@ -80,7 +82,8 @@ export class BackgroundChecks {
     this.newId = options.newId ?? (() => 'bgcheck_' + randomUUID().replaceAll('-', ''));
   }
 
-  start() {
+  start(captures?: AutomaticCapture) {
+    this.captures = captures;
     this.db
       .prepare(
         "UPDATE structural_scans SET state='waiting',attempt=attempt+1 WHERE state='running'",
@@ -261,14 +264,14 @@ export class BackgroundChecks {
     this.closed = true;
     for (const inspect of this.comparisons) inspect();
     this.scan?.controller.abort();
-    await Promise.allSettled([this.scan?.done, ...this.enqueuing.values()]);
+    await Promise.allSettled([this.scan?.done, this.captures?.close(), ...this.enqueuing.values()]);
   }
 
   private get stopped() {
     return this.held || this.closed;
   }
 
-  private kick() {
+  kick() {
     void this.drain().catch(() => {});
   }
 
@@ -381,6 +384,7 @@ export class BackgroundChecks {
 
   private async pass() {
     this.beginScan();
+    this.captures?.pass(false);
     const waiting = this.db
       .prepare<[], QueueRow>(
         `WITH ${resolvedChecks}
@@ -397,6 +401,14 @@ export class BackgroundChecks {
       if (blocked) return this.wait(blocked);
       await this.begin(row);
     }
+    if (
+      !this.stopped &&
+      this.captures &&
+      !this.enqueuing.size &&
+      !this.blocked() &&
+      !this.db.prepare("SELECT 1 FROM background_checks WHERE state IN ('running','waiting')").get()
+    )
+      this.captures.pass(true);
   }
 
   private beginScan() {

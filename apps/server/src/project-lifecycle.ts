@@ -57,6 +57,13 @@ export function changeProject(
     db.prepare(
       'UPDATE projects SET pinned_at=?,deleted_at=?,revision=?,updated_at=? WHERE id=?',
     ).run(event.pinnedAt, event.deletedAt, event.revision, at, id);
+    if (cmd.type === 'remove_project') {
+      db.prepare('DELETE FROM proof_auto_runs WHERE project_id=?').run(id);
+      db.prepare('DELETE FROM project_auto_capture WHERE project_id=?').run(id);
+      db.prepare(
+        'DELETE FROM proof_session_capture_clock WHERE session_id IN (SELECT id FROM work_sessions WHERE project_id=?)',
+      ).run(id);
+    }
     db.prepare(
       'INSERT INTO project_lifecycle_events(command_id,project_id,request,event,recorded_at) VALUES(?,?,?,?,?)',
     ).run(cmd.commandId, id, request, JSON.stringify(event), at);

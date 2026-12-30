@@ -1,0 +1,205 @@
+import type {
+  AutoCaptureOffer,
+  AutoCaptureState,
+  ProjectAutoCaptureStatus,
+  ProofBriefAutoCapture,
+} from '@corral/contracts';
+import type { Db } from '@corral/storage-sqlite';
+import {
+  type CaptureDefinition,
+  type CaptureRecipe,
+  changedReasons,
+  recipeSummary,
+} from '../repo-config/auto-capture.ts';
+
+export type Plan = {
+  definition: CaptureDefinition;
+  candidateId: string;
+  scopeHash: string;
+  recipe: CaptureRecipe;
+  digests: Record<string, string>;
+  manual?: string;
+};
+export type AutoRun = {
+  run_id: string;
+  session_id: string;
+  project_id: string;
+  binding_id: string;
+  copy_generation: number;
+  original_id: string;
+  copy_identity: string;
+  session_base_tree: string;
+  run_start_tree: string;
+  run_end_tree: string;
+  approval_revision: number;
+  approval_ref: string;
+  state:
+    | 'pending_discovery'
+    | 'waiting'
+    | 'running'
+    | 'completed'
+    | 'superseded'
+    | 'skipped'
+    | 'failed'
+    | 'cancelled'
+    | 'cleanup_unconfirmed';
+  skip_code: ProofBriefAutoCapture['skipCode'] | null;
+  failure_stage: ProofBriefAutoCapture['failureStage'] | null;
+  reason: string | null;
+  plan_json: string | null;
+  route_override: string | null;
+};
+type Approval = {
+  state: AutoCaptureState;
+  revision: number;
+  scope_hash: string | null;
+  approval_ref: string | null;
+  approved_recipe_json: string | null;
+  binding_id: string | null;
+  original_id: string | null;
+  updated_at: string;
+};
+export function enqueueCapture(db: Db, runId: string, at: string) {
+  db.prepare(`INSERT OR IGNORE INTO proof_auto_runs(run_id,session_id,project_id,binding_id,copy_generation,original_id,copy_identity,session_base_tree,run_start_tree,run_end_tree,state,created_at,updated_at)
+ SELECT t.run_id,t.session_id,t.project_id,w.binding_id,w.copy_generation,t.original_id,t.copy_identity,w.base_tree,t.start_tree,t.end_tree,'pending_discovery',?,?
+ FROM result_run_targets t JOIN runs r ON r.id=t.run_id AND r.session_id=t.session_id
+ JOIN session_worktrees w ON w.session_id=t.session_id AND w.removed_at IS NULL AND w.binding_id=json_extract(t.target_json,'$.bindingId') AND w.copy_generation=json_extract(t.target_json,'$.copyGeneration')
+ JOIN work_sessions s ON s.id=t.session_id AND s.project_id=t.project_id AND s.archived_at IS NULL AND s.review_pr_origin_json IS NULL
+ JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL
+ WHERE t.run_id=? AND t.end_confirmed=1 AND t.owner_unconfirmed=0 AND t.source='worktree'
+ AND r.status='succeeded' AND json_extract(r.snapshot_json,'$.aside') IS NOT 1 AND t.start_tree IS NOT NULL AND t.end_tree IS NOT NULL AND w.base_tree IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=t.session_id)`).run(
+    at,
+    at,
+    runId,
+  );
+}
+export function approval(db: Db, projectId: string) {
+  return db
+    .prepare<[string], Approval>('SELECT * FROM project_auto_capture WHERE project_id=?')
+    .get(projectId);
+}
+export function latestCandidate(db: Db, projectId: string) {
+  return db
+    .prepare<[string], AutoRun>(`SELECT r.* FROM proof_auto_runs r
+ JOIN work_sessions s ON s.id=r.session_id AND s.archived_at IS NULL AND s.permission_review_copy=0 AND s.review_pr_origin_json IS NULL
+ JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL
+ JOIN session_worktrees w ON w.session_id=r.session_id AND w.removed_at IS NULL AND w.binding_id=r.binding_id AND w.copy_generation=r.copy_generation
+ WHERE r.project_id=? AND r.plan_json IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=r.session_id)
+ ORDER BY r.rowid DESC LIMIT 1`)
+    .get(projectId);
+}
+export function projectStatus(
+  db: Db,
+  projectId: string,
+  run: AutoRun | null,
+): ProjectAutoCaptureStatus {
+  const row = approval(db, projectId);
+  const state = row?.state ?? 'ask';
+  const approved: CaptureRecipe | null = row?.approved_recipe_json
+    ? JSON.parse(row.approved_recipe_json)
+    : null;
+  const current: ProjectAutoCaptureStatus = {
+    projectId,
+    state,
+    revision: row?.revision ?? 0,
+    scopeHash: row?.scope_hash ?? null,
+    approvedRecipe: approved ? recipeSummary(approved) : null,
+    updatedAt: row?.updated_at ?? null,
+  };
+  if (!run?.plan_json) return current;
+  const {
+    definition: { scenario },
+    candidateId,
+    scopeHash,
+    recipe,
+  } = JSON.parse(run.plan_json) as Plan;
+  if (scopeHash === row?.scope_hash) return current;
+  const offer: AutoCaptureOffer = {
+    runId: run.run_id,
+    sessionId: run.session_id,
+    candidateId,
+    scopeHash,
+    recipe: recipeSummary(recipe),
+    route: scenario.route,
+    scenarioName: scenario.name,
+    viewports: scenario.viewports.map((v) => v.label),
+  };
+  if (approved) {
+    const reasons = changedReasons(
+      approved,
+      recipe,
+      row?.binding_id !== run.binding_id || row?.original_id !== run.original_id,
+    );
+    if (!reasons.length) return current;
+    offer.previousRecipe = recipeSummary(approved);
+    offer.changedReasons = current.changedReasons = reasons;
+  }
+  current.currentOffer = offer;
+  return current;
+}
+
+export function captureStatus(
+  db: Db,
+  projectId: string,
+  sessionId: string,
+  runId?: string,
+): ProofBriefAutoCapture {
+  const decision = approval(db, projectId);
+  const state = decision?.state ?? 'ask';
+  const revision = decision?.revision ?? 0;
+  const row = db
+    .prepare<[string, string, string | null, string | null], AutoRun>(
+      `SELECT * FROM proof_auto_runs WHERE project_id=? AND session_id=? AND (? IS NULL OR run_id=?) ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(projectId, sessionId, runId ?? null, runId ?? null);
+  if (!row) {
+    const target = db
+      .prepare<[string, string | null, string | null], { source: string; independent: number }>(
+        `SELECT t.source,EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=t.session_id) independent FROM result_run_targets t WHERE t.session_id=? AND (? IS NULL OR t.run_id=?) ORDER BY t.rowid DESC LIMIT 1`,
+      )
+      .get(sessionId, runId ?? null, runId ?? null);
+    const skipCode =
+      target?.source === 'pr_review'
+        ? 'external_review'
+        : target?.independent
+          ? 'independent_review'
+          : target?.source === 'direct'
+            ? 'direct_mode'
+            : null;
+    return skipCode
+      ? { state, revision, status: 'skipped', skipCode }
+      : { state, revision, status: 'idle' };
+  }
+  const plan: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
+  const status =
+    row.state === 'pending_discovery' || row.state === 'waiting'
+      ? 'queued'
+      : row.state === 'running'
+        ? 'capturing'
+        : row.state === 'completed'
+          ? 'completed'
+          : row.state === 'failed' || row.state === 'cleanup_unconfirmed'
+            ? 'failed'
+            : 'skipped';
+  return {
+    state,
+    revision,
+    runId: row.run_id,
+    status,
+    ...(plan
+      ? {
+          candidateId: plan.candidateId,
+          route: row.route_override ?? plan.definition.scenario.route,
+        }
+      : {}),
+    ...(row.skip_code ? { skipCode: row.skip_code } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.failure_stage ? { failureStage: row.failure_stage } : {}),
+    canRetry:
+      state === 'approved' &&
+      !!plan &&
+      (status === 'failed' || status === 'completed' || row.state === 'cancelled'),
+  };
+}

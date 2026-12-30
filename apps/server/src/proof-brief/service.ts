@@ -38,10 +38,11 @@ import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
-import { hashValue } from '../repo-config/content.ts';
+import { digest, hashValue } from '../repo-config/content.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
+import { AutomaticCapture } from './auto-capture.ts';
 import { browserCapture } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import { planPreparation, prepareCapture } from './capture-preparation.ts';
@@ -66,6 +67,7 @@ import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
+import { VisualSnapshots } from './visual-snapshots.ts';
 
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
@@ -82,8 +84,16 @@ type Dependencies = {
 export class ProofBriefService {
   private readonly active = new Set<string>();
   private readonly deps: Dependencies;
+  readonly automatic: AutomaticCapture;
+  readonly snapshots: VisualSnapshots;
   constructor(deps: Dependencies) {
     this.deps = deps;
+    this.snapshots = new VisualSnapshots(
+      deps.db,
+      (id) => this.imageDirectory(id),
+      () => deps.clock.nowIso(),
+    );
+    this.automatic = new AutomaticCapture(deps, this.snapshots, this.active);
   }
   private imageDirectory(sessionId: string, restricted = false) {
     const directory = restricted ? this.deps.privateDirectory : this.deps.directory;
@@ -713,7 +723,11 @@ export class ProofBriefService {
       }));
       visual = {
         kind: 'visual_compare',
-        pairs: comparisons.flatMap(({ block }) => block.pairs),
+        pairs: comparisons.flatMap(({ block }) =>
+          block.private
+            ? block.pairs.map((pair) => ({ ...pair, private: true as const }))
+            : block.pairs,
+        ),
         scenarioStatuses: statuses,
         provenance:
           statuses.find((s) => s.provenance.kind === 'stale')?.provenance ??
@@ -721,6 +735,45 @@ export class ProofBriefService {
           visual.provenance,
       };
     }
+    const autoCapture =
+      completion?.autoCapture ??
+      (await this.automatic.briefAutoCapture(projectId, sessionId, completion?.runId));
+    const copy = target && 'copyGeneration' in target ? target : trees.copy;
+    const automatic =
+      copy && !trees.reviewComparison && completion?.source !== 'pr_review'
+        ? await this.snapshots.automaticComparisons({
+            sessionId,
+            bindingId: copy.bindingId,
+            copyGeneration: copy.copyGeneration,
+            baseTree,
+            headTree,
+            ...(historical ? { runId: completion?.runId } : {}),
+          })
+        : [];
+    if (automatic[0]) {
+      const remaining = visual.pairs.filter(
+        (pair) => !automatic.some((auto) => auto.head.captureId === pair.head.captureId),
+      );
+      const scenarioStatuses = visual.scenarioStatuses?.map((status) => {
+        if (!status.private) return status;
+        const pair = automatic.find((item) => item.scenarioId === status.scenarioId);
+        if (!pair) return status;
+        const { scenarioId, scenarioRevision, provenance } = pair;
+        return { scenarioId, scenarioRevision, provenance };
+      });
+      visual = {
+        kind: 'visual_compare',
+        pairs: [
+          ...automatic,
+          ...(visual.private
+            ? remaining.map((pair) => ({ ...pair, private: true as const }))
+            : remaining),
+        ],
+        provenance: automatic[0].provenance,
+        ...(scenarioStatuses ? { scenarioStatuses } : {}),
+      };
+    }
+    if (autoCapture.failureStage) visual.failureStage = autoCapture.failureStage;
     const sources = [criteria.provenance, checks.provenance, visual.provenance];
     const overall =
       [...sources, ...extras.map((b) => b.provenance)].find((p) => p.kind === 'stale') ??
@@ -774,6 +827,7 @@ export class ProofBriefService {
       criteriaSource: meetingCriteriaSource(db, run?.projection.meetingHandoff, criteria.rows),
       checksCompare: checks,
       visualCompare: visual,
+      autoCapture,
       extraBlocks: extras,
       ...('locale' in options && this.deps.reviewGuides
         ? await this.deps.reviewGuides.view(sessionId, trees, inputs.lines, options.locale, runGit)
@@ -782,6 +836,22 @@ export class ProofBriefService {
     const scenarios = blocks.flatMap(({ scenario: { scenarioId, name, revision }, block }) =>
       name && (!completion || block.pairs.length) ? [{ scenarioId, name, revision }] : [],
     );
+    for (const pair of automatic) {
+      if (
+        scenarios.some(
+          (s) => s.scenarioId === pair.scenarioId && s.revision === pair.scenarioRevision,
+        )
+      )
+        continue;
+      const name = db
+        .prepare(
+          'SELECT scenario_name FROM proof_visual_run_variants WHERE head_id=? AND scenario_id=? AND scenario_revision=? ORDER BY rowid DESC LIMIT 1',
+        )
+        .pluck()
+        .get(pair.head.captureId, pair.scenarioId, pair.scenarioRevision);
+      if (typeof name === 'string')
+        scenarios.push({ scenarioId: pair.scenarioId, revision: pair.scenarioRevision, name });
+    }
     return { view, scenarios, comparison, explanation, visualRun };
   }
   private async captureSettings(sessionId: string, projectId: string, trees: ProofComparisonTrees) {
@@ -1151,6 +1221,7 @@ export class ProofBriefService {
       throw error;
     } finally {
       this.active.delete(sessionId);
+      this.automatic.wake();
       receipt?.finish(signal?.aborted ? 'cancelled' : 'failed');
     }
   }
@@ -1158,15 +1229,26 @@ export class ProofBriefService {
     const record =
       /^capture_[a-f0-9-]{36}$/.test(id) &&
       this.deps.db
-        .prepare<[string, string], { restricted: number }>(
-          `SELECT coalesce(json_extract(c.block_json,'$.private'),0) AS restricted
+        .prepare<
+          [string, string, string, string],
+          { restricted: number; png_sha256: string | null }
+        >(
+          `SELECT coalesce(json_extract(c.block_json,'$.private'),0) AS restricted,NULL AS png_sha256
        FROM proof_images i JOIN proof_captures c ON c.id=i.capture JOIN work_sessions s ON s.id=c.session_id
-       JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL WHERE i.id=? AND c.session_id=?`,
+       JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL WHERE i.id=? AND c.session_id=?
+       UNION ALL SELECT 0,i.png_sha256 FROM proof_visual_snapshots i JOIN proof_visual_conditions c ON c.id=i.condition_id
+       JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
+       WHERE i.id=? AND c.session_id=?`,
         )
-        .get(id, sessionId);
+        .get(id, sessionId, id, sessionId);
     if (!record || (publish && record.restricted))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
-    return readFile(join(this.imageDirectory(sessionId, Boolean(record.restricted)), id + '.png'));
+    const bytes = await readFile(
+      join(this.imageDirectory(sessionId, Boolean(record.restricted)), id + '.png'),
+    );
+    if (record.png_sha256 && record.png_sha256 !== digest(bytes))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
+    return bytes;
   }
 }
 function observedImage(source: ProofProvenance, id: string, tree: string) {

@@ -483,3 +483,188 @@ it('keeps historical preparation readable and permits no diagnostics in setup ev
     head: { reason: 'setup_changed_tree' },
   });
 });
+
+it('requires ignore-scripts on each automatic install, including nested scripts and hooks', async () => {
+  const { captureContent } = await import('../src/repo-config/auto-capture.ts');
+  const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+  const root = await mkdtempDisposable(join(tmpdir(), 'brief-install-'));
+  try {
+    const scripts = {
+      dev: 'pnpm run web',
+      web: 'npm ci && node app.cjs',
+      prestart: 'pnpm install',
+      start: 'node app.cjs',
+      i: 'echo alias',
+      up: 'echo alias',
+      add: 'echo alias',
+      update: 'echo alias',
+    };
+    await writeFile(join(root.path, 'package.json'), JSON.stringify({ scripts }));
+    await writeFile(join(root.path, 'app.cjs'), '');
+    const inspect = (command: string) =>
+      captureContent(root.path, {
+        scenario,
+        service: { id: 'serve', command },
+        source: 'registered',
+      });
+    for (const command of [
+      'pnpm install && node app.cjs',
+      'npm ci; echo --ignore-scripts',
+      'npm ci -- --ignore-scripts',
+      'npm ci # --ignore-scripts',
+      'npm install --ignore-scripts false',
+      'npm install --ignore-scripts=false',
+      'npm i',
+      'pnpm up',
+      'yarn add example',
+      'bun install',
+      'pnpm update',
+      'pnpm run dev',
+      'npm start',
+    ])
+      expect(() => inspect(command), command).toThrow(ContentReviewRequired);
+    expect(inspect('pnpm install --ignore-scripts && node app.cjs').recipe.preparation).toBeNull();
+  } finally {
+    await root.remove();
+  }
+});
+
+it('binds only selected nested scripts and hooks to approval, and checks the sealed entry separately', async () => {
+  const { captureContent, captureScope, changedReasons } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  const root = await mkdtempDisposable(join(tmpdir(), 'brief-approval-'));
+  try {
+    await gitText(root.path, ['init', '-q']);
+    const scripts = {
+      dev: 'pnpm run web',
+      predev: 'echo before',
+      postdev: 'echo after',
+      web: 'node entry.cjs',
+      test: 'echo unrelated',
+    };
+    const write = () => writeFile(join(root.path, 'package.json'), JSON.stringify({ scripts }));
+    await write();
+    await writeFile(join(root.path, 'entry.cjs'), 'original');
+    await gitText(root.path, ['add', '.']);
+    const tree = await gitText(root.path, ['write-tree']);
+    const definition = {
+      scenario,
+      service: { id: 'serve', command: 'node entry.cjs' },
+      scriptName: 'dev',
+      source: 'package' as const,
+    };
+    const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+    const planned = captureContent(root.path, definition, tree);
+    expect(planned.recipe.selectedScriptHashes.map(([path, name]) => [path, name])).toEqual(
+      ['dev', 'postdev', 'predev', 'web'].map((name) => ['package.json', name]),
+    );
+    scripts.test = 'echo revised';
+    await write();
+    await writeFile(join(root.path, 'entry.cjs'), 'updated');
+    const current = captureContent(root.path, definition);
+    expect(captureScope(binding, current.recipe)).toBe(captureScope(binding, planned.recipe));
+    expect(current.digest).not.toBe(planned.digest);
+    scripts.web = 'node ./entry.cjs';
+    await write();
+    const changed = captureContent(root.path, definition);
+    expect(changedReasons(planned.recipe, changed.recipe, false)).toEqual(['command_changed']);
+    expect(captureContent(root.path, definition, tree)).toEqual(planned);
+  } finally {
+    await root.remove();
+  }
+});
+
+it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest group under retention', async () => {
+  const { VisualSnapshots, captureRecipes } = await import(
+    '../src/proof-brief/visual-snapshots.ts'
+  );
+  const { stat, readdir } = await import('node:fs/promises');
+  const folder = await mkdtempDisposable(join(tmpdir(), 'brief-snapshots-'));
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO projects(id,name,description,revision,created_at,updated_at) VALUES ('project','Example','',1,'now','now');
+ INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES ('session','project','Demo','',0,1,'now','now','[]');
+ INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES ('run','request','hash','{}','succeeded',1,'{}','now','session');
+ INSERT INTO result_run_targets(run_id,session_id,source,lineage_json,project_id,observation_id) VALUES ('run','session','worktree','[]','project','obs')`);
+    const snapshots = new VisualSnapshots(
+      db,
+      () => folder.path,
+      () => source.recordedAt,
+    );
+    const scope = {
+      sessionId: 'session',
+      bindingId: 'binding',
+      copyGeneration: 1,
+      browser: { kind: 'chromium' as const, version: '1' },
+      recipes: captureRecipes(scenario, 'scope', snapshots.clock('session')),
+    };
+    const frame = (width: number) => [
+      { bytes: PNG.sync.write(new PNG({ width, height: 1 })), stability: 'stable' as const },
+    ];
+    const first = new Map([
+      [base, frame(1)],
+      [head, frame(2)],
+    ]);
+    await expect(
+      snapshots.publish(
+        scope,
+        'run',
+        scenario,
+        base,
+        base,
+        head,
+        first,
+        () => {
+          throw new CaptureFailure('not_run');
+        },
+        () => {},
+      ),
+    ).rejects.toThrow('not_run');
+    expect(await readdir(folder.path)).toEqual([]);
+    expect(db.prepare('SELECT count(*) FROM proof_visual_conditions').pluck().get()).toBe(0);
+    await snapshots.publish(
+      scope,
+      'run',
+      scenario,
+      base,
+      base,
+      head,
+      first,
+      () => {},
+      () => {},
+    );
+    const [pair] = await snapshots.automaticComparisons({
+      ...scope,
+      baseTree: base,
+      headTree: head,
+    });
+    expect(pair).toMatchObject({ base: { width: 1 }, head: { width: 2 } });
+    expect(pair).not.toHaveProperty('pixelDiffRatio');
+    expect(db.prepare('SELECT dimension_mismatch FROM proof_visual_diffs').pluck().get()).toBe(1);
+    const path = (id: string) => join(folder.path, id + '.png');
+    if (process.platform !== 'win32')
+      expect((await stat(path(pair!.base.captureId))).mode & 0o777).toBe(0o600);
+    const more = new Map(
+      Array.from({ length: 95 }, (_, i) => [i.toString(16).padStart(40, '0'), frame(2)] as const),
+    );
+    await snapshots.publish(
+      scope,
+      'run',
+      scenario,
+      base,
+      head,
+      '0'.repeat(40),
+      more,
+      () => {},
+      () => {},
+    );
+    expect(db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(96);
+    expect(await readdir(folder.path)).toHaveLength(96);
+    await expect(stat(path(pair!.head.captureId))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(path(pair!.base.captureId))).resolves.toEqual(first.get(base)![0]!.bytes);
+  } finally {
+    db.close();
+    await folder.remove();
+  }
+});

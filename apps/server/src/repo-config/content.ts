@@ -36,6 +36,19 @@ export function directoryIdentity(root: string) {
 const interpreters =
   /^(?:node|bash|sh|dash|zsh|pwsh|powershell|python[\d.]*|ruby|perl|deno|bun)(?:\.exe)?$/i;
 const managers = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+function unguardedInstall(args: string[]) {
+  const end = args.findIndex((arg) => arg === '--' || arg.startsWith('#'));
+  const options = end < 0 ? args : args.slice(0, end);
+  const task = options.find((arg) => !arg.startsWith('-'));
+  if (!task || !/^(?:install|i|add|ci|clean-install|update|up|upgrade)$/i.test(task)) return false;
+  let guarded = false;
+  for (const [index, arg] of options.entries()) {
+    if (arg === '--ignore-scripts' && options[index + 1] === 'false') return true;
+    if (arg === '--ignore-scripts' || arg === '--ignore-scripts=true') guarded = true;
+    else if (arg === '--no-ignore-scripts' || arg.startsWith('--ignore-scripts=')) return true;
+  }
+  return !guarded;
+}
 function shellCommands(text: string): string[][] | null {
   const token =
     /([ \t\r]+)|(\n|&&|\|\||[;|&])|((?:[^\s'"\\;&|]+|'[^']*'|"(?:[^"\\]|\\.)*"|\\.)+)/gy;
@@ -70,6 +83,7 @@ export function executionContent(
   cwd = '.',
   read?: (path: string) => Buffer | null,
   tree?: string,
+  autoCapture?: { scriptName?: string },
 ): EntryContent {
   const inputs: EntryContent['inputs'] = {};
   let dynamic = false,
@@ -149,6 +163,10 @@ export function executionContent(
       entry(file);
     }
     const args = argv.slice(1);
+    if (autoCapture && managers.has(bin.toLowerCase()) && unguardedInstall(args)) {
+      valid = false;
+      return;
+    }
     const registryLaunch =
       kind === 'mcp' &&
       (bin === 'npx' ||
@@ -271,6 +289,7 @@ export function executionContent(
       preparation = { recipe: frozenRecipe, inputDigest: frozen.inputDigest };
       for (const [path, hash] of Object.entries(frozen.files)) if (hash) inputs[path] = { hash };
     }
+    if (autoCapture?.scriptName) inspectArgv(['pnpm', 'run', autoCapture.scriptName], 0);
     if (typeof command === 'string') inspectShell(command, 0);
     else inspectArgv(command, 0);
     if (kind === 'mcp' && definition && typeof definition === 'object' && 'browser' in definition) {

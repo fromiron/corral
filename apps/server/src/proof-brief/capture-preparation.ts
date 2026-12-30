@@ -26,7 +26,7 @@ export async function prepareCapture(
 ) {
   const { directory, home, tree } = input;
   const { installer, preparation } = expected;
-  if (!installer || !preparation) throw new CaptureFailure('build_failed');
+  if (!installer || !preparation) throw new CaptureFailure('build_failed', 'install');
   const env = await checkGitEnvironment(directory);
   const head = await gitText(directory, ['rev-parse', 'HEAD'], env);
   const verify = async () => {
@@ -73,6 +73,6 @@ export async function prepareCapture(
   if (!result.cleanupConfirmed) throw new CaptureFailure('cleanup_unconfirmed');
   if (signal?.aborted) throw new CaptureFailure('not_run');
   if (result.state !== 'completed' || result.exitCode !== 0)
-    throw new CaptureFailure('build_failed');
+    throw new CaptureFailure('build_failed', 'install');
   await verify();
 }

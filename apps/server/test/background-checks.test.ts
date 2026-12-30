@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,6 +13,7 @@ import { readCheckQueue } from '../src/background-checks/queue-read.ts';
 import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
+import { CommandRuntime } from '../src/processes/runtime.ts';
 import { readWorkspaceStatus } from '../src/workspace-status.ts';
 import { packageManager, workspaceFiles, writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { checkVersion } from './fixtures/workspace-checks.ts';
@@ -235,7 +237,7 @@ async function setup(
       return server;
     },
     files: files_,
-    read: (url: string) => call(url),
+    read: (url: string, init?: RequestInit) => call(url, init),
     ...first,
     session,
     start,
@@ -1543,4 +1545,967 @@ it('reports a structured preparation refusal before dispatch on unsupported froz
     reason: 'preparation_inputs_unsupported',
   });
   expect(s.reports()).toEqual([]);
+});
+
+it('refuses automatic preview dispatch without a live approved run even for an ordinary command', async () => {
+  const s = await setup();
+  const config = s.files.sharedConfig;
+  const scope = config.sessionScope(s.sessionId);
+  const options = {
+    automatic: true,
+    tree: scope.baseTree,
+    sideTree: scope.baseTree,
+    readTree: true,
+    owner: { operationId: 'orphan' },
+    autoCapture: {
+      runId: 'orphan',
+      revision: 1,
+      approvalRef: 'orphan',
+      authenticated: false as const,
+      digest: 'a'.repeat(64),
+    },
+  };
+  for (const state of ['ask', 'declined', 'off']) {
+    s.db
+      .prepare(
+        'INSERT OR REPLACE INTO project_auto_capture(project_id,state,revision,updated_at) VALUES(?,?,1,?)',
+      )
+      .run('default', state, stamp);
+    expect(() => config.execution(scope, 'scenario', 'demo', {}, 'vite', options)).toThrow();
+  }
+});
+
+const previewFiles = {
+  'package.json': JSON.stringify({ scripts: { dev: 'node app.cjs' } }),
+  'app.cjs': `require('node:http').createServer((req,res)=>res.setHeader('content-type','text/html').end('<script>document.write(new Date().toISOString())</script>')).listen(+process.env.PORT,process.env.HOST)`,
+  'Page.tsx': 'before',
+};
+it('offers only the latest visual run, rejects stale approvals and suppresses declined or disabled previews', async () => {
+  const s = await setup(previewFiles);
+  const status = () => s.ws.projectAutoCapture!('default');
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  const offer = await vi.waitUntil(async () => (await status()).currentOffer, WAIT);
+  expect(offer).toMatchObject({
+    sessionId: s.sessionId,
+    runId: first,
+    recipe: { command: 'node app.cjs' },
+  });
+  const second = await s.finishRun({ 'Page.tsx': 'two' });
+  await vi.waitFor(async () => expect((await status()).currentOffer?.runId).toBe(second), WAIT);
+  expect((await s.bundle(first)).autoCapture?.offer).toBeUndefined();
+  const decision = {
+    operationId: 'review',
+    sessionId: s.sessionId,
+    candidateId: offer.candidateId,
+    expectedHash: offer.scopeHash,
+    expectedRevision: 0,
+  };
+  await expect(
+    s.ws.decideProjectAutoCapture!('default', { ...decision, action: 'approve', runId: first }),
+  ).rejects.toThrow();
+  await expect(
+    s.ws.decideProjectAutoCapture!('default', {
+      ...decision,
+      action: 'approve',
+      expectedHash: 'f'.repeat(64),
+    }),
+  ).rejects.toThrow();
+  expect(
+    await s.ws.decideProjectAutoCapture!('default', {
+      ...decision,
+      action: 'decline',
+      runId: second,
+    }),
+  ).toMatchObject({ state: 'declined', revision: 1 });
+  for (const state of ['declined', 'off']) {
+    if (state === 'off')
+      await s.ws.decideProjectAutoCapture!('default', {
+        action: 'off',
+        expectedRevision: 1,
+        operationId: 'off',
+      });
+    const run = await s.finishRun({
+      'Page.tsx': state,
+      'package.json': JSON.stringify({ scripts: { dev: 'node changed.cjs' } }),
+      'changed.cjs': previewFiles['app.cjs'],
+    });
+    await vi.waitFor(
+      async () =>
+        expect((await s.bundle(run)).autoCapture).toMatchObject({ state, status: 'skipped' }),
+      WAIT,
+    );
+    expect((await s.bundle(run)).autoCapture?.offer).toBeUndefined();
+    expect((await status()).currentOffer?.runId).toBe(run);
+  }
+  expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
+  const settings = (await status()).currentOffer!;
+  expect(
+    await s.ws.decideProjectAutoCapture!('default', {
+      operationId: 'enable',
+      expectedRevision: 2,
+      action: 'approve',
+      sessionId: s.sessionId,
+      runId: settings.runId,
+      candidateId: settings.candidateId,
+      expectedHash: settings.scopeHash,
+    }),
+  ).toMatchObject({ state: 'approved', revision: 3 });
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'turning automatic capture off revokes an in-flight preview and leaves no published data',
+  async () => {
+    const s = await setup((root) => ({
+      ...previewFiles,
+      'app.cjs': `require('node:fs').writeFileSync(${JSON.stringify(join(root, 'launched'))}, 'started'); setInterval(()=>{},1000)`,
+    }));
+    const runId = await s.finishRun({ 'Page.tsx': 'edited' });
+    const offer = await vi.waitUntil(
+      async () => (await s.ws.projectAutoCapture!('default')).currentOffer,
+      WAIT,
+    );
+    expect(existsSync(join(s.root, 'launched'))).toBe(false);
+    await s.ws.decideProjectAutoCapture!('default', {
+      operationId: 'approve',
+      expectedRevision: 0,
+      action: 'approve',
+      sessionId: s.sessionId,
+      runId,
+      expectedHash: offer.scopeHash,
+      candidateId: offer.candidateId,
+    });
+    await vi.waitUntil(() => existsSync(join(s.root, 'launched')), LOW_PRIORITY);
+    await s.ws.decideProjectAutoCapture!('default', {
+      operationId: 'off',
+      expectedRevision: 1,
+      action: 'off',
+    });
+    expect((await s.bundle(runId)).autoCapture).toMatchObject({ status: 'skipped', state: 'off' });
+    expect(s.db.prepare('SELECT state FROM proof_auto_attempts').pluck().all()).toEqual([
+      'cancelled',
+    ]);
+    expect(s.db.prepare('SELECT * FROM proof_visual_snapshots').all()).toHaveLength(0);
+  },
+);
+
+type AutoFixture = Awaited<ReturnType<typeof setup>>;
+async function approveCapture(s: AutoFixture, runId: string, revision = 0) {
+  const offer = await vi.waitUntil(
+    async () => (await s.ws.projectAutoCapture!('default')).currentOffer,
+    WAIT,
+  );
+  expect(offer.runId).toBe(runId);
+  return s.ws.decideProjectAutoCapture!('default', {
+    operationId: 'approve_' + revision,
+    expectedRevision: revision,
+    action: 'approve',
+    sessionId: s.sessionId,
+    runId,
+    expectedHash: offer.scopeHash,
+    candidateId: offer.candidateId,
+  });
+}
+async function captureEnded(s: AutoFixture, runId: string, state = 'completed') {
+  const job = await vi.waitUntil(
+    () =>
+      s.db
+        .prepare<
+          [string],
+          { state: string; reason: string; failure_stage: string; skip_code: string }
+        >(
+          "SELECT state,reason,failure_stage,skip_code FROM proof_auto_runs WHERE run_id=? AND state NOT IN ('waiting','pending_discovery','running')",
+        )
+        .get(runId),
+    LOW_PRIORITY,
+  );
+  expect(job).toMatchObject({ state });
+  return s.bundle(runId);
+}
+const browserTest = it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE);
+it('keeps an unguarded registered install manual-only even when invoked by a script', async () => {
+  const s = await setup({
+    'package.json': JSON.stringify({ scripts: { preview: 'npm ci && node app.cjs' } }),
+    'app.cjs': previewFiles['app.cjs'],
+  });
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [
+      { id: 'app', command: 'pnpm install && node app.cjs' },
+      { id: 'web', command: 'npm run preview' },
+    ],
+  });
+  const run = await s.finishRun({ 'Page.tsx': 'view' });
+  expect((await captureEnded(s, run, 'skipped')).autoCapture).toMatchObject({
+    skipCode: 'no_preview_candidate',
+  });
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates.map((c) => c.command)).toEqual([
+    'pnpm install && node app.cjs',
+    'npm run preview',
+  ]);
+});
+
+it('offers the same nested package script for an automatic and one-time comparison', async () => {
+  const s = await setup({
+    ...previewFiles,
+    'package.json': JSON.stringify({
+      scripts: {
+        dev: 'pnpm run web',
+        predev: 'echo before',
+        web: 'node app.cjs',
+        postweb: 'echo after',
+      },
+    }),
+  });
+  const runId = await s.finishRun({ 'Page.tsx': 'one' });
+  const offer = (await captureEnded(s, runId, 'skipped')).autoCapture?.offer;
+  assert(offer);
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toContainEqual(
+    expect.objectContaining({ id: offer.candidateId, command: 'node app.cjs' }),
+  );
+});
+
+it('keeps a pending visual offer on the session brief across a later nonvisual run', async () => {
+  const s = await setup(previewFiles);
+  const visual = await s.finishRun({ 'Page.tsx': 'one' });
+  const offer = (await captureEnded(s, visual, 'skipped')).autoCapture?.offer;
+  assert(offer);
+  const next = await s.finishRun({ 'base.txt': 'nonvisual' });
+  expect((await captureEnded(s, next, 'skipped')).autoCapture).toMatchObject({
+    runId: next,
+    skipCode: 'no_visual_changes',
+  });
+  expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
+    state: 'ask',
+    runId: visual,
+    offer,
+  });
+});
+
+it('fails browser preflight before launching the installer or preview for an unusable executable', async () => {
+  const manifest = JSON.parse(workspaceFiles['package.json']);
+  manifest.scripts.dev = 'node app.cjs';
+  const s = await setup((root) => ({
+    ...workspaceFiles,
+    ...previewFiles,
+    'package.json': JSON.stringify(manifest),
+    'app.cjs': `require('node:fs').writeFileSync(${JSON.stringify(join(root, 'launched'))}, 'yes');${previewFiles['app.cjs']}`,
+  }));
+  const runId = await s.finishRun({ 'Page.tsx': 'one' });
+  const launches = vi.spyOn(CommandRuntime.prototype, 'startService');
+  vi.stubEnv('CORRAL_BROWSER_EXECUTABLE', process.execPath);
+  try {
+    const status = await approveCapture(s, runId);
+    expect(status.approvedRecipe?.preparation).toBe('pnpm_frozen');
+    const failed = await captureEnded(s, runId, 'failed');
+    expect(failed.autoCapture).toMatchObject({ failureStage: 'browser', canRetry: true });
+    expect(launches.mock.calls).toHaveLength(0);
+    expect(existsSync(join(s.root, 'launched'))).toBe(false);
+    expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
+  } finally {
+    launches.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+browserTest('resumes a failed manual retry with the newly approved command and route', async () => {
+  const s = await setup({ 'broken.cjs': 'process.exit(1)', 'app.cjs': previewFiles['app.cjs'] });
+  const configure = (revision: number, command: string) =>
+    s.files.configureProjectTools('default', revision, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'app', command }],
+    });
+  configure(0, 'node broken.cjs');
+  const runId = await s.finishRun({ 'Page.tsx': 'view' });
+  await approveCapture(s, runId);
+  expect((await captureEnded(s, runId, 'failed')).autoCapture).toMatchObject({
+    failureStage: 'start',
+    canRetry: true,
+  });
+  configure(1, 'node app.cjs');
+  assert(s.ws.retryProofAutoCapture);
+  await s.ws.retryProofAutoCapture(s.sessionId, { operationId: 'retry', runId, route: '/retry' });
+  expect((await captureEnded(s, runId, 'skipped')).autoCapture?.offer).toMatchObject({
+    changedReasons: ['command_changed'],
+    recipe: { command: 'node app.cjs' },
+    route: '/retry',
+  });
+  await approveCapture(s, runId, 1);
+  const completed = await captureEnded(s, runId);
+  expect(completed.autoCapture).toMatchObject({
+    revision: 2,
+    status: 'completed',
+    route: '/retry',
+  });
+  expect(completed.captures).toHaveLength(2);
+  expect(
+    s.db.prepare('SELECT state FROM proof_auto_attempts WHERE is_manual=1').pluck().all(),
+  ).toEqual(['completed', 'completed']);
+});
+
+browserTest(
+  'keeps anonymous automatic comparisons separate from a private manual scenario status',
+  async () => {
+    const s = await setup(previewFiles);
+    const scenario = {
+      name: 'Home',
+      serviceCommandId: 'preview',
+      revision: 1,
+      route: '/',
+      viewports: [{ label: 'Small', width: 320, height: 180 }],
+      themes: ['light' as const],
+      readiness: { kind: 'selector' as const, value: 'body', timeoutMs: 3000 },
+    };
+    s.files.configureProjectTools('default', 0, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'preview', command: 'node app.cjs' }],
+      visualScenarios: [
+        { ...scenario, scenarioId: 'home' },
+        { ...scenario, scenarioId: 'second', name: 'Other', route: '/other' },
+      ],
+    });
+    const runId = await s.finishRun({ 'Page.tsx': 'view' });
+    await approveCapture(s, runId);
+    const [anonymous] = (await captureEnded(s, runId)).captures;
+    assert(anonymous);
+    expect(anonymous.scenarioId).toBe('home');
+    const authenticated = {
+      ...anonymous,
+      private: true,
+      base: { ...anonymous.base, captureId: 'private_base' },
+      head: { ...anonymous.head, captureId: 'private_head' },
+    };
+    s.db
+      .prepare(
+        "INSERT INTO proof_captures(session_id,scenario_id,scenario_revision,block_json) VALUES(?,'home',1,?)",
+      )
+      .run(
+        s.sessionId,
+        JSON.stringify({
+          kind: 'visual_compare',
+          private: true,
+          pairs: [authenticated],
+          provenance: authenticated.provenance,
+        }),
+      );
+    const block = (await s.ws.proofBrief(s.sessionId)).visualCompare;
+    expect(block.pairs).toEqual([anonymous, authenticated]);
+    expect(
+      block.scenarioStatuses?.find((item) => item.scenarioId === 'home')?.private,
+    ).toBeUndefined();
+    expect(block.scenarioStatuses?.find((item) => item.scenarioId === 'second')).toBeDefined();
+  },
+);
+
+browserTest(
+  'publishes sealed A-B-C clock comparisons, reuses anchors, recomputes diffs, and keeps approvals off public proof',
+  async () => {
+    const s = await setup(previewFiles);
+    const first = await s.finishRun({ 'Page.tsx': 'one' });
+    await approveCapture(s, first);
+    await vi.waitUntil(
+      () => s.db.prepare("SELECT 1 FROM proof_auto_attempts WHERE state='running'").get(),
+      WAIT,
+    );
+    writeFileSync(join(s.copy!, 'Page.tsx'), 'concurrent');
+    const one = await captureEnded(s, first);
+    expect(one.captures).toHaveLength(2);
+    expect(one.captures[0]).toMatchObject({ pixelDiffRatio: 0, stability: 'stable' });
+    writeFileSync(join(s.copy!, 'Page.tsx'), 'one');
+    const second = await s.finishRun({ 'Page.tsx': 'two' });
+    const two = await captureEnded(s, second);
+    expect(two.captures[0]).toMatchObject({ base: one.captures[0]!.head, pixelDiffRatio: 0 });
+    expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(3);
+    expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(6);
+    const condition = s.db
+      .prepare(
+        "SELECT browser_kind,browser_version,json_extract(recipe_json,'$.fixedTime') fixed FROM proof_visual_conditions LIMIT 1",
+      )
+      .get();
+    expect(condition).toMatchObject({
+      browser_kind: expect.any(String),
+      browser_version: expect.stringMatching(/^\d+\./),
+      fixed: stamp,
+    });
+    s.db.prepare('DELETE FROM proof_visual_diffs').run();
+    const view = await s.ws.proofBrief(s.sessionId);
+    expect(view.visualCompare.pairs[0]).toMatchObject({
+      base: one.captures[0]!.base,
+      head: two.captures[0]!.head,
+      pixelDiffRatio: 0,
+    });
+    const historic = await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      runId: second,
+    });
+    expect(historic.visualCompare.pairs).toEqual(two.captures);
+    expect(historic.autoCapture).toMatchObject({ status: 'completed', route: '/' });
+    expect(s.db.prepare('SELECT count(*) FROM proof_visual_diffs').pluck().get()).toBe(4);
+    expect(await s.recordedProof(first)).not.toHaveProperty('autoCapture');
+    expect(s.db.prepare('SELECT count(*) FROM model_attempts').pluck().get()).toBe(0);
+    for (const run of [first, second])
+      expect(Object.keys(s.server.coordinator.getSnapshot(run).projection.modelCalls)).toHaveLength(
+        1,
+      );
+    const uri =
+      '/api/v1/sessions/' +
+      s.sessionId +
+      '/proof-brief/captures/' +
+      two.captures[0]!.head.captureId +
+      '/image';
+    expect((await s.read(s.server.url + uri)).status).toBe(200);
+    expect((await s.read(s.server.url + uri.replace(s.sessionId, 'other'))).status).toBe(404);
+    const retry = { operationId: 'manual', runId: second, route: '/checkout' };
+    await s.ws.retryProofAutoCapture!(s.sessionId, retry);
+    await s.ws.retryProofAutoCapture!(s.sessionId, retry);
+    expect((await captureEnded(s, second)).autoCapture?.route).toBe('/checkout');
+    expect(
+      s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE is_manual=1').pluck().get(),
+    ).toBe(3);
+  },
+);
+
+browserTest(
+  'retries a missing baseline on the next visual run and never shows a single side',
+  async () => {
+    const s = await setup((root) => ({
+      ...previewFiles,
+      'app.cjs': `
+ const fs=require('node:fs'), path=${JSON.stringify(join(root, 'attempted'))};
+ if(fs.readFileSync('Page.tsx','utf8')==='before'&&!fs.existsSync(path)){fs.writeFileSync(path,'');process.exit(1)}
+ ${previewFiles['app.cjs']}`,
+    }));
+    const run = await s.finishRun({ 'Page.tsx': 'one' });
+    await approveCapture(s, run);
+    const failed = await captureEnded(s, run, 'failed');
+    expect(failed.autoCapture).toMatchObject({ failureStage: 'start', canRetry: true });
+    expect(failed.captures).toHaveLength(0);
+    expect(
+      s.db.prepare('SELECT state FROM proof_auto_attempts ORDER BY rowid').pluck().all(),
+    ).toEqual(['failed', 'completed']);
+    const next = await s.finishRun({ 'Page.tsx': 'two' });
+    const bundle = await captureEnded(s, next);
+    const view = await s.ws.proofBrief(s.sessionId);
+    expect(
+      s.db
+        .prepare('SELECT count(*) FROM proof_auto_attempts WHERE tree=?')
+        .pluck()
+        .get(view.baseTree),
+    ).toBe(2);
+    expect(view.visualCompare.pairs).toHaveLength(2);
+    expect(view.visualCompare.pairs[0]).toMatchObject({
+      baseTree: view.baseTree,
+      head: bundle.captures[0]!.head,
+      pixelDiffRatio: 0,
+    });
+    const baseId = view.visualCompare.pairs[0]!.base.captureId;
+    s.db
+      .prepare(`INSERT INTO proof_visual_conditions(session_id,binding_id,copy_generation,browser_kind,browser_version,recipe_json)
+ SELECT session_id,binding_id,copy_generation,browser_kind,'different-version',recipe_json FROM proof_visual_conditions WHERE id=(SELECT condition_id FROM proof_visual_snapshots WHERE id=?)`)
+      .run(baseId);
+    s.db.prepare('DELETE FROM proof_visual_diffs WHERE base_id=?').run(baseId);
+    s.db
+      .prepare(
+        "UPDATE proof_visual_snapshots SET condition_id=(SELECT id FROM proof_visual_conditions WHERE browser_version='different-version') WHERE id=?",
+      )
+      .run(baseId);
+    expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toHaveLength(1);
+  },
+);
+
+browserTest(
+  'prioritizes waiting checks and leaves one slot free while another session is live',
+  async () => {
+    const s = await setup((root) => ({
+      ...previewFiles,
+      'hold.cjs': heldCheck(root),
+      'unit.cjs': 'process.exit(0)',
+    }));
+    await s.register([check('hold', 'hold.cjs'), check('unit', 'unit.cjs')]);
+    const busy = await s.session('default');
+    const entered = new Gate(),
+      release = new Gate();
+    cleanups.push(() => release.open());
+    const foreground = await s.start(async () => {
+      entered.open();
+      await release.wait();
+    }, busy.sessionId);
+    await entered.wait();
+    const run = await s.finishRun({ 'Page.tsx': 'one' });
+    await vi.waitUntil(() => existsSync(join(s.root, 'held')), WAIT);
+    await approveCapture(s, run);
+    expect((await s.bundle(run)).autoCapture?.status).toBe('queued');
+    expect(s.queue().map((q) => q.state)).toEqual(['running', 'waiting']);
+    expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
+    writeFileSync(join(s.root, 'release'), '');
+    await vi.waitUntil(
+      () => s.db.prepare("SELECT 1 FROM proof_auto_attempts WHERE state='running'").get(),
+      LOW_PRIORITY,
+    );
+    expect(s.files.backgroundCheckSlots()).toBe(1);
+    expect(s.queue().every((q) => q.state === 'done')).toBe(true);
+    await captureEnded(s, run);
+    release.open();
+    await s.ended(foreground, busy.sessionId);
+  },
+);
+
+browserTest(
+  'uses pnpm frozen on each sealed tree without reapproval for lockfile or dependency updates',
+  async () => {
+    const manifest = JSON.parse(workspaceFiles['package.json']);
+    manifest.scripts.dev = 'node app.cjs';
+    const s = await setup({
+      ...workspaceFiles,
+      ...previewFiles,
+      'package.json': JSON.stringify(manifest),
+    });
+    const first = await s.finishRun({
+      'Page.tsx': 'one',
+      'pnpm-lock.yaml': workspaceFiles['pnpm-lock.yaml'] + '# first\n',
+    });
+    const status = await approveCapture(s, first);
+    expect(status.approvedRecipe?.installCommand).toContain('--ignore-scripts');
+    await captureEnded(s, first);
+    const next = await s.finishRun({
+      'Page.tsx': 'two',
+      'package.json': JSON.stringify({
+        ...manifest,
+        dependencies: { 'fixture-local': 'workspace:^' },
+      }),
+      'pnpm-lock.yaml': workspaceFiles['pnpm-lock.yaml'].replace('workspace:*', 'workspace:^'),
+    });
+    expect((await captureEnded(s, next)).autoCapture).toMatchObject({
+      state: 'approved',
+      revision: 1,
+    });
+    const drift = await s.finishRun({
+      'Page.tsx': 'three',
+      'package.json': JSON.stringify({
+        ...manifest,
+        scripts: { ...manifest.scripts, dev: 'node other.cjs' },
+      }),
+      'other.cjs': 'throw Error()',
+    });
+    const offered = await captureEnded(s, drift, 'skipped');
+    expect(offered.autoCapture?.offer).toMatchObject({
+      changedReasons: ['command_changed'],
+      previousRecipe: { command: 'node app.cjs' },
+      recipe: { command: 'node other.cjs' },
+    });
+    expect(
+      s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE run_id=?').pluck().get(drift),
+    ).toBe(0);
+  },
+);
+
+browserTest(
+  'preserves a saved component and flags motion while the fixed clock leaves timers running',
+  async () => {
+    const s = await setup({
+      ...previewFiles,
+      'app.cjs': `require('node:http').createServer((req,res)=>res.setHeader('content-type','text/html').end('<button id="motion" style="width:100px;height:42px">Hello</button><script>let i=0;setInterval(()=>document.querySelector("button").textContent=String(++i),20)</script>')).listen(+process.env.PORT,process.env.HOST)`,
+    });
+    s.files.configureProjectTools('default', 0, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'saved', command: 'node app.cjs' }],
+      visualScenarios: [
+        {
+          scenarioId: 'motion',
+          name: 'Moving button',
+          serviceCommandId: 'saved',
+          revision: 1,
+          route: '/motion',
+          viewports: [{ label: 'Small', width: 320, height: 180 }],
+          themes: ['light'],
+          readiness: { kind: 'selector', value: '#motion', timeoutMs: 3000 },
+          component: { selector: '#motion', state: 'hover' },
+        },
+      ],
+    });
+    const run = await s.finishRun({ 'Page.tsx': 'one' });
+    await approveCapture(s, run);
+    const result = await captureEnded(s, run);
+    expect(result.autoCapture?.route).toBe('/motion');
+    expect(result.captures).toMatchObject([
+      {
+        scenarioId: 'motion',
+        componentState: 'hover',
+        stability: 'unstable',
+        head: { width: 100, height: 42 },
+      },
+    ]);
+  },
+);
+
+browserTest(
+  'marks interrupted jobs unconfirmed and resumes only the newest waiting job after restart',
+  async () => {
+    const s = await setup(previewFiles);
+    const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
+    const first = await s.finishRun({ 'Page.tsx': 'one' });
+    await approveCapture(s, first);
+    const second = await s.finishRun({ 'Page.tsx': 'two' });
+    await vi.waitUntil(
+      () =>
+        s.db
+          .prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='waiting'")
+          .get(second),
+      WAIT,
+    );
+    expect((await s.bundle(first)).autoCapture?.skipCode).toBe('superseded');
+    const third = await s.finishRun({ 'Page.tsx': 'three' });
+    await vi.waitUntil(
+      () =>
+        s.db.prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='waiting'").get(third),
+      WAIT,
+    );
+    await s.reopen(() => {
+      slots.mockRestore();
+      s.db
+        .prepare("UPDATE proof_auto_runs SET state='running',skip_code=NULL WHERE run_id=?")
+        .run(first);
+      s.db
+        .prepare(`INSERT INTO proof_auto_attempts(operation_id,run_id,session_id,binding_id,copy_generation,tree,conditions_hash,state,started_at)
+ SELECT 'interrupted',run_id,session_id,binding_id,copy_generation,run_end_tree,'hash','running',? FROM proof_auto_runs WHERE run_id=?`)
+        .run(stamp, first);
+    });
+    expect((await s.bundle(first)).autoCapture).toMatchObject({
+      status: 'failed',
+      failureStage: 'cleanup',
+      reason: 'cleanup_unconfirmed',
+    });
+    expect((await s.bundle(second)).autoCapture?.skipCode).toBe('superseded');
+    await captureEnded(s, third);
+    expect(
+      s.db.prepare('SELECT state FROM proof_auto_attempts WHERE run_id=?').pluck().all(first),
+    ).toEqual(['cleanup_unconfirmed']);
+    expect(
+      s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE run_id=?').pluck().get(third),
+    ).toBe(3);
+  },
+);
+
+it.each(['npm', 'yarn', 'bun'])(
+  'explains unsupported %s automatic preparation without spawning a preview',
+  async (manager) => {
+    const s = await setup({
+      'package.json': JSON.stringify({
+        packageManager: manager + '@1.0.0',
+        scripts: { dev: 'vite' },
+      }),
+    });
+    const run = await s.finishRun({ 'Page.tsx': 'one' });
+    expect((await captureEnded(s, run, 'skipped')).autoCapture?.skipCode).toBe(
+      'unsupported_manager_' + manager,
+    );
+    expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
+  },
+);
+
+it('excludes independent and external review copies from automatic preview discovery', async () => {
+  const s = await setup(previewFiles);
+  s.db
+    .prepare(
+      "INSERT INTO conversation_branch_drafts(command_id,request_hash,session_id,draft_json,context_json,ready) VALUES('draft','draft',?,'{}','{}',1)",
+    )
+    .run(s.sessionId);
+  await s.finishRun({ 'Page.tsx': 'one' });
+  const external = await s.session('default');
+  s.db
+    .prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?')
+    .run(external.sessionId);
+  await s.finishRun({ 'Page.tsx': 'two' }, external);
+  expect(s.db.prepare('SELECT * FROM proof_auto_runs').all()).toHaveLength(0);
+});
+
+it('identifies changed cwd, install policy and project folder without dispatching a preview', async () => {
+  const manifest = JSON.parse(workspaceFiles['package.json']);
+  const s = await setup({
+    ...workspaceFiles,
+    ...previewFiles,
+    'package.json': JSON.stringify(manifest),
+    'web/app.cjs': previewFiles['app.cjs'],
+  });
+  const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
+  const configure = (revision: number, cwd: string, install: boolean) =>
+    s.files.configureProjectTools('default', revision, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'registered', command: 'node app.cjs', cwd }],
+      visualScenarios: [
+        {
+          scenarioId: 'saved',
+          name: 'Saved',
+          serviceCommandId: 'registered',
+          revision: revision + 1,
+          route: '/preview',
+          viewports: [{ label: 'Small', width: 320, height: 180 }],
+          themes: ['light'],
+          readiness: { kind: 'selector', value: 'body', timeoutMs: 3000 },
+          ...(install ? { preparation: 'pnpm_frozen' } : {}),
+        },
+      ],
+    });
+  configure(0, '.', false);
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  await approveCapture(s, first);
+  configure(1, 'web', true);
+  const next = await s.finishRun({ 'Page.tsx': 'two' });
+  expect((await captureEnded(s, next, 'skipped')).autoCapture?.offer?.changedReasons).toEqual([
+    'cwd_changed',
+    'install_changed',
+  ]);
+  s.db
+    .prepare(
+      "UPDATE project_auto_capture SET original_id='previous_identity' WHERE project_id='default'",
+    )
+    .run();
+  const drift = await s.finishRun({ 'Page.tsx': 'three' });
+  const stale = (await captureEnded(s, drift, 'skipped')).autoCapture?.offer;
+  assert(stale);
+  expect(stale.changedReasons).toEqual([
+    'cwd_changed',
+    'install_changed',
+    'project_folder_changed',
+  ]);
+  const nonvisual = await s.finishRun({ 'base.txt': 'text only' });
+  await captureEnded(s, nonvisual, 'skipped');
+  configure(2, 'web', false);
+  assert(s.ws.decideProjectAutoCapture && s.ws.projectAutoCapture);
+  await expect(
+    s.ws.decideProjectAutoCapture('default', {
+      operationId: 'stale',
+      expectedRevision: 1,
+      action: 'approve',
+      sessionId: s.sessionId,
+      runId: drift,
+      expectedHash: stale.scopeHash,
+      candidateId: stale.candidateId,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+  const fresh = (await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture?.offer;
+  expect(fresh).toEqual((await s.ws.projectAutoCapture('default')).currentOffer);
+  expect(fresh).toMatchObject({
+    runId: drift,
+    changedReasons: ['cwd_changed', 'project_folder_changed'],
+    recipe: { cwd: 'web', preparation: null },
+  });
+  expect(fresh?.scopeHash).not.toBe(stale.scopeHash);
+  expect((await s.bundle(next)).autoCapture?.offer).toBeUndefined();
+  expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
+  slots.mockRestore();
+});
+
+it.each(['replay', 'restart'])(
+  'recovers a failed automatic PNG removal on project deletion %s',
+  async (mode) => {
+    const s = await setup();
+    const project = await s.repo.createProject({ name: 'Cleanup' });
+    assert(project.ok);
+    const { projectId, revision } = project.project;
+    const created = await s.repo.createSession({ projectId, title: 'Captured' });
+    assert(created.ok);
+    const { sessionId } = created.session;
+    const id = `capture_${randomUUID()}`;
+    const condition = s.db
+      .prepare(`INSERT INTO proof_visual_conditions(session_id,binding_id,copy_generation,browser_kind,browser_version,recipe_json)
+ VALUES(?,'binding',1,'chromium','1','{}')`)
+      .run(sessionId);
+    s.db
+      .prepare(`INSERT INTO proof_visual_snapshots(id,condition_id,tree,is_baseline,width,height,png_bytes,png_sha256,captured_at)
+ VALUES(?,?,?,1,1,1,1,?,?)`)
+      .run(id, condition.lastInsertRowid, 'a'.repeat(40), 'b'.repeat(64), stamp);
+    const folder = join(
+      s.root,
+      'workspace',
+      '.corral-state',
+      'proof-brief',
+      'images',
+      createHash('sha256').update(sessionId).digest('hex'),
+    );
+    const image = join(folder, `${id}.png`);
+    const manual = join(folder, `capture_${randomUUID()}.png`);
+    mkdirSync(image, { recursive: true });
+    writeFileSync(manual, 'manual');
+    const remove = () =>
+      s.read(`${s.server.url}/api/v1/projects/${projectId}/commands`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'remove_project',
+          commandId: 'remove',
+          expectedRevision: revision,
+        }),
+      });
+    expect((await remove()).ok).toBe(false);
+    expect(s.db.prepare('SELECT deleted_at FROM projects WHERE id=?').pluck().get(projectId)).toBe(
+      stamp,
+    );
+    rmSync(image, { recursive: true });
+    writeFileSync(image, 'automatic');
+    if (mode === 'restart') await s.reopen();
+    else expect((await remove()).status).toBe(200);
+    expect(existsSync(image)).toBe(false);
+    expect(existsSync(manual)).toBe(true);
+    expect(s.db.prepare('SELECT 1 FROM proof_visual_snapshots WHERE id=?').get(id)).toBeUndefined();
+  },
+);
+
+browserTest(
+  'soft deletion cancels a later batch and removes only the project’s published automatic snapshots',
+  async () => {
+    const s = await setup();
+    const project = await s.repo.createProject({ name: 'Automatic' });
+    assert(project.ok);
+    const { projectId, revision } = project.project;
+    const root = join(s.root, 'other');
+    repository(root, previewFiles);
+    await s.ws.bind(projectId, root);
+    const other = await s.session(projectId);
+    const { sessionId } = other;
+    const runId = await s.finishRun({ 'Page.tsx': 'one' }, other);
+    const offer = await vi.waitUntil(
+      async () => (await s.ws.projectAutoCapture!(projectId)).currentOffer,
+      WAIT,
+    );
+    await s.ws.decideProjectAutoCapture!(projectId, {
+      action: 'approve',
+      operationId: 'approve',
+      expectedHash: offer.scopeHash,
+      expectedRevision: 0,
+      sessionId,
+      runId,
+      candidateId: offer.candidateId,
+    });
+    await vi.waitUntil(
+      () =>
+        s.db
+          .prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='completed'")
+          .get(runId),
+      LOW_PRIORITY,
+    );
+    const bundle = await s.bundle(runId, sessionId);
+    const id = bundle.captures[0]!.head.captureId;
+    const folder = join(
+      s.root,
+      'workspace',
+      '.corral-state',
+      'proof-brief',
+      'images',
+      createHash('sha256').update(sessionId).digest('hex'),
+    );
+    expect(existsSync(join(folder, id + '.png'))).toBe(true);
+    const next = await s.finishRun({ 'Page.tsx': 'two' }, other);
+    await vi.waitUntil(
+      () =>
+        s.db
+          .prepare("SELECT 1 FROM proof_auto_attempts WHERE run_id=? AND state='running'")
+          .get(next),
+      WAIT,
+    );
+    const response = await s.read(s.server.url + '/api/v1/projects/' + projectId + '/commands', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        type: 'remove_project',
+        commandId: 'remove',
+        expectedRevision: revision,
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(existsSync(join(folder, id + '.png'))).toBe(false);
+    expect(
+      (
+        await s.read(
+          s.server.url + '/api/v1/sessions/' + sessionId + '/proof-brief/captures/' + id + '/image',
+        )
+      ).status,
+    ).toBe(404);
+    for (const table of [
+      'proof_auto_runs',
+      'proof_auto_attempts',
+      'proof_visual_conditions',
+      'proof_visual_snapshots',
+      'proof_visual_diffs',
+      'proof_session_capture_clock',
+      'project_auto_capture',
+    ])
+      expect(
+        s.db
+          .prepare('SELECT count(*) FROM ' + table)
+          .pluck()
+          .get(),
+      ).toBe(0);
+  },
+);
+
+browserTest(
+  'blocks a changed disposable entry at the dispatch gate and publishes nothing',
+  async () => {
+    const s = await setup((root) => ({
+      ...previewFiles,
+      'app.cjs': `require('node:fs').writeFileSync(${JSON.stringify(join(root, 'ran'))},'yes');process.exit(0)`,
+    }));
+    const run = await s.finishRun({ 'Page.tsx': 'first' });
+    const shared = s.files.sharedConfig;
+    const execute = shared.execution.bind(shared);
+    const tamper = vi
+      .spyOn(shared, 'execution')
+      .mockImplementation((scope, kind, id, definition, command, options) => {
+        if (options?.autoCapture && options.launchRoot && !options.readTree)
+          writeFileSync(join(options.launchRoot, 'app.cjs'), previewFiles['app.cjs']);
+        return execute(scope, kind, id, definition, command, options);
+      });
+    await approveCapture(s, run);
+    const result = await captureEnded(s, run, 'failed');
+    expect(result.autoCapture?.failureStage).toBe('start');
+    expect(
+      s.db.prepare("SELECT count(*) FROM proof_auto_attempts WHERE state='failed'").pluck().get(),
+    ).toBe(2);
+    expect(existsSync(join(s.root, 'ran'))).toBe(false);
+    expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(0);
+    tamper.mockRestore();
+  },
+);
+
+it('rejects a stale saved command before approval and shows the reviewed replacement in settings', async () => {
+  const s = await setup({ 'app.cjs': 'process.exit(1)', 'other.cjs': 'process.exit(1)' });
+  const configure = (revision: number, command: string) =>
+    s.files.configureProjectTools('default', revision, {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'app', command }],
+    });
+  configure(0, 'node app.cjs');
+  const runId = await s.finishRun({ 'Page.tsx': 'view' });
+  const first = await vi.waitUntil(
+    async () => (await s.ws.projectAutoCapture!('default')).currentOffer,
+    WAIT,
+  );
+  configure(1, 'node other.cjs');
+  const request = {
+    operationId: 'approve',
+    action: 'approve' as const,
+    sessionId: s.sessionId,
+    runId,
+    expectedRevision: 0,
+    expectedHash: first.scopeHash,
+    candidateId: first.candidateId,
+  };
+  await expect(s.ws.decideProjectAutoCapture!('default', request)).rejects.toMatchObject({
+    status: 409,
+  });
+  const current = await s.ws.projectAutoCapture!('default');
+  expect(current.currentOffer?.recipe.command).toBe('node other.cjs');
+  expect(current.currentOffer?.scopeHash).not.toBe(first.scopeHash);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
+  expect(brief.autoCapture?.offer).toEqual(current.currentOffer);
+  expect(brief.autoCapture?.candidateId).toBe(current.currentOffer?.candidateId);
+  expect((await s.bundle(runId)).autoCapture?.offer).toEqual(current.currentOffer);
+  expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(0);
 });
