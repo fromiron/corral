@@ -27,6 +27,10 @@ const materialChanges = [
 ];
 const materialChange = (text: string) => materialChanges.some((rule) => rule.test(text));
 
+function withoutFilePaths(text: string) {
+  return text.replace(/(?<![\w./\\-])(`?)[/\\]?(?:[\w.@-]+[/\\])+[\w.-]+\.\w+\b\1/gu, ' ');
+}
+
 const changedEnglish =
   /(?:fixed|changed|updated|edited|corrected|implemented|replaced|added|created|built|wrote|renamed|refactored|improved|optimi[sz]ed|moved|merged|redesigned|rewrote|adjusted|increased|decreased|reduced|raised|lowered|shortened|extended|prevented|enabled|disabled|restored|resolved|applied|patched|cleared)/;
 const changedKorean =
@@ -69,7 +73,7 @@ function countFinishedSentences(text: string, sentences: Intl.Segmenter) {
       const sentence = segment.trim();
       if (
         !complete.test(sentence) ||
-        instruction.test(sentence) ||
+        instruction.test(withoutFilePaths(sentence)) ||
         !finished.some((rule) => rule.test(sentence))
       )
         return null;
@@ -108,7 +112,7 @@ function briefOpening(text: string) {
   let second = next || (afterBreak && concreteChange(afterBreak) ? afterBreak : null);
   for (const line of rest) {
     if (block.test(line)) break;
-    if (complete.test(line) && materialChange(line) && concreteChange(line)) {
+    if (complete.test(line) && materialChange(withoutFilePaths(line)) && concreteChange(line)) {
       second = line;
       break;
     }
@@ -135,10 +139,12 @@ export function editSummary(text: string, surface: 'chat' | 'brief' = 'chat'): s
 export function editPreview(text: string, surface: 'chat' | 'brief' = 'chat') {
   const source = text.trim();
   if (!source || source.length > 16384 || typeof Intl.Segmenter !== 'function') return null;
-  const caution = surface === 'brief' ? withoutResolvedIssues(source) : source;
+  const prose = (source.includes('corral-visual') && proseBeforeFinalDiagram(source)) || source;
+  const classification = withoutFilePaths(prose);
+  const caution = surface === 'brief' ? withoutResolvedIssues(classification) : classification;
   if (keepFullAnswer.some((rule) => rule.test(caution))) return null;
-  if (surface === 'chat' && materialChange(source)) return null;
-  const first = surface === 'brief' ? briefOpening(source) : (source.split(/\r?\n/u, 1)[0] ?? '');
+  if (surface === 'chat' && materialChange(classification)) return null;
+  const first = surface === 'brief' ? briefOpening(prose) : (prose.split(/\r?\n/u, 1)[0] ?? '');
   if (block.test(first)) return null;
   let excerpt = '';
   let count = 0;
@@ -153,7 +159,6 @@ export function editPreview(text: string, surface: 'chat' | 'brief' = 'chat') {
   const summary = excerpt.trim();
   if (!summary || !complete.test(summary)) return null;
   if (surface === 'brief') return { text: summary, hiddenSentences: 0 };
-  const prose = (source.includes('corral-visual') && proseBeforeFinalDiagram(source)) || source;
   const hiddenSentences = countFinishedSentences(prose.slice(excerpt.length), sentences);
   if (hiddenSentences !== null) return { text: summary, hiddenSentences };
   if (
