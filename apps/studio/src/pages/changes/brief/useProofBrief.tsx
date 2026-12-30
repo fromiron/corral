@@ -20,6 +20,7 @@ import {
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
+import { useReviewSettlement } from '../../../workbench/runResultData.ts';
 import { readSessionReviewAgain, readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { CaptureSetup } from './CaptureSetup.tsx';
 import type { GuideActions } from './ReviewGuideSection.tsx';
@@ -261,6 +262,13 @@ export function useProofBrief({
   );
   const tick = attempt + review;
   const brief = read.value ?? null;
+  const run = brief?.details?.presentation?.run;
+  useReviewSettlement(
+    session.sessionId,
+    readOnly && shown && brief && (!run || TERMINAL_RUN_STATUSES.has(run.status))
+      ? (brief.criteriaRef?.runId ?? session.readState?.latestRunId ?? run?.runId)
+      : undefined,
+  );
   const current = read.state === 'ready' ? read.value : null;
   const basis = JSON.stringify([
     session.sessionId,

@@ -1,9 +1,43 @@
-import { useState } from 'react';
-import { useServices } from '../services.tsx';
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { type StudioServices, useServices } from '../services.tsx';
 import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
 import { briefMissedCheck } from './briefReading.ts';
 import { readSessionReviewAgain, useSessionReviewVersion } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
+
+function readReviewBundle(
+  client: StudioServices['workspaces'],
+  sessionId: string,
+  runId: string,
+  key: string,
+) {
+  return serverResult(client?.runResultBundle?.(sessionId, runId)).then((bundle) => {
+    const transition = checkTurns.note(key, checksOpen(bundle));
+    if (
+      client &&
+      (transition === 'settled' ||
+        (transition === 'first' && bundle && briefMissedCheck(client, bundle)))
+    )
+      readSessionReviewAgain(client, sessionId, 'brief');
+    return bundle;
+  });
+}
+
+export function useReviewSettlement(sessionId: string, runId: string | undefined) {
+  const { workspaces, workspaceId } = useServices();
+  const key = JSON.stringify([workspaceId, sessionId, runId]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!runId || !workspaces?.runResultBundle) return () => {};
+      return checkTurns.watch(key, listener, () =>
+        readReviewBundle(workspaces, sessionId, runId, key),
+      );
+    },
+    [workspaces, sessionId, runId, key],
+  );
+  const read = () => checkTurns.open(key);
+  return useSyncExternalStore(subscribe, read, read);
+}
 
 export function useRunResultBundle(
   sessionId: string | null,
@@ -20,18 +54,7 @@ export function useRunResultBundle(
     ['result-bundle', checks],
     `${revision}:${turn}:${historical ? past.version : review}`,
     () =>
-      sessionId
-        ? serverResult(workspaces?.runResultBundle?.(sessionId, runId)).then((bundle) => {
-            const transition = checkTurns.note(checks, checksOpen(bundle));
-            if (
-              workspaces &&
-              (transition === 'settled' ||
-                (transition === 'first' && bundle && briefMissedCheck(workspaces, bundle)))
-            )
-              readSessionReviewAgain(workspaces, sessionId, 'brief');
-            return bundle;
-          })
-        : Promise.resolve(null),
+      sessionId ? readReviewBundle(workspaces, sessionId, runId, checks) : Promise.resolve(null),
   );
   if (read.state === 'ready' && read.value) {
     if (read.value.sessionReview === null && !historical) setPast({ key: checks, version: review });

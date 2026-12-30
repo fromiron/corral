@@ -8,7 +8,7 @@ import { CHECK_TURN_MS, checksOpen, checkTurns } from './backgroundChecks.ts';
 import { useBriefReading } from './briefReading.ts';
 import type { Read } from './reading.ts';
 import { bundleCheck, resultBundle } from './runResult.fixture.ts';
-import { useRunResultBundle } from './runResultData.ts';
+import { useReviewSettlement, useRunResultBundle } from './runResultData.ts';
 
 const services = vi.hoisted(() => ({
   workspaces: { runResultBundle: vi.fn(), proofBrief: vi.fn() },
@@ -95,6 +95,48 @@ it('a result whose automatic check waits is read again until its verdict is in, 
     await vi.advanceTimersByTimeAsync(CHECK_TURN_MS * 3);
   });
   expect(services.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
+});
+
+it('shares the answer poll with a reader, which takes over after the answer closes', async () => {
+  vi.useFakeTimers();
+  const { runResultBundle, proofBrief } = services.workspaces;
+  runResultBundle.mockResolvedValue(resultBundle({ checkQueue: [queued('running')] }));
+  proofBrief.mockResolvedValue({ sessionId: 'session', headTree: 'b'.repeat(40) });
+  function Reader() {
+    useBriefReading('session', undefined, true, 0, { withDetails: true });
+    useReviewSettlement('session', 'run_2');
+    return null;
+  }
+  function Answer() {
+    useRunResultBundle('session', 'run_2');
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  roots.push(() => root.unmount());
+  const render = (answer: boolean) =>
+    act(async () =>
+      root.render(
+        <IntlProvider locale="en">
+          <Reader />
+          {answer && <Answer />}
+        </IntlProvider>,
+      ),
+    );
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+    });
+  await render(true);
+  expect(runResultBundle).toHaveBeenCalledExactlyOnceWith('session', 'run_2');
+  await tick();
+  expect(runResultBundle).toHaveBeenCalledTimes(2);
+  await render(false);
+  expect(proofBrief).toHaveBeenCalledTimes(1);
+  runResultBundle.mockResolvedValue(resultBundle({ checkQueue: [queued('skipped')] }));
+  await tick();
+  expect(proofBrief).toHaveBeenCalledTimes(2);
+  await tick();
+  expect(runResultBundle).toHaveBeenCalledTimes(3);
 });
 
 it.each(['before', 'after'])(

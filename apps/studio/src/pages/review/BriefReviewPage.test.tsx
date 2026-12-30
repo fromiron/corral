@@ -4,14 +4,20 @@ import { isNotFound } from '@tanstack/react-router';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { loadBriefReview } from '../../briefReviewEntry.ts';
+import { CHECK_TURN_MS } from '../../workbench/backgroundChecks.ts';
+import { bundleCheck, resultBundle } from '../../workbench/runResult.fixture.ts';
 import { TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import {
+  BASE,
   briefView,
+  checksBlock,
   click,
   HEAD,
   messages,
+  observed,
   render,
   reviewGuide,
+  stale,
   textOf,
   unavailable,
   visualBlock,
@@ -162,6 +168,109 @@ it('reads the Brief alone in the page frame, with no capture or setup action', a
   expect(workspaces.gitStatus).not.toHaveBeenCalled();
   expect(workspaces.changes).not.toHaveBeenCalled();
   expect((fixture.services.transport as { listRuns: unknown }).listRuns).not.toHaveBeenCalled();
+});
+
+function checkedBrief(current: boolean) {
+  const provenance = current ? observed() : stale();
+  return {
+    ...briefView({
+      latestVerdict: null,
+      overallProvenance: provenance,
+      checksCompare: checksBlock({
+        provenance,
+        rows: [
+          {
+            commandId: 'command_unit',
+            name: 'Unit',
+            base: { verdict: 'pass', provenance: observed(BASE) },
+            head: { verdict: 'pass', provenance },
+            change: 'unchanged',
+          },
+        ],
+      }),
+    }),
+    details: {
+      presentation: {
+        run: { runId: 'run_2', status: 'succeeded' as const, matches: true },
+        excerpts: [],
+        sources: [],
+        provisional: false,
+      },
+      workingHead: HEAD,
+      reports: [],
+      scenarios: [],
+    },
+  };
+}
+
+it('refreshes the standalone reader when checks settle without losing the open check, scroll or focus', async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const workspaces = services();
+  const refresh = Promise.withResolvers<void>();
+  workspaces.proofBrief
+    .mockResolvedValueOnce(checkedBrief(false))
+    .mockImplementation(() => refresh.promise.then(() => checkedBrief(true)));
+  const sessionReview = { guide: false, check: null, integration: null, pullRequest: null };
+  const runResultBundle = vi
+    .fn()
+    .mockResolvedValueOnce(
+      resultBundle({
+        sessionReview,
+        checkQueue: [
+          { commandId: 'command_unit', name: 'Unit', state: 'running', reason: null, attempts: 1 },
+        ],
+      }),
+    )
+    .mockResolvedValue(
+      resultBundle({ sessionReview, checks: [bundleCheck('unit', 'pass', { tree: HEAD })] }),
+    );
+  Object.assign(workspaces, { runResultBundle, worktree: async () => ({ missing: false }) });
+  const repository = { getSession: async () => session };
+  const entry = await loadBriefReview({ repository, workspaces } as never, 'session', 'en');
+  const { container } = await render(<BriefReview {...entry} />);
+  const header = () => textOf(container.querySelector('header'));
+  expect(header()).toContain(messages.ReviewEvidence.earlierChecks);
+  const page = container.querySelector<HTMLElement>('main > .overflow-y-auto');
+  const details = container.querySelector<HTMLDetailsElement>(
+    '[data-testid="brief-review-details"]',
+  );
+  if (!page || !details) throw new Error('Missing reader or review details');
+  await click(details.querySelector('summary'));
+  const check = details.querySelector<HTMLButtonElement>('[data-testid="checks-table"] button');
+  if (!check) throw new Error('Missing check disclosure');
+  await click(check);
+  check.focus();
+  page.scrollTop = 120;
+  const expectReadingPosition = () => {
+    expect(details.open).toBe(true);
+    expect(check.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(check);
+    expect(page.scrollTop).toBe(120);
+  };
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+  });
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+  expect(header()).toContain(messages.ReviewEvidence.earlierChecks);
+  expectReadingPosition();
+  await act(async () => refresh.resolve());
+  expect(header()).not.toContain(messages.ReviewEvidence.earlierChecks);
+  expect(header()).toContain('1 check passed');
+  expectReadingPosition();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS * 3);
+  });
+  expect(runResultBundle).toHaveBeenCalledTimes(2);
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+  expect(workspaces.proofBrief).toHaveBeenLastCalledWith('session', 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
 });
 
 it('links the files in the read-only comparison without asking Git to pin a second snapshot', async () => {
