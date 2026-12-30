@@ -11,8 +11,11 @@ import {
   changedReasons,
   recipeSummary,
 } from '../repo-config/auto-capture.ts';
+import type { BrowserIdentity } from './browser.ts';
 
 export type Plan = {
+  browser?: BrowserIdentity;
+  executableHash?: string;
   definition: CaptureDefinition;
   candidateId: string;
   scopeHash: string;

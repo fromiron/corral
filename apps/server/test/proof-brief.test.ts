@@ -1,12 +1,22 @@
-import { mkdtemp, mkdtempDisposable, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  mkdtempDisposable,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
+import { selectProofBrowser } from '../src/proof-brief/browser.ts';
+import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
@@ -668,3 +678,376 @@ it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest gr
     await folder.remove();
   }
 });
+
+it('waits for desktop proof teardown on abort and fails closed on disconnect or timeout', async () => {
+  const messages: { type?: string; requestId?: string }[] = [];
+  const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+  const request = {
+    url: 'http://proof.test/',
+    proxyUrl: 'http://127.0.0.1:4567',
+    allowedOrigin: 'http://proof.test',
+    variants: [{ viewport: scenario.viewports[0]!, theme: scenario.themes[0]! }],
+    ready: scenario.readiness,
+  };
+  const preflight = channel.preflight();
+  const probe = messages.pop();
+  expect(probe).toEqual({ type: 'proof-capture-preflight', requestId: expect.any(String) });
+  const result = { available: false, platform: 'darwin', reason: 'unsupported_platform' };
+  channel.receive({ type: 'proof-capture-reply', requestId: probe!.requestId, ok: true, result });
+  await expect(preflight).resolves.toEqual(result);
+  const controller = new AbortController();
+  const running = channel.capture(request, controller.signal);
+  const run = messages.pop();
+  expect(run).toEqual({
+    type: 'proof-capture-run',
+    requestId: expect.any(String),
+    capture: request,
+  });
+  const reply = {
+    type: 'proof-capture-reply',
+    requestId: run!.requestId,
+    ok: false,
+    error: { stage: 'other', code: 'aborted', message: 'Capture aborted', cleanupConfirmed: true },
+  };
+  const finished = vi.fn();
+  void running.catch(finished);
+  controller.abort();
+  expect(messages.pop()).toEqual({ type: 'proof-capture-abort', requestId: run!.requestId });
+  channel.receive({ ...reply, requestId: probe!.requestId });
+  await Promise.resolve();
+  expect(finished).not.toHaveBeenCalled();
+  channel.receive(reply);
+  await expect(running).rejects.toMatchObject({ cleanupConfirmed: true, code: 'aborted' });
+  vi.useFakeTimers();
+  try {
+    const lost = new AbortController();
+    const timeout = expect(channel.capture(request, lost.signal)).rejects.toMatchObject({
+      cleanupConfirmed: false,
+    });
+    lost.abort();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await timeout;
+  } finally {
+    vi.useRealTimers();
+  }
+  const pending = channel.capture(request);
+  const checking = channel.preflight();
+  channel.disconnect();
+  await expect(pending).rejects.toMatchObject({ cleanupConfirmed: false });
+  await expect(checking).rejects.toThrow();
+});
+
+it.each([true, false])('waits for aborted desktop preflight cleanup (%s)', async (confirmed) => {
+  const messages: { type?: string; requestId?: string }[] = [];
+  const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+  const controller = new AbortController();
+  const result = selectProofBrowser(channel, controller.signal).catch((error) => error);
+  const requestId = messages[0]?.requestId;
+  controller.abort();
+  expect(messages[1]).toEqual({ type: 'proof-capture-abort', requestId });
+  channel.receive({
+    type: 'proof-capture-reply',
+    requestId,
+    ok: false,
+    error: { stage: 'other', code: 'aborted', cleanupConfirmed: confirmed },
+  });
+  expect(await result).toMatchObject({ reason: confirmed ? 'not_run' : 'cleanup_unconfirmed' });
+});
+
+it.each([
+  [
+    {
+      available: true,
+      browserKind: 'electron-chromium',
+      browserVersion: 'chrome-156/electron-45',
+      platform: 'linux',
+    },
+    'not_run',
+  ],
+  [{ available: false, reason: 'unsupported_platform', platform: 'darwin' }, 'not_run'],
+  [{ available: false, reason: 'cleanup_unconfirmed', platform: 'linux' }, 'cleanup_unconfirmed'],
+] as const)(
+  'classifies a late preflight reply after cancellation cleanly (%#)',
+  async (replyResult, expectedReason) => {
+    const messages: { type?: string; requestId?: string }[] = [];
+    const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+    const controller = new AbortController();
+    const result = selectProofBrowser(channel, controller.signal).catch((error) => error);
+    const requestId = messages[0]?.requestId;
+    controller.abort();
+    channel.receive({
+      type: 'proof-capture-reply',
+      requestId,
+      ok: true,
+      result: replyResult,
+    });
+    expect(await result).toMatchObject({ reason: expectedReason });
+  },
+);
+
+it('reports a desktop preflight disconnect as unconfirmed cleanup', async () => {
+  const channel = createDesktopProofCaptureChannel(() => {});
+  const disconnected = selectProofBrowser(channel);
+  channel.disconnect();
+  await expect(disconnected).rejects.toMatchObject({ reason: 'cleanup_unconfirmed' });
+});
+
+it('bounds desktop preflight teardown and reports a lost reply as unconfirmed', async () => {
+  const messages: { type?: string; requestId?: string }[] = [];
+  const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+  vi.useFakeTimers();
+  try {
+    const finished = vi.fn();
+    const timeout = selectProofBrowser(channel).catch(finished);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(messages[1]).toEqual({ type: 'proof-capture-abort', requestId: messages[0]?.requestId });
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await timeout;
+    expect(finished).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'cleanup_unconfirmed' }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps npm-specific peer and link options out of pnpm preparation', async () => {
+  const { preparationInputs } = await import('../src/files/check-preparation.ts');
+  const { writeWorkspace } = await import('./fixtures/frozen-workspace.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-pnpm-'));
+  await gitText(root.path, ['init', '-q']);
+  writeWorkspace(root.path);
+  await gitText(root.path, ['add', '.']);
+  expect(() => preparationInputs(root.path)).not.toThrow();
+  for (const key of ['legacy-peer-deps', 'strict-peer-deps', 'install-links']) {
+    await writeFile(join(root.path, '.npmrc'), `${key}=true`);
+    expect(() => preparationInputs(root.path)).toThrow();
+  }
+});
+
+it('binds npm preparation to tracked, in-repository manifests and lockfiles and safe npmrc settings', async () => {
+  const { executionContent } = await import('../src/repo-config/content.ts');
+  const { RegisteredCheck, SharedScenario } = await import('@corral/contracts');
+  const root = await mkdtempDisposable(join(tmpdir(), 'brief-npm-'));
+  try {
+    const write = (path: string, value: unknown) =>
+      writeFile(join(root.path, path), typeof value === 'string' ? value : JSON.stringify(value));
+    await gitText(root.path, ['init', '-q']);
+    const selected = { ...scenario, preparation: 'npm_ci' as const };
+    expect(SharedScenario.safeParse(selected).success).toBe(false);
+    expect(
+      RegisteredCheck.safeParse({
+        id: 'check',
+        name: 'check',
+        argv: ['node'],
+        timeoutMs: 1000,
+        preparation: 'npm_ci',
+      }).success,
+    ).toBe(false);
+    const inspect = (tree?: string) =>
+      executionContent(
+        root.path,
+        'scenario',
+        scenario.scenarioId,
+        { scenario: selected },
+        'vite',
+        '.',
+        undefined,
+        tree,
+      );
+    const app = { workspaces: ['packages/*'], dependencies: { local: 'file:packages/ui' } };
+    const lock = {
+      lockfileVersion: 3,
+      packages: {
+        '': app,
+        'node_modules/local': { link: true, resolved: 'packages/ui' },
+        'packages/ui': { version: '1.0.0' },
+      },
+    };
+    await mkdir(join(root.path, 'packages/ui'), { recursive: true });
+    await write('packages/ui/package.json', { name: 'local', version: '1.0.0' });
+    await write('package.json', app);
+    await write('package-lock.json', lock);
+    expect(inspect().valid).toBe(false);
+    await gitText(root.path, ['add', '.']);
+    const tree = await gitText(root.path, ['write-tree']);
+    const original = inspect(tree);
+    expect(original.valid).toBe(true);
+    expect(inspect()).toEqual(original);
+    const { captureContent, captureScope } = await import('../src/repo-config/auto-capture.ts');
+    const definition = {
+      scenario: selected,
+      service: { id: 'serve', command: 'vite' },
+      source: 'package' as const,
+    };
+    const binding = { projectId: 'demo', bindingId: 'binding', originalId: 'root' };
+    const initial = captureContent(root.path, definition, tree);
+    expect(initial.recipe.install).toMatchObject({
+      method: 'npm_ci',
+      manager: 'npm',
+      args: ['ci', '--ignore-scripts'],
+      ignoreScripts: true,
+    });
+    await write('package-lock.json', { ...lock, requires: true });
+    const updated = captureContent(root.path, definition);
+    expect(updated.digest).not.toBe(initial.digest);
+    expect(captureScope(binding, updated.recipe)).toBe(captureScope(binding, initial.recipe));
+    await write('package-lock.json', lock);
+    await write('packages/ui/package.json', { name: 'local', version: '1.0.1' });
+    expect(inspect().digest).not.toEqual(original.digest);
+    await write('packages/ui/.npmrc', 'engine-strict=true');
+    expect(inspect().inputs['packages/ui/.npmrc']).toBeDefined();
+    await write('.npmrc', 'legacy-peer-deps=true\nstrict-peer-deps=false\ninstall-links=true\n');
+    expect(inspect().valid).toBe(true);
+    await gitText(root.path, ['add', '.']);
+    expect(inspect(await gitText(root.path, ['write-tree']))).toEqual(inspect());
+    for (const setting of [
+      'legacy-peer-deps=1',
+      'strict-peer-deps=TRUE',
+      'install-links=./dir',
+      'install-links=false\nregistry=https://registry.example',
+      '//registry.npmjs.org/:_authToken=fixture',
+      '_auth=fixture',
+      'registry=https://user:pass@registry.example',
+      'script-shell=/bin/sh',
+      'onload-script=load.cjs',
+      'cache=/tmp',
+      'prefix=/tmp',
+      'cafile=/tmp/ca',
+    ]) {
+      await write('.npmrc', setting);
+      expect(inspect().valid, setting).toBe(false);
+    }
+    await rm(join(root.path, '.npmrc'));
+    for (const value of [
+      'file:../outside',
+      '/outside',
+      'git+https://example.org/x',
+      'ssh://example.org/x',
+      'github:org/x',
+      'https://github.com/org/x.git',
+      'git://example.org/x',
+      'gitlab:org/x',
+      'bitbucket:org/x',
+      'https://user:pass@example.org/x',
+      'https://example.org/x?token=fixture',
+    ]) {
+      await write('package.json', { dependencies: { dep: value } });
+      expect(inspect().valid, value).toBe(false);
+      await write('package.json', app);
+      await write('package-lock.json', {
+        ...lock,
+        packages: { ...lock.packages, 'node_modules/dep': { resolved: value } },
+      });
+      expect(inspect().valid, value).toBe(false);
+      await write('package-lock.json', lock);
+    }
+    for (const packages of [
+      { '../outside': {} },
+      { 'node_modules/x': { resolved: '../outside', link: true } },
+      { 'node_modules/x': { dependencies: { other: 'file:../../outside' } } },
+    ]) {
+      await write('package-lock.json', { ...lock, packages });
+      expect(inspect().valid).toBe(false);
+    }
+    await write('package-lock.json', lock);
+    await write('npm-shrinkwrap.json', {
+      lockfileVersion: 2,
+      dependencies: { x: { version: 'git+ssh://example.org/x' } },
+    });
+    await gitText(root.path, ['add', 'npm-shrinkwrap.json']);
+    expect(inspect().valid).toBe(false);
+    await rm(join(root.path, 'npm-shrinkwrap.json'));
+    if (process.platform !== 'win32') {
+      await symlink(tmpdir(), join(root.path, 'packages/escape'));
+      await write('package.json', {});
+      await write('package-lock.json', {
+        lockfileVersion: 3,
+        packages: { 'packages/escape/node_modules/x': { version: '1.0.0' } },
+      });
+      expect(inspect().valid).toBe(false);
+      await write('package-lock.json', lock);
+      await write('package.json', { dependencies: { x: 'file:packages/escape' } });
+      await gitText(root.path, ['add', '.']);
+      expect(inspect().valid).toBe(false);
+      expect(inspect(await gitText(root.path, ['write-tree'])).valid).toBe(false);
+    }
+    expect(inspect(tree)).toEqual(original);
+  } finally {
+    await root.remove();
+  }
+});
+
+it.skipIf(process.platform === 'win32')(
+  'refuses repository npm executables even through a PATH symlink and reports a missing host npm at install',
+  async () => {
+    const { planPreparation, prepareCapture } = await import(
+      '../src/proof-brief/capture-preparation.ts'
+    );
+    const { captureTree } = await import('../src/proof-brief/pair-capture.ts');
+    const root = await mkdtempDisposable(join(tmpdir(), 'brief-missing-npm-'));
+    const originalExec = process.execPath;
+    try {
+      const repo = join(root.path, 'repo');
+      await mkdir(join(repo, 'node_modules/.bin'), { recursive: true });
+      await gitText(repo, ['init', '-q']);
+      await writeFile(join(repo, 'package.json'), '{}');
+      await writeFile(
+        join(repo, 'package-lock.json'),
+        JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }),
+      );
+      await gitText(repo, ['add', '.']);
+      const tree = await gitText(repo, ['write-tree']);
+      const marker = join(root.path, 'executed');
+      const bin = join(repo, 'node_modules/npm/bin');
+      await mkdir(bin, { recursive: true });
+      await writeFile(
+        join(bin, '../package.json'),
+        JSON.stringify({ name: 'npm', version: '10.0.0', bin: { npm: 'bin/npm-cli.js' } }),
+      );
+      await writeFile(
+        join(bin, 'npm-cli.js'),
+        "#!/usr/bin/env node\nrequire('fs').writeFileSync(" + JSON.stringify(marker) + ",'bad')",
+        { mode: 0o755 },
+      );
+      for (const dir of [repo, join(repo, 'node_modules/.bin'), root.path])
+        await symlink(join(bin, 'npm-cli.js'), join(dir, 'npm'));
+      await symlink('/usr/bin/git', join(root.path, 'git'));
+      vi.stubEnv('PATH', [repo, join(repo, 'node_modules/.bin'), root.path].join(':'));
+      process.execPath = join(root.path, 'node');
+      await expect(planPreparation(repo, tree, 'npm_ci')).rejects.toMatchObject({
+        stage: 'install',
+        detail: 'missing_npm',
+      });
+      await symlink(originalExec, process.execPath);
+      vi.stubEnv('PATH', [process.env.PATH, dirname(originalExec), '/usr/bin', '/bin'].join(':'));
+      const plan = await planPreparation(repo, tree, 'npm_ci');
+      await captureTree(
+        {
+          sourceDirectory: repo,
+          copyRoot: join(root.path, 'copies'),
+          current: async () => true,
+          now: () => source.recordedAt,
+          capture: async (input) => {
+            await prepareCapture(
+              input,
+              plan,
+              { sessionId: 'session', operationId: 'operation' },
+              () => {},
+            );
+            return [];
+          },
+        },
+        { ...scenario, preparation: 'npm_ci' },
+        tree,
+      );
+      await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      process.execPath = originalExec;
+      vi.unstubAllEnvs();
+      await root.remove();
+    }
+  },
+);
