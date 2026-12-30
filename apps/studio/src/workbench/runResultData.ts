@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useServices } from '../services.tsx';
 import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
-import { useSessionReviewVersion } from './workspaceEvents.ts';
+import { briefMissedCheck } from './briefReading.ts';
+import { readSessionReviewAgain, useSessionReviewVersion } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
 
 export function useRunResultBundle(
@@ -14,14 +15,20 @@ export function useRunResultBundle(
   const turn = useCheckTurn(checks);
   const [past, setPast] = useState<{ key: string; version: number } | null>(null);
   const historical = past?.key === checks;
-  const review = useSessionReviewVersion(workspaces, historical ? null : sessionId);
+  const review = useSessionReviewVersion(workspaces, historical ? null : sessionId, 'answer');
   const read = useWorkspaceReading(
     ['result-bundle', checks],
     `${revision}:${turn}:${historical ? past.version : review}`,
     () =>
       sessionId
         ? serverResult(workspaces?.runResultBundle?.(sessionId, runId)).then((bundle) => {
-            checkTurns.note(checks, checksOpen(bundle));
+            const transition = checkTurns.note(checks, checksOpen(bundle));
+            if (
+              workspaces &&
+              (transition === 'settled' ||
+                (transition === 'first' && bundle && briefMissedCheck(workspaces, bundle)))
+            )
+              readSessionReviewAgain(workspaces, sessionId, 'brief');
             return bundle;
           })
         : Promise.resolve(null),

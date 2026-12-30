@@ -315,6 +315,27 @@ it.each(states)(
   },
 );
 
+it('warns once where the change is applied and keeps the earlier check details in its row', async () => {
+  const { page } = await open({
+    width: 879,
+    overrides: {
+      checksCompare: checksBlock({ rows: [unit('not_run')], provenance: stale(OLDER, HEAD) }),
+      overallProvenance: stale(OLDER, HEAD),
+    },
+  });
+  const heading = page.querySelector('[data-testid="review-summary"]');
+  const checks = page.querySelector('[data-evidence="checks"] button[aria-expanded]');
+  expect(textOf(page.querySelector('[data-testid="brief-stale-warning"]'))).toBe(
+    'Checked an earlier version',
+  );
+  expect(textOf(heading)).not.toContain('Checked an earlier version');
+  expect(heading?.querySelector('[data-provenance="stale"]')).toBeNull();
+  expect(textOf(heading)).toContain('Latest review: Revise');
+  expect(textOf(checks)).not.toContain('Earlier version only');
+  await click(checks);
+  expect(page.querySelector('[data-evidence="checks"] [data-provenance="stale"]')).not.toBeNull();
+});
+
 it('keeps the wide Brief visible when only files failed and gives it the three independent facts', async () => {
   const { page } = await open({
     width: 880,

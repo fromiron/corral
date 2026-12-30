@@ -41,7 +41,7 @@ const stageColor: Record<NodeChange, string> = {
   added: 'border-success/80 bg-success/5',
   removed: 'border-destructive/80 border-dashed bg-destructive/5',
   changed: 'border-info/80 bg-info/5',
-  unchanged: 'border-muted-foreground/80 bg-card',
+  unchanged: 'border-border-subtle bg-background',
 };
 
 type OpenSource = (anchor: SourceAnchor) => void;

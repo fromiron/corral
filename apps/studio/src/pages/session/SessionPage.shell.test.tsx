@@ -2973,6 +2973,8 @@ it.each(['Checkout.tsx', 'server.ts'])(
           ?.textContent?.includes('A capture compares the entire conversation'),
       )
       .toBe(path.endsWith('.tsx'));
+    const history = side()?.querySelector('[data-evidence="history"]');
+    expect(history?.textContent?.includes('Open project settings')).toBe(path.endsWith('.tsx'));
     expect
       .soft(
         buttons(messages.ReviewBar.openWhole, side())[0]?.closest(

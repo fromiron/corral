@@ -25,23 +25,36 @@ export function readExternalAgentsAgain() {
   window.dispatchEvent(new Event(EXTERNAL_AGENTS_CHANGED));
 }
 
-type Review = { version: number; listeners: Set<() => void> };
+type Review = { brief: number; answer: number; listeners: Set<() => void> };
 const reviews = new WeakMap<object, Map<string, Review>>();
 
-export function readSessionReviewAgain(client: object, sessionId: string) {
+export function readSessionReviewAgain(
+  client: object,
+  sessionId: string,
+  scope: 'both' | 'brief' = 'both',
+) {
   const review = reviews.get(client)?.get(sessionId);
   if (!review) return;
-  review.version++;
+  review.brief++;
+  if (scope === 'both') review.answer++;
   for (const listener of review.listeners) listener();
 }
 
-export function useSessionReviewVersion(client: object | null, sessionId: string | null) {
+export function useSessionReviewVersion(
+  client: object | null,
+  sessionId: string | null,
+  surface: 'brief' | 'answer',
+) {
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!client || !sessionId) return () => {};
       const active = reviews.get(client) ?? new Map<string, Review>();
       reviews.set(client, active);
-      const review = active.get(sessionId) ?? { version: 0, listeners: new Set<() => void>() };
+      const review = active.get(sessionId) ?? {
+        brief: 0,
+        answer: 0,
+        listeners: new Set<() => void>(),
+      };
       active.set(sessionId, review);
       review.listeners.add(listener);
       return () => {
@@ -51,7 +64,7 @@ export function useSessionReviewVersion(client: object | null, sessionId: string
     },
     [client, sessionId],
   );
-  const read = () => (client && sessionId && reviews.get(client)?.get(sessionId)?.version) || 0;
+  const read = () => (client && sessionId && reviews.get(client)?.get(sessionId)?.[surface]) || 0;
   return useSyncExternalStore(subscribe, read, read);
 }
 

@@ -90,6 +90,12 @@ function Highlight({
   const diff = before
     ? diffLines(words(text), words(opposite))
     : diffLines(words(opposite), words(text));
+  const wordLength = { same: 0, removed: 0, added: 0 };
+  for (const part of diff) {
+    if (/[\p{L}\p{N}]/u.test(part.text)) wordLength[part.kind] += part.text.length;
+  }
+  if (!wordLength.same || wordLength.same < Math.max(wordLength.removed, wordLength.added))
+    return text;
   const parts: { changed: boolean; text: string; start: number }[] = [];
   let start = 0;
   for (const part of diff) {
@@ -260,8 +266,8 @@ export function BriefExcerpt({
               </div>
             ))}
           </dl>
-          <details>
-            <summary className="cursor-pointer border-t border-border-subtle px-3 py-2 text-caption">
+          <details className="border-t border-border-subtle">
+            <summary className="cursor-pointer px-3 py-2 text-caption">
               {t(fileLink ? 'sourcePair' : 'code')}
             </summary>
             {code}

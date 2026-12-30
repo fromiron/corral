@@ -58,6 +58,7 @@ export function BriefEvidence({
   shown,
   criteriaUnavailable,
   guideInNavigation = false,
+  checksAtDecision = false,
   onOpenChecks,
   fileLink,
   children,
@@ -67,6 +68,7 @@ export function BriefEvidence({
   shown: boolean;
   criteriaUnavailable?: boolean | undefined;
   guideInNavigation?: boolean;
+  checksAtDecision?: boolean;
   onOpenChecks?: (() => void) | undefined;
   fileLink?: BriefFileLink | undefined;
   children?: ReactNode;
@@ -105,6 +107,7 @@ export function BriefEvidence({
         reading={reading}
         selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
         guideInNavigation={guideInNavigation}
+        checksAtDecision={checksAtDecision}
         onOpenChecks={onOpenChecks}
         fileLink={fileLink}
       >
@@ -139,7 +142,7 @@ function AbsentEvidence({
   const criteria = noCriteria(brief);
   const groups = [criteria && verdict('criteria'), visual && verdict('visual')].filter(Boolean);
   if (compact)
-    return (current || keepCapture) && (setupAction || guideSetup || (checks && onOpenChecks)) ? (
+    return guideSetup || ((current || keepCapture) && (setupAction || (checks && onOpenChecks))) ? (
       <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
         <summary className="cursor-pointer">{t('setup')}</summary>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-foreground [&>a]:px-0 [&>button]:px-0">
@@ -153,7 +156,7 @@ function AbsentEvidence({
             </Button>
           ) : null}
         </div>
-        {guideSetup}
+        {guideSetup ? <div className="mt-3">{guideSetup}</div> : null}
       </details>
     ) : null;
   return groups.length || (current && checks) ? (
@@ -258,11 +261,13 @@ function BriefRows({
   reading,
   selection,
   guideInNavigation,
+  checksAtDecision,
   onOpenChecks,
   fileLink,
 }: {
   children?: ReactNode;
   guideInNavigation: boolean;
+  checksAtDecision: boolean;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
   onOpenChecks?: (() => void) | undefined;
@@ -298,12 +303,11 @@ function BriefRows({
     focus.optionalGuide &&
     !!guideActions &&
     !(anchor && 'guide' in anchor) &&
-    !selection.historical &&
-    !!reading.current;
+    !selection.historical;
   const workingHead = loaded?.workingHead;
   const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
   const standing = checkStanding(brief);
-  const CheckIcon = standingIcon(standing.state);
+  const CheckIcon = checksAtDecision ? ListChecks : standingIcon(standing.state);
   const [name = ''] = standing.names;
   const count = standing.names.length;
   const passedText = () =>
@@ -413,8 +417,10 @@ function BriefRows({
           fileLink={fileLink}
         />
       </div>
-      {quietCapture ? null : (
-        <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">{reading.captureSetup}</div>
+      {quietCapture && !reading.needsPreview ? null : (
+        <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">
+          {reading.needsPreview ? setupAction : reading.captureSetup}
+        </div>
       )}
       {visualEmpty || focus.primary === 'visual' ? null : (
         <EvidenceRow
@@ -485,8 +491,8 @@ function BriefRows({
           name="checks"
           icon={<CheckIcon />}
           title={tb('checks.title')}
-          tone={CHECK_TONES[standing.state]}
-          result={checkResult}
+          tone={checksAtDecision ? 'quiet' : CHECK_TONES[standing.state]}
+          result={checksAtDecision ? null : checkResult}
         >
           <div className="flex min-w-0 flex-col items-start gap-3 [&>section]:self-stretch">
             {checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
@@ -558,7 +564,7 @@ function BriefRows({
           quietCapture && reading.captureSetup ? (
             <>
               {reading.captureSetup}
-              {setupAction}
+              {reading.needsPreview ? null : setupAction}
             </>
           ) : (
             setupAction

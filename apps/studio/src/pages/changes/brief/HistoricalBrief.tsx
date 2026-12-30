@@ -11,6 +11,7 @@ import {
 import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
 import { useReading } from '../../../workbench/reading.ts';
 import type { ReviewOpening } from '../../../workbench/runReview.ts';
+import { PreviewSettings } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 type Recorded = Extract<ReviewOpening, { runId: string }>;
@@ -46,11 +47,11 @@ export function useHistoricalBrief(past: Recorded | null) {
 export function HistoricalBrief({
   history: { read, retry },
   fileLink,
-  canCaptureFromWhole,
+  previewProjectId,
 }: {
   history: ReturnType<typeof useHistoricalBrief>;
   fileLink: BriefFileLink;
-  canCaptureFromWhole: boolean;
+  previewProjectId?: string | undefined;
 }) {
   const { workspaces } = useServices();
   const t = useTranslations('BriefChange');
@@ -97,12 +98,13 @@ export function HistoricalBrief({
         fileLink={fileLink}
       />
       {focus.primary !== 'visual' ? visual : null}
-      {canCaptureFromWhole &&
+      {previewProjectId &&
       !visual &&
       hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (
-        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
-          {capture('wholeOnly')}
-        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
+          <span>{capture('wholeOnly')}</span>
+          <PreviewSettings projectId={previewProjectId} />
+        </div>
       ) : null}
       <AdditionalComparisons
         blocks={focus.remaining}

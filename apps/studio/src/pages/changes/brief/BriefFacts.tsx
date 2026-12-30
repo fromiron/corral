@@ -26,6 +26,7 @@ export function BriefFacts({
   remoteMoved,
   compact = false,
   checksBelow = false,
+  checksAtDecision = false,
 }: {
   brief: ProofBriefView | null;
   failed?: boolean;
@@ -33,6 +34,7 @@ export function BriefFacts({
   remoteMoved?: string | null | undefined;
   compact?: boolean;
   checksBelow?: boolean;
+  checksAtDecision?: boolean;
 }) {
   const t = useTranslations('ReviewEvidence');
   const criteria = useTranslations('Criteria');
@@ -40,14 +42,15 @@ export function BriefFacts({
   const checksLabel = useTranslations('RunResult.checks');
   const labels = useProvenanceLabels();
   const tb = useTranslations('ProofBrief');
-  const standing = brief ? checkStanding(brief) : null;
+  const standing = brief && !checksAtDecision ? checkStanding(brief) : null;
   const status = useStandingLabel(standing);
   const label =
     compact && standing?.state === 'pass'
       ? checksLabel('pass', { count: standing.names.length })
       : (status ?? (failed ? t('briefFailed') : tb('tab')));
   const Icon = standing ? standingIcon(standing.state) : failed ? CircleAlert : null;
-  if (!standing && !failed && !jump) return null;
+  if (!brief && !failed && !jump) return null;
+  if (checksAtDecision && compact && !jump && !brief?.latestVerdict) return null;
   if (
     compact &&
     checksBelow &&
@@ -58,6 +61,8 @@ export function BriefFacts({
     brief?.overallProvenance.kind !== 'stale'
   )
     return null;
+  const showVerdict = !compact || !!brief?.latestVerdict;
+  const showSource = !checksAtDecision && (!compact || brief?.overallProvenance.kind === 'stale');
   const tone = standing ? CHECK_TONES[standing.state] : failed ? 'fail' : 'quiet';
   const checks = (
     <span
@@ -95,19 +100,19 @@ export function BriefFacts({
           {checks}
           <ArrowDown aria-hidden />
         </Button>
-      ) : (
+      ) : checksAtDecision ? null : (
         checks
       )}
-      {brief ? (
+      {brief && (showVerdict || showSource) ? (
         <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-          {!compact || brief.latestVerdict ? (
+          {showVerdict ? (
             <span data-testid="brief-verdict" className="text-caption">
               {brief.latestVerdict
                 ? criteria('last', { verdict: verdict(brief.latestVerdict) })
                 : criteria('notReviewed')}
             </span>
           ) : null}
-          {!compact || brief.overallProvenance.kind === 'stale' ? (
+          {showSource ? (
             <Provenance
               className="h-auto min-h-[2em] min-w-0 max-w-full whitespace-normal wrap-anywhere [&>.trim-label]:[text-box:normal]"
               provenance={brief.overallProvenance}

@@ -5,7 +5,7 @@ export const CHECK_TURN_MS = 3000;
 
 interface Row {
   listeners: Set<() => void>;
-  open: boolean;
+  open?: boolean;
   turn: number;
 }
 
@@ -33,7 +33,7 @@ function schedule() {
 
 export const checkTurns = {
   subscribe(key: string, listener: () => void) {
-    const row = rows.get(key) ?? { listeners: new Set(), open: false, turn: 0 };
+    const row: Row = rows.get(key) ?? { listeners: new Set(), turn: 0 };
     rows.set(key, row);
     row.listeners.add(listener);
     return () => {
@@ -44,9 +44,11 @@ export const checkTurns = {
   },
   note(key: string, open: boolean) {
     const row = rows.get(key);
-    if (!row) return;
+    if (!row || row.open === open) return;
+    const previous = row.open;
     row.open = open;
     schedule();
+    if (!open) return previous ? 'settled' : 'first';
   },
   read: (key: string) => rows.get(key)?.turn ?? 0,
 };

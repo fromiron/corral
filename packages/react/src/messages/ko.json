@@ -5522,9 +5522,10 @@
     "refresh": "다시 찾기",
     "readFailed": "미리보기 명령을 읽지 못했습니다. 워크트리를 확인한 뒤 다시 시도해 주세요.",
     "noCandidates": "실행할 미리보기를 찾지 못했습니다. 설치가 필요 없거나 의존성을 직접 준비하는 미리보기 서비스를 프로젝트 설정에 등록하세요.",
+    "needsPreview": "화면을 캡처하려면 프로젝트 설정에서 미리보기 서비스를 등록하세요.",
     "packageSetup": "npm·Yarn·{manager} 프로젝트의 설치 조건",
     "packageConditions": "임시 폴더에는 패키지가 설치되어 있지 않습니다. 변경 전후 두 버전의 루트 {manifest}에 {manager} 12의 정확한 버전을 지정하고 {lockfile}을 Git으로 관리하면 Corral이 의존성을 준비합니다. npm이나 Yarn을 쓴다면 미리보기 서비스에서 설치를 처리해야 합니다.",
-    "wholeOnly": "화면 캡처는 대화를 시작할 때의 파일과 현재 파일을 비교합니다. 새로 캡처하려면 아래에서 ‘대화 전체 변경 보기’를 선택하세요.",
+    "wholeOnly": "새 화면 캡처는 ‘대화 전체 변경 보기’에서 시작합니다. 실행할 미리보기가 없으면 프로젝트 설정에서 추가하세요.",
     "preparationRefused": {
       "runtime_unavailable": "{manager} 12 실행 파일을 확인하지 못했습니다. 변경 전후의 {manifest}에 지정된 버전이 각각 설치되어 있는지 확인하세요.",
       "preparation_inputs_unsupported": "미리보기에 필요한 의존성을 준비하지 못했습니다. 변경 전후의 {manager} 12 설정과 Git에서 추적하는 {lockfile}을 확인하세요."

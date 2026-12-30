@@ -1,3 +1,5 @@
+import type { RunResultBundle } from '@corral/contracts';
+import { hasVisualChanges } from '@corral/core';
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { useLocale } from 'use-intl';
 import { type StudioServices, useServices } from '../services.tsx';
@@ -11,6 +13,16 @@ import {
 type BriefRead = Awaited<ReturnType<Client['proofBrief']>> | null;
 type Client = NonNullable<StudioServices['workspaces']>;
 type Locale = 'en' | 'ko';
+
+export function needsPreviewService(brief: BriefRead) {
+  const details = brief?.details;
+  return (
+    details?.captureCandidateAvailable === false &&
+    !details.scenarios.length &&
+    !brief?.visualCompare.pairs.length &&
+    hasVisualChanges(details.files ?? details.presentation?.excerpts ?? [])
+  );
+}
 
 export function prepareBriefReader(
   client: Client,
@@ -59,6 +71,7 @@ export function prepareBriefReader(
 export type PreparedReader = ReturnType<typeof prepareBriefReader>;
 
 type Entry = {
+  sessionId: string;
   source: ReturnType<typeof observeReading<BriefRead>>;
   details: () => Promise<BriefRead> | undefined;
   readers: number;
@@ -66,6 +79,27 @@ type Entry = {
   running: number;
 };
 const active = new WeakMap<object, Map<string, Entry>>();
+
+export function briefMissedCheck(client: Client, bundle: RunResultBundle) {
+  if (!bundle.sessionReview || bundle.changes.kind !== 'snapshot') return false;
+  const { to } = bundle.changes;
+  for (const entry of active.get(client)?.values() ?? []) {
+    if (entry.sessionId !== bundle.sessionId) continue;
+    const { value: brief, state } = entry.source.read();
+    if (state !== 'loading' && brief?.headTree !== to) continue;
+    if (
+      bundle.checks.some(
+        (check) =>
+          check.tree === to &&
+          check.matchesFinalTree &&
+          check.state === 'completed' &&
+          !brief?.details?.reports.some((item) => item.verificationId === check.verificationId),
+      )
+    )
+      return true;
+  }
+  return false;
+}
 
 const observers = new Set<() => void>();
 function subscribeHeld(listener: () => void) {
@@ -84,7 +118,7 @@ function useBriefScope(sessionId: string, revision: string | undefined) {
   const locale = useLocale() === 'ko' ? ('ko' as const) : ('en' as const);
   const workspace = useWorkspaceVersion();
   const checks = useChecksVersion();
-  const review = useSessionReviewVersion(workspaces, sessionId);
+  const review = useSessionReviewVersion(workspaces, sessionId, 'brief');
   return {
     workspaces,
     locale,
@@ -157,6 +191,7 @@ function briefSource(
       const shared = active.get(client) ?? new Map<string, Entry>();
       const sharedKey = !withDetails && shared.has(rich) ? rich : key;
       const entry = shared.get(sharedKey) ?? {
+        sessionId,
         source,
         details: () => details,
         readers: 0,

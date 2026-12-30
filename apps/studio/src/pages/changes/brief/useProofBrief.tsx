@@ -12,7 +12,11 @@ import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
 import { briefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
-import { type PreparedReader, useBriefReading } from '../../../workbench/briefReading.ts';
+import {
+  needsPreviewService,
+  type PreparedReader,
+  useBriefReading,
+} from '../../../workbench/briefReading.ts';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
@@ -182,6 +186,36 @@ async function currentApplication(
     : null;
 }
 
+export function PreviewSettings({
+  projectId,
+  explain = false,
+}: {
+  projectId: string;
+  explain?: boolean;
+}) {
+  const t = useTranslations('BriefCapture');
+  const tk = useTranslations('Checks');
+  const navigation = useSettingsNavigation();
+  const link = (
+    <Button
+      variant="ghost"
+      size="compact"
+      className="text-foreground"
+      render={<Link {...navigation.link('project', projectId, 'row:preview-services')} />}
+    >
+      {tk('openProjectTools')}
+    </Button>
+  );
+  return explain ? (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
+      <span>{t('needsPreview')}</span>
+      {link}
+    </div>
+  ) : (
+    link
+  );
+}
+
 export function useProofBrief({
   session,
   shown = true,
@@ -201,9 +235,7 @@ export function useProofBrief({
   prepared?: PreparedReader | undefined;
   prRefresh?: GuideActions['prRefresh'];
 }) {
-  const tk = useTranslations('Checks');
   const services = useServices();
-  const navigation = useSettingsNavigation();
   const [attempt, setAttempt] = useState(0);
   const [captureOrigin, setCaptureOrigin] = useState<{ key: string; inSettings: boolean }>();
   const [generatedGuide, setGeneratedGuide] = useState<{
@@ -370,7 +402,8 @@ export function useProofBrief({
               : undefined,
         }
       : undefined;
-  const actionable = !readOnly && current && !session.archivedAt && services.mode === 'server';
+  const canConfigure = !readOnly && !session.archivedAt && services.mode === 'server';
+  const actionable = current && canConfigure;
   const captureKey = JSON.stringify([
     services.workspaceId,
     session.sessionId,
@@ -384,16 +417,8 @@ export function useProofBrief({
       (!brief.details.captureCandidateAvailable ||
         !!loaded?.scenarios.length ||
         !!brief.visualCompare.pairs.length);
-  const settings = actionable ? (
-    <Button
-      variant="ghost"
-      size="compact"
-      className="text-foreground"
-      render={<Link {...navigation.link('project', session.projectId, 'row:preview-services')} />}
-    >
-      {tk('openProjectTools')}
-    </Button>
-  ) : undefined;
+  const settings = actionable ? <PreviewSettings projectId={session.projectId} /> : undefined;
+  const needsPreview = canConfigure && read.state !== 'failed' && needsPreviewService(brief);
   return {
     read,
     again,
@@ -427,15 +452,16 @@ export function useProofBrief({
             again();
           }
         : undefined,
-    setupAction: settings,
+    setupAction: needsPreview ? (
+      <PreviewSettings projectId={session.projectId} explain />
+    ) : (
+      settings
+    ),
+    needsPreview,
     captureInSettings,
     keepCapture: keepCaptureMounted,
     captureSetup:
-      !readOnly &&
-      !session.archivedAt &&
-      services.mode === 'server' &&
-      brief &&
-      brief.baseTree !== brief.headTree ? (
+      canConfigure && brief && brief.baseTree !== brief.headTree ? (
         <CaptureSetup
           sessionId={session.sessionId}
           hasCaptures={brief.visualCompare.pairs.length > 0}

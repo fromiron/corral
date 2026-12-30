@@ -2,13 +2,17 @@
 import type { CheckQueueEntry } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { IntlProvider } from 'use-intl';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CHECK_TURN_MS, checksOpen, checkTurns } from './backgroundChecks.ts';
+import { useBriefReading } from './briefReading.ts';
 import type { Read } from './reading.ts';
 import { bundleCheck, resultBundle } from './runResult.fixture.ts';
 import { useRunResultBundle } from './runResultData.ts';
 
-const services = vi.hoisted(() => ({ workspaces: { runResultBundle: vi.fn() } }));
+const services = vi.hoisted(() => ({
+  workspaces: { runResultBundle: vi.fn(), proofBrief: vi.fn() },
+}));
 vi.mock('../services.tsx', () => ({ useServices: () => services }));
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
 const roots: (() => void)[] = [];
@@ -16,6 +20,7 @@ afterEach(() => {
   for (const unmount of roots.splice(0)) act(() => unmount());
   vi.useRealTimers();
   services.workspaces.runResultBundle.mockReset();
+  services.workspaces.proofBrief.mockReset();
 });
 
 const queued = (state: CheckQueueEntry['state']): CheckQueueEntry => ({
@@ -91,3 +96,58 @@ it('a result whose automatic check waits is read again until its verdict is in, 
   });
   expect(services.workspaces.runResultBundle).toHaveBeenCalledTimes(2);
 });
+
+it.each(['before', 'after'])(
+  'updates only the open Brief whose checks settle %s the answer is read',
+  async (timing) => {
+    vi.useFakeTimers();
+    const sessionReview = { guide: false, check: null, integration: null, pullRequest: null };
+    const running = resultBundle({ sessionReview, checkQueue: [queued('running')] });
+    const settled = resultBundle({ sessionReview, checks: [bundleCheck('unit', 'pass')] });
+    const { runResultBundle, proofBrief } = services.workspaces;
+    runResultBundle.mockResolvedValue(running);
+    proofBrief.mockResolvedValue({
+      sessionId: 'session',
+      headTree: 'b'.repeat(40),
+      overallProvenance: { kind: 'stale' },
+    });
+    function Panel({ id }: { id: string }) {
+      const { read } = useBriefReading(id, undefined, true, 0, { withDetails: true });
+      return <p>{read.value?.overallProvenance.kind}</p>;
+    }
+    function Answer() {
+      useRunResultBundle('session', 'run_2');
+      return null;
+    }
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    roots.push(() => root.unmount());
+    const render = (withAnswers: boolean) =>
+      act(async () =>
+        root.render(
+          <IntlProvider locale="en">
+            {withAnswers && <Answer />}
+            {withAnswers && <Answer />}
+            <Panel id="session" />
+            <Panel id="other" />
+          </IntlProvider>,
+        ),
+      );
+    await render(timing === 'after');
+    expect(container.textContent).toBe('stalestale');
+    const tick = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+      });
+    await tick();
+    expect(proofBrief).toHaveBeenCalledTimes(2);
+    runResultBundle.mockResolvedValue(settled);
+    proofBrief.mockResolvedValue({ overallProvenance: { kind: 'observed' } });
+    if (timing === 'before') await render(true);
+    else await tick();
+    expect(container.textContent).toBe('observedstale');
+    await tick();
+    expect(proofBrief).toHaveBeenCalledTimes(3);
+    expect(runResultBundle).toHaveBeenCalledTimes(timing === 'before' ? 2 : 6);
+  },
+);

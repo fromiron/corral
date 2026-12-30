@@ -27,6 +27,7 @@ import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import type { BriefFileLink } from '../../workbench/BriefExcerpt.tsx';
 import { useBriefAnchor } from '../../workbench/briefAnchor.ts';
+import { checkStanding } from '../../workbench/briefStanding.ts';
 import { changeGroups } from '../../workbench/changeGroups.ts';
 import type { AttachmentCapture } from '../../workbench/context/bridge.ts';
 import { uniqueFileOperations } from '../../workbench/fileReviewPresentation.ts';
@@ -878,10 +879,19 @@ export function ReviewContent({
     whole &&
     !noCopy &&
     !(reading.read.state === 'failed' && reading.read.error?.code === 'TARGET_NOT_FOUND' && !brief);
+  const judged = scope?.kind === 'session' && pinned && listed.length > 0;
+  const checksAtDecision =
+    judged &&
+    !error &&
+    reading.read.state !== 'failed' &&
+    brief?.overallProvenance.kind === 'stale' &&
+    brief.overallProvenance.sourceKind === 'verification_report' &&
+    checkStanding(brief).state === 'stale';
   const facts = showBrief ? (
     <BriefFacts
       brief={brief}
       checksBelow
+      checksAtDecision={checksAtDecision}
       failed={reading.read.state === 'failed'}
       compact={focused && !!brief?.details?.presentation}
       jump={
@@ -982,16 +992,15 @@ export function ReviewContent({
       }}
     />
   );
-  const canCaptureFromWhole = Boolean(
-    onOpenWholeBrief && copyKnown?.copy && mode === 'server' && !session.archivedAt,
-  );
+  const canCaptureFromWhole =
+    onOpenWholeBrief && copyKnown?.copy && mode === 'server' && !session.archivedAt;
   const records = (
     <>
       {past?.evidence && shown ? (
         <HistoricalBrief
           history={history}
           fileLink={fileLink}
-          canCaptureFromWhole={canCaptureFromWhole}
+          previewProjectId={canCaptureFromWhole ? session.projectId : undefined}
         />
       ) : null}
       {past && (past.checks.length || past.checkQueue.length) ? (
@@ -1158,6 +1167,7 @@ export function ReviewContent({
         <BriefEvidence
           sessionId={session.sessionId}
           reading={reading}
+          checksAtDecision={checksAtDecision}
           guideInNavigation={Boolean(guide)}
           fileLink={fileLink}
           shown={shown && briefRequested}
@@ -1439,7 +1449,7 @@ export function ReviewContent({
                   changed={version}
                   comparisonReady={loadedChanges?.version === version && !error && !noCopy}
                   decidable={scope?.kind === 'session' && pinned}
-                  judged={scope?.kind === 'session' && pinned && listed.length > 0}
+                  judged={judged}
                   linked={Boolean(binding)}
                   folderFailed={folderFailed}
                   active={active}
@@ -1449,7 +1459,7 @@ export function ReviewContent({
                       : numbered.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId
                   }
                   runNumber={(runId) => runNumber(runId) || undefined}
-                  staleEvidence={staleEvidence}
+                  staleEvidence={checksAtDecision ? te('earlierChecks') : staleEvidence}
                   composing={composing}
                   commentSlot={setCommentSlot}
                   onConflict={() => {

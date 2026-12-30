@@ -106,7 +106,8 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     !reviewComparison &&
     !context?.sinceRead &&
     context?.totalFiles !== null &&
-    brief.overallProvenance.kind !== 'stale' &&
+    (brief.overallProvenance.kind !== 'stale' ||
+      brief.overallProvenance.sourceKind === 'verification_report') &&
     baseTree !== headTree &&
     (!!heading || context?.totalFiles === 1);
   return { primary, block, heading, impact: description?.impact, remaining, optionalGuide };

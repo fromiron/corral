@@ -493,9 +493,19 @@ it('labels the matching final answer and reports how many excerpts are actually 
   expect(textOf(comparison)).not.toContain('Showing 1 of 2');
 });
 
-it('highlights independent edits without marking the code between them as changed', async () => {
-  const before = 'const previous = readTimeout(500);';
-  const after = 'const current = readTimeout(1500);';
+it.each([
+  [
+    'const previous = readTimeout(500);',
+    'const current = readTimeout(1500);',
+    ['previous', '500', 'current', '1500'],
+  ],
+  ['  알림("결제 처리 중");', '  알림("주문 처리 중");', ['결제', '주문']],
+  [
+    '    const profile = await fetchProfile(userId);',
+    '    const summary = await calculateTotal(order);',
+    [],
+  ],
+] as const)('highlights only local edits in %s', async (before, after, marks) => {
   const { container } = await render(
     <ProofBrief
       brief={briefView()}
@@ -514,14 +524,10 @@ it('highlights independent edits without marking the code between them as change
     />,
   );
   const excerpt = container.querySelector('[data-testid="brief-comparison"] figure');
-  expect([...excerpt!.querySelectorAll('code')].map(textOf)).toContain(before);
-  expect([...excerpt!.querySelectorAll('code')].map(textOf)).toContain(after);
-  expect([...excerpt!.querySelectorAll('mark')].map(textOf)).toEqual([
-    'previous',
-    '500',
-    'current',
-    '1500',
-  ]);
+  const text = (selector: string) =>
+    [...(excerpt?.querySelectorAll(selector) ?? [])].map((element) => element.textContent);
+  expect(text('dd code')).toEqual([before, after]);
+  expect(text('mark')).toEqual(marks);
 });
 
 it('keeps unattributed changes visible without calling a completed run active or combined', async () => {
@@ -717,6 +723,16 @@ it.each(['server', 'component', 'unsupported', 'unknown', 'saved', 'stale'])(
     expect(manual).toBeDefined();
     expect(discover).not.toHaveBeenCalled();
     expect(api.captureProofBrief).not.toHaveBeenCalled();
+    const visibleSettings = [...container.querySelectorAll('a')].filter(
+      (node) =>
+        textOf(node) === 'Open project settings' && !node.closest('[hidden],details:not([open])'),
+    );
+    if (kind === 'unsupported') {
+      expect(visibleSettings).toHaveLength(1);
+      expect(visibleSettings[0]?.getAttribute('href')).toContain('/projects/project/tools');
+    } else if (!saved) {
+      expect(visibleSettings).toHaveLength(0);
+    }
     if (kind === 'component') {
       expect(manual?.closest('details:not([open])')).toBeNull();
     } else {
@@ -850,6 +866,46 @@ it.each(['panel', 'reader'])(
     expect(generateReviewGuide).not.toHaveBeenCalled();
   },
 );
+
+it('keeps the opened comparison settings in place while an earlier check is replaced', async () => {
+  const view = {
+    ...briefView({
+      latestVerdict: null,
+      guideContext: { totalFiles: 1, readTree: null, copyGeneration: 1 },
+      visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+    }),
+    details: {
+      presentation: { excerpts: [valueChange], sources: [], provisional: false },
+      files: [{ path: 'Checkout.tsx', status: 'modified' }],
+      captureCandidateAvailable: false,
+      workingHead: null,
+      reports: [],
+      scenarios: [],
+    },
+  };
+  const next = Promise.withResolvers<typeof view>();
+  services({
+    proofBrief: vi
+      .fn()
+      .mockResolvedValueOnce({ ...view, overallProvenance: stale() })
+      .mockReturnValue(next.promise),
+  });
+  function Panel({ version }: { version: string }) {
+    const reading = useProofBrief({ session, inline: true, copyChanged: version });
+    return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
+  }
+  const { container, rerender } = await render(<Panel version="earlier" />);
+  const settings = container.querySelector<HTMLDetailsElement>('[data-evidence="setup"]');
+  await click(settings?.querySelector('summary'));
+  expect(textOf(settings)).toContain('Generate review guide');
+  expect(textOf(settings)).not.toContain('Mark all read');
+  await rerender(<Panel version="current" />);
+  expect(settings?.isConnected).toBe(true);
+  expect(textOf(container)).toContain('Open project settings');
+  await act(async () => next.resolve(view));
+  expect(settings?.isConnected && settings.open).toBe(true);
+  expect(textOf(settings)).toContain('Mark all read');
+});
 
 it('keeps a failed refresh readable without offering a decision or a new capture for the previous Brief', async () => {
   const api = services();

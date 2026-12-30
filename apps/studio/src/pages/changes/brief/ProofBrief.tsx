@@ -106,6 +106,7 @@ export function ProofBrief({
   brief,
   presentation,
   captureInSettings,
+  needsPreview,
   captureSetup,
   reports,
   scenarios,
@@ -130,6 +131,7 @@ export function ProofBrief({
   brief: ProofBriefView;
   presentation?: BriefPresentation | undefined;
   captureInSettings?: boolean;
+  needsPreview?: boolean;
   captureSetup?: ReactNode;
   files?: readonly FileChangeView[] | null | undefined;
   workingHead?: string | null | undefined;
@@ -270,7 +272,7 @@ export function ProofBrief({
         guide={guide}
       />
       {focus.primary !== 'visual' ? visual : null}
-      {quietCapture ? null : captureSetup}
+      {needsPreview ? setupAction : quietCapture ? null : captureSetup}
       {focus.remaining.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-3">
           <AdditionalComparisons
@@ -356,7 +358,7 @@ export function ProofBrief({
       (guideInSettings ||
         quietCapture ||
         (suggest && (checksEmpty || criteriaEmpty)) ||
-        (visualEmpty && setupAction)) ? (
+        (visualEmpty && !needsPreview && setupAction)) ? (
         <details className="min-w-0 text-caption text-muted-foreground">
           <summary className="cursor-pointer py-2">{change('setup')}</summary>
           <div className="flex flex-wrap items-center gap-2">
@@ -368,9 +370,9 @@ export function ProofBrief({
               />
             ) : null}
             {quietCapture ? captureSetup : null}
-            {visualEmpty || quietCapture ? setupAction : null}
+            {!needsPreview && (visualEmpty || quietCapture) ? setupAction : null}
           </div>
-          {guideInSettings ? guide : null}
+          {guideInSettings ? <div className="mt-3">{guide}</div> : null}
         </details>
       ) : null}
     </article>
@@ -460,6 +462,7 @@ export function ProofBriefPanel({
           brief={brief}
           presentation={brief.details?.presentation}
           captureInSettings={reading.captureInSettings}
+          needsPreview={reading.needsPreview}
           captureSetup={reading.captureSetup}
           suggest={editable}
           refreshFailed={read.state === 'failed'}
