@@ -18,6 +18,7 @@ import {
   HEAD,
   OLDER,
   observed,
+  pair,
   render,
   reviewGuide,
   stale,
@@ -26,6 +27,7 @@ import {
   visualBlock,
 } from './brief.fixture.tsx';
 import { ProofBrief, ProofBriefPanel } from './ProofBrief.tsx';
+import { ReviewGuideSection } from './ReviewGuideSection.tsx';
 import { useProofBrief } from './useProofBrief.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -148,9 +150,7 @@ it('identifies the source HEAD of the matching check without guessing from the f
   );
   const header = container.querySelector('[data-testid="proof-brief"] > header');
   expect(header?.querySelector('details')).toBeNull();
-  const evidence = container.querySelector<HTMLDetailsElement>(
-    '[data-testid="proof-brief"] > details',
-  );
+  const evidence = container.querySelector<HTMLDetailsElement>('[data-testid="brief-commits"]');
   expect(textOf(evidence)).toContain(`Check source HEAD when recorded · ${short(BASE)}`);
   expect(evidence?.open).toBe(true);
 });
@@ -159,7 +159,7 @@ it('shows a changed worktree HEAD alongside the distinct commit recorded by the 
   const { container } = await render(
     <ProofBrief brief={briefView({ reviewGuide })} workingHead={OLDER} imageUrl={imageUrl} />,
   );
-  const evidence = container.querySelector('[data-testid="proof-brief"] > details');
+  const evidence = container.querySelector('[data-testid="brief-commits"]');
   expect(textOf(evidence)).toContain(`Current worktree HEAD · ${short(OLDER)}`);
   expect(textOf(evidence)).toContain(
     `Review guide recorded at · ${short(reviewGuide.comparison.headSha)}`,
@@ -209,7 +209,7 @@ const drawn = (container: HTMLElement, title: string) =>
     { timeout: 10000 },
   );
 
-it('lays the blocks out in order, each with its own provenance, then the extra blocks', async () => {
+it('prioritizes comparisons and groups checks and criteria with their own provenance', async () => {
   const brief = briefView({
     criteriaMatrix: criteriaBlock({ provenance: agentSummary }),
     checksCompare: checksBlock({ provenance: observed(HEAD) }),
@@ -224,11 +224,15 @@ it('lays the blocks out in order, each with its own provenance, then the extra b
   expect(root?.className).toContain('gap-6');
   expect(parts(container)).toEqual([
     'header',
-    'brief-checks',
-    'brief-criteria',
     'brief-visual',
     'brief-extra',
+    'brief-review-details',
   ]);
+  expect(
+    [...container.querySelectorAll('[data-testid="brief-review-details"] > div > section')].map(
+      (el) => el.getAttribute('data-testid'),
+    ),
+  ).toEqual(['brief-checks', 'brief-criteria']);
   const badge = (id: string) =>
     container
       .querySelector(`[data-testid="${id}"] > header [data-provenance]`)
@@ -249,7 +253,7 @@ it('lays the blocks out in order, each with its own provenance, then the extra b
   ).not.toBeNull();
 });
 
-it('draws a chart and a diagram after the three blocks and opens a bound file at its line', async () => {
+it('draws a chart and a diagram and opens a bound file at its line', async () => {
   const openFile = vi.fn();
   const { container } = await render(
     <AnswerHostContext.Provider value={{ openFile }}>
@@ -280,7 +284,7 @@ it('draws a chart and a diagram after the three blocks and opens a bound file at
 
 it('leaves out the extra blocks and the external turns when the brief has none', async () => {
   const { container } = await render(<ProofBrief brief={briefView()} imageUrl={imageUrl} />);
-  expect(parts(container)).toEqual(['header', 'brief-checks', 'brief-criteria', 'brief-visual']);
+  expect(parts(container)).toEqual(['header', 'brief-visual', 'brief-review-details']);
 });
 
 it('sets an external agent turn apart and never shows an unreported count as 0', async () => {
@@ -300,7 +304,11 @@ it('sets an external agent turn apart and never shows an unreported count as 0',
     />,
   );
   await drawn(container, 'Build seconds');
-  expect(parts(container).slice(-2)).toEqual(['brief-extra', 'brief-external']);
+  expect(parts(container).slice(-3)).toEqual([
+    'brief-extra',
+    'brief-review-details',
+    'brief-external',
+  ]);
   const group = container.querySelector(
     '[data-testid="brief-external"] [role="group"][aria-label="External agent unobserved area"]',
   );
@@ -312,6 +320,145 @@ it('sets an external agent turn apart and never shows an unreported count as 0',
 });
 
 const session = { sessionId: 'session', projectId: 'project' } as WorkSession;
+
+const valueChange = {
+  path: 'settings.ts',
+  before: [{ line: 4, text: 'const timeout = 500;' }],
+  after: [{ line: 4, text: 'const timeout = 1500;' }],
+  partial: false,
+};
+
+it('shows a real value comparison before review details, without a configured scenario', async () => {
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({
+        latestVerdict: null,
+        checksCompare: checksBlock({ provenance: unavailable('not_run') }),
+        criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
+        visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
+      })}
+      presentation={{ excerpts: [valueChange], sources: [], provisional: true }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const comparison = container.querySelector('[data-testid="brief-comparison"]');
+  expect(textOf(comparison)).toContain('settings.ts');
+  expect(textOf(comparison)).toContain('const timeout = 500;');
+  expect(textOf(comparison)).toContain('const timeout = 1500;');
+  expect(textOf(comparison)).toContain('Work in progress');
+  expect(textOf(container)).not.toContain('Not configured');
+  expect(container.querySelector('[data-testid="brief-checks"]')).toBeNull();
+});
+
+it('highlights independent edits without marking the code between them as changed', async () => {
+  const before = 'const previous = readTimeout(500);';
+  const after = 'const current = readTimeout(1500);';
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView()}
+      presentation={{
+        excerpts: [
+          {
+            ...valueChange,
+            before: [{ line: 4, text: before }],
+            after: [{ line: 4, text: after }],
+          },
+        ],
+        sources: [],
+        provisional: false,
+      }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const excerpt = container.querySelector('[data-testid="brief-comparison"] figure');
+  expect([...excerpt!.querySelectorAll('code')].map(textOf)).toContain(before);
+  expect([...excerpt!.querySelectorAll('code')].map(textOf)).toContain(after);
+  expect([...excerpt!.querySelectorAll('mark')].map(textOf)).toEqual([
+    'previous',
+    '500',
+    'current',
+    '1500',
+  ]);
+});
+
+it('keeps unattributed changes visible without calling a completed run active or combined', async () => {
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView()}
+      presentation={{
+        excerpts: [valueChange],
+        sources: [],
+        provisional: true,
+        ownerUnconfirmed: true,
+        run: { runId: 'run_1', status: 'succeeded', matches: false },
+      }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const comparison = textOf(container.querySelector('[data-testid="brief-comparison"]'));
+  expect(comparison).toContain('const timeout = 1500;');
+  expect(comparison).toContain('may include edits from outside this run');
+  expect(comparison).not.toMatch(/Work in progress|Combined changes|Run history/);
+});
+
+it('shows the explanation and impact beside current captures and folds the related flow', async () => {
+  const explanation = 'Parsing now runs before the preview opens.';
+  const impact = 'Incomplete input stays in the editor.';
+  const flow: Extra = { ...diagram, view: 'flow', explanation, impact };
+  const { container } = await render(
+    <ProofBrief
+      brief={briefView({
+        visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+        extraBlocks: [flow],
+      })}
+      presentation={{
+        excerpts: [],
+        sources: [{ path: 'src/parser.ts', side: 'head', line: 12, text: 'parse()' }],
+        provisional: false,
+      }}
+      imageUrl={imageUrl}
+    />,
+  );
+  const comparison = container.querySelector('[data-testid="brief-comparison"]');
+  expect(comparison?.getAttribute('data-primary')).toBe('visual');
+  expect(textOf(comparison)).toContain('AI explanation');
+  expect(textOf(comparison)).toContain(explanation);
+  expect(textOf(comparison)).toContain(impact);
+  const more = container.querySelector<HTMLDetailsElement>('[data-testid="brief-extra"] details');
+  expect(more?.open).toBe(false);
+  expect(textOf(more?.querySelector('summary') ?? null)).toContain(flow.title);
+  expect(textOf(more)).not.toContain(explanation);
+  expect(textOf(more)).not.toContain(impact);
+});
+
+it('promotes only current images and never presents a stale guide as the change summary', async () => {
+  const draw = (current: boolean) => (
+    <ProofBrief
+      brief={briefView({
+        reviewGuide: {
+          ...reviewGuide,
+          status: 'stale',
+          staleReason: 'files_changed',
+          summary: 'Outdated explanation',
+        },
+        visualCompare: visualBlock({
+          pairs: [current ? pair() : pair({ headTree: OLDER, provenance: stale() })],
+          provenance: current ? observed() : stale(),
+        }),
+      })}
+      presentation={{ excerpts: [valueChange], sources: [], provisional: false }}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw(true));
+  const main = () => container.querySelector('[data-testid="brief-comparison"]');
+  expect(main()?.querySelector('[data-testid="brief-visual"]')).toBeTruthy();
+  expect(textOf(main())).not.toContain('Outdated explanation');
+  await rerender(draw(false));
+  expect(main()?.querySelector('[data-testid="brief-visual"]')).toBeNull();
+  expect(textOf(main())).toContain('const timeout = 1500;');
+  expect(textOf(main())).not.toContain('Outdated explanation');
+});
 
 function services(overrides: Record<string, unknown> = {}) {
   const workspaces = {
@@ -351,7 +498,10 @@ function services(overrides: Record<string, unknown> = {}) {
 it('reads the brief for the session with its check reports and the decision bar', async () => {
   const workspaces = services();
   const { container } = await render(<ProofBriefPanel session={session} />);
-  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en', { readOnly: true });
+  expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
   expect(textOf(container.querySelector('[data-testid="brief-checks"]'))).toContain('4.2s');
   expect(textOf(container.querySelector('[data-testid="decision"]'))).toBe(`${BASE}..${HEAD}`);
   expect(container.querySelector('[data-testid="brief-decision"]')?.className).toContain('sticky');
@@ -518,6 +668,66 @@ it('generates on demand and labels the ordered guide as an agent summary with ex
   expect(button('Generate review guide')).toBeUndefined();
 });
 
+it('features the diagram once before the review details and opens deleted lines on Base', async () => {
+  const source = vi.fn(async () => ({
+    guideId: reviewGuide.guideId,
+    baseTree: BASE,
+    headTree: HEAD,
+    path: 'legacy.ts',
+    line: 1,
+    endLine: 1,
+    side: 'base',
+    text: 'Previous dispatch',
+  }));
+  services({ reviewGuideFile: source });
+  const brief = briefView({
+    reviewGuide: {
+      ...reviewGuide,
+      summary: 'Headline shown by the Brief',
+      highlights: ['Removed an obsolete path'],
+      diagram: {
+        kind: 'diagram_diff',
+        view: 'flow',
+        title: 'Routing changes',
+        explanation: 'Headline shown by the Brief',
+        provenance: reviewGuide.provenance,
+        nodes: [{ nodeId: 'old', label: 'Legacy route', change: 'removed' }],
+        edges: [],
+        fileBindings: [{ nodeId: 'old', path: 'legacy.ts', side: 'base', line: 1 }],
+      },
+    },
+  });
+  const { container, rerender } = await render(<ReviewGuideSection brief={brief} featured />);
+  await drawn(container, 'Routing changes');
+  const rendered = textOf(container);
+  expect(rendered).not.toContain('Headline shown by the Brief');
+  expect(rendered).toContain('Agent summary');
+  expect(rendered.indexOf('Routing changes')).toBeLessThan(
+    rendered.indexOf('Removed an obsolete path'),
+  );
+  expect(rendered).toContain('Read the parser');
+  await rerender(<ReviewGuideSection brief={{ ...brief, guideContext: ranges }} featured />);
+  expect(textOf(container).match(/Headline shown by the Brief/g)).toHaveLength(1);
+  await click(guideButton(container, 'Since marked read'));
+  expect(textOf(container)).not.toContain('Headline shown by the Brief');
+  await click(guideButton(container, 'All changes'));
+  expect(textOf(container)).toContain('Headline shown by the Brief');
+  await click(
+    [...container.querySelectorAll('button')].find((button) => textOf(button) === 'legacy.ts:1'),
+  );
+  expect(source).toHaveBeenCalledWith('session', {
+    guideId: reviewGuide.guideId,
+    headTree: HEAD,
+    path: 'legacy.ts',
+    line: 1,
+    endLine: 1,
+    side: 'base',
+  });
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(textOf(dialog)).toContain(`Base ${short(BASE)}`);
+  expect(textOf(dialog)).toContain('Previous dispatch');
+});
+
 it('reopens the same guide anchor after a transient file read failure', async () => {
   const anchor = {
     guideId: reviewGuide.guideId,
@@ -645,12 +855,11 @@ it('lists the changed files in the row the review uses, each opening the review 
     ),
   );
   expect(rows()).toHaveLength(10);
-  expect(parts(container).slice(0, 6)).toEqual([
+  expect(parts(container).slice(0, 5)).toEqual([
     'header',
-    'brief-checks',
-    'brief-criteria',
     'brief-visual',
     'brief-review-guide',
+    'brief-review-details',
     'brief-files',
   ]);
 });
@@ -679,7 +888,10 @@ it('consolidates unconfigured proof and keeps an actionable setup link', async (
       imageUrl={imageUrl}
     />,
   );
-  expect(textOf(container)).toContain('Not configured · Checks · Criteria · Visual comparison');
+  expect(textOf(container)).not.toContain('Not configured · Checks · Criteria · Visual comparison');
+  const settings = container.querySelector('a')?.closest('details');
+  expect(settings?.open).toBe(false);
+  expect(textOf(settings?.querySelector('summary') ?? null)).toBe('Comparison and review settings');
   expect(container.querySelector('a')?.getAttribute('href')).toBe('/project/checks');
   expect(container.querySelector('[data-testid="unavailable-visual"]')).toBeNull();
 });

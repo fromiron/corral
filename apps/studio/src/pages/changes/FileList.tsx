@@ -30,6 +30,8 @@ import type { ReviewMarks } from '../../workbench/reviewMarks.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const EXPAND_LIMIT = 20;
+const LARGE_LIST = 100;
+const INITIAL_ROWS = 40;
 
 const GENERATED =
   /(^|\/)(pnpm-lock\.yaml|package-lock\.json|yarn\.lock|Cargo\.lock|poetry\.lock|go\.sum|composer\.lock|Gemfile\.lock)$|(^|\/)(dist|build|generated|__generated__)\/|\.min\.(js|css)$/;
@@ -38,6 +40,29 @@ export const foldedFile = (file: FileChangeView) =>
   pulledInFile(file) || (GENERATED.test(file.path) && file.status !== 'deleted');
 
 const ReviewFileRow = memo(FileChangeRow);
+
+function createRowObserver() {
+  const rows = new Map<Element, (near: boolean) => void>();
+  let observer: IntersectionObserver | undefined;
+  return (node: HTMLLIElement, setNear: (near: boolean) => void) => {
+    observer ??= new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) rows.get(entry.target)?.(entry.isIntersecting);
+      },
+      { root: node.closest('[data-testid="review-stream"]'), rootMargin: '600px 0px' },
+    );
+    rows.set(node, setNear);
+    observer.observe(node);
+    return () => {
+      rows.delete(node);
+      observer?.unobserve(node);
+      if (!rows.size) {
+        observer?.disconnect();
+        observer = undefined;
+      }
+    };
+  };
+}
 
 interface Row {
   key: string;
@@ -110,6 +135,12 @@ export function FileList({
   const generated = plain(matches.filter((f) => foldedFile(f) && !pulledInFile(f)));
   const listed = sections ? sections.flatMap(({ rows }) => rows) : flat;
   const every = [...listed, ...pulledIn, ...generated];
+  const [observeRow] = useState(createRowObserver);
+  const observe =
+    detail && every.length > LARGE_LIST && typeof IntersectionObserver !== 'undefined'
+      ? observeRow
+      : undefined;
+  const initialRows = observe && new Set(every.slice(0, INITIAL_ROWS));
 
   const selectedRow = detail && every.find(({ file }) => file.path === selected);
   const wanted = selectedRow ? `${selectedRow.key}\n${revealed ?? ''}` : null;
@@ -159,6 +190,8 @@ export function FileList({
     return detail ? (
       <FoldingFile
         key={row.key}
+        observe={observe}
+        initiallyNear={initialRows?.has(row) ?? true}
         file={file}
         whole={whole}
         unmarked={unmarked}
@@ -346,6 +379,8 @@ export function FileList({
 }
 
 const FoldingFile = memo(function FoldingFile({
+  observe,
+  initiallyNear,
   file,
   whole,
   unmarked = false,
@@ -356,6 +391,8 @@ const FoldingFile = memo(function FoldingFile({
   detail,
   above,
 }: {
+  observe: ReturnType<typeof createRowObserver> | undefined;
+  initiallyNear: boolean;
   file: FileChangeView;
   whole: boolean;
   unmarked?: boolean | undefined;
@@ -369,9 +406,26 @@ const FoldingFile = memo(function FoldingFile({
   const open = detail !== undefined;
   const t = useTranslations('Files');
   const [tools, setTools] = useState<HTMLElement | null>(null);
+  const near = useRef(initiallyNear);
+  const [fullRow, setFullRow] = useState(initiallyNear);
+  const attach = useCallback(
+    (node: HTMLLIElement | null) => {
+      if (!node || !observe) return;
+      return observe(node, (visible) => {
+        near.current = visible;
+        setFullRow(visible || node.contains(node.ownerDocument.activeElement));
+      });
+    },
+    [observe],
+  );
   const Mark = reviewed ? CircleCheck : Circle;
   return (
-    <li className="min-w-0">
+    <li
+      ref={observe && attach}
+      onFocus={observe && (() => setFullRow(true))}
+      onBlur={observe && (() => setFullRow(near.current))}
+      className="min-w-0"
+    >
       <div
         className={cn(
           'min-w-0 border-b border-border bg-background',
@@ -384,6 +438,7 @@ const FoldingFile = memo(function FoldingFile({
             file={file}
             whole={whole}
             disclosed={open}
+            offscreen={!!observe && !open && !fullRow}
             reviewed={reviewed}
             read={read}
             unmarked={unmarked}

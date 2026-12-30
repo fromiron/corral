@@ -1,6 +1,5 @@
 import type { ProofBriefView, ProofProvenance } from '@corral/contracts';
 import {
-  AnswerHostContext,
   Button,
   CopyTextButton,
   cn,
@@ -17,8 +16,10 @@ import {
   Sparkles,
   TriangleAlert,
 } from '@corral/react/icons';
-import { lazy, type ReactNode, Suspense, useContext } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { BriefComparison, BriefVisual, briefFocus } from '../../../workbench/BriefComparison.tsx';
+import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
 import { CHECK_TONES, checkStanding, standingIcon } from '../../../workbench/briefStanding.ts';
 import { BriefSetup } from '../../../workbench/CheckSetup.tsx';
 import {
@@ -36,10 +37,6 @@ import {
 } from './ReviewGuideSection.tsx';
 import { noVisual, type ProofBriefReading, useBriefSelection } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
-
-const AnswerBlocks = lazy(() =>
-  import('@corral/react/artifacts').then((module) => ({ default: module.AnswerBlocks })),
-);
 
 const missing = (
   provenance: ProofProvenance,
@@ -62,6 +59,7 @@ export function BriefEvidence({
   criteriaUnavailable,
   guideInNavigation = false,
   onOpenChecks,
+  fileLink,
   children,
 }: {
   sessionId: string;
@@ -70,6 +68,7 @@ export function BriefEvidence({
   criteriaUnavailable?: boolean | undefined;
   guideInNavigation?: boolean;
   onOpenChecks?: (() => void) | undefined;
+  fileLink?: BriefFileLink | undefined;
   children?: ReactNode;
 }) {
   const t = useTranslations('ReviewEvidence');
@@ -109,6 +108,7 @@ export function BriefEvidence({
           selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
           guideInNavigation={guideInNavigation}
           onOpenChecks={onOpenChecks}
+          fileLink={fileLink}
         />
       ) : read.state === 'loading' ? (
         <p
@@ -125,7 +125,9 @@ export function BriefEvidence({
         <AbsentEvidence
           brief={brief}
           setupAction={reading.setupAction}
+          onOpenChecks={onOpenChecks}
           current={!!reading.current && !selection.historical}
+          compact={!!reading.brief?.details?.presentation}
         />
       ) : null}
     </>
@@ -135,17 +137,40 @@ export function BriefEvidence({
 function AbsentEvidence({
   brief,
   setupAction,
+  compact,
   current,
+  onOpenChecks,
 }: {
   brief: ProofBriefView;
   setupAction: ReactNode;
+  compact: boolean;
   current: boolean;
+  onOpenChecks?: (() => void) | undefined;
 }) {
   const verdict = useTranslations('RunVerdict');
+  const review = useTranslations('ReviewEvidence');
+  const t = useTranslations('BriefChange');
   const visual = noVisual(brief);
   const checks = noChecks(brief);
   const criteria = noCriteria(brief);
   const groups = [criteria && verdict('criteria'), visual && verdict('visual')].filter(Boolean);
+  if (compact)
+    return current && (setupAction || (checks && onOpenChecks)) ? (
+      <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
+        <summary className="cursor-pointer">{t('setup')}</summary>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-foreground [&>a]:px-0 [&>button]:px-0">
+          {checks || criteria ? (
+            <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
+          ) : null}
+          {setupAction}
+          {checks && !brief.checksCompare.structural && onOpenChecks ? (
+            <Button variant="ghost" className="text-foreground" onClick={onOpenChecks}>
+              {review('openChecks')}
+            </Button>
+          ) : null}
+        </div>
+      </details>
+    ) : null;
   return groups.length || (current && checks) ? (
     <div
       data-evidence="absent"
@@ -249,19 +274,22 @@ function BriefRows({
   selection,
   guideInNavigation,
   onOpenChecks,
+  fileLink,
 }: {
   guideInNavigation: boolean;
   brief: ProofBriefView;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
   onOpenChecks?: (() => void) | undefined;
+  fileLink?: BriefFileLink | undefined;
 }) {
   const t = useTranslations('ReviewEvidence');
   const { anchor } = selection;
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
-  const { openFile } = useContext(AnswerHostContext);
+  const presentation = reading.brief?.details?.presentation;
+  const focus = briefFocus(brief, presentation);
   const { loaded, guideActions, setupAction } = reading;
   const workingHead = loaded?.workingHead;
   const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
@@ -331,33 +359,45 @@ function BriefRows({
   ).flatMap(([key, sha]) => (sha ? [{ key, sha }] : []));
   const moved = Boolean(workingHead && commits.some(({ sha }) => sha !== workingHead));
 
+  const visual = (
+    <VisualCompare
+      expandable
+      block={visualCompare}
+      imageUrl={reading.imageUrl}
+      onCapture={reading.onCapture}
+      profiles={brief.reviewComparison ? undefined : brief.authProfiles}
+      onForget={reading.onForget}
+      setupAction={setupAction}
+      {...(loaded ? { scenarios: loaded.scenarios } : {})}
+    />
+  );
+  const guideBlock = (
+    <ReviewGuideSection
+      key={brief.sessionId}
+      brief={brief}
+      actions={guideActions}
+      stopsElsewhere={guideInNavigation}
+      featured={focus.primary === 'guide'}
+      focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
+    />
+  );
   return (
     <>
-      <EvidenceRow
-        name="checks"
-        icon={<CheckIcon />}
-        title={tb('checks.title')}
-        tone={CHECK_TONES[standing.state]}
-        result={checkResult}
-      >
-        <div className="flex min-w-0 flex-col items-start gap-3 [&>section]:self-stretch">
-          {checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
-            <ChecksCompare
-              block={checksCompare}
-              baseTree={brief.baseTree}
-              headTree={brief.headTree}
-              {...(loaded ? { reports: loaded.reports } : {})}
-            />
-          )}
-          {onOpenChecks ? (
-            <Button variant="tertiary" size="compact" onClick={onOpenChecks}>
-              {t('openChecks')}
-            </Button>
-          ) : null}
-        </div>
-      </EvidenceRow>
-      <CriteriaEvidence brief={brief} selection={selection} current={!!reading.current} />
-      {visualEmpty ? null : (
+      <div className="min-w-0 px-3 py-2 empty:hidden" data-evidence="presentation">
+        <BriefComparison
+          key={JSON.stringify([brief.sessionId, brief.baseTree, brief.headTree])}
+          brief={brief}
+          focus={focus}
+          presentation={presentation}
+          previous={reading.read.state === 'failed'}
+          files={loaded?.files}
+          visual={visual}
+          guide={guideBlock}
+          fileLink={fileLink}
+        />
+      </div>
+      <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">{reading.captureSetup}</div>
+      {visualEmpty || focus.primary === 'visual' ? null : (
         <EvidenceRow
           name="visual"
           icon={<ImageIcon />}
@@ -370,18 +410,10 @@ function BriefRows({
                 : tb('unavailable.title')
           }
         >
-          <VisualCompare
-            block={visualCompare}
-            imageUrl={reading.imageUrl}
-            onCapture={reading.onCapture}
-            profiles={brief.authProfiles}
-            onForget={reading.onForget}
-            setupAction={setupAction}
-            {...(loaded ? { scenarios: loaded.scenarios } : {})}
-          />
+          {visual}
         </EvidenceRow>
       )}
-      {guided ? (
+      {guided && focus.primary !== 'guide' ? (
         <EvidenceRow
           name="guide"
           icon={<Sparkles />}
@@ -399,15 +431,47 @@ function BriefRows({
                   })
           }
         >
-          <ReviewGuideSection
-            key={brief.sessionId}
-            brief={brief}
-            actions={guideActions}
-            stopsElsewhere={guideInNavigation}
-            focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
-          />
+          {guideBlock}
         </EvidenceRow>
       ) : null}
+      {focus.remaining.map((block, index) => (
+        <EvidenceRow
+          // biome-ignore lint/suspicious/noArrayIndexKey: blocks have no IDs and are fixed for the compared trees
+          key={JSON.stringify([brief.baseTree, brief.headTree, block.kind, index])}
+          name={`extra:${index}`}
+          icon={<FileText />}
+          title={block.title}
+          result={null}
+        >
+          <BriefVisual fileLink={fileLink} block={block} presentation={presentation} />
+        </EvidenceRow>
+      ))}
+      {presentation && checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
+        <EvidenceRow
+          name="checks"
+          icon={<CheckIcon />}
+          title={tb('checks.title')}
+          tone={CHECK_TONES[standing.state]}
+          result={checkResult}
+        >
+          <div className="flex min-w-0 flex-col items-start gap-3 [&>section]:self-stretch">
+            {checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
+              <ChecksCompare
+                block={checksCompare}
+                baseTree={brief.baseTree}
+                headTree={brief.headTree}
+                {...(loaded ? { reports: loaded.reports } : {})}
+              />
+            )}
+            {onOpenChecks ? (
+              <Button variant="tertiary" size="compact" onClick={onOpenChecks}>
+                {t('openChecks')}
+              </Button>
+            ) : null}
+          </div>
+        </EvidenceRow>
+      )}
+      <CriteriaEvidence brief={brief} selection={selection} current={!!reading.current} />
       {workingHead || commits.length ? (
         <EvidenceRow
           name="commits"
@@ -441,27 +505,6 @@ function BriefRows({
           </div>
         </EvidenceRow>
       ) : null}
-      {brief.extraBlocks.map((block, index) => (
-        <EvidenceRow
-          // biome-ignore lint/suspicious/noArrayIndexKey: a brief's extra blocks never reorder within one read.
-          key={`${block.kind}:${index}`}
-          name={`extra:${index}`}
-          icon={<FileText />}
-          title={block.title}
-          result={null}
-        >
-          <section
-            aria-label={tb('region', { name: block.title })}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a wide block scrolls inside itself and must be reachable by keyboard
-            tabIndex={0}
-            className="min-w-0 overflow-x-auto"
-          >
-            <Suspense fallback={null}>
-              <AnswerBlocks blocks={[block]} openFile={openFile} />
-            </Suspense>
-          </section>
-        </EvidenceRow>
-      ))}
       {brief.externalTurns?.length ? (
         <EvidenceRow
           name="external"

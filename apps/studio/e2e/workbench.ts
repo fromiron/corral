@@ -602,6 +602,23 @@ export async function expectWorktreeHint(page: Page, title: Locator) {
   expect(await icons(page)).toEqual({ paddock: 1 });
 }
 
+/** After creation the Worktree offer is replaced by the conversation's review. */
+export async function makeSessionWorktree(page: Page) {
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const sessionId = new URL(page.url()).pathname.split('/')[2];
+  if (!sessionId) throw new Error('The UI did not create a session');
+  await openPanelTab(page, 'Changes');
+  const panel = panelContent(page, 'Changes');
+  await panel
+    .getByRole('region', { name: 'Worktree' })
+    .getByRole('button', { name: /Make a worktree from/ })
+    .click();
+  const reader = panel.getByRole('link', { name: en.ProofBrief.readingView, exact: true });
+  await expect(reader).toBeVisible();
+  await expect(reader).toHaveAttribute('href', `/review/${sessionId}`);
+  return sessionId;
+}
+
 /** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */
 export async function openChangesView(
   page: Page,

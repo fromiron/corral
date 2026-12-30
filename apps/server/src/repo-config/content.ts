@@ -253,12 +253,19 @@ export function executionContent(
   };
   let preparation: { recipe: typeof frozenRecipe; inputDigest: string } | undefined;
   try {
-    if (
-      kind === 'check' &&
+    const selected =
+      kind === 'scenario' &&
       definition &&
       typeof definition === 'object' &&
-      'preparation' in definition &&
-      definition.preparation === 'pnpm_frozen'
+      'scenario' in definition
+        ? definition.scenario
+        : definition;
+    if (
+      (kind === 'check' || kind === 'scenario') &&
+      selected &&
+      typeof selected === 'object' &&
+      'preparation' in selected &&
+      selected.preparation === 'pnpm_frozen'
     ) {
       const frozen = preparationInputs(root, tree);
       preparation = { recipe: frozenRecipe, inputDigest: frozen.inputDigest };

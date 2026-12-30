@@ -18,6 +18,7 @@ import {
   Button,
   CommandReceipts,
   CopyTextButton,
+  DisclosureChevron,
   ExecutionTranscript,
   FailureNotice,
   fontWeights,
@@ -30,6 +31,7 @@ import {
   SafeMarkdown,
   Skeleton,
   Spinner,
+  TextAction,
   ThinkingIndicator,
   ThinkingStep,
   ThinkingStepDetails,
@@ -60,7 +62,9 @@ import { useRemembered } from '../pages/Workbench.tsx';
 import { useServices } from '../services.tsx';
 import { agentSummary } from './agentSummary.ts';
 import { BranchDraftAction } from './BranchDraftAction.tsx';
+import { editSummary } from './briefChat.ts';
 import { holdPointer } from './ChatView.tsx';
+import { touchTarget } from './CheckPreparation.tsx';
 import { callChanges } from './callChanges.ts';
 import { executionPlace } from './composerIntent.ts';
 import { DelegationLines } from './DelegationLines.tsx';
@@ -197,6 +201,7 @@ export function RunMessage({
   listedPresence,
   readSkillBody,
   changesBelow = false,
+  compactResult,
   onPanel,
 }: {
   runId: string;
@@ -217,6 +222,7 @@ export function RunMessage({
   listedPresence?: Presence;
   readSkillBody?: ReadSkillBody;
   changesBelow?: boolean;
+  compactResult?: ((actions?: ReactNode, checkIds?: readonly string[]) => ReactNode) | undefined;
 }) {
   const t = useTranslations('Desktop');
   const trun = useTranslations('Run');
@@ -388,7 +394,12 @@ export function RunMessage({
             </Skeleton>
           </RunHead>
         }
-        tail={<RunTail />}
+        tail={
+          <>
+            <RunTail />
+            {compactResult?.()}
+          </>
+        }
       >
         {state.streamError ? (
           <p role="alert" className="text-body text-destructive">
@@ -745,17 +756,45 @@ export function RunMessage({
     // Images and partial results have their own folded blocks.
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
+    const tailText = tailResult ? textOf(tailResult) : undefined;
+    const summary =
+      compactResult &&
+      tailResult &&
+      projection.runId === runId &&
+      projection.status === 'succeeded' &&
+      projection.output?.artifactVersionIds.length === 1 &&
+      (!conversationTurn ||
+        (preservedTurn?.status === 'succeeded' &&
+          preservedTurn.artifactVersionId === tailResult.artifactVersionId)) &&
+      !live &&
+      settled &&
+      !bodyCheckFailed &&
+      !state.streamError &&
+      !interactions.length &&
+      !attention.length &&
+      !exposed.length &&
+      !stopped.length &&
+      !proposals.length &&
+      !statusRef &&
+      !projection.outputApprovalId &&
+      !projection.meetingHandoff &&
+      state.snapshot?.input.taskScope !== 'review_only' &&
+      tailText
+        ? editSummary(tailText)
+        : null;
     const resultBlock = (result: ResultItem, index: number) => {
-      const text = textOf(result);
+      const text = result === tailResult ? tailText : textOf(result);
       const call = projection.artifacts[result.artifactVersionId]?.modelCallId;
-      if (inline(result) && text !== undefined && call) {
+      const excerpt = result === tailResult && summary !== text?.trim() ? summary : null;
+      if (inline(result) && text !== undefined && (call || excerpt)) {
         return (
           <ReplyText
             key={result === tailResult && !shownText ? 'reply' : result.artifactVersionId}
             data-testid="chat-result"
             runId={runId}
-            modelCallId={call}
+            modelCallId={call ?? null}
             text={text}
+            excerpt={excerpt}
             answer
           >
             {result === tailResult ? null : (
@@ -825,6 +864,17 @@ export function RunMessage({
         : null,
       blocks ? { key: 'results', node: tturn('results', { count: blocks }) } : null,
     ].filter((value) => value !== null);
+    const joined = !!summary && !receipt && !tailValues.length;
+    const resultActions = tailResult ? (
+      <ResultActions
+        projection={projection}
+        result={tailResult}
+        reviewAction={reviewAction}
+        text={tailText}
+        sessionId={sessionId}
+        joined={joined}
+      />
+    ) : null;
     // The head names the answering role and the run's state: a reason saying only that this
     // role failed, or that the run was cancelled, would say it again.
     const code = projection.statusReason;
@@ -916,7 +966,9 @@ export function RunMessage({
         }
         tail={
           // What waits on the person comes right under the last step; no line is held between them.
-          working && interactions.length ? null : (
+          working && interactions.length ? null : joined && compactResult ? (
+            compactResult(resultActions, state.snapshot?.checks?.checkIds)
+          ) : (
             <>
               <RunTail values={tailValues}>
                 {/* The answer's actions keep their place whatever the line holds after them. */}
@@ -925,14 +977,8 @@ export function RunMessage({
                     <CopyTextButton text={answer.text} />
                     {reviewAction}
                   </TurnActions>
-                ) : tailResult ? (
-                  <ResultActions
-                    projection={projection}
-                    result={tailResult}
-                    reviewAction={reviewAction}
-                    text={textOf(tailResult)}
-                    sessionId={sessionId}
-                  />
+                ) : resultActions ? (
+                  resultActions
                 ) : kept !== null ? (
                   <TurnActions>
                     <CopyTextButton text={kept} />
@@ -967,6 +1013,7 @@ export function RunMessage({
                   </span>
                 ) : null}
               </RunTail>
+              {compactResult?.()}
             </>
           )
         }
@@ -1256,12 +1303,22 @@ export function RunMessage({
  * shown under the latest answer and on touch screens (index.css). Its buttons keep their
  * place in the tab order either way.
  */
-export function TurnActions({ children }: { children: ReactNode }) {
+export function TurnActions({
+  children,
+  joined = false,
+}: {
+  children: ReactNode;
+  joined?: boolean;
+}) {
   const compact = useSize().variant === 'compact';
   return (
     <div
       data-testid="turn-actions"
-      className={`turn-actions ${compact ? '-ml-1.5 min-h-7' : '-ml-2.5 min-h-9'} flex shrink-0 flex-wrap items-center gap-0.5 text-muted-foreground transition-opacity duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none`}
+      className={
+        joined
+          ? 'flex min-w-0 flex-wrap items-center gap-0.5 text-muted-foreground pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11'
+          : `turn-actions ${compact ? '-ml-1.5 min-h-7' : '-ml-2.5 min-h-9'} flex shrink-0 flex-wrap items-center gap-0.5 text-muted-foreground transition-opacity duration-(--duration-moderate) ease-(--ease-out-soft) motion-reduce:transition-none`
+      }
     >
       {children}
     </div>
@@ -1273,6 +1330,7 @@ function ReplyText({
   runId,
   modelCallId,
   text,
+  excerpt,
   answer = false,
   children,
   ...props
@@ -1280,17 +1338,43 @@ function ReplyText({
   'data-testid': string;
   'aria-live'?: 'off';
   runId: string;
-  modelCallId: string;
+  modelCallId: string | null;
   text: string;
+  excerpt?: string | null;
   answer?: boolean;
   children?: ReactNode;
 }) {
   useReviewed(answer);
+  const t = useTranslations('BriefChat');
+  const id = useId();
+  const [expanded, setExpanded] = useRemembered(
+    `corral:chat-answer:v1:${runId}:${modelCallId ?? 'final'}`,
+    false,
+  );
+  const body = <SafeMarkdown text={excerpt && !expanded ? excerpt : text} size="chat" />;
   return (
     <div {...props} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-      <ReplyBody runId={runId} modelCallId={modelCallId}>
-        <SafeMarkdown text={text} size="chat" />
-      </ReplyBody>
+      <div id={id}>
+        {modelCallId ? (
+          <ReplyBody runId={runId} modelCallId={modelCallId}>
+            {body}
+          </ReplyBody>
+        ) : (
+          body
+        )}
+      </div>
+      {excerpt ? (
+        <TextAction
+          data-expand-answer=""
+          aria-expanded={expanded}
+          aria-controls={id}
+          className={touchTarget}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t('original')}
+          <DisclosureChevron open={expanded} size={12} />
+        </TextAction>
+      ) : null}
       {children}
     </div>
   );
@@ -1329,6 +1413,7 @@ function resultLink(projection: RunProjection, sessionId: string | null) {
 }
 
 function ResultActions({
+  joined = false,
   reviewAction,
   projection,
   result,
@@ -1337,6 +1422,7 @@ function ResultActions({
   sessionId,
 }: {
   projection: RunProjection;
+  joined?: boolean;
   reviewAction?: ReactNode;
   result: ResultItem;
   text: string | undefined;
@@ -1347,7 +1433,7 @@ function ResultActions({
   if (text === undefined && !openable) return null;
   const { location, search } = resultLink(projection, sessionId);
   return (
-    <TurnActions>
+    <TurnActions joined={joined}>
       {text !== undefined ? <CopyTextButton text={text} /> : null}
       {reviewAction}
       {sessionId &&

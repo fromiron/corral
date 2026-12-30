@@ -2243,6 +2243,7 @@ async function checksThenReview() {
 }
 
 async function answerReview({
+  readOnlyPr = false,
   replaced = false,
   setup = false,
   scanned = false,
@@ -2341,7 +2342,19 @@ async function answerReview({
         sessionId,
         runId,
         target,
-        changes: { kind: 'snapshot', ...changes(runId === first) },
+        ...(readOnlyPr && runId === first
+          ? {
+              source: 'pr_review' as const,
+              reviewComparison: {
+                baseTree: from,
+                headTree: then,
+                baseSha: '1'.repeat(40),
+                headSha: '2'.repeat(40),
+                mergeBase: '3'.repeat(40),
+              },
+              changes: { kind: 'snapshot' as const, from: then, to: then, files: [] },
+            }
+          : { changes: { kind: 'snapshot' as const, ...changes(runId === first) } }),
         criteria: {
           versionId: runId,
           candidateVersionId: null,
@@ -2691,6 +2704,25 @@ it('offers the same unsaved suggestions in an unconfigured Brief and the empty C
   expect(configure).not.toHaveBeenCalled();
 });
 
+it('reopens the Brief directly without fetching a file from the Changes view in between', async () => {
+  const { shell, workspaces } = await answerReview();
+  const files = vi.spyOn(workspaces, 'fileVersions');
+  const read = vi.spyOn(workspaces, 'proofBrief');
+  const copy = vi.spyOn(workspaces, 'worktree');
+  const brief = () => document.querySelector<HTMLButtonElement>('[data-session-brief]');
+  await until(() => !!brief());
+  await press(brief());
+  await until(() => !!briefHeading() && !!side()?.querySelector('[data-review-file]'));
+  expect(copy).toHaveBeenCalledTimes(1);
+  await press(toggleButton());
+  await until(() => !search(shell).brief);
+  await press(brief());
+  await until(() => !!search(shell).brief && !!briefHeading());
+  expect(files).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(copy).toHaveBeenCalledTimes(2);
+});
+
 it('opens the Brief from the bar without requesting a hidden projection or reusing a failed refresh', async () => {
   const world = await createShellWorld({ server: true, folder: true });
   const api = giveCopy(world);
@@ -2765,25 +2797,147 @@ it('shares the live Brief between Changes and session details and invalidates on
   await pressDetails();
   await until(() => !!document.querySelector('[data-session-details] [data-details-brief]'));
   expect(proof).toHaveBeenCalledTimes(1);
-  expect(proof).toHaveBeenCalledWith(world.sessionId, 'en', { readOnly: true });
+  expect(proof).toHaveBeenCalledWith(world.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
   await act(async () => readWorkspaceAgain());
   await settle();
   expect(proof).toHaveBeenCalledTimes(2);
 });
 
-it('opens a previous answer at that run’s evidence without expanding the answer', async () => {
-  const { shell, first, answer } = await answerReview();
+it.each(['current', 'replaced', 'unavailable', 'read-only PR'])(
+  'opens a previous answer at that run’s evidence with the live copy %s',
+  async (live) => {
+    const { shell, first, answer, sessionId, workspaces } = await answerReview({
+      readOnlyPr: live === 'read-only PR',
+    });
+    if (live === 'replaced') {
+      const copy = await workspaces.worktree(sessionId);
+      if (!copy) throw new Error('Missing current copy');
+      Object.assign(workspaces, {
+        worktree: async () => ({ ...copy, copyGeneration: copy.copyGeneration + 1 }),
+      });
+    } else if (live === 'unavailable') {
+      Object.assign(workspaces, {
+        worktree: async () => {
+          throw new Error('Disconnected folder');
+        },
+        changes: async () => {
+          throw new Error('Disconnected folder');
+        },
+      });
+    }
+    const read = vi.fn(async () => ({
+      ...briefView({ sessionId, baseTree: 'a'.repeat(40), headTree: 'b'.repeat(40) }),
+      details: {
+        files: [
+          {
+            path: 'checkout.ts',
+            status: 'added',
+            binary: true,
+            provenance: 'managed_agent',
+            additions: null,
+            deletions: null,
+            beforeBlob: null,
+            afterBlob: 'd'.repeat(40),
+          },
+        ],
+        workingHead: null,
+        reports: [],
+        scenarios: [],
+        presentation: {
+          run: { runId: first, status: 'succeeded', matches: true },
+          provisional: false,
+          sources: [],
+          excerpts: [
+            {
+              path: 'checkout.ts',
+              before: [],
+              after: [{ line: 1, text: 'confirmOrder()' }],
+              partial: false,
+            },
+          ],
+        },
+      },
+    }));
+    Object.assign(workspaces, { proofBrief: read });
+    await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-brief"]'));
+    await until(() => search(shell).panel === 'changes');
+    expect(search(shell)).toMatchObject({
+      panel: 'changes',
+      review: true,
+      scope: 'run',
+      runId: first,
+    });
+    await until(
+      () => !!briefHeading() && !!side()?.querySelector('[data-review-file="checkout.ts"]'),
+    );
+    expect(side()?.querySelector('[data-review-file="checkout.ts"]')).not.toBeNull();
+    expect(side()?.querySelector('[data-review-file="cart.ts"]')).toBeNull();
+    expect(document.activeElement).toBe(briefHeading());
+    await settle();
+    expect(read).toHaveBeenCalledExactlyOnceWith(sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      runId: first,
+    });
+    expect(side()?.querySelector('[data-testid="brief-comparison"]')?.textContent).toContain(
+      'confirmOrder()',
+    );
+    expect(
+      side()?.querySelector('[data-review-file="checkout.ts"]')?.getAttribute('aria-expanded'),
+    ).toBe('false');
+    expect(
+      side()
+        ?.querySelector('[data-testid="review-stream"]')
+        ?.firstElementChild?.getAttribute('data-testid'),
+    ).toBe('review-evidence');
+  },
+);
+
+it('never reports an empty change set while a recorded PR comparison is unavailable', async () => {
+  const { answer, workspaces } = await answerReview({ readOnlyPr: true });
+  const delayed = Promise.withResolvers<null>();
+  Object.assign(workspaces, { proofBrief: () => delayed.promise });
   await press(answer()?.querySelector<HTMLElement>('[data-testid="run-result-brief"]'));
   await until(() => !!briefHeading());
-  expect(search(shell)).toMatchObject({
-    panel: 'changes',
-    review: true,
-    scope: 'run',
-    runId: first,
-  });
-  expect(side()?.querySelector('[data-review-file="checkout.ts"]')).not.toBeNull();
+  expect(side()?.textContent).toContain(messages.ProofBrief.reading);
+  expect(side()?.textContent).not.toContain(messages.Files.runChangedNothing);
+  await act(async () => delayed.resolve(null));
+  await until(() => !!side()?.textContent?.includes(messages.BriefChange.noRun));
+  expect(side()?.textContent).toContain(messages.BriefChange.noRun);
+  expect(side()?.textContent).not.toContain(messages.Files.runChangedNothing);
   expect(side()?.querySelector('[data-review-file="cart.ts"]')).toBeNull();
-  expect(document.activeElement).toBe(briefHeading());
+});
+
+it('does not substitute the latest Brief if a previous run requested an unavailable comparison', async () => {
+  const { first, activateCompletion, workspaces, sessionId } = await answerReview();
+  Object.assign(workspaces, {
+    proofBrief: async () => ({
+      ...briefView({ sessionId, baseTree: 'a'.repeat(40), headTree: 'c'.repeat(40) }),
+      details: {
+        presentation: {
+          run: { runId: first, status: 'succeeded', matches: true },
+          provisional: false,
+          sources: [],
+          excerpts: [
+            {
+              path: 'cart.ts',
+              before: [],
+              after: [{ line: 1, text: 'currentCart()' }],
+              partial: false,
+            },
+          ],
+        },
+      },
+    }),
+  });
+  await activateCompletion(first);
+  await until(() => !!briefHeading());
+  expect(side()?.textContent).toContain(messages.BriefChange.noRun);
+  expect(side()?.textContent).not.toContain('currentCart()');
+  expect(side()?.querySelector('[data-review-file="checkout.ts"]')).toBeTruthy();
 });
 
 it('keeps the replacement warning and a current apply plan after Checks and Back', async () => {

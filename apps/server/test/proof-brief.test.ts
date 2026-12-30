@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdtempDisposable, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
@@ -343,6 +343,44 @@ it('captures each pinned tree in its own writable copy with distinct ports and c
   }
 });
 
+it('keeps the two component sizes and calculates a difference only on matching pixel grids', async () => {
+  await using temp = await mkdtempDisposable(join(tmpdir(), 'brief-component-'));
+  await gitText(temp.path, ['init', '-q']);
+  const tree = await gitText(temp.path, ['write-tree']);
+  const capture = (width: number, component: boolean) =>
+    capturePair({
+      scenario: {
+        ...scenario,
+        ...(component ? { component: { selector: '#pay', state: 'focus' as const } } : {}),
+      },
+      baseTree: tree,
+      headTree: tree,
+      sourceDirectory: temp.path,
+      copyRoot: join(temp.path, 'copies'),
+      now: () => source.recordedAt,
+      preflight: async () => true,
+      current: async () => true,
+      capture: async ({ side }) => {
+        const image = new PNG({ width: side === 'base' ? 30 : width, height: 20 });
+        if (side === 'head') image.data[0] = 255;
+        return [PNG.sync.write(image)];
+      },
+    });
+  const resized = await capture(20, true);
+  expect(resized.block.pairs).toMatchObject([
+    {
+      componentState: 'focus',
+      base: { width: 30, height: 20 },
+      head: { width: 20, height: 20 },
+      viewport: { width: 64, height: 64 },
+    },
+  ]);
+  expect(resized.block.pairs[0]?.pixelDiffRatio).toBeUndefined();
+  expect(JSON.stringify(resized.block)).not.toContain('#pay');
+  expect((await capture(30, true)).block.pairs[0]?.pixelDiffRatio).toBeCloseTo(1 / 600, 8);
+  expect((await capture(30, false)).block.provenance).toMatchObject({ reason: 'fixture_mismatch' });
+});
+
 it('does not certify model chart values or invent diagram locations from a real artifact ID', async () => {
   const { resolveExtraBlock } = await import('../src/proof-brief/extra-block.ts');
   const provenance = {
@@ -360,7 +398,7 @@ it('does not certify model chart values or invent diagram locations from a real 
   };
   const host = {
     load: async () => ({ block, source: provenance }),
-    readText: async () => 'line one\nline two\n',
+    diff: async () => ({ base: new Map(), head: new Map([[2, 'line two']]) }),
   };
   expect((await resolveExtraBlock(block, head, host)).provenance.kind).toBe('observed');
   expect(

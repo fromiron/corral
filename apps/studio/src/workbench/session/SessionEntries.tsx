@@ -27,6 +27,7 @@ import { useFormatter, useNow, useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
 import { useExternalAgents } from '../automation.ts';
 import type { BriefTarget } from '../briefAnchor.ts';
+import { chatEdit, confirmedEditChecks } from '../briefChat.ts';
 import { isPageNote, noteScreenshotHash } from '../browser/noteChips.ts';
 import { SentNotes } from '../browser/SentNotes.tsx';
 import { ImageAttachmentList } from '../ImageAttachments.tsx';
@@ -207,6 +208,7 @@ export const EntryCard = memo(function EntryCard({
       <RunCard
         resultRef={resultRef}
         run={run}
+        entry={entry}
         nested
         readWithin={readWithin}
         runs={runs}
@@ -426,6 +428,7 @@ function RunPlace({ runId }: { runId: string }) {
 
 export const RunCard = memo(function RunCard({
   run,
+  entry,
   artifactMetadataVersion,
   resultRef,
   nested = false,
@@ -435,6 +438,7 @@ export const RunCard = memo(function RunCard({
   readWithin,
 }: {
   run: RunSummary;
+  entry?: SessionEntry;
   artifactMetadataVersion: string;
   resultRef?: RefObject<ResultActions | null> | undefined;
   nested?: boolean;
@@ -483,6 +487,43 @@ export const RunCard = memo(function RunCard({
     ended &&
     !revised &&
     ['failed', 'cancelled', 'interrupted'].includes(run.status);
+  const edit =
+    revised || review.answer || readWithin?.length
+      ? null
+      : chatEdit(entry, run, current.work, result.bundle);
+  const resultRow = (answerActions?: ReactNode, checkIds?: readonly string[]) =>
+    ended && sessionId ? (
+      <RunResult
+        edit={edit}
+        answerActions={answerActions}
+        checksPassed={
+          answerActions && result.bundle
+            ? confirmedEditChecks(result.bundle, entry, current.work, checkIds)
+            : 0
+        }
+        outcome={outcome}
+        workRound={run.work || revised ? run.round : undefined}
+        result={result}
+        checksAbove={!!current.work?.checks?.length}
+        sessionId={sessionId}
+        runId={run.runId}
+        latest={
+          runs.findLast((item) => !item.aside && TERMINAL_RUN_STATUSES.has(item.status))?.runId ===
+          run.runId
+        }
+        held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
+        runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
+        onOpenBrief={(criterion) => {
+          if (criterion) onPanel('changes', { brief: true }, criterion);
+          else onPanel('changes', { brief: true });
+        }}
+        onOpenPanel={(panel) => onPanel(panel)}
+        onOpenChanges={(review, opening) => {
+          onPanel('changes', { review: true, ...review }, opening);
+        }}
+        onInspect={() => onPanel('run', { run: run.runId, trace: true })}
+      />
+    ) : null;
   return (
     <section
       aria-label={t('replyLabel')}
@@ -498,6 +539,7 @@ export const RunCard = memo(function RunCard({
         live={!ended}
         listedPresence={runPresence(run, [], [])}
         changesBelow={countsChangedFiles(result)}
+        compactResult={edit ? resultRow : undefined}
         artifactMetadataVersion={artifactMetadataVersion}
         onOpenArtifact={(result) => onPanel('run', { run: run.runId, view: 'results', result })}
         onPanel={onPanel}
@@ -524,31 +566,7 @@ export const RunCard = memo(function RunCard({
         answer={review.answer}
       />
       {review.reviewPanel}
-      {ended && sessionId ? (
-        <RunResult
-          outcome={outcome}
-          workRound={run.work || revised ? run.round : undefined}
-          result={result}
-          checksAbove={!!current.work?.checks?.length}
-          sessionId={sessionId}
-          runId={run.runId}
-          latest={
-            runs.findLast((item) => !item.aside && TERMINAL_RUN_STATUSES.has(item.status))
-              ?.runId === run.runId
-          }
-          held={runs.some((item) => !TERMINAL_RUN_STATUSES.has(item.status))}
-          runNumber={(runId) => runs.findIndex((item) => item.runId === runId) + 1 || undefined}
-          onOpenBrief={(criterion) => {
-            if (criterion) onPanel('changes', { brief: true }, criterion);
-            else onPanel('changes', { brief: true });
-          }}
-          onOpenPanel={(panel) => onPanel(panel)}
-          onOpenChanges={(review, opening) => {
-            onPanel('changes', { review: true, ...review }, opening);
-          }}
-          onInspect={() => onPanel('run', { run: run.runId, trace: true })}
-        />
-      ) : null}
+      {edit ? null : resultRow()}
     </section>
   );
 });

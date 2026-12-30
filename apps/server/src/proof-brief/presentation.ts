@@ -1,0 +1,196 @@
+import type { BriefExcerpt, BriefLine, BriefPresentation, FileChangeView } from '@corral/client';
+import type { ProofBriefView, RunResultBundle } from '@corral/contracts';
+import { isSecretName, type StoredRun } from '@corral/core';
+import { git } from '../files/git.ts';
+import type { ResultBundles } from '../files/run-result-bundle.ts';
+import type { ProofComparisonTrees } from './review-guide.ts';
+import { verifiedDiff } from './review-guide-diff.ts';
+
+type Diff = NonNullable<Awaited<ReturnType<typeof verifiedDiff>>>;
+type Comparison = Pick<
+  ProofComparisonTrees,
+  'directory' | 'headTree' | 'baseTree' | 'changedPaths'
+>;
+
+export function briefDiff(
+  { directory, baseTree, headTree, changedPaths }: Comparison,
+  runGit = git,
+) {
+  const pending = new Map<string, ReturnType<typeof verifiedDiff>>();
+  const check = async (path: string) => {
+    const paths = await changedPaths;
+    if (paths && !paths.has(path)) return null;
+    return verifiedDiff(directory, baseTree, headTree, path, runGit);
+  };
+  return (path: string) => {
+    let read = pending.get(path);
+    if (!read) {
+      read = check(path);
+      pending.set(path, read);
+    }
+    return read;
+  };
+}
+
+export type RunComparison = 'run' | 'combined' | 'unconfirmed' | null;
+
+export function completionComparison(bundle: RunResultBundle, trees: Comparison): RunComparison {
+  const { changes, source, reviewComparison } = bundle;
+  if (changes.kind !== 'snapshot' || changes.to !== trees.headTree) return null;
+  if (bundle.ownerUnconfirmed) return 'unconfirmed';
+  if (source === 'worktree') return changes.from === trees.baseTree ? 'run' : 'combined';
+  return source === 'pr_review' &&
+    reviewComparison?.baseTree === trees.baseTree &&
+    reviewComparison.headTree === trees.headTree
+    ? 'run'
+    : null;
+}
+
+export async function comparedRun(
+  bundles: Pick<ResultBundles, 'target' | 'interval'>,
+  run: StoredRun,
+  trees: ProofComparisonTrees,
+): Promise<RunComparison> {
+  const { copy, baseTree, headTree, reviewComparison } = trees;
+  if (!run.sessionId || !copy) return null;
+  const record = bundles.target(run.sessionId, run.runId);
+  if (!record?.end_confirmed || record.end_tree !== headTree) return null;
+  const target = record.target_json && JSON.parse(record.target_json);
+  if (
+    target?.sessionId !== run.sessionId ||
+    target.bindingId !== copy.bindingId ||
+    target.copyGeneration !== copy.copyGeneration
+  )
+    return null;
+  if (record.owner_unconfirmed) return 'unconfirmed';
+  if (reviewComparison) {
+    const pr = record.comparison_json && JSON.parse(record.comparison_json);
+    if (
+      record.source !== 'pr_review' ||
+      trees.reviewDrift ||
+      pr?.baseTree !== baseTree ||
+      pr.headTree !== headTree ||
+      pr.headSha !== reviewComparison.origin.headSha ||
+      pr.baseSha !== reviewComparison.origin.baseSha ||
+      pr.mergeBase !== reviewComparison.origin.mergeBase
+    )
+      return null;
+  } else if (record.source !== 'worktree') return null;
+  const retained = await bundles.interval(record);
+  if (!retained) return null;
+  return reviewComparison || retained.from === baseTree ? 'run' : 'combined';
+}
+
+const lineBudget = 3;
+const textBudget = 240;
+const staticImport = /^\s*(?:import[\s{'*"]|\}\s*from\s*['"])/;
+
+function declarationLine(lines: Map<number, string>, start: number, end: number) {
+  let local: number | undefined;
+  for (let line = start + 1; line < end; line++) {
+    const text = lines.get(line) ?? '';
+    if (/^export\s/.test(text)) return line;
+    if (!local && /^(?:(?:async )?function|class|const|let)\s/.test(text)) local = line;
+  }
+  return local ?? start;
+}
+
+function excerpt(path: string, diff: Diff): BriefExcerpt | null {
+  const script = /\.[cm]?[jt]sx?$/i.test(path);
+  let best: BriefExcerpt | null = null;
+  let bestRank = Infinity;
+  for (const range of diff.ranges) {
+    const { added, removed } = range;
+    const change = added === 1 && removed === 1 ? 0 : added && removed ? 1 : 2;
+    if (change >= bestRank) continue;
+    const sample = rangeExcerpt(path, diff, range, script);
+    if (!sample) continue;
+    const startsWithImport =
+      script &&
+      [sample.before, sample.after].some((side) => staticImport.test(side[0]?.text ?? ''));
+    const rank = change + (startsWithImport ? 3 : 0);
+    if (rank < bestRank) {
+      best = sample;
+      bestRank = rank;
+      if (rank === 0) break;
+    }
+  }
+  return best;
+}
+
+function rangeExcerpt(
+  path: string,
+  diff: Diff,
+  range: Diff['ranges'][number],
+  script: boolean,
+): BriefExcerpt | null {
+  let partial = diff.ranges.length > 1;
+  const lines = (map: Map<number, string>, start: number, count: number) => {
+    const result: BriefLine[] = [];
+    const end = start + count;
+    const first =
+      script && count > lineBudget && staticImport.test(map.get(start) ?? '')
+        ? declarationLine(map, start, end)
+        : start;
+    for (let line = first; line < Math.min(first + lineBudget, end); line++) {
+      const source = map.get(line);
+      if (source === undefined) return [];
+      const text = source.replace(/\r$/, '');
+      if (text.length > textBudget) partial = true;
+      result.push({
+        line,
+        text: text.length > textBudget ? text.slice(0, textBudget) + '…' : text,
+      });
+    }
+    if (count > lineBudget) partial = true;
+    return result;
+  };
+  const before = lines(diff.base, range.base, range.removed);
+  const after = lines(diff.head, range.head, range.added);
+  if ((range.removed && !before.length) || (range.added && !after.length)) return null;
+  if (before.length === after.length && before.every((row, i) => row.text === after[i]?.text))
+    return null;
+  return { path, before, after, partial };
+}
+
+function priority(file: FileChangeView) {
+  const path = file.path;
+  const secondary = /(?:^|\/)(?:tests?|__tests__|docs)\/|\.(test|spec)\.|\.mdx?$/i.test(path);
+  const generated = /(?:^|\/)(?:dist|build|generated)\/|(?:lock|\.min|\.generated)\./i.test(path);
+  return (generated ? 8 : secondary ? 4 : 0) + (file.status === 'modified' ? 0 : 1);
+}
+
+export async function briefExcerpts(
+  files: readonly FileChangeView[],
+  diff: ReturnType<typeof briefDiff>,
+) {
+  const selected = files
+    .filter((file) => !file.binary && !isSecretName(file.path) && file.status !== 'type_changed')
+    .sort((a, b) => priority(a) - priority(b))
+    .slice(0, 4);
+  const previews = await Promise.all(
+    selected.map(async ({ path }) => {
+      const changes = await diff(path);
+      return changes && excerpt(path, changes);
+    }),
+  );
+  return previews.filter((item) => item !== null).slice(0, 3);
+}
+
+export async function briefSources(
+  blocks: ProofBriefView['extraBlocks'],
+  diff: ReturnType<typeof briefDiff>,
+) {
+  const sources: BriefPresentation['sources'] = [];
+  for (const block of blocks) {
+    if (block.kind !== 'diagram_diff' || block.provenance.kind === 'stale') continue;
+    for (const { path, line, side = 'head' } of block.fileBindings) {
+      if (!line || sources.some((s) => s.path === path && s.side === side && s.line === line))
+        continue;
+      const text = (await diff(path))?.[side].get(line);
+      if (text !== undefined && text.length <= 2048) sources.push({ path, line, side, text });
+      if (sources.length === 32) return sources;
+    }
+  }
+  return sources;
+}

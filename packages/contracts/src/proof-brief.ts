@@ -71,16 +71,23 @@ const Viewport = z.strictObject({
   label: z.string().trim().min(1).max(80),
 });
 const Theme = z.enum(['light', 'dark']);
-export const VisualScenarioConfig = z
+const ComponentState = z.enum(['default', 'hover', 'focus']);
+const Component = z.strictObject({
+  selector: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine((s) => !/>>|[\p{Cc}\p{Cf}]/u.test(s)),
+  state: ComponentState,
+});
+const ScenarioName = z.string().trim().min(1).max(120);
+const CaptureSettings = z
   .strictObject({
-    scenarioId: Identifier,
-    name: z.string().trim().min(1).max(120),
-    revision: z.int().positive(),
     route: z
       .string()
       .max(2048)
-      .regex(/^\/(?!\/)[^\\\s]*$/),
-    serviceCommandId: Identifier,
+      .regex(/^\/(?!\/)[^\\\s\p{Cc}]*$/u),
     viewports: z.array(Viewport).min(1).max(4),
     themes: z.array(Theme).min(1).max(2),
     readiness: z.strictObject({
@@ -88,7 +95,6 @@ export const VisualScenarioConfig = z
       value: z.string().trim().min(1).max(500),
       timeoutMs: z.int().min(100).max(60000),
     }),
-    fixtureNote: z.string().max(1000).optional(),
   })
   .refine(
     (s) =>
@@ -96,7 +102,44 @@ export const VisualScenarioConfig = z
       new Set(s.viewports.map((v) => v.label)).size === s.viewports.length,
     'duplicate capture variant',
   );
+export const VisualScenarioConfig = CaptureSettings.safeExtend({
+  scenarioId: Identifier,
+  name: ScenarioName,
+  revision: z.int().positive(),
+  serviceCommandId: Identifier,
+  component: Component.optional(),
+  preparation: z.literal('pnpm_frozen').optional(),
+  fixtureNote: z.string().max(1000).optional(),
+});
 export type VisualScenarioConfig = z.infer<typeof VisualScenarioConfig>;
+export const ProofCaptureCandidate = CaptureSettings.safeExtend({
+  id: Identifier,
+  source: z.enum(['registered', 'package']),
+  command: z.string().min(1).max(32000),
+  cwd: z.union([z.literal('.'), ResourcePath]).optional(),
+  framework: z.string().min(1).max(80).optional(),
+  port: z.int().min(1).max(65535).optional(),
+  preparation: z.literal('pnpm_frozen').optional(),
+  relatedPath: ResourcePath.optional(),
+});
+export type ProofCaptureCandidate = z.infer<typeof ProofCaptureCandidate>;
+export const ProofCaptureOptions = z.strictObject({
+  baseTree: TreeHash,
+  headTree: TreeHash,
+  copyGeneration: z.int().positive(),
+  fingerprint: ContentHash,
+  canSave: z.boolean(),
+  candidates: z.array(ProofCaptureCandidate).max(32),
+});
+export type ProofCaptureOptions = z.infer<typeof ProofCaptureOptions>;
+export const ProofCaptureOnceRequest = CaptureSettings.safeExtend({
+  operationId: Identifier,
+  fingerprint: ContentHash,
+  candidateId: Identifier,
+  component: Component.optional(),
+  saveAs: ScenarioName.optional(),
+});
+export type ProofCaptureOnceRequest = z.infer<typeof ProofCaptureOnceRequest>;
 const Image = z.strictObject({
   captureId: Identifier,
   width: z.int().positive(),
@@ -111,6 +154,7 @@ export const VisualCapturePair = z.strictObject({
   scenarioRevision: z.int().positive(),
   viewport: Viewport,
   theme: Theme,
+  componentState: ComponentState.optional(),
   base: Image,
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
@@ -244,19 +288,39 @@ export const MetricCompareBlock = z.strictObject({
   ),
 });
 export type MetricCompareBlock = z.infer<typeof MetricCompareBlock>;
+const DiagramChange = z.enum(['added', 'removed', 'changed', 'unchanged']);
+const DiagramLabel = z.string().trim().min(1).max(120);
+const DiagramSide = z.enum(['base', 'head']);
 export const DiagramDiffBlock = z.strictObject({
   ...Extra,
   kind: z.literal('diagram_diff'),
+  view: z.enum(['flow', 'architecture']).optional(),
+  explanation: z.string().trim().min(1).max(800).optional(),
+  impact: z.string().trim().min(1).max(400).optional(),
   nodes: z.array(
     z.strictObject({
       nodeId: Identifier,
       label: z.string(),
-      change: z.enum(['added', 'removed', 'changed', 'unchanged']),
+      beforeLabel: DiagramLabel.optional(),
+      change: DiagramChange,
     }),
   ),
-  edges: z.array(z.strictObject({ from: Identifier, to: Identifier })),
+  edges: z.array(
+    z.strictObject({
+      from: Identifier,
+      to: Identifier,
+      change: DiagramChange.optional(),
+      label: DiagramLabel.optional(),
+      beforeLabel: DiagramLabel.optional(),
+    }),
+  ),
   fileBindings: z.array(
-    z.strictObject({ nodeId: Identifier, path: ResourcePath, line: z.int().positive().optional() }),
+    z.strictObject({
+      nodeId: Identifier,
+      path: ResourcePath,
+      line: z.int().positive().optional(),
+      side: DiagramSide.optional(),
+    }),
   ),
 });
 export type DiagramDiffBlock = z.infer<typeof DiagramDiffBlock>;
@@ -319,9 +383,7 @@ export const ReviewGuideDiagram = DiagramDiffBlock.extend({
   provenance: ReviewGuideProvenance,
   title: z.string().trim().min(1).max(120),
   nodes: DiagramDiffBlock.shape.nodes.element
-    .extend({
-      label: z.string().trim().min(1).max(120),
-    })
+    .extend({ label: DiagramLabel })
     .array()
     .min(1)
     .max(20),
@@ -335,6 +397,7 @@ export const ReviewGuideSummary = z.object({
 });
 const ReviewGuide = {
   ...ReviewGuideSummary.shape,
+  anchorPolicy: z.literal('changed_lines').optional(),
   scope: ReviewGuideScope.optional(),
   locale: ReviewGuideLocale.optional(),
   guideId: Identifier,
@@ -366,6 +429,7 @@ export const ReviewGuideFileRequest = z
     guideId: Identifier,
     headTree: TreeHash,
     path: ResourcePath,
+    side: DiagramSide.optional(),
     line: z.int().positive().optional(),
     endLine: z.int().positive().optional(),
   })

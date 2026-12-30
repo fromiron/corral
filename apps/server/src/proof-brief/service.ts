@@ -7,6 +7,7 @@ import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
   ProofBriefView,
+  type ProofCaptureOnceRequest,
   type ProofCaptureRequest,
   type ProofProvenance,
   type ReviewGuideFileRequest,
@@ -17,6 +18,7 @@ import {
   StructuralPair,
   TERMINAL_RUN_STATUSES,
   VisualCompareBlock,
+  VisualScenarioConfig,
 } from '@corral/contracts';
 import {
   externalTurnViews,
@@ -31,17 +33,29 @@ import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
+import { hashValue } from '../repo-config/content.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
+import { discoverCaptures } from './capture-options.ts';
+import { planPreparation, prepareCapture } from './capture-preparation.ts';
+import { captureReceipt, oneOffBlocks, oneOffPrefix, savedCaptures } from './capture-records.ts';
 import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
+import {
+  briefDiff,
+  briefExcerpts,
+  briefSources,
+  completionComparison,
+  type RunComparison,
+} from './presentation.ts';
 import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { extraBlocks } from './visual-artifacts.ts';
 
 type Dependencies = {
+  compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
   auth?: ProofAuth;
   privateDirectory?: string;
   db: Db;
@@ -192,26 +206,37 @@ export class ProofBriefService {
     const trees = await this.trees(sessionId, objects);
     const runGit: typeof git = (cwd, args, options) =>
       git(cwd, args, { ...options, env: { ...options?.env, ...objects } });
-    const projection = this.project(sessionId, projectId, trees, this.latestRun(sessionId), {
-      locale,
-      runGit,
-    });
-    if (!includeDetails) return (await projection).view;
-    const [brief, files, head] = await Promise.allSettled([
-      projection,
-      this.deps.files.recordedTreeChanges(
-        sessionId,
-        null,
-        trees.directory,
-        trees.baseTree,
-        trees.headTree,
-        { objects, commandWindows: true },
+    const run = this.latestRun(sessionId);
+    if (!includeDetails)
+      return (await this.project(sessionId, projectId, trees, run, { locale, runGit })).view;
+    const changes = this.deps.files.recordedTreeChanges(
+      sessionId,
+      null,
+      trees.directory,
+      trees.baseTree,
+      trees.headTree,
+      { objects, commandWindows: true },
+    );
+    const detailed = {
+      ...trees,
+      changedPaths: changes.then(
+        (files) =>
+          files.some((file) => file.path.includes('\uFFFD'))
+            ? null
+            : new Set(files.map((file) => file.path)),
+        () => null,
       ),
+    };
+    const diff = briefDiff(detailed, runGit);
+    const [brief, files, head, excerpts] = await Promise.allSettled([
+      this.project(sessionId, projectId, detailed, run, { locale, runGit, diff }),
+      changes,
       gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], {
         ...objects,
         GIT_NO_LAZY_FETCH: '1',
         GIT_NO_REPLACE_OBJECTS: '1',
       }),
+      changes.then((files) => briefExcerpts(files, diff)),
     ]);
     if (brief.status === 'rejected') throw brief.reason;
     const workingHead = head.status === 'fulfilled' ? head.value : null;
@@ -230,14 +255,109 @@ export class ProofBriefService {
         runGit,
       );
     }
-    const { view, scenarios } = brief.value;
+    const { view, scenarios, comparison } = brief.value;
+    const sources = await briefSources(view.extraBlocks, diff);
+    const current = this.deps.files.worktreeView(sessionId);
+    if (
+      !current ||
+      current.missing ||
+      current.bindingId !== worktree?.bindingId ||
+      current.copyGeneration !== worktree.copyGeneration
+    )
+      throw new WorkspaceError('REVISION_CONFLICT', 'The compared working copy changed.');
     return {
       ...view,
       details: {
+        ...(comparison === 'run' && !trees.reviewComparison
+          ? { target: this.deps.files.workspaceTarget(sessionId) }
+          : {}),
+        presentation: {
+          excerpts: excerpts.status === 'fulfilled' ? excerpts.value : [],
+          sources,
+          ...(comparison === 'combined' ? { combined: true } : {}),
+          ...(comparison === 'unconfirmed' ? { ownerUnconfirmed: true } : {}),
+          provisional:
+            comparison === 'unconfirmed' ||
+            this.deps.files.hasUnsafeWorktreeOwner(sessionId) ||
+            Boolean(run && !TERMINAL_RUN_STATUSES.has(run.projection.status)),
+          ...(run
+            ? {
+                run: {
+                  runId: run.runId,
+                  status: run.projection.status,
+                  matches: comparison === 'run',
+                },
+              }
+            : {}),
+        },
         ...(files.status === 'fulfilled' ? { files: files.value } : {}),
         workingHead,
         reports: briefReportDetails(this.deps.db, sessionId, view.checksCompare),
         scenarios,
+      },
+    };
+  }
+  async historical(
+    bundle: RunResultBundle,
+  ): Promise<ProofBriefView & { details: ProofBriefDetails }> {
+    const { sessionId, runId, source, changes, target } = bundle;
+    const { db, files, store } = this.deps;
+    const run = store.getRun(runId);
+    const record = db
+      .prepare<[string, string], { original_id: string | null }>(
+        'SELECT original_id FROM result_run_targets WHERE session_id=? AND run_id=?',
+      )
+      .get(sessionId, runId);
+    const directory = record && files.retainedDirectory(sessionId, record.original_id);
+    if (
+      !run ||
+      run.sessionId !== sessionId ||
+      run.snapshot.aside ||
+      !directory ||
+      !target ||
+      !('copyGeneration' in target) ||
+      target.sessionId !== sessionId ||
+      (source !== 'worktree' && source !== 'pr_review') ||
+      changes.kind !== 'snapshot'
+    )
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No retained comparison for this run.');
+    const review = source === 'pr_review' ? bundle.reviewComparison : null;
+    if (source === 'pr_review' && (!review || review.headTree !== changes.to))
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'No retained PR comparison for this run.');
+    const trees = {
+      baseTree: review?.baseTree ?? changes.from,
+      headTree: changes.to,
+      directory,
+      copy: null,
+    };
+    const listed =
+      trees.baseTree === changes.from
+        ? changes.files
+        : await files
+            .recordedTreeChanges(null, null, directory, trees.baseTree, trees.headTree)
+            .catch(() => null);
+    if (!listed)
+      throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
+    const diff = briefDiff(trees);
+    const [{ view, comparison }, excerpts] = await Promise.all([
+      this.project(sessionId, target.projectId, trees, run, { completion: bundle, diff }),
+      briefExcerpts(listed, diff),
+    ]);
+    const sources = await briefSources(view.extraBlocks, diff);
+    return {
+      ...view,
+      details: {
+        workingHead: null,
+        files: listed,
+        reports: briefReportDetails(db, sessionId, view.checksCompare),
+        scenarios: [],
+        presentation: {
+          excerpts,
+          sources,
+          provisional: comparison === 'unconfirmed',
+          ...(comparison === 'unconfirmed' ? { ownerUnconfirmed: true } : {}),
+          run: { runId, status: bundle.status, matches: comparison === 'run' },
+        },
       },
     };
   }
@@ -300,8 +420,15 @@ export class ProofBriefService {
     projectId: string,
     trees: ProofComparisonTrees,
     run: StoredRun | null,
-    options: { locale: ReviewGuideLocale; runGit?: typeof git } | { completion: RunResultBundle },
-  ): Promise<{ view: ProofBriefView; scenarios: ProofBriefDetails['scenarios'] }> {
+    options: (
+      | { locale: ReviewGuideLocale; runGit?: typeof git }
+      | { completion: RunResultBundle }
+    ) & { diff?: ReturnType<typeof briefDiff> },
+  ): Promise<{
+    view: ProofBriefView;
+    scenarios: ProofBriefDetails['scenarios'];
+    comparison: RunComparison;
+  }> {
     const { db, files, store } = this.deps;
     const completion = 'completion' in options ? options.completion : null;
     const runGit = 'runGit' in options ? options.runGit : undefined;
@@ -318,13 +445,20 @@ export class ProofBriefService {
       ? revision && files.projectTools.get(projectId, revision.config_revision)
       : files.projectTools.latest(projectId);
     const reports = proofReports(db, sessionId, baseTree, headTree, 'brief', completion?.runId);
+    const comparison = completion
+      ? completionComparison(completion, trees)
+      : run
+        ? await this.deps.compareRun(run, trees)
+        : null;
     const extras = await extraBlocks(
       directory,
+      baseTree,
       headTree,
       metricRecords(baseTree, headTree, config?.checks ?? [], reports),
       store,
-      run,
+      comparison === 'run' ? run : null,
       runGit,
+      options.diff,
     );
     const criteria = criteriaMatrix(
       inputs.lines,
@@ -360,6 +494,10 @@ export class ProofBriefService {
       reports,
       pair?.success && pair.data.sourceId === structural?.id ? pair.data : undefined,
     );
+    const registered =
+      !completion && config?.visualScenarios?.length
+        ? savedCaptures(db, sessionId, trees.copy, 'latest')
+        : [];
     const blocks = (config?.visualScenarios ?? []).map((scenario) => {
       if (completion) {
         const pairs = completion.captures.filter(
@@ -375,13 +513,7 @@ export class ProofBriefService {
           : unavailable('not_run');
         return { scenario, block };
       }
-      const saved = db
-        .prepare(
-          'SELECT scenario_revision,block_json FROM proof_captures WHERE session_id=? AND scenario_id=? ORDER BY id DESC LIMIT 1',
-        )
-        .get(sessionId, scenario.scenarioId) as
-        | { scenario_revision: number; block_json: string }
-        | undefined;
+      const saved = registered.find((capture) => capture.scenario_id === scenario.scenarioId);
       let block = unavailable('not_run');
       if (saved && saved.scenario_revision !== scenario.revision)
         block = unavailable('fixture_mismatch');
@@ -400,9 +532,19 @@ export class ProofBriefService {
       }
       return { scenario, block };
     });
-    let visual = blocks[0]?.block ?? unavailable('scenario_not_configured');
-    if (blocks.length > 1) {
-      const statuses = blocks.map(({ scenario, block }) => ({
+    const target = completion?.target;
+    const oneOff = oneOffBlocks(
+      db,
+      sessionId,
+      target && 'copyGeneration' in target ? target : trees.copy,
+      baseTree,
+      headTree,
+      completion?.captures,
+    );
+    const comparisons = [...blocks, ...oneOff];
+    let visual = comparisons[0]?.block ?? unavailable('scenario_not_configured');
+    if (comparisons.length > 1 || oneOff.length) {
+      const statuses = comparisons.map(({ scenario, block }) => ({
         scenarioId: scenario.scenarioId,
         scenarioRevision: scenario.revision,
         provenance: block.provenance,
@@ -410,7 +552,7 @@ export class ProofBriefService {
       }));
       visual = {
         kind: 'visual_compare',
-        pairs: blocks.flatMap(({ block }) => block.pairs),
+        pairs: comparisons.flatMap(({ block }) => block.pairs),
         scenarioStatuses: statuses,
         provenance:
           statuses.find((s) => s.provenance.kind === 'stale')?.provenance ??
@@ -474,30 +616,135 @@ export class ProofBriefService {
       name,
       revision,
     }));
-    return { view, scenarios };
+    return { view, scenarios, comparison };
+  }
+  async captureOptions(sessionId: string, projectId: string) {
+    const { files } = this.deps;
+    const directory = await files.resolvePreviewRoot(sessionId);
+    await using scratch = await mkdtempDisposable(join(tmpdir(), 'corral-capture-'));
+    const original = await gitText(directory, [
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'objects',
+    ]);
+    const objects = {
+      GIT_OBJECT_DIRECTORY: scratch.path,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(original),
+    };
+    const trees = await this.trees(sessionId, objects);
+    const scope = await files.contentScope(sessionId, undefined, trees.headTree);
+    const config = files.sharedConfig.effectiveConfig(scope, files.projectTools.latest(projectId));
+    const { options } = await discoverCaptures(trees, scope, config, (cwd, args, options) =>
+      git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
+    );
+    if (
+      scope.projectId !== projectId ||
+      scope.copyGeneration !== trees.copy?.copyGeneration ||
+      files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration
+    )
+      throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
+    return options;
   }
   async capture(
     sessionId: string,
     projectId: string,
-    scenarioId: string,
+    request: ProofCaptureRequest | ProofCaptureOnceRequest,
     signal?: AbortSignal,
-    operationId = 'capture_' + randomUUID(),
-    authState?: ProofCaptureRequest['authState'],
   ): Promise<VisualCompareBlock> {
     const { files, db, directory, clock, timers } = this.deps;
-    const scope = await files.contentScope(sessionId);
-    const authorized = files.sharedConfig.reviewPin(scope);
-    const base = files.projectTools.latest(projectId);
-    const config = files.sharedConfig.effectiveConfig(scope, base);
-    const scenario = config?.visualScenarios?.find((s) => s.scenarioId === scenarioId);
-    const service = config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
-    if (!scenario || !service) return unavailable('scenario_not_configured');
     if (this.active.has(sessionId))
       throw new WorkspaceError('REVISION_CONFLICT', 'A comparison is running');
     this.active.add(sessionId);
+    let receipt: ReturnType<typeof captureReceipt> | undefined;
     try {
+      const scope = await files.contentScope(sessionId);
+      const authorized = files.sharedConfig.reviewPin(scope);
+      const base = files.projectTools.latest(projectId);
+      const config = files.sharedConfig.effectiveConfig(scope, base);
+      const target = files.workspaceTarget(sessionId);
       await files.resolvePreviewRoot(sessionId);
       const trees = await this.trees(sessionId);
+      const operationId = request.operationId ?? 'capture_' + randomUUID();
+      const once = 'candidateId' in request ? request : undefined;
+      const authState = 'scenarioId' in request ? request.authState : undefined;
+      const registeredId = 'scenarioId' in request ? request.scenarioId : undefined;
+      if (
+        scope.projectId !== projectId ||
+        target.bindingId !== trees.copy?.bindingId ||
+        target.copyGeneration !== trees.copy.copyGeneration
+      )
+        throw new CaptureFailure('source_drift');
+      receipt = captureReceipt(
+        db,
+        clock,
+        target,
+        trees,
+        request,
+        operationId,
+        once ? undefined : config?.hash,
+      );
+      if (once && receipt.replay) return receipt.replay;
+      const discovery = once ? await discoverCaptures(trees, scope, config) : undefined;
+      const selected = discovery?.selected.find((item) => item.candidate.id === once?.candidateId);
+      if (once && (!selected || discovery?.options.fingerprint !== once.fingerprint))
+        throw new WorkspaceError('REVISION_CONFLICT', 'The preview or comparison changed.');
+      if (once?.saveAs && !discovery?.options.canSave)
+        throw new WorkspaceError(
+          'CAPABILITY_DENIED',
+          'Cannot save a scenario for this comparison.',
+        );
+      const scenario =
+        once && selected
+          ? VisualScenarioConfig.parse({
+              scenarioId:
+                (once.saveAs ? 'brief_' : oneOffPrefix(sessionId, target)) +
+                hashValue([
+                  scope.key,
+                  selected.service,
+                  selected.candidate.preparation ?? null,
+                  once.route,
+                  once.readiness,
+                  once.viewports,
+                  once.themes,
+                  once.component ?? null,
+                  once.saveAs ?? null,
+                ]).slice(0, 40),
+              name: once.saveAs ?? 'Brief',
+              serviceCommandId: selected.service.id,
+              revision: 1,
+              route: once.route,
+              readiness: once.readiness,
+              viewports: once.viewports,
+              themes: once.themes,
+              ...(once.component ? { component: once.component } : {}),
+              ...(selected.candidate.preparation
+                ? { preparation: selected.candidate.preparation }
+                : {}),
+            })
+          : config?.visualScenarios?.find((s) => s.scenarioId === registeredId);
+      const service =
+        selected?.service ??
+        config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
+      if (!scenario || !service) return unavailable('scenario_not_configured');
+      const { scenarioId } = scenario;
+      const saved =
+        once?.saveAs && !base?.visualScenarios?.some((item) => item.scenarioId === scenarioId)
+          ? files.validateProjectTools(projectId, base?.revision ?? 0, {
+              checks: base?.checks ?? [],
+              lspServers: base?.lspServers ?? [],
+              ...(base?.mcpServers ? { mcpServers: base.mcpServers } : {}),
+              ...(base?.deployments ? { deployments: base.deployments } : {}),
+              ...(base?.allowedSecretEnvVars
+                ? { allowedSecretEnvVars: base.allowedSecretEnvVars }
+                : {}),
+              previewServices: [
+                ...(base?.previewServices ?? []),
+                ...(selected?.candidate.source === 'package' ? [service] : []),
+              ],
+              visualScenarios: [...(base?.visualScenarios ?? []), scenario],
+            })
+          : undefined;
       let executable = '';
       const profile = () =>
         authState && config
@@ -512,10 +759,23 @@ export class ProofBriefService {
           !this.deps.privateDirectory)
       )
         throw new CaptureFailure('auth_unavailable');
+      if (receipt.replay) return receipt.replay;
+      const activeSession = db.prepare(`
+        SELECT 1 FROM work_sessions s JOIN projects p ON p.id=s.project_id
+        WHERE s.id=? AND p.id=? AND s.archived_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL
+      `);
       const authorizeLaunch = () => {
+        if (signal?.aborted) throw new CaptureFailure('not_run');
         if (authState && !profile()) throw new CaptureFailure('auth_unavailable');
+        const copy = files.worktreeView(sessionId);
         if (
+          !activeSession.get(sessionId, projectId) ||
           !files.sessionLinked(sessionId) ||
+          !copy ||
+          copy.missing ||
+          copy.removedAt ||
+          copy.bindingId !== target.bindingId ||
+          copy.copyGeneration !== target.copyGeneration ||
           files.projectTools.latest(projectId)?.revision !== base?.revision
         )
           throw new CaptureFailure('source_drift');
@@ -557,6 +817,7 @@ export class ProofBriefService {
             cwd: service.cwd,
             sideTree: tree,
             readTree: fromTree,
+            ...(once ? { candidate: { kind: 'capture' as const, scenario, service } } : {}),
           },
         );
       if (trees.baseTree && trees.headTree) {
@@ -586,6 +847,14 @@ export class ProofBriefService {
           next?.headTree === trees.headTree
         );
       };
+      const preparation = scenario.preparation
+        ? {
+            base: await planPreparation(trees.directory, trees.baseTree),
+            head: await planPreparation(trees.directory, trees.headTree),
+          }
+        : undefined;
+      authorizeLaunch();
+      receipt.begin();
       const result = await capturePair({
         ...(login
           ? {
@@ -612,7 +881,7 @@ export class ProofBriefService {
             throw new CaptureFailure('cleanup_unconfirmed');
           return result.ok;
         },
-        capture: (input) => {
+        capture: async (input) => {
           const evidence = scenarioContent(input.tree, input.directory, false, input.side);
           const recordId = 'capture_' + randomUUID();
           if (evidence)
@@ -630,6 +899,16 @@ export class ProofBriefService {
             )
               throw new CaptureFailure('source_drift');
           };
+          if (preparation) {
+            await prepareCapture(
+              input,
+              preparation[input.side],
+              { sessionId, operationId },
+              check,
+              signal,
+            );
+            if (!(await current())) throw new CaptureFailure('source_drift');
+          }
           return browserCapture(
             service,
             executable,
@@ -643,6 +922,13 @@ export class ProofBriefService {
           )(input);
         },
       });
+      if (!activeSession.get(sessionId, projectId)) {
+        receipt.finish('cancelled');
+        return result.block.provenance.kind === 'unavailable' &&
+          result.block.provenance.reason === 'cleanup_unconfirmed'
+          ? result.block
+          : unavailable('source_drift');
+      }
       if (
         signal?.aborted &&
         !(
@@ -665,6 +951,8 @@ export class ProofBriefService {
         }
         if (signal?.aborted && result.images.size) throw new CaptureFailure('not_run');
         db.transaction(() => {
+          if (saved && result.images.size)
+            files.configureProjectTools(projectId, base?.revision ?? 0, saved);
           const row = db
             .prepare(
               'INSERT INTO proof_captures(session_id,scenario_id,scenario_revision,block_json) VALUES(?,?,?,?)',
@@ -675,6 +963,7 @@ export class ProofBriefService {
               id,
               row.lastInsertRowid,
             );
+          receipt?.finish(result.images.size ? 'succeeded' : 'failed', row.lastInsertRowid);
         })();
       } catch (error) {
         await Promise.all(stored.map((path) => rm(path, { force: true })));
@@ -687,6 +976,7 @@ export class ProofBriefService {
       throw error;
     } finally {
       this.active.delete(sessionId);
+      receipt?.finish(signal?.aborted ? 'cancelled' : 'failed');
     }
   }
   async image(sessionId: string, id: string, publish = false) {

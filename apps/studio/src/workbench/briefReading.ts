@@ -12,23 +12,41 @@ type BriefRead = Awaited<ReturnType<Client['proofBrief']>> | null;
 type Client = NonNullable<StudioServices['workspaces']>;
 type Locale = 'en' | 'ko';
 
-export function prepareBriefReader(client: Client, sessionId: string, locale: Locale) {
-  let pending: Promise<BriefRead> | undefined = client.proofBrief(sessionId, locale, {
+export function prepareBriefReader(
+  client: Client,
+  sessionId: string,
+  locale: Locale,
+  request = client.proofBrief(sessionId, locale, {
     readOnly: true,
     includeDetails: true,
-  });
-  void pending.catch(() => {});
-  return (source: Client, id: string, language: Locale) => {
-    const request = pending;
+  }),
+) {
+  let pending: Promise<BriefRead> | undefined = request;
+  let ready: Read<BriefRead> | undefined;
+  void pending.then(
+    (value) => {
+      if (pending) ready = { state: 'ready', value };
+    },
+    () => {},
+  );
+  const matches = (source: Client, id: string, language: Locale) =>
+    source === client && id === sessionId && language === locale;
+  const take = (source: Client, id: string, language: Locale) => {
+    const held = pending;
     pending = undefined;
-    return source === client && id === sessionId && language === locale ? request : undefined;
+    ready = undefined;
+    return matches(source, id, language) ? held : undefined;
   };
+  take.peek = (source: Client, id: string, language: Locale) =>
+    matches(source, id, language) ? ready : undefined;
+  return take;
 }
 
 export type PreparedReader = ReturnType<typeof prepareBriefReader>;
 
 type Entry = {
   source: ReturnType<typeof observeReading<BriefRead>>;
+  details: () => Promise<BriefRead> | undefined;
   readers: number;
   scope: string;
   running: number;
@@ -91,29 +109,48 @@ function briefSource(
 ) {
   const subject = JSON.stringify([sessionId, locale, enabled, withDetails]);
   const key = JSON.stringify([scope, enabled, attempt, withDetails]);
+  const rich = JSON.stringify([scope, enabled, attempt, true]);
+  let details: Promise<BriefRead> | undefined;
   const load = async () => {
     if (!enabled) return null;
     if (!client) throw new Error('No workspace service');
     if (withDetails) {
-      return (
+      details =
         prepared?.(client, sessionId, locale) ??
-        client.proofBrief(sessionId, locale, { readOnly: true, includeDetails: true })
-      );
+        client.proofBrief(sessionId, locale, { readOnly: true, includeDetails: true });
+      return details;
     }
-    return client.proofBrief(sessionId, locale, { readOnly: true });
+    await Promise.resolve();
+    return (
+      active.get(client)?.get(rich)?.details() ??
+      client.proofBrief(sessionId, locale, { readOnly: true })
+    );
   };
-  let source = observeReading(load, previous);
+  const ready =
+    enabled && client && withDetails ? prepared?.peek(client, sessionId, locale) : undefined;
+  let source: Entry['source'] = ready
+    ? { read: () => ready, subscribe: () => () => {} }
+    : observeReading(load, previous);
   return {
     client,
     subject,
     key,
+    prepared,
     read: (): Read<BriefRead> => source.read(),
     subscribe(listener: () => void, running: boolean) {
       if (!client || !enabled) return source.subscribe(listener);
+      if (ready) details ??= prepared?.(client, sessionId, locale);
       const shared = active.get(client) ?? new Map<string, Entry>();
-      const entry = shared.get(key) ?? { source, readers: 0, scope, running: 0 };
+      const sharedKey = !withDetails && shared.has(rich) ? rich : key;
+      const entry = shared.get(sharedKey) ?? {
+        source,
+        details: () => details,
+        readers: 0,
+        scope,
+        running: 0,
+      };
       source = entry.source;
-      shared.set(key, entry);
+      shared.set(sharedKey, entry);
       active.set(client, shared);
       entry.readers++;
       if (running) entry.running++;
@@ -125,7 +162,7 @@ function briefSource(
       return () => {
         unsubscribe();
         if (running) entry.running--;
-        if (--entry.readers === 0) shared.delete(key);
+        if (--entry.readers === 0) shared.delete(sharedKey);
         if (!entry.readers || running) heldChanged();
       };
     },
@@ -163,12 +200,16 @@ export function useBriefReading(
     ),
   );
   let current = source;
+  const incoming = enabled && prepared && source.prepared !== prepared ? prepared : undefined;
   if (
+    incoming ||
     source.client !== workspaces ||
     source.key !== JSON.stringify([scope, enabled, attempt, withDetails])
   ) {
     const previous =
-      source.client === workspaces && source.subject === subject ? source.read().value : undefined;
+      !incoming && source.client === workspaces && source.subject === subject
+        ? source.read().value
+        : undefined;
     current = briefSource(
       workspaces,
       sessionId,
@@ -178,6 +219,7 @@ export function useBriefReading(
       enabled,
       withDetails,
       previous,
+      prepared,
     );
     setSource(current);
   }

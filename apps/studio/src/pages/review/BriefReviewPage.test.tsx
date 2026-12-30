@@ -3,6 +3,7 @@ import type { WorkSession } from '@corral/core';
 import { isNotFound } from '@tanstack/react-router';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { loadBriefReview } from '../../briefReviewEntry.ts';
 import { TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import {
   briefView,
@@ -15,7 +16,7 @@ import {
   unavailable,
   visualBlock,
 } from '../changes/brief/brief.fixture.tsx';
-import { BriefReview, loadBriefReview } from './BriefReviewPage.tsx';
+import { BriefReview } from './BriefReviewPage.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -135,11 +136,12 @@ it('says there is no Brief without a worktree and leads back to the conversation
 it('reads the Brief alone in the page frame, with no capture or setup action', async () => {
   const workspaces = services();
   const { container, crumbs, actions } = await show(true);
+  expect(container.querySelectorAll('main')).toHaveLength(1);
+  expect(container.querySelector('main [data-testid="proof-brief"]')).not.toBeNull();
   expect(workspaces.proofBrief).toHaveBeenCalledWith('session', 'en', {
     readOnly: true,
     includeDetails: true,
   });
-  expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
   const visual = container.querySelector('[data-testid="brief-visual"]');
   expect(visual?.querySelector('[data-testid="unavailable-visual"]')).not.toBeNull();
   expect(
@@ -191,6 +193,31 @@ it('links the files in the read-only comparison without asking Git to pin a seco
   expect(link.pathname).toBe('/sessions/session');
   expect(new URL(link.href).searchParams.get('file')).toBe('src/reader.ts');
   expect(workspaces.changes).not.toHaveBeenCalled();
+});
+
+it('shows an already loaded comparison on the first paint and reads again on a later visit', async () => {
+  const workspaces = services();
+  Object.assign(workspaces, { worktree: async () => ({ missing: false }) });
+  const repository = { getSession: async () => session };
+  const entry = await loadBriefReview({ repository, workspaces } as never, 'session', 'en');
+  await workspaces.proofBrief.mock.results[0]?.value;
+  let visible = false;
+  const { rerender, container } = await render(
+    <div
+      ref={(node) => {
+        if (node) visible = !!node.querySelector('[data-testid="brief-visual"]');
+      }}
+    >
+      <BriefReview {...entry} />
+    </div>,
+  );
+  expect(visible).toBe(true);
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(1);
+  await rerender(null);
+  workspaces.proofBrief.mockRejectedValueOnce(new Error('Offline'));
+  await rerender(<BriefReview {...entry} />);
+  expect(textOf(container.querySelector('[role=alert]'))).toContain('Offline');
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
 
 it('uses the request begun on entry only once and lets a failed reader retry', async () => {

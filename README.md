@@ -27,7 +27,7 @@ When an agent says a bug is fixed, you can open the diff next to its answer, che
 
 ## Try Corral
 
-- **Without a model.** [Download the desktop app](#download) and choose **See the demo without a model** on the first screen. Choose **Run example** to follow a sign-in fix in a conversation, or **View a finished example** to compare the simulated checks in a Brief. In a conversation without a model, **Try the simulation demo** opens the same demo. Leave it to pick up your draft.
+- **Without a model.** [Download the desktop app](#download) and choose **See the demo without a model** on the first screen. Choose **Run example** to follow a sign-in fix in a conversation, or **View a finished example** to open the Brief directly. Compare the two sign-out flows, open the changed line and edit the example to see which version the simulated check covered. Leave the demo to pick up your draft.
 - **With a model.** Go to **Settings → Models → Connections → Add provider**. Use a supported subscription, an API key, an OpenAI-compatible endpoint or an external agent. [Model connections](docs/guides/models.md) covers setup, including local endpoints and DeepSeek on Hive.
 
 ### Send a request
@@ -89,7 +89,7 @@ Open **Trace → Request history** to inspect an earlier request. In **Events**,
 ## Terms
 
 - **Run** is one execution of a request. A conversation can contain many runs.
-- **Brief** brings together completion criteria, checks, visual comparisons and their sources. Open it from an answer or type `/brief` in the conversation.
+- Choose **View Brief** under an answer or type `/brief` to compare screens, components, flows or code. You can inspect changed lines without configuring a scenario. Choose **Capture screens** to review a suggested preview command and page before running both versions. Expand checks and review records for the supporting details.
 - **Trace** shows the observed actions and evidence behind a conversation’s requests.
 - **Harness** defines the tools, skills and extensions available to an execution.
 

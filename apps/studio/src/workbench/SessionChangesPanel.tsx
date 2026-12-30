@@ -1,4 +1,4 @@
-import type { PaddockSetup, ParentMerge } from '@corral/client';
+import type { PaddockSetup, ParentMerge, WorktreeView } from '@corral/client';
 import type { PullRequestView, TextAttachment } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { useFailureText } from '@corral/react';
@@ -14,7 +14,7 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { ArrowLeft, Ellipsis, GitBranch, Maximize2 } from '@corral/react/icons';
+import { ArrowLeft, BookOpen, Ellipsis, GitBranch } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -36,7 +36,7 @@ import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 export type ChangesView = 'review' | 'git' | 'checkpoints' | 'checks';
 
 interface CopyState {
-  copyGeneration?: number | undefined;
+  worktree: WorktreeView | null;
   /** `unknown` until the first read; `none` when the session has no working copy. */
   state: 'unknown' | 'none' | 'ready' | 'failed';
   failure?: Failed;
@@ -44,7 +44,6 @@ interface CopyState {
   branch: string | null;
   merge: ParentMerge | null;
   pr: PullRequestView | null;
-  setup: PaddockSetup | null;
   gitFailure: Failed | null;
   mergeFailure: Failed | null;
 }
@@ -57,7 +56,7 @@ const NOTHING_READ = {
   branch: null,
   merge: null,
   pr: null,
-  setup: null,
+  worktree: null,
   gitFailure: null,
   mergeFailure: null,
 } as const;
@@ -110,6 +109,13 @@ function useCopy(
         return { state: 'failed', failure: failureOf(cause), ...NOTHING_READ };
       }
       if (!live || !copy || copy.missing) return { state: 'none', ...NOTHING_READ };
+      setRead((previous) =>
+        previous?.sessionId === sessionId &&
+        previous.state === 'ready' &&
+        previous.worktree?.copyGeneration === copy.copyGeneration
+          ? previous
+          : { ...NOTHING_READ, sessionId, worktree: copy, state: 'ready' },
+      );
       const [status, merge, pr] = await Promise.all([
         gitRead
           ? workspaces.gitStatus({ kind: 'session', id: sessionId }).then(
@@ -132,21 +138,20 @@ function useCopy(
       const head = status.value;
       return {
         state: 'ready',
-        copyGeneration: copy.copyGeneration,
+        worktree: copy,
         branch:
           head?.target.kind === 'session' && head.target.copyGeneration === copy.copyGeneration
             ? head.head.branch
             : null,
         merge: merge.value,
         pr,
-        setup: copy.setup,
         gitFailure: status.failure,
         mergeFailure: merge.failure,
       };
     })().then((copy) => {
       if (!live) return;
       answered = true;
-      settingUp.current = copy.setup?.state === 'running';
+      settingUp.current = copy.worktree?.setup?.state === 'running';
       setRead((previous) => {
         const before = previous?.sessionId === sessionId ? previous : null;
         return {
@@ -167,18 +172,7 @@ function useCopy(
     remote ? setRemoteTick((value) => value + 1) : setTick((value) => value + 1);
   if (!workspaces) return { state: 'ready', ...NOTHING_READ, reread };
   return read?.sessionId === sessionId
-    ? {
-        state: read.state,
-        copyGeneration: read.copyGeneration,
-        ...(read.failure === undefined ? {} : { failure: read.failure }),
-        branch: read.branch,
-        merge: read.merge,
-        pr: read.pr,
-        setup: read.setup,
-        gitFailure: read.gitFailure,
-        mergeFailure: read.mergeFailure,
-        reread,
-      }
+    ? { ...read, reread }
     : { state: 'unknown', ...NOTHING_READ, reread };
 }
 
@@ -280,6 +274,7 @@ export function SessionChangesPanel({
   const { workspaces, mode } = useServices();
   const demo = mode === 'browser';
   const copy = useCopy(session.sessionId, session.parentSessionId ?? null, copyChanged, visible);
+  const setup = copy.worktree?.setup ?? null;
   const parentLink =
     copy.merge?.branch && copy.merge.parentPaddock && copy.merge.commits ? (
       <Link
@@ -340,6 +335,13 @@ export function SessionChangesPanel({
       search.scope === 'review');
   const missing = copy.state === 'none';
   const failed = copy.state === 'failed';
+  const recorded =
+    search.scope === 'run' &&
+    opening &&
+    'runId' in opening &&
+    opening.sessionId === session.sessionId &&
+    search.runId === opening.runId &&
+    opening.evidence;
   const titles = { git: tg('title'), checkpoints: tp('tab'), checks: tl('menuChecks') };
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col scroll-py-2 overflow-x-clip overflow-y-auto">
@@ -418,7 +420,7 @@ export function SessionChangesPanel({
               </MenuItem>
               {readerAvailable ? (
                 <MenuItem
-                  icon={Maximize2}
+                  icon={BookOpen}
                   render={
                     <Link to="/review/$sessionId" params={{ sessionId: session.sessionId }} />
                   }
@@ -458,21 +460,17 @@ export function SessionChangesPanel({
           {tb('copyLinkFailed')}
         </p>
       ) : null}
-      {setupWord(copy.setup) || (session.reviewPrOrigin && ready) ? (
+      {setupWord(setup) || (session.reviewPrOrigin && ready) ? (
         <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2 empty:hidden">
-          {setupWord(copy.setup) ? (
+          {setupWord(setup) ? (
             <PaddockSetupStatus
               sessionId={session.sessionId}
-              setup={copy.setup}
+              setup={setup}
               onChanged={() => copy.reread()}
             />
           ) : null}
           {session.reviewPrOrigin && ready ? (
-            <ReviewWorktreeHead
-              session={session}
-              setup={copy.setup}
-              onChanged={() => copy.reread()}
-            />
+            <ReviewWorktreeHead session={session} setup={setup} onChanged={() => copy.reread()} />
           ) : null}
         </div>
       ) : null}
@@ -480,7 +478,7 @@ export function SessionChangesPanel({
         sessionId={session.sessionId}
         archived={Boolean(session.archivedAt)}
         view={copy.pr}
-        copyGeneration={copy.copyGeneration}
+        copyGeneration={copy.worktree?.copyGeneration}
         review={session.reviewPrOrigin}
         onSync={() => {
           setRevealBranch((count) => count + 1);
@@ -528,12 +526,13 @@ export function SessionChangesPanel({
         hidden={shown !== 'review'}
         className="min-h-[min(18rem,100%)] flex-1 empty:min-h-0"
       >
-        {visited.has('review') && (ready || missing) ? (
+        {visited.has('review') && (ready || missing || recorded) ? (
           <ReviewContent
             session={session}
             search={search}
             opening={opening}
             briefRequested={briefed}
+            initialWorktree={briefed && visible && visited.size === 1 ? copy.worktree : null}
             onSearch={(patch) => onReviewChange({ ...search, ...patch })}
             rangeSlot={rangeSlot}
             onPrepareCopy={() => choose('git')}
@@ -541,7 +540,7 @@ export function SessionChangesPanel({
             shown={visible && shown === 'review'}
             copyChanged={childCopyChanged}
             onAttach={onAttach}
-            evidence={ready && visible && !demo}
+            evidence={ready && visible && (!demo || briefed)}
             prRefresh={latestPr.offered && session.reviewPrOrigin ? latestPr : undefined}
             onOpenView={choose}
           />

@@ -11,6 +11,7 @@ import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
+import { PreviewSettings } from './PreviewSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
   SettingsFormDialog,
@@ -288,6 +289,15 @@ export function ProjectToolSettings({
           </label>
         </SettingsFormDialog>
       ) : null}
+      <PreviewSettings
+        key={projectId}
+        api={api}
+        projectId={projectId}
+        config={config}
+        refreshing={refreshing}
+        stale={stale}
+        onChange={onChange}
+      />
       <DeploymentSettings api={api} projectId={projectId} config={config} onChange={onChange} />
     </div>
   );

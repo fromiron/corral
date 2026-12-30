@@ -212,6 +212,10 @@
 :where(.peer)[data-variant="inset"] ~ .app-main {
   --chat-floor: var(--surface-2);
 }
+:where(.peer)[data-variant="inset"] ~ .app-main .brief-reader .fill-group {
+  background: var(--surface-3);
+  box-shadow: var(--shadow-surface-3);
+}
 [data-chat-view][data-empty-centered] {
   --chat-composer-width: 672px;
 }

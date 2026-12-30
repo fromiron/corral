@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { VisualScenarioConfig } from '@corral/contracts';
-import { expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { assert, expect, it, vi } from 'vitest';
 import {
   BASE,
   click,
@@ -9,6 +10,7 @@ import {
   pair,
   press,
   render,
+  stale,
   textOf,
   unavailable,
   visualBlock,
@@ -46,23 +48,24 @@ it('moves the curtain by 1% per arrow, 10% with Shift, and to either end with Ho
     />,
   );
   const input = slider(container);
-  const head = () =>
+  const before = () =>
     container.querySelector<HTMLImageElement>('[data-testid="curtain"] img[data-split]');
-  expect(input.getAttribute('aria-label')).toBe('Base and head split');
-  expect(input.getAttribute('aria-valuetext')).toBe('Head 50%');
-  expect(head()?.style.clipPath).toBe('inset(0px 50% 0px 0px)');
+  expect(input.getAttribute('aria-label')).toBe('Before and after split');
+  expect(input.getAttribute('aria-valuetext')).toBe('Before 50%');
+  expect(before()?.getAttribute('src')).toBe('/captures/capture_base.png');
+  expect(before()?.style.clipPath).toBe('inset(0px 50% 0px 0px)');
 
   await press(input, 'ArrowRight');
-  expect(input.getAttribute('aria-valuetext')).toBe('Head 51%');
-  expect(head()?.getAttribute('data-split')).toBe('51');
+  expect(input.getAttribute('aria-valuetext')).toBe('Before 51%');
+  expect(before()?.getAttribute('data-split')).toBe('51');
   await press(input, 'ArrowRight', { shiftKey: true });
-  expect(input.getAttribute('aria-valuetext')).toBe('Head 61%');
+  expect(input.getAttribute('aria-valuetext')).toBe('Before 61%');
   await press(input, 'Home');
-  expect(input.getAttribute('aria-valuetext')).toBe('Head 0%');
-  expect(head()?.style.clipPath).toBe('inset(0px 100% 0px 0px)');
+  expect(input.getAttribute('aria-valuetext')).toBe('Before 0%');
+  expect(before()?.style.clipPath).toBe('inset(0px 100% 0px 0px)');
   await press(input, 'End');
-  expect(input.getAttribute('aria-valuetext')).toBe('Head 100%');
-  expect(head()?.getAttribute('data-split')).toBe('100');
+  expect(input.getAttribute('aria-valuetext')).toBe('Before 100%');
+  expect(before()?.getAttribute('data-split')).toBe('100');
 });
 
 it('names each image by side, tree, size and theme', async () => {
@@ -74,8 +77,8 @@ it('names each image by side, tree, size and theme', async () => {
   );
   const images = [...container.querySelectorAll<HTMLImageElement>('[data-testid="curtain"] img')];
   expect(images.map((image) => [image.getAttribute('src'), image.alt])).toEqual([
-    ['/captures/capture_base.png', `Base ${BASE.slice(0, 7)}, 1,280×800, Light`],
-    ['/captures/capture_head.png', `Head ${HEAD.slice(0, 7)}, 1,280×800, Light`],
+    ['/captures/capture_head.png', `After ${HEAD.slice(0, 7)}, 1,280×800, Light`],
+    ['/captures/capture_base.png', `Before ${BASE.slice(0, 7)}, 1,280×800, Light`],
   ]);
   expect(container.querySelector('[data-testid="curtain"]')?.className).toContain('bg-muted');
 });
@@ -84,12 +87,10 @@ it('states the changed share of pixels in words on Pixel diff', async () => {
   const shares = [
     [0.034, '3.4% of pixels changed'],
     [0, 'No pixels changed'],
-    [undefined, 'The two images differ in size, so no pixel share was counted.'],
   ] as const;
   for (const [ratio, words] of shares) {
     const shot = pair();
-    if (ratio === undefined) delete shot.pixelDiffRatio;
-    else shot.pixelDiffRatio = ratio;
+    shot.pixelDiffRatio = ratio;
     const { container } = await render(
       <VisualCompare
         block={visualBlock({ pairs: [shot], provenance: observed() })}
@@ -112,8 +113,8 @@ it('shows base and head next to each other on Side by side', async () => {
   await click(tab('Side by side'));
   const side = container.querySelector('[data-testid="side-by-side"]');
   expect([...(side?.querySelectorAll('figcaption') ?? [])].map(textOf)).toEqual([
-    `Base · ${BASE.slice(0, 7)}`,
-    `Head · ${HEAD.slice(0, 7)}`,
+    `Before · ${BASE.slice(0, 7)}`,
+    `After · ${HEAD.slice(0, 7)}`,
   ]);
   expect(side?.className).toContain('@min-[36rem]/block:grid-cols-2');
 });
@@ -177,6 +178,7 @@ it('points to the scenario setup instead of a slider or a zero when none is conf
   expect(container.querySelector('input[type="range"]')).toBeNull();
   expect(container.querySelector('[data-testid="pixel-share"]')).toBeNull();
   expect(textOf(container)).not.toContain('Capture pair');
+  expect(textOf(container)).not.toContain('Capture Home page again');
 });
 
 it('offers a separate signed-in action for the exact saved scenario and identifies private pairs', async () => {
@@ -185,7 +187,7 @@ it('offers a separate signed-in action for the exact saved scenario and identifi
     scenarioId: 'home',
     scenarioRevision: 1,
     origin: 'http://localhost:4100',
-    expiresAt: '2026-12-31T00:00:00Z',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   };
   const capture = vi.fn(async () => undefined),
     forget = vi.fn(async () => undefined);
@@ -203,7 +205,7 @@ it('offers a separate signed-in action for the exact saved scenario and identifi
     [...container.querySelectorAll('button')].find((b) => textOf(b) === name);
   expect(textOf(container)).toContain('Private');
   expect(textOf(container)).toContain(profile.origin);
-  await click(action('Capture pair'));
+  await click(action('Capture Home page again'));
   expect(capture).toHaveBeenCalledExactlyOnceWith('home');
   await click(action('Capture signed in'));
   expect(capture).toHaveBeenLastCalledWith('home', profile.profileId);
@@ -217,7 +219,7 @@ it('reports a refused new sign-in instead of silently leaving the previous image
     scenarioId: 'home',
     scenarioRevision: 1,
     origin: 'http://localhost:4100',
-    expiresAt: '2026-12-31T00:00:00Z',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
   };
   const { container } = await render(
     <VisualCompare
@@ -234,4 +236,255 @@ it('reports a refused new sign-in instead of silently leaving the previous image
     ),
   );
   expect(textOf(container.querySelector('[role="alert"]'))).toContain('sign-in');
+});
+
+it('shows the captured component before actions and switches sides without losing zoom', async () => {
+  const capture = vi.fn();
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair({ componentState: 'hover' })], provenance: observed() })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+      onCapture={capture}
+    />,
+  );
+  const image = container.querySelector('img');
+  const action = [...container.querySelectorAll('button')].find(
+    (b) => textOf(b) === 'Capture Home page again',
+  );
+  assert(action);
+  expect(image?.compareDocumentPosition(action)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(textOf(container)).toContain('Hover');
+  await click(tab('Before'));
+  const visible = () =>
+    container.querySelector<HTMLImageElement>('[role="tabpanel"]:not([hidden]) img');
+  expect(visible()?.getAttribute('src')).toBe('/captures/capture_base.png');
+  await click(container.querySelector('button[aria-label="Zoom in"]'));
+  expect(textOf(container)).toContain('150%');
+  await click(tab('After'));
+  expect(visible()?.getAttribute('src')).toBe('/captures/capture_head.png');
+  expect(textOf(container)).toContain('150%');
+  await click(container.querySelector('button[aria-label="150% · Fit to view"]'));
+  expect(textOf(container)).toContain('100%');
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it('zooms around the visible center and resets the pan when fitted', async () => {
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  const frame = container.querySelector<HTMLElement>('[data-testid="curtain"]');
+  assert(frame);
+  let width = 480;
+  Object.defineProperties(frame, {
+    clientWidth: { value: 320 },
+    scrollWidth: { get: () => width },
+  });
+  const zoomIn = container.querySelector('button[aria-label="Zoom in"]');
+  await click(zoomIn);
+  expect(frame.scrollLeft).toBe(80);
+  frame.scrollLeft = 140;
+  frame.dispatchEvent(new Event('scroll'));
+  width = 640;
+  await click(zoomIn);
+  expect(frame.scrollLeft).toBe(240);
+  width = 320;
+  await click(container.querySelector('button[aria-label="200% · Fit to view"]'));
+  width = 480;
+  await click(zoomIn);
+  expect(frame.scrollLeft).toBe(80);
+});
+
+it('opens the same captured side at the chosen zoom in a larger view without a new capture', async () => {
+  const capture = vi.fn();
+  const { container } = await render(
+    <VisualCompare
+      expandable
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+      onCapture={capture}
+    />,
+  );
+  await click(tab('After'));
+  await click(container.querySelector('button[aria-label="Zoom in"]'));
+  const expand = container.querySelector('button[aria-label="Expand comparison"]');
+  expect(expand?.querySelector('svg')).toBeTruthy();
+  await click(expand);
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.querySelector('img')?.getAttribute('src')).toBe('/captures/capture_head.png');
+  expect(textOf(dialog)).toContain('150%');
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it('keeps the scenario, component state and previous version visible in an expanded comparison', async () => {
+  const provenance = stale();
+  const { container } = await render(
+    <VisualCompare
+      expandable
+      block={visualBlock({ pairs: [pair({ componentState: 'focus', provenance })], provenance })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+    />,
+  );
+  await click(container.querySelector('button[aria-label="Expand comparison"]'));
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(textOf(dialog)).toContain('Home page');
+  expect(textOf(dialog)).toContain('Component · Focus');
+  expect(textOf(dialog)).toContain('Stale');
+  expect(textOf(dialog)).toContain('1280×800');
+});
+
+it('never highlights or overlays pixels across different image dimensions', async () => {
+  const shot = pair();
+  shot.head.width = 640;
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [shot], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(container.querySelector('[data-testid="side-by-side"]')).not.toBeNull();
+  expect(tab('Curtain')).toBeUndefined();
+  expect(tab('Pixel diff')).toBeUndefined();
+  expect(textOf(container.querySelector('[data-testid="pixel-share"]'))).toContain(
+    'differ in size',
+  );
+  expect(textOf(container.querySelector('[data-testid="pixel-share"]'))).toContain(
+    '1,280×800 → 640×800',
+  );
+  expect(container.querySelector('.mix-blend-difference')).toBeNull();
+});
+
+it('keeps project actions and saved logins out of read-only and unrelated one-off evidence', async () => {
+  const block = visualBlock({
+    pairs: [pair({ scenarioId: 'once_9876543' })],
+    provenance: observed(),
+  });
+  const profile = {
+    profileId: 'auth_local',
+    scenarioId: 'home',
+    scenarioRevision: 1,
+    origin: 'http://localhost:4100',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  const { container, rerender } = await render(
+    <VisualCompare
+      block={block}
+      scenarios={[scenario]}
+      profiles={[profile]}
+      imageUrl={imageUrl}
+      onCapture={vi.fn()}
+    />,
+  );
+  expect(textOf(container)).not.toContain('once_9876543');
+  expect(textOf(container)).not.toContain(profile.origin);
+  expect(textOf(container)).not.toContain('Capture pair');
+  expect(textOf(container)).not.toContain('Capture Home page again');
+  await rerender(
+    <VisualCompare
+      block={visualBlock({ provenance: unavailable('scenario_not_configured') })}
+      imageUrl={imageUrl}
+      setupAction={<a href="/tools">Open project tools</a>}
+    />,
+  );
+  expect(container.querySelector('a')).toBeNull();
+});
+
+it('suppresses an expired sign-in while retaining anonymous capture and local removal', async () => {
+  const capture = vi.fn();
+  const forget = vi.fn();
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+      onCapture={capture}
+      onForget={forget}
+      profiles={[
+        {
+          profileId: 'expired',
+          scenarioId: 'home',
+          scenarioRevision: 1,
+          origin: 'http://localhost:4100',
+          expiresAt: '2020-01-01T00:00:00Z',
+        },
+      ]}
+    />,
+  );
+  expect(textOf(container)).not.toContain('Capture signed in');
+  expect(textOf(container)).toContain('expired');
+  await click(
+    [...container.querySelectorAll('button')].find((b) => textOf(b) === 'Capture Home page again'),
+  );
+  expect(capture).toHaveBeenCalledExactlyOnceWith('home');
+  await click(
+    [...container.querySelectorAll('button')].find((b) => textOf(b) === 'Forget sign-in'),
+  );
+  expect(forget).toHaveBeenCalledExactlyOnceWith('home', 'expired');
+});
+
+it('still shows the highlight when a same-size legacy capture has no recorded percentage', async () => {
+  const shot = pair();
+  delete shot.pixelDiffRatio;
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [shot], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  await click(tab('Pixel diff'));
+  expect(container.querySelector('.mix-blend-difference')).not.toBeNull();
+  expect(textOf(container.querySelector('[data-testid="pixel-share"]'))).toBe(
+    'No pixel count was recorded.',
+  );
+});
+
+it('withholds a broken comparison and retries just the images without running commands', async () => {
+  const capture = vi.fn();
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      imageUrl={imageUrl}
+      scenarios={[scenario]}
+      onCapture={capture}
+    />,
+  );
+  const previous = container.querySelector('img[src="/captures/capture_head.png"]');
+  assert(previous);
+  await act(async () => {
+    previous.dispatchEvent(new Event('error'));
+  });
+  expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="curtain"]')).toBeNull();
+  expect(container.querySelector('input[type="range"]')).toBeNull();
+  await click([...container.querySelectorAll('button')].find((b) => textOf(b) === 'Reload images'));
+  expect(container.querySelector('img[src="/captures/capture_head.png"]')).not.toBe(previous);
+  expect(container.querySelectorAll('[data-testid="curtain"] img')).toHaveLength(2);
+  expect(capture).not.toHaveBeenCalled();
+});
+
+it('never offers a previous sign-in when the current Brief reports a missing scenario', async () => {
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ provenance: unavailable('scenario_not_configured') })}
+      scenarios={[scenario]}
+      profiles={[
+        {
+          profileId: 'saved',
+          scenarioId: 'home',
+          scenarioRevision: 1,
+          origin: 'http://localhost:4100',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      ]}
+      imageUrl={imageUrl}
+      onCapture={vi.fn()}
+    />,
+  );
+  expect(textOf(container)).not.toContain('Capture signed in');
+  expect(textOf(container)).not.toContain('localhost');
 });

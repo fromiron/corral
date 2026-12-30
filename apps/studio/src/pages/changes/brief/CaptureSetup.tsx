@@ -1,0 +1,495 @@
+import { ApiError } from '@corral/client';
+import {
+  type ProofCaptureCandidate,
+  ProofCaptureOnceRequest,
+  type ProofCaptureOptions,
+  type VisualCompareBlock,
+} from '@corral/contracts';
+import { FROZEN_INSTALL_COMMAND } from '@corral/react';
+import {
+  Button,
+  Checkbox,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogTitle,
+  Input,
+  Select,
+} from '@corral/react/components';
+import { Camera } from '@corral/react/icons';
+import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { type StudioServices, useServices } from '../../../services.tsx';
+import { useModalConfirmation } from '../../../workbench/modalConfirmation.ts';
+import {
+  type CaptureFields,
+  captureIssue,
+  captureOption,
+  VisualScenarioFields,
+} from '../../../workbench/VisualScenarioFields.tsx';
+import { readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
+import { VisualCompare } from './VisualCompare.tsx';
+
+type SetupProps = {
+  sessionId: string;
+  baseTree: string;
+  headTree: string;
+  reload: () => void;
+  hasCaptures?: boolean;
+  enabled?: boolean;
+  settingsAction?: ReactNode;
+};
+type Workspaces = NonNullable<StudioServices['workspaces']>;
+type Draft = {
+  options: ProofCaptureOptions;
+  candidate: ProofCaptureCandidate;
+  edits: Partial<CaptureFields>;
+  saveAs: string | null;
+};
+type Panel =
+  | { state: 'reading' }
+  | { state: 'notice'; message: string; empty?: boolean; previous?: Draft | undefined }
+  | {
+      state: 'draft';
+      draft: Draft;
+      busy?: boolean;
+      error?: string;
+      retry?: ProofCaptureOnceRequest;
+    }
+  | { state: 'captured'; block: VisualCompareBlock; name?: string | undefined };
+
+function captureFields({ candidate, edits }: Draft): CaptureFields {
+  const { route, readiness, viewports, themes } = candidate;
+  return { route, readiness, viewports, themes, ...edits };
+}
+
+function suggestion(
+  options: ProofCaptureOptions,
+  candidate: ProofCaptureCandidate,
+  previous?: Draft,
+): Panel {
+  return {
+    state: 'draft',
+    draft: {
+      options,
+      candidate,
+      edits: previous?.edits ?? {},
+      saveAs: options.canSave ? (previous?.saveAs ?? null) : null,
+    },
+  };
+}
+
+function failure(cause: unknown, reading: boolean) {
+  if (cause instanceof ApiError) {
+    if (cause.code === 'REVISION_CONFLICT') return 'stale';
+    if (cause.code === 'REPOSITORY_TRUST_REQUIRED') return 'trustRequired';
+    if (
+      cause.code === 'CAPABILITY_DENIED' ||
+      cause.code === 'TARGET_TERMINAL' ||
+      cause.code === 'TARGET_NOT_FOUND' ||
+      cause.code === 'WORKTREE_REQUIRED' ||
+      cause.code === 'SHARED_CONFIG_READ_ONLY'
+    )
+      return 'denied';
+    if (cause.code === 'SCHEMA_INVALID') return 'invalidCapture';
+  }
+  return reading ? 'readFailed' : 'unconfirmed';
+}
+
+export function CaptureSetup(props: SetupProps) {
+  const { mode, workspaces, workspaceId } = useServices();
+  if (mode !== 'server' || !workspaces?.proofCaptureOptions || !workspaces.captureProofBriefOnce)
+    return null;
+  return (
+    <CaptureEntry
+      key={JSON.stringify([workspaceId, props.sessionId, props.baseTree, props.headTree])}
+      {...props}
+      workspaces={workspaces}
+    />
+  );
+}
+
+function CaptureEntry({
+  sessionId,
+  baseTree,
+  headTree,
+  workspaces,
+  reload,
+  hasCaptures,
+  enabled = true,
+  settingsAction,
+}: SetupProps & { workspaces: Workspaces }) {
+  const t = useTranslations('BriefCapture');
+  const missing = useTranslations('ProofBrief.unavailable');
+  const trustId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const request = useRef<AbortController | null>(null);
+  const release = useCallback(() => () => request.current?.abort(), []);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const busy = panel?.state === 'draft' && Boolean(panel.busy);
+  useModalConfirmation(Boolean(panel));
+
+  function close() {
+    request.current?.abort();
+    request.current = null;
+    setPanel(null);
+    if (panel?.state === 'draft' && panel.retry) reconcile(Boolean(panel.retry.saveAs));
+  }
+
+  async function discover() {
+    if (request.current || !enabled) return;
+    const previous = panel?.state === 'notice' ? panel.previous : undefined;
+    const controller = new AbortController();
+    request.current = controller;
+    setPanel({ state: 'reading' });
+    try {
+      const options = await workspaces.proofCaptureOptions(sessionId, controller.signal);
+      if (controller.signal.aborted) return;
+      const candidate = options.candidates[0];
+      if (options.baseTree !== baseTree || options.headTree !== headTree) {
+        setPanel({ state: 'notice', message: t('stale') });
+        reload();
+      } else if (!candidate) {
+        setPanel({ state: 'notice', message: t('noCandidates'), empty: true });
+      } else {
+        const same =
+          previous && options.copyGeneration === previous.options.copyGeneration
+            ? options.candidates.find(
+                (item) =>
+                  item.id === previous.candidate.id &&
+                  item.command === previous.candidate.command &&
+                  item.cwd === previous.candidate.cwd &&
+                  item.preparation === previous.candidate.preparation &&
+                  item.route === previous.candidate.route &&
+                  (!previous.edits.viewports ||
+                    JSON.stringify(item.viewports) ===
+                      JSON.stringify(previous.candidate.viewports)),
+              )
+            : undefined;
+        setPanel(same ? suggestion(options, same, previous) : suggestion(options, candidate));
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setPanel({ state: 'notice', message: t(failure(cause, true)), previous });
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  function reconcile(saved: boolean) {
+    if (saved) readWorkspaceAgain();
+    reload();
+  }
+
+  async function launch(draft: Draft, retry?: ProofCaptureOnceRequest) {
+    if (request.current || !enabled) return;
+    const { options, candidate, saveAs } = draft;
+    const parsed = ProofCaptureOnceRequest.safeParse(
+      retry ?? {
+        operationId: `capture_${crypto.randomUUID()}`,
+        candidateId: candidate.id,
+        fingerprint: options.fingerprint,
+        ...captureFields(draft),
+        ...(options.canSave && saveAs !== null ? { saveAs } : {}),
+      },
+    );
+    if (!parsed.success) {
+      setPanel({ state: 'draft', draft, error: t(captureIssue(parsed.error.issues[0]?.path[0])) });
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setPanel({ state: 'draft', draft, busy: true });
+    try {
+      const block = await workspaces.captureProofBriefOnce(
+        sessionId,
+        parsed.data,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const source = block.provenance;
+      if (source.kind === 'unavailable' && source.reason === 'cleanup_unconfirmed') {
+        setPanel({ state: 'notice', message: t('cleanup') });
+        return;
+      }
+      if (source.kind === 'unavailable' && source.reason !== 'source_drift') {
+        const error =
+          source.reason === 'not_run'
+            ? missing('notRun.visual')
+            : source.reason === 'readiness_failed' && parsed.data.component
+              ? t('componentNotReady', { state: parsed.data.component.state })
+              : `${missing(`reason.${source.reason}`)} ${missing(`next.${source.reason}`)}`;
+        setPanel({ state: 'draft', draft, error });
+        return;
+      }
+      if (
+        source.kind !== 'observed' ||
+        source.tree !== headTree ||
+        !block.pairs.length ||
+        block.private ||
+        block.pairs.some(
+          (pair) => pair.private || pair.baseTree !== baseTree || pair.headTree !== headTree,
+        )
+      ) {
+        setPanel({ state: 'notice', message: t('stale') });
+      } else {
+        setPanel({ state: 'captured', block, name: parsed.data.saveAs });
+      }
+      reconcile(Boolean(parsed.data.saveAs));
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      const message = failure(cause, false);
+      if (message === 'unconfirmed') {
+        setPanel({ state: 'draft', draft, error: t('retryHint'), retry: parsed.data });
+      } else if (message === 'invalidCapture')
+        setPanel({ state: 'draft', draft, error: t(message) });
+      else {
+        setPanel({
+          state: 'notice',
+          message: t(message),
+          previous: message === 'stale' ? draft : undefined,
+        });
+        if (message === 'stale') reconcile(Boolean(parsed.data.saveAs));
+        if (message === 'denied') reload();
+      }
+    } finally {
+      if (request.current === controller) request.current = null;
+    }
+  }
+
+  return (
+    <div ref={release} className="flex min-w-0 items-center">
+      <Button
+        ref={trigger}
+        variant="tertiary"
+        aria-haspopup="dialog"
+        disabled={!enabled}
+        onClick={() => void discover()}
+      >
+        <Camera aria-hidden />
+        {t(hasCaptures ? 'newCapture' : 'open')}
+      </Button>
+      {panel ? (
+        <Dialog
+          open
+          onOpenChange={(open, event) => {
+            if (open) return;
+            if (busy || (event.event instanceof KeyboardEvent && event.event.isComposing))
+              event.cancel();
+            else close();
+          }}
+        >
+          <DialogContent
+            size={panel.state === 'captured' ? 'xl' : 'lg'}
+            showCloseButton={!busy}
+            finalFocus={trigger}
+            className="overflow-hidden max-sm:w-[calc(100%-0.5rem)] max-sm:px-3 max-sm:py-4"
+          >
+            <div className="grid max-h-[calc(100dvh-5rem)] min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] text-body">
+              <DialogHeader className="pr-5">
+                <DialogTitle>{t('title')}</DialogTitle>
+                {panel.state === 'draft' ? (
+                  <DialogDescription>{t('description')}</DialogDescription>
+                ) : null}
+              </DialogHeader>
+              <DialogPanel
+                scrollFade={false}
+                className={cn('flex min-w-0 flex-col gap-3', panel.state !== 'captured' && 'pe-4')}
+                onClickCapture={(event) => {
+                  if (event.target instanceof Element && event.target.closest('a[href]')) close();
+                }}
+              >
+                {panel.state === 'reading' ? <p role="status">{t('reading')}</p> : null}
+                {panel.state === 'notice' ? (
+                  <>
+                    <p role={panel.empty ? 'status' : 'alert'}>{panel.message}</p>
+                    {settingsAction ? <div>{settingsAction}</div> : null}
+                  </>
+                ) : null}
+                {panel.state === 'draft' ? (
+                  <CaptureDraft
+                    draft={panel.draft}
+                    disabled={!enabled || busy || Boolean(panel.retry)}
+                    update={setPanel}
+                  />
+                ) : null}
+                {panel.state === 'captured' ? (
+                  <>
+                    {panel.name ? (
+                      <p role="status" className="wrap-anywhere">
+                        {t('saved', { name: panel.name })}
+                      </p>
+                    ) : null}
+                    <VisualCompare
+                      framed={false}
+                      block={panel.block}
+                      imageUrl={(captureId) =>
+                        workspaces.proofCaptureImageUrl(sessionId, captureId)
+                      }
+                    />
+                  </>
+                ) : null}
+              </DialogPanel>
+              <div className="border-t border-border-subtle">
+                {panel.state === 'draft' && panel.error ? (
+                  <p role="alert" className="mt-3 text-caption text-destructive">
+                    {panel.error}
+                  </p>
+                ) : null}
+                {busy ? (
+                  <p role="status" className="mt-3 text-caption">
+                    {t('busy')}
+                  </p>
+                ) : null}
+                {panel.state === 'draft' && !busy ? (
+                  <p id={trustId} className="mt-3 text-caption text-muted-foreground">
+                    {t('trust')}
+                  </p>
+                ) : null}
+                <DialogFooter className="mt-3 flex-wrap">
+                  {busy && panel.state === 'draft' ? (
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        request.current?.abort();
+                        request.current = null;
+                        setPanel({ state: 'notice', message: t('stopped') });
+                        reconcile(panel.draft.saveAs !== null);
+                      }}
+                    >
+                      {t('stop')}
+                    </Button>
+                  ) : (
+                    <Button
+                      variant={panel.state === 'captured' ? 'primary' : 'tertiary'}
+                      onClick={close}
+                    >
+                      {t(panel.state === 'captured' ? 'done' : 'cancel')}
+                    </Button>
+                  )}
+                  {panel.state === 'notice' ? (
+                    <Button disabled={!enabled} onClick={() => void discover()}>
+                      {t('refresh')}
+                    </Button>
+                  ) : null}
+                  {panel.state === 'draft' ? (
+                    <Button
+                      aria-describedby={busy ? undefined : trustId}
+                      disabled={
+                        !enabled ||
+                        busy ||
+                        (panel.draft.saveAs !== null && !panel.draft.saveAs.trim())
+                      }
+                      loading={busy}
+                      onClick={() => void launch(panel.draft, panel.retry)}
+                    >
+                      {t(
+                        panel.retry
+                          ? 'retryCapture'
+                          : panel.draft.saveAs === null
+                            ? 'launch'
+                            : 'launchSave',
+                      )}
+                    </Button>
+                  ) : null}
+                </DialogFooter>
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+function CaptureDraft({
+  draft,
+  disabled,
+  update,
+}: {
+  draft: Draft;
+  disabled: boolean;
+  update: (panel: Panel) => void;
+}) {
+  const t = useTranslations('BriefCapture');
+  const { options, candidate, edits, saveAs } = draft;
+  const patch = (changes: Partial<Draft>) =>
+    update({ state: 'draft', draft: { ...draft, ...changes } });
+  return (
+    <fieldset disabled={disabled} className="@container/capture flex min-w-0 flex-col gap-2">
+      {options.candidates.length > 1 ? (
+        <Select
+          label={t('candidate')}
+          value={candidate.id}
+          disabled={disabled}
+          options={options.candidates.map((item) => ({
+            value: item.id,
+            label: `${item.framework ?? t(item.source === 'registered' ? 'registered' : 'detected')} · ${item.route}`,
+            hint: (
+              <code className="whitespace-pre-wrap wrap-anywhere">
+                {item.cwd && item.cwd !== '.' ? `${item.cwd} · ` : ''}
+                {item.command}
+              </code>
+            ),
+          }))}
+          onValueChange={(id) => {
+            const next = options.candidates.find((item) => item.id === id);
+            if (next) update(suggestion(options, next));
+          }}
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-muted p-3 text-caption wrap-anywhere">
+        <span className="text-muted-foreground">
+          {[candidate.framework, t(candidate.source === 'registered' ? 'registered' : 'detected')]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        {candidate.preparation ? <code>{FROZEN_INSTALL_COMMAND}</code> : null}
+        <code className="whitespace-pre-wrap">{candidate.command}</code>
+        {candidate.cwd && candidate.cwd !== '.' ? (
+          <span>{t('location', { path: candidate.cwd })}</span>
+        ) : null}
+        <span>{candidate.port ? t('port', { port: String(candidate.port) }) : t('autoPort')}</span>
+        {candidate.source === 'registered' ? <span>{t('registeredHint')}</span> : null}
+      </div>
+      <VisualScenarioFields
+        key={candidate.id}
+        value={captureFields(draft)}
+        initialViewports={candidate.viewports}
+        relatedPath={
+          edits.route === undefined || edits.route === candidate.route
+            ? candidate.relatedPath
+            : undefined
+        }
+        disabled={disabled}
+        onChange={(changes) => patch({ edits: { ...edits, ...changes } })}
+        extraOption={
+          options.canSave ? (
+            <Checkbox
+              className={captureOption}
+              label={t('save')}
+              checked={saveAs !== null}
+              disabled={disabled}
+              onToggle={() => patch({ saveAs: saveAs === null ? '' : null })}
+            />
+          ) : null
+        }
+      />
+      {options.canSave && saveAs !== null ? (
+        <label className="flex min-w-0 flex-col gap-1">
+          {t('name')}
+          <Input
+            name="saveAs"
+            maxLength={120}
+            value={saveAs}
+            onChange={(event) => patch({ saveAs: event.target.value })}
+          />
+        </label>
+      ) : null}
+    </fieldset>
+  );
+}

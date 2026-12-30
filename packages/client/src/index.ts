@@ -2868,7 +2868,30 @@ export type BriefScenarioView = Pick<
   'scenarioId' | 'revision' | 'name'
 >;
 
+export interface BriefLine {
+  line: number;
+  text: string;
+}
+
+export interface BriefExcerpt {
+  path: string;
+  before: BriefLine[];
+  after: BriefLine[];
+  partial: boolean;
+}
+
+export interface BriefPresentation {
+  excerpts: BriefExcerpt[];
+  sources: (BriefLine & { path: string; side: 'base' | 'head' })[];
+  provisional: boolean;
+  combined?: true;
+  ownerUnconfirmed?: true;
+  run?: { runId: string; status: import('@corral/contracts').RunStatus; matches: boolean };
+}
+
 export interface ProofBriefDetails {
+  target?: WorkspaceTarget;
+  presentation?: BriefPresentation;
   workingHead: string | null;
   reports: BriefReportView[];
   scenarios: BriefScenarioView[];
@@ -3430,12 +3453,13 @@ export class WorkspacesApi {
   proofBrief(
     sessionId: string,
     locale?: import('@corral/contracts').ReviewGuideLocale,
-    options?: { readOnly: true; includeDetails?: true },
+    options?: { readOnly: true; includeDetails?: true; runId?: string },
   ): Promise<import('@corral/contracts').ProofBriefView & { details?: ProofBriefDetails }> {
     const query = new URLSearchParams();
     if (locale) query.set('locale', locale);
     if (options?.readOnly) query.set('readOnly', 'true');
     if (options?.includeDetails) query.set('includeDetails', 'true');
+    if (options?.runId !== undefined) query.set('runId', options.runId);
     return this.send(`${this.s(sessionId)}/proof-brief` + (query.size ? '?' + query : ''));
   }
   generateReviewGuide(
@@ -3459,16 +3483,34 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide/file?${query}`,
     );
   }
+  proofCaptureOptions(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').ProofCaptureOptions> {
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-options`, { signal });
+  }
+  captureProofBriefOnce(
+    sessionId: string,
+    input: import('@corral/contracts').ProofCaptureOnceRequest,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').VisualCompareBlock> {
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-once`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,
     operationId?: string,
     authState?: import('@corral/contracts').ProofCaptureRequest['authState'],
+    signal?: AbortSignal,
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
-      scenarioId,
-      operationId,
-      authState,
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture`, {
+      method: 'POST',
+      body: JSON.stringify({ scenarioId, operationId, authState }),
+      signal,
     });
   }
   forgetProofSignIn(sessionId: string, scenarioId: string, profileId: string): Promise<void> {

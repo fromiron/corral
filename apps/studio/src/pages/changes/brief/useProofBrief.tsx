@@ -11,12 +11,13 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
-import { useBriefAnchor } from '../../../workbench/briefAnchor.ts';
+import { briefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import { type PreparedReader, useBriefReading } from '../../../workbench/briefReading.ts';
 import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { readSessionReviewAgain, readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
+import { CaptureSetup } from './CaptureSetup.tsx';
 import type { GuideActions } from './ReviewGuideSection.tsx';
 
 export function recordedCriteria(saved: RunResultBundle['criteria']) {
@@ -209,6 +210,7 @@ export function useProofBrief({
     tick: number;
     copyChanged: string | undefined;
     guide: ReviewGuideView;
+    focus: GuideActions['focusGenerated'];
   } | null>(null);
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
@@ -221,7 +223,7 @@ export function useProofBrief({
     copyChanged,
     enabled,
     attempt,
-    { withDetails: readOnly, prepared },
+    { withDetails: true, prepared },
   );
   const tick = attempt + review;
   const brief = read.value ?? null;
@@ -232,23 +234,34 @@ export function useProofBrief({
     current?.headTree,
     current?.reviewComparison?.copyGeneration,
   ]);
-  const details = useReading(basis, `${version}:${inline}:${readOnly}`, () =>
-    !readOnly && current
-      ? loadBriefDetails(services, session, current, inline)
-      : Promise.resolve(null),
-  );
+  const details = useReading(basis, `${version}:${inline}:${readOnly}`, async () => {
+    if (readOnly || !current) return null;
+    if (!current.details) return loadBriefDetails(services, session, current, inline);
+    if (inline) return null;
+    const runs = await services.transport.listRuns().catch(() => null);
+    const mine = (runs ?? [])
+      .filter((run) => run.sessionId === session.sessionId)
+      .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
+    return {
+      active: !runs || mine.some((run) => !TERMINAL_RUN_STATUSES.has(run.status)),
+      latest: mine.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId,
+      order: mine.map((run) => run.runId),
+    };
+  });
   const loaded: Loaded | null | undefined =
-    readOnly && brief
+    brief && (readOnly || brief.details)
       ? {
           files: brief.details?.files ?? null,
           workingHead: brief.details?.workingHead ?? null,
           scenarios: brief.details?.scenarios ?? [],
           reports: new Map(brief.details?.reports.map((report) => [report.verificationId, report])),
-          active: true,
-          latest: undefined,
-          order: [],
+          active: brief.details?.presentation?.provisional || (details.value?.active ?? !inline),
+          latest: details.value?.latest,
+          order: details.value?.order ?? [],
         }
-      : details.value;
+      : details.value && 'reports' in details.value
+        ? details.value
+        : null;
   const eligible = Boolean(
     current &&
       loaded &&
@@ -306,7 +319,11 @@ export function useProofBrief({
           reload: again,
           prRefresh,
           ready: read.state === 'ready',
-          generate: async (scope) => {
+          focusGenerated:
+            generatedGuide && generatedGuide.guide.guideId === displayedBrief?.reviewGuide?.guideId
+              ? generatedGuide.focus
+              : undefined,
+          generate: async (scope, origin) => {
             const baseTree = scope === 'since_read' ? since?.baseTree : brief.baseTree;
             if (!baseTree) return;
             try {
@@ -317,7 +334,11 @@ export function useProofBrief({
                   ? { expected: { baseTree, headTree: brief.headTree, copyGeneration } }
                   : {}),
               });
-              setGeneratedGuide({ workspaces, tick: tick + 1, copyChanged, guide });
+              const focus =
+                origin && document.activeElement === origin && scope === 'session'
+                  ? briefAnchor(tick + 1, 'guide').reveal
+                  : undefined;
+              setGeneratedGuide({ workspaces, tick: tick + 1, copyChanged, guide, focus });
             } catch (error) {
               again();
               throw error;
@@ -347,6 +368,17 @@ export function useProofBrief({
               : undefined,
         }
       : undefined;
+  const actionable = !readOnly && current && !session.archivedAt && services.mode === 'server';
+  const settings = actionable ? (
+    <Button
+      variant="ghost"
+      size="compact"
+      className="text-foreground"
+      render={<Link {...navigation.link('project', session.projectId, 'row:preview-services')} />}
+    >
+      {tk('openProjectTools')}
+    </Button>
+  ) : undefined;
   return {
     read,
     again,
@@ -359,8 +391,9 @@ export function useProofBrief({
     imageUrl: (captureId: string) =>
       workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? '',
     onCapture:
-      !readOnly && current && brief
+      actionable && brief
         ? async (scenarioId: string, profileId?: string) => {
+            if (profileId && (brief.reviewComparison || session.reviewPrOrigin)) return;
             const result = profileId
               ? await workspaces?.captureProofBrief(session.sessionId, scenarioId, undefined, {
                   profileId,
@@ -373,22 +406,29 @@ export function useProofBrief({
           }
         : undefined,
     onForget:
-      !readOnly && current && workspaces
+      actionable && workspaces && !brief?.reviewComparison && !session.reviewPrOrigin
         ? async (scenarioId: string, profileId: string) => {
             await workspaces.forgetProofSignIn(session.sessionId, scenarioId, profileId);
             again();
           }
         : undefined,
-    setupAction:
-      !readOnly && current && services.mode === 'server' ? (
-        <Button
-          variant="ghost"
-          size="compact"
-          render={<Link {...navigation.link('project', session.projectId)} />}
-        >
-          {tk('openProjectTools')}
-        </Button>
-      ) : undefined,
+    setupAction: settings,
+    captureSetup:
+      !readOnly &&
+      !session.archivedAt &&
+      services.mode === 'server' &&
+      brief &&
+      brief.baseTree !== brief.headTree ? (
+        <CaptureSetup
+          sessionId={session.sessionId}
+          hasCaptures={brief.visualCompare.pairs.length > 0}
+          baseTree={brief.baseTree}
+          headTree={brief.headTree}
+          reload={again}
+          enabled={Boolean(actionable)}
+          settingsAction={settings}
+        />
+      ) : null,
   };
 }
 

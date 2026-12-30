@@ -15,7 +15,7 @@ import {
 } from '@corral/react/components';
 import { CircleAlert, CircleCheck, TriangleAlert, Undo2 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useCallback, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
@@ -41,7 +41,16 @@ import { readWorkspaceAgain } from './workspaceEvents.ts';
 
 export type RunNumber = (runId: string) => number | undefined;
 
-type ActionRef = (node: HTMLElement | null) => void;
+export type ApplyVariant = 'primary' | 'secondary';
+type ReportVariant = (variant: ApplyVariant | null) => void;
+
+function useApplyButton(variant: ApplyVariant, report: ReportVariant | undefined) {
+  const ref = useCallback(
+    (node: HTMLButtonElement | null) => report?.(node ? variant : null),
+    [report, variant],
+  );
+  return { variant, ref };
+}
 
 interface ReviewedCopy {
   tree: string | null;
@@ -69,21 +78,16 @@ export function FilePath({ path, className }: { path: string; className?: string
 
 function PendingApply({
   slot,
-  actionRef,
+  onActionVariant,
 }: {
   slot: HTMLElement | null | undefined;
-  actionRef: ActionRef | undefined;
+  onActionVariant: ReportVariant | undefined;
 }) {
   const t = useTranslations('ReviewBar');
+  const button = useApplyButton('secondary', onActionVariant);
   return slot
     ? createPortal(
-        <Button
-          ref={actionRef}
-          variant="secondary"
-          type="button"
-          disabled
-          className="pointer-coarse:min-h-11"
-        >
+        <Button {...button} type="button" disabled className="pointer-coarse:min-h-11">
           {t('applyPending')}
         </Button>,
         slot,
@@ -104,10 +108,10 @@ export function RunApply({
   quiet = false,
   silent = false,
   actionSlot,
-  actionRef,
+  onActionVariant,
 }: {
   actionSlot?: HTMLElement | null | undefined;
-  actionRef?: ActionRef | undefined;
+  onActionVariant?: ReportVariant | undefined;
   sessionId: string;
   runId: string | undefined;
   integrations: readonly ApplyRow[];
@@ -278,14 +282,14 @@ export function RunApply({
         </p>
       ) : null}
       {plan.state === 'loading' && !value ? (
-        <PendingApply slot={actionSlot} actionRef={actionRef} />
+        <PendingApply slot={actionSlot} onActionVariant={onActionVariant} />
       ) : null}
       {unconfirmed || applying || settling ? null : value && view ? (
         <Plan
           view={view}
           bare={rows.length === 0 && !silent && actionSlot === undefined}
           actionSlot={actionSlot}
-          actionRef={actionRef}
+          onActionVariant={onActionVariant}
           quiet={quiet}
           disabled={busy || mismatch || refreshing}
           held={held}
@@ -324,7 +328,7 @@ export function WorktreeApply({
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;
-  actionRef?: ActionRef | undefined;
+  onActionVariant?: ReportVariant | undefined;
   listed?: readonly string[] | undefined;
   sessionId: string;
   held: boolean;
@@ -362,7 +366,7 @@ export function LatestRunApply({
   quiet?: boolean;
   silent?: boolean;
   actionSlot?: HTMLElement | null | undefined;
-  actionRef?: ActionRef | undefined;
+  onActionVariant?: ReportVariant | undefined;
   listed?: readonly string[] | undefined;
   sessionId: string;
   runId: string;
@@ -392,7 +396,7 @@ export function LatestRunApply({
         {t('readFailed')}
       </p>
     ) : (
-      <PendingApply slot={tone.actionSlot} actionRef={tone.actionRef} />
+      <PendingApply slot={tone.actionSlot} onActionVariant={tone.onActionVariant} />
     );
   return bundle.source === 'worktree' ? (
     <div className="flex min-w-0 flex-col text-caption empty:hidden">
@@ -428,11 +432,11 @@ function Plan({
   runNumber,
   listed,
   actionSlot,
-  actionRef,
+  onActionVariant,
   onApply,
 }: {
   actionSlot: HTMLElement | null | undefined;
-  actionRef: ActionRef | undefined;
+  onActionVariant: ReportVariant | undefined;
   view: PlanView;
   bare: boolean;
   quiet: boolean;
@@ -444,6 +448,7 @@ function Plan({
 }) {
   const t = useTranslations('RunResult');
   const tb = useTranslations('ReviewBar');
+  const button = useApplyButton(quiet ? 'secondary' : 'primary', onActionVariant);
   const [ownOpen, setOwnOpen] = useState(false);
   const ownId = useId();
   const plain = [...view.foreign, ...view.own];
@@ -462,8 +467,7 @@ function Plan({
     ) : null;
   const apply = (
     <Button
-      ref={actionRef}
-      variant={quiet ? 'secondary' : 'primary'}
+      {...button}
       type="button"
       data-testid="apply-original"
       disabled={disabled || held}

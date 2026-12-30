@@ -782,3 +782,272 @@ it('suppresses outdated check commands and fingerprints when automatic refresh f
   expect(row.textContent).toContain('node --help');
   expect(row.textContent).toContain('8'.repeat(64));
 });
+
+const previewProject = (): ProjectToolConfigRevision => {
+  const home = {
+    scenarioId: 'home',
+    name: 'Home',
+    revision: 4,
+    serviceCommandId: 'web',
+    route: '/',
+    readiness: { kind: 'text' as const, value: 'Welcome', timeoutMs: 5500 },
+    fixtureNote: 'Seeded home',
+    viewports: [{ label: 'small', width: 350, height: 800 }],
+    themes: ['dark' as const],
+  };
+  return {
+    ...toolConfig([languageServer]),
+    checks: [{ id: 'check', name: 'Unit', argv: ['pnpm', 'test'], timeoutMs: 5000 }],
+    allowedSecretEnvVars: ['TOKEN'],
+    previewServices: [
+      { id: 'web', command: 'pnpm dev', cwd: 'apps/site', timeoutMs: 45000, shellId: 'bash' },
+      { id: 'docs', command: 'pnpm docs' },
+    ],
+    visualScenarios: [
+      home,
+      { ...home, scenarioId: 'about', name: 'About', revision: 1, route: '/about' },
+      { ...home, scenarioId: 'docs', name: 'Docs', serviceCommandId: 'docs', revision: 9 },
+    ],
+  };
+};
+
+function previewSave(config: ProjectToolConfigRevision) {
+  return vi.fn(async (_project: string, _revision: number, next: ProjectToolConfig) => ({
+    ...config,
+    ...next,
+    revision: config.revision + 1,
+  }));
+}
+
+async function expandPreview(container: Element, group: string, index = 0) {
+  const row = container.querySelectorAll(`[data-settings-row="${group}"] li`)[index];
+  const toggle = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
+  assert(row && toggle, group);
+  await act(async () => toggle.click());
+  return row;
+}
+
+function previewDialog() {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog, 'Expected a preview settings dialog');
+  return dialog;
+}
+
+it('changes the preview command and only advances the scenarios that rely on it', async () => {
+  const config = previewProject();
+  const saveProjectTools = previewSave(config);
+  const { container } = await show(config, { saveProjectTools });
+  const row = await expandPreview(container, 'preview-services');
+  expect(buttonNamed(row, 'BriefCapture.removeService')?.getAttribute('aria-disabled')).toBe(
+    'true',
+  );
+  await clickNamed(row, 'BriefCapture.editService');
+  await fill(previewDialog(), 'BriefCapture.command', 'pnpm dev:site');
+  await clickNamed(previewDialog(), 'BriefCapture.saveService');
+  expect(saveProjectTools).toHaveBeenCalledExactlyOnceWith('project', 3, {
+    checks: config.checks,
+    lspServers: config.lspServers,
+    allowedSecretEnvVars: config.allowedSecretEnvVars,
+    mcpServers: [],
+    deployments: [],
+    previewServices: [
+      { ...config.previewServices?.[0], command: 'pnpm dev:site' },
+      config.previewServices?.[1],
+    ],
+    visualScenarios: config.visualScenarios?.map((scenario) =>
+      scenario.serviceCommandId === 'web'
+        ? { ...scenario, revision: scenario.revision + 1 }
+        : scenario,
+    ),
+  });
+});
+
+it('validates scenario routes, preserves custom variants and refuses a stale draft', async () => {
+  const config = previewProject();
+  const saveProjectTools = previewSave(config);
+  const { container, render } = await show(config, { saveProjectTools });
+  const row = await expandPreview(container, 'visual-scenarios');
+  await clickNamed(row, 'BriefCapture.editScenario');
+  await fill(previewDialog(), 'BriefCapture.route', '//elsewhere');
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(saveProjectTools).not.toHaveBeenCalled();
+  expect(previewDialog().querySelector('[role=alert]')?.textContent).toContain(
+    'BriefCapture.invalidRoute',
+  );
+  await fill(previewDialog(), 'BriefCapture.route', '/products');
+  await render({ ...config, revision: 5 });
+  expect(previewDialog().querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe(
+    '/products',
+  );
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(saveProjectTools).not.toHaveBeenCalled();
+  expect(previewDialog().querySelector('[role=alert]')?.textContent).toContain(
+    'BriefCapture.settingsChanged',
+  );
+});
+
+it('updates a scenario in place without replacing its custom dimensions, fixture, service or sibling', async () => {
+  const config = previewProject();
+  const saveProjectTools = previewSave(config);
+  const { container } = await show(config, { saveProjectTools });
+  const row = await expandPreview(container, 'visual-scenarios');
+  await clickNamed(row, 'BriefCapture.editScenario');
+  await fill(previewDialog(), 'BriefCapture.route', '/shop');
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(saveProjectTools).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    3,
+    expect.objectContaining({
+      previewServices: config.previewServices,
+      visualScenarios: [
+        { ...config.visualScenarios?.[0], route: '/shop', revision: 5 },
+        ...(config.visualScenarios ?? []).slice(1),
+      ],
+    }),
+  );
+});
+
+it('identifies saved components in the collapsed scenario list and retains their timing on rename', async () => {
+  const config = previewProject();
+  const scenario = config.visualScenarios?.[0];
+  assert(scenario);
+  scenario.component = { selector: '#basket', state: 'focus' };
+  const saveProjectTools = previewSave(config);
+  const { container } = await show(config, { saveProjectTools });
+  const closed = container.querySelector('[data-settings-row="visual-scenarios"] li');
+  assert(closed);
+  const summary = [...closed.querySelectorAll('span')]
+    .filter((span) => !span.closest('[inert]'))
+    .map((span) => span.textContent)
+    .join(' ');
+  expect(summary).toContain('Home');
+  expect(summary).toContain('BriefCapture.componentTitle');
+  expect(summary).not.toContain('#basket');
+  const row = await expandPreview(container, 'visual-scenarios');
+  await clickNamed(row, 'BriefCapture.editScenario');
+  const timing = [...previewDialog().querySelectorAll('button')].find((button) =>
+    button.textContent.startsWith('BriefCapture.timing'),
+  );
+  assert(timing);
+  expect(timing.getAttribute('aria-expanded')).toBe('false');
+  expect(timing.getAttribute('aria-label') ?? timing.textContent).toContain(
+    'BriefCapture.timingText',
+  );
+  expect(previewDialog().querySelector<HTMLInputElement>('input[name="selector"]')?.value).toBe(
+    '#basket',
+  );
+  await fill(previewDialog(), 'BriefCapture.name', 'Basket');
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(saveProjectTools.mock.calls[0]?.[2].visualScenarios?.[0]).toEqual({
+    ...scenario,
+    name: 'Basket',
+    revision: scenario.revision + 1,
+  });
+});
+
+it('removes only a confirmed scenario and keeps services available for reuse', async () => {
+  const config = previewProject();
+  const saveProjectTools = previewSave(config);
+  const { container } = await show(config, { saveProjectTools });
+  const row = await expandPreview(container, 'visual-scenarios');
+  await clickNamed(row, 'BriefCapture.removeScenario');
+  await clickNamed(previewDialog(), 'BriefCapture.cancel');
+  expect(saveProjectTools).not.toHaveBeenCalled();
+  await clickNamed(row, 'BriefCapture.removeScenario');
+  await clickNamed(previewDialog(), 'BriefCapture.removeScenario');
+  expect(saveProjectTools).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    3,
+    expect.objectContaining({
+      previewServices: config.previewServices,
+      visualScenarios: config.visualScenarios?.slice(1),
+    }),
+  );
+});
+
+it('registers and removes a preview service without running the command', async () => {
+  const config = toolConfig([]);
+  const saveProjectTools = previewSave(config);
+  const { container, render } = await show(config, { saveProjectTools });
+  expect(buttonNamed(container, 'BriefCapture.addScenario')?.disabled).toBe(true);
+  await clickNamed(container, 'BriefCapture.addService');
+  await fill(previewDialog(), 'BriefCapture.serviceId', 'web');
+  await fill(previewDialog(), 'BriefCapture.command', 'pnpm dev');
+  expect(saveProjectTools).not.toHaveBeenCalled();
+  await clickNamed(previewDialog(), 'BriefCapture.saveService');
+  expect(saveProjectTools).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    3,
+    expect.objectContaining({
+      previewServices: [{ id: 'web', command: 'pnpm dev' }],
+    }),
+  );
+  const result = saveProjectTools.mock.results[0];
+  assert(result?.type === 'return');
+  await render(await result.value);
+  const row = await expandPreview(container, 'preview-services');
+  await clickNamed(row, 'BriefCapture.removeService');
+  await clickNamed(previewDialog(), 'BriefCapture.removeService');
+  expect(saveProjectTools).toHaveBeenLastCalledWith(
+    'project',
+    4,
+    expect.objectContaining({ previewServices: [] }),
+  );
+});
+
+it('creates a scenario for a registered preview and keeps a rejected draft editable', async () => {
+  const config = { ...toolConfig([]), previewServices: [{ id: 'web', command: 'pnpm dev' }] };
+  const saveProjectTools = previewSave(config);
+  const { container } = await show(config, { saveProjectTools });
+  await clickNamed(container, 'BriefCapture.addScenario');
+  await fill(previewDialog(), 'BriefCapture.name', 'Checkout');
+  await fill(previewDialog(), 'BriefCapture.route', '/checkout');
+  saveProjectTools.mockRejectedValueOnce(new ApiError(400, 'SCHEMA_INVALID', 'Invalid'));
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(previewDialog().querySelector('[role=alert]')).not.toBeNull();
+  expect(previewDialog().querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe(
+    '/checkout',
+  );
+  await fill(previewDialog(), 'BriefCapture.route', '/check');
+  await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+  expect(saveProjectTools).toHaveBeenLastCalledWith(
+    'project',
+    3,
+    expect.objectContaining({
+      previewServices: config.previewServices,
+      visualScenarios: [
+        expect.objectContaining({
+          name: 'Checkout',
+          scenarioId: expect.stringMatching(/^[a-zA-Z]/),
+          serviceCommandId: 'web',
+          revision: 1,
+          route: '/check',
+        }),
+      ],
+    }),
+  );
+});
+
+it('reads back preview settings after a lost save reply and blocks a duplicate write', async () => {
+  const { root, container } = mount();
+  let config = previewProject();
+  const saveProjectTools = vi.fn(
+    async (_project: string, _revision: number, next: ProjectToolConfig) => {
+      config = { ...config, ...next, revision: config.revision + 1 };
+      throw new TypeError('Lost reply');
+    },
+  );
+  services.current = {
+    mode: 'server',
+    harnesses: { projectTools: async () => config, saveProjectTools },
+  };
+  await act(async () => root.render(<WorkspaceToolSettings projectId="project" />));
+  const row = await expandPreview(container, 'preview-services');
+  await clickNamed(row, 'BriefCapture.editService');
+  await fill(previewDialog(), 'BriefCapture.command', 'pnpm dev:new');
+  await clickNamed(previewDialog(), 'BriefCapture.saveService');
+  expect(row.textContent).toContain('pnpm dev:new');
+  expect(buttonNamed(previewDialog(), 'BriefCapture.saveService')?.disabled).toBe(true);
+  await clickNamed(previewDialog(), 'BriefCapture.saveService');
+  expect(saveProjectTools).toHaveBeenCalledOnce();
+});

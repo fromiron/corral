@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
+async function fixture(reviewGuideModel: CallModel, initialEnv?: string, initialFile = '.env') {
   const root = await mkdtemp(join(tmpdir(), 'corral-review-guide-'));
   cleanups.push(() => rm(root, { force: true, recursive: true }));
   const original = join(root, 'original');
@@ -27,8 +27,8 @@ async function fixture(reviewGuideModel: CallModel, initialEnv?: string) {
   await writeFile(join(original, 'removed.txt'), 'removed\n');
   await gitText(original, ['add', '.']);
   if (initialEnv !== undefined) {
-    await writeFile(join(original, '.env'), initialEnv);
-    await gitText(original, ['add', '-f', '--', '.env']);
+    await writeFile(join(original, initialFile), initialEnv);
+    await gitText(original, ['add', '-f', '--', initialFile]);
   }
   await gitText(original, [
     '-c',
@@ -146,6 +146,95 @@ const stop = {
   endLine: 2,
 };
 const answer = (title = stop.title) => JSON.stringify({ stops: [{ ...stop, title }] });
+
+it('shows a local before and after without setup, never retaining text after a revert', async () => {
+  const model = vi.fn<CallModel>();
+  const { sessionId, workspaces, copy } = await fixture(model, 'PRIVATE_KEY=synthetic-first\n');
+  const read = () =>
+    workspaces.proofBrief(sessionId, 'en', { readOnly: true, includeDetails: true });
+  await writeFile(join(copy, 'removed.txt'), 'restored\n');
+  await writeFile(join(copy, '.env'), 'PRIVATE_KEY=synthetic-second\n');
+  await symlink('removed.txt', join(copy, 'shortcut'));
+  await writeFile(join(copy, 'photo.png'), Buffer.from([255, 0, 1]));
+  const first = await read();
+  expect(first.details?.presentation?.excerpts).toEqual([
+    {
+      path: 'removed.txt',
+      before: [{ line: 1, text: 'removed' }],
+      after: [{ line: 1, text: 'restored' }],
+      partial: false,
+    },
+  ]);
+  expect(JSON.stringify(first)).not.toContain('synthetic-');
+  expect(JSON.stringify(publicProof(first))).not.toContain('restored');
+  const next = await read();
+  expect(next.details?.presentation).toEqual(first.details?.presentation);
+  await writeFile(join(copy, 'removed.txt'), 'removed\n');
+  const reverted = await read();
+  expect(reverted.headTree).not.toBe(first.headTree);
+  expect(reverted.details?.presentation?.excerpts).toEqual([]);
+  expect(model).not.toHaveBeenCalled();
+});
+
+it('shows the changed behavior before imports and keeps the exact line on each side', async () => {
+  const imports = "import { read } from 'reader';\n";
+  const changed = "import { read } from 'cache';\n";
+  const body = '\nexport function timeout() {\n  return 500;\n}\n';
+  const { sessionId, workspaces, copy } = await fixture(vi.fn(), imports + body, 'timeout.ts');
+  const read = async () =>
+    (await workspaces.proofBrief(sessionId, 'ko', { readOnly: true, includeDetails: true })).details
+      ?.presentation?.excerpts;
+  await writeFile(join(copy, 'timeout.ts'), changed + body.replace('500', '1500'));
+  await writeFile(
+    join(copy, 'cache.ts'),
+    "import {\n  fetchValue,\n} from './source';\nconst db = import('./driver');\n\nexport function read() {\n  return fetchValue(db);\n}\n",
+  );
+  expect(await read()).toMatchObject([
+    {
+      path: 'timeout.ts',
+      before: [{ line: 4, text: '  return 500;' }],
+      after: [{ line: 4, text: '  return 1500;' }],
+      partial: true,
+    },
+    {
+      path: 'cache.ts',
+      before: [],
+      after: [
+        { line: 6, text: 'export function read() {' },
+        { line: 7, text: '  return fetchValue(db);' },
+        { line: 8, text: '}' },
+      ],
+      partial: true,
+    },
+  ]);
+  await writeFile(join(copy, 'timeout.ts'), changed + body);
+  expect((await read())?.[0]).toEqual({
+    path: 'timeout.ts',
+    before: [{ line: 1, text: imports.trim() }],
+    after: [{ line: 1, text: changed.trim() }],
+    partial: false,
+  });
+});
+
+it('keeps the correct sides for multibyte paths and omits unreadable or oversized source text', async () => {
+  const name = '가격 계산.ts';
+  const tail = 'x'.repeat(1024 * 1024 - 100) + '\n';
+  const { sessionId, workspaces, copy } = await fixture(vi.fn(), '할인 전\n' + tail, name);
+  await writeFile(join(copy, name), '할인 후\n' + tail);
+  await unlink(join(copy, 'removed.txt'));
+  await writeFile(join(copy, 'new file.ts'), '신규 항목\n');
+  await writeFile(join(copy, 'invalid.ts'), Buffer.from([0xff, 0xfe, 0x0a]));
+  const read = async () =>
+    (await workspaces.proofBrief(sessionId, 'ko', { readOnly: true, includeDetails: true })).details
+      ?.presentation?.excerpts;
+  expect(await read()).toMatchObject([
+    { path: name, before: [{ text: '할인 전' }], after: [{ text: '할인 후' }] },
+    { path: 'new file.ts', before: [], after: [{ text: '신규 항목' }] },
+    { path: 'removed.txt', before: [{ text: 'removed' }], after: [] },
+  ]);
+  await writeFile(join(copy, name), '비고'.repeat(40) + '\n' + tail);
+  expect((await read())?.map((row) => row.path)).not.toContain(name);
+});
 
 it('projects dirty files without changing Git objects, public export history or the read pin', async () => {
   const model = vi.fn<CallModel>().mockResolvedValue(answer());
@@ -617,6 +706,206 @@ it('refuses generation for archived sessions and preserves the last guide when a
   }
 });
 
+it('grounds the guide on changed rows and opens deleted source only on its pinned side', async () => {
+  const previous = 'keep\nold\nend\n';
+  const next = 'keep\nnew\ninsert\nend\n';
+  const changed = { ...stop, filePath: 'route.ts', startLine: 2, endLine: 3 };
+  const before = { nodeId: 'dispatch', path: 'route.ts', side: 'base', line: 2 };
+  const after = { ...before, side: 'head', line: 3 };
+  const deleted = { nodeId: 'old', path: 'removed.txt', side: 'base', line: 1 };
+  const model = vi.fn<CallModel>().mockResolvedValue(
+    JSON.stringify({
+      stops: [
+        { ...changed, startLine: 1, endLine: 1 },
+        { ...changed, startLine: 2, endLine: 4 },
+        changed,
+      ],
+      diagram: {
+        kind: 'diagram_diff',
+        view: 'flow',
+        title: 'Dispatch',
+        explanation: 'Split dispatch.',
+        impact: 'Legacy calls now use the default.',
+        nodes: [
+          { nodeId: 'dispatch', beforeLabel: 'Send', label: 'Dispatch', change: 'changed' },
+          { nodeId: 'old', label: 'Legacy', change: 'removed' },
+          { nodeId: 'end', label: 'Done', change: 'unchanged' },
+        ],
+        edges: [
+          { from: 'dispatch', to: 'old', label: 'Legacy', change: 'removed' },
+          { from: 'dispatch', to: 'end', beforeLabel: 'New', label: 'Always', change: 'changed' },
+          { from: 'dispatch', to: 'missing', label: 'Invalid', change: 'added' },
+        ],
+        fileBindings: [
+          before,
+          after,
+          deleted,
+          deleted,
+          { ...after, line: 1 },
+          { ...after, line: undefined },
+          { ...deleted, side: 'head' },
+          { ...before, nodeId: 'unlisted' },
+          { ...before, line: 3 },
+        ],
+      },
+    }),
+  );
+  const { workspaces, sessionId, copy, baseTree } = await fixture(model, previous, 'route.ts');
+  await writeFile(join(copy, 'route.ts'), next);
+  await unlink(join(copy, 'removed.txt'));
+  const guide = await workspaces.generateReviewGuide(sessionId);
+  expect(guide.stops).toEqual([changed]);
+  expect(guide.coverage).toEqual({ totalFiles: 2, coveredFiles: 2, uncoveredFiles: [] });
+  expect(guide.diagram).toMatchObject({
+    view: 'flow',
+    explanation: 'Split dispatch.',
+    impact: 'Legacy calls now use the default.',
+    nodes: [{ nodeId: 'node_1', beforeLabel: 'Send' }, { nodeId: 'node_2' }, { nodeId: 'node_3' }],
+    edges: [
+      { from: 'node_1', to: 'node_2', label: 'Legacy', change: 'removed' },
+      { from: 'node_1', to: 'node_3', label: 'Always', beforeLabel: 'New', change: 'changed' },
+    ],
+    fileBindings: [
+      { ...before, nodeId: 'node_1' },
+      { ...after, nodeId: 'node_1' },
+      { ...deleted, nodeId: 'node_2' },
+    ],
+  });
+  await writeFile(join(copy, 'route.ts'), 'other\n');
+  await writeFile(join(copy, 'removed.txt'), 'reused\n');
+  const source = (path: string, side: 'head' | 'base', line: number) =>
+    workspaces.reviewGuideFile(sessionId, {
+      path,
+      side,
+      line,
+      endLine: line,
+      guideId: guide.guideId,
+      headTree: guide.comparison.headTree,
+    });
+  await expect(source('removed.txt', 'base', 1)).resolves.toMatchObject({
+    text: 'removed\n',
+    baseTree,
+    side: 'base',
+  });
+  await expect(source('route.ts', 'base', 2)).resolves.toMatchObject({ text: previous });
+  await expect(source('route.ts', 'head', 3)).resolves.toMatchObject({ text: next });
+  for (const [path, side, line] of [
+    ['removed.txt', 'head', 1],
+    ['route.ts', 'head', 2],
+    ['route.ts', 'base', 3],
+  ] as const)
+    await expect(source(path, side, line)).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  expect(model).toHaveBeenCalledOnce();
+});
+
+it('keeps a useful guide without a new comparison based only on ambiguous or unchanged lines', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(
+    JSON.stringify({
+      summary: 'Route requests after validation.',
+      stops: [{ ...stop, startLine: 2 }],
+      diagram: {
+        kind: 'diagram_diff',
+        title: 'Unverified branches',
+        view: 'flow',
+        nodes: [
+          { nodeId: 'start', label: 'Start', change: 'unchanged' },
+          { nodeId: 'next', label: 'Send', change: 'changed' },
+          { nodeId: 'next', label: 'Skip', change: 'added' },
+        ],
+        edges: [{ from: 'start', to: 'next', change: 'added' }],
+        fileBindings: [
+          { nodeId: 'start', path: 'route.ts', line: 1 },
+          { nodeId: 'next', path: 'route.ts', line: 2 },
+        ],
+      },
+    }),
+  );
+  const { workspaces, sessionId, copy } = await fixture(model, 'same\nbefore\n', 'route.ts');
+  await writeFile(join(copy, 'route.ts'), 'same\nafter\n');
+  const view = await workspaces.generateReviewGuide(sessionId);
+  expect(view.diagram).toBeUndefined();
+  expect(view.summary).toBe('Route requests after validation.');
+  expect(view.stops).toEqual([{ ...stop, startLine: 2 }]);
+});
+
+it('retains context stops for legacy diagrams while restricting each file binding to a changed row', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(
+    JSON.stringify({
+      stops: [
+        { ...stop, endLine: 1 },
+        { ...stop, filePath: 'removed.txt', endLine: 1 },
+      ],
+      diagram: {
+        kind: 'diagram_diff',
+        title: 'Changed dispatch',
+        nodes: [{ nodeId: 'n', label: 'Route', change: 'changed' }],
+        edges: [],
+        fileBindings: [
+          { nodeId: 'n', path: 'route.ts', line: 1 },
+          { nodeId: 'n', path: 'route.ts', line: 2 },
+        ],
+      },
+    }),
+  );
+  const { workspaces, sessionId, copy } = await fixture(model, 'same\nbefore\n', 'route.ts');
+  await writeFile(join(copy, 'route.ts'), 'same\nafter\n');
+  const view = await workspaces.generateReviewGuide(sessionId);
+  expect(view.stops).toEqual([{ ...stop, endLine: 1 }]);
+  expect(view.diagram?.fileBindings).toMatchObject([{ path: 'route.ts', line: 2 }]);
+});
+
+it('keeps old guide context on a changed path and removes unverified links without rewriting the saved guide', async () => {
+  const model = vi.fn<CallModel>().mockResolvedValue(answer());
+  const { workspaces, sessionId, copy, withDb, stored } = await fixture(
+    model,
+    'same\nbefore\n',
+    'route.ts',
+  );
+  await writeFile(join(copy, 'route.ts'), 'same\nafter\n');
+  const saved = await workspaces.generateReviewGuide(sessionId);
+  const legacy = JSON.stringify({
+    ...saved,
+    anchorPolicy: undefined,
+    stops: [
+      { ...stop, endLine: 1 },
+      { ...stop, filePath: 'removed.txt', endLine: 1 },
+    ],
+    diagram: {
+      kind: 'diagram_diff',
+      title: 'Old route',
+      nodes: [{ nodeId: 'n', label: 'Route', change: 'changed' }],
+      edges: [],
+      fileBindings: [
+        { nodeId: 'n', path: 'route.ts' },
+        { nodeId: 'n', path: 'route.ts', line: 1 },
+        { nodeId: 'n', path: 'route.ts', line: 2 },
+        { nodeId: 'n', path: 'removed.txt', line: 1 },
+      ],
+      provenance: saved.provenance,
+    },
+  });
+  withDb((db) =>
+    db
+      .prepare('UPDATE proof_review_guides SET guide_json=? WHERE session_id=?')
+      .run(legacy, sessionId),
+  );
+  const view = (await workspaces.proofBrief(sessionId)).reviewGuide;
+  expect(view?.stops).toEqual([{ ...stop, endLine: 1 }]);
+  expect(view?.diagram?.fileBindings).toMatchObject([{ nodeId: 'n', path: 'route.ts', line: 2 }]);
+  expect(await workspaces.generateReviewGuide(sessionId)).toEqual(view);
+  await expect(
+    workspaces.reviewGuideFile(sessionId, {
+      guideId: saved.guideId,
+      headTree: saved.comparison.headTree,
+      path: 'removed.txt',
+      line: 1,
+      endLine: 1,
+    }),
+  ).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  expect(stored()).toBe(legacy);
+  expect(model).toHaveBeenCalledOnce();
+});
+
 it('reads a verified anchor from the pinned Head after the working file drifts', async () => {
   const model = vi.fn<CallModel>().mockResolvedValue(answer());
   const { workspaces, sessionId, copy, addChanges } = await fixture(model);
@@ -705,6 +994,13 @@ it('checks the Git base pin even when just the ref is moved or removed', async (
   const model = vi.fn<CallModel>().mockResolvedValue(answer());
   const { workspaces, sessionId, copy, baseRef, baseTree, addChanges } = await fixture(model);
   await addChanges();
+  const read = () =>
+    workspaces.proofBrief(sessionId, 'en', { readOnly: true, includeDetails: true });
+  await gitText(copy, ['update-ref', '-d', baseRef]);
+  expect((await read()).guideContext?.totalFiles).toBeNull();
+  await gitText(copy, ['update-ref', baseRef, baseTree]);
+  expect((await read()).guideContext?.totalFiles).toBe(5);
+  expect(model).not.toHaveBeenCalled();
   const current = await workspaces.generateReviewGuide(sessionId);
   await gitText(copy, ['update-ref', baseRef, await gitText(copy, ['mktree'])]);
   expect((await workspaces.proofBrief(sessionId)).reviewGuide).toMatchObject({

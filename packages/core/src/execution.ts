@@ -108,6 +108,15 @@ export function mainAgent(request: CreateRunRequest, context: RunPreparation = {
           workspaceNote(workspace),
         ]
       : []),
+    ...(workspace.mode === 'copy' &&
+    canEdit &&
+    instruction !== 'plan' &&
+    !context.aside &&
+    !context.evaluation
+      ? [
+          'When useful, include one optional diagram_diff JSON block in a corral-visual fence in your reply (see corral-visual-blocks). Only diagram flows or dependencies you can cite to exact changed Git lines.',
+        ]
+      : []),
     ...(context.advisor
       ? [
           'If you are blocked or need a second opinion, call ask_advisor with one self-contained question and the relevant facts. Evaluate its answer yourself. Routine turns and completion need no consultation.',

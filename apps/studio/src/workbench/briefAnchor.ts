@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { PreparedReader } from './briefReading.ts';
 
 export type CriterionTarget = {
   criterion: number;
@@ -6,9 +7,10 @@ export type CriterionTarget = {
   versionId: string | null;
   number: number | undefined;
 };
-export type BriefTarget = CriterionTarget | 'guide';
+export type BriefTarget = CriterionTarget | 'guide' | { prepared: PreparedReader; guide?: true };
 export type BriefAnchor = {
   at: number;
+  prepared?: PreparedReader;
   reveal?: (node: HTMLElement | null) => void;
 } & (CriterionTarget | { criterion?: never; guide?: true });
 
@@ -48,7 +50,8 @@ export function briefAnchor(at: number, target?: BriefTarget, tabId?: string): B
         )
           return;
         node.focus({ preventScroll: true });
-        node.scrollIntoView?.({ block: target ? 'center' : 'start', inline: 'nearest' });
+        const section = target === 'guide' || (target && ('criterion' in target || target.guide));
+        node.scrollIntoView?.({ block: section ? 'center' : 'start', inline: 'nearest' });
       });
     },
   };

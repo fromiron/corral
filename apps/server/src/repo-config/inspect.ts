@@ -4,7 +4,7 @@ import {
   SharedCheck,
   type SharedConfigStatus,
   type SharedItem,
-  VisualScenarioConfig,
+  SharedScenario,
 } from '@corral/contracts';
 import {
   digest,
@@ -151,7 +151,7 @@ export function inspectConfig(root: string | null): ConfigInspection {
                   collect({
                     kind: 'scenario',
                     path,
-                    definition: VisualScenarioConfig.parse(value),
+                    definition: SharedScenario.parse(value),
                   });
                 valid++;
               } catch {

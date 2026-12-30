@@ -109,10 +109,12 @@ export async function capturePair(
   const images = new Map<string, Buffer>();
   try {
     if (!scenario) throw new CaptureFailure('scenario_not_configured');
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
     const ready = await input.preflight().catch((error) => {
       throw error instanceof CaptureFailure ? error : new CaptureFailure('browser_unavailable');
     });
     if (!ready) throw new CaptureFailure('browser_unavailable');
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
     await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
     const first = await reservePort();
     let second: Awaited<ReturnType<typeof reservePort>> | undefined;
@@ -136,7 +138,11 @@ export async function capturePair(
         const side = (bytes: Buffer | undefined, tree: string) => {
           if (!bytes) throw new CaptureFailure('fixture_mismatch');
           const decoded = PNG.sync.read(bytes);
-          if (decoded.width !== viewport.width || decoded.height !== viewport.height)
+          if (
+            scenario.component
+              ? decoded.width > 3840 || decoded.height > 2160
+              : decoded.width !== viewport.width || decoded.height !== viewport.height
+          )
             throw new CaptureFailure('fixture_mismatch');
           const captureId = 'capture_' + randomUUID();
           images.set(captureId, bytes);
@@ -158,9 +164,13 @@ export async function capturePair(
         };
         const left = side(base[pairs.length], input.baseTree),
           right = side(head[pairs.length], input.headTree);
-        let changed = 0;
-        for (let i = 0; i < left.pixels.length; i += 4)
-          if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
+        let pixelDiffRatio: number | undefined;
+        if (left.image.width === right.image.width && left.image.height === right.image.height) {
+          let changed = 0;
+          for (let i = 0; i < left.pixels.length; i += 4)
+            if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
+          pixelDiffRatio = changed / (left.image.width * left.image.height);
+        }
         pairs.push({
           ...privacy,
           baseTree: input.baseTree,
@@ -169,9 +179,10 @@ export async function capturePair(
           scenarioRevision: scenario.revision,
           viewport,
           theme,
+          ...(scenario.component ? { componentState: scenario.component.state } : {}),
           base: left.image,
           head: right.image,
-          pixelDiffRatio: changed / (viewport.width * viewport.height),
+          ...(pixelDiffRatio !== undefined ? { pixelDiffRatio } : {}),
           provenance: right.image.provenance,
         });
       }

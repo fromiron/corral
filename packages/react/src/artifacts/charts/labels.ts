@@ -4,6 +4,30 @@ import type { ProvenanceLabels } from '../../components/Provenance.tsx';
 export type UnavailableReason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export type NodeChange = DiagramDiffBlock['nodes'][number]['change'];
 
+export const defaultFlowLabels = {
+  flow: 'Flow',
+  architecture: 'Architecture',
+  before: 'Before',
+  compare: 'Compare',
+  after: 'After',
+  added: 'Added',
+  removed: 'Removed',
+  changed: 'Changed',
+  unchanged: 'Unchanged',
+  impact: 'Impact',
+  unspecified: 'Previous label unavailable',
+  emptySide: 'No stages in this version.',
+  beforeOnly: 'Before only',
+  afterOnly: 'After only',
+  focus: 'Focus on changes',
+  fold: (count: number) => `${count} unchanged ${count === 1 ? 'stage' : 'stages'}`,
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  resetZoom: 'Reset zoom',
+  unlinked: 'No verified links to changed lines.',
+};
+export type FlowLabels = typeof defaultFlowLabels;
+
 export interface VisualBlockLabels extends ProvenanceLabels {
   unavailable: string;
   unavailableReasons: Record<UnavailableReason, string>;
@@ -26,6 +50,7 @@ export interface VisualBlockLabels extends ProvenanceLabels {
   openFile: (path: string) => string;
   diagramFailed: string;
   diagramSummary: (title: string, changes: Record<NodeChange, number>) => string;
+  flow?: FlowLabels;
 }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

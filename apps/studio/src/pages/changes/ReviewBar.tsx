@@ -5,7 +5,12 @@ import { Button, Menu, MenuItem, MenuPopup, MenuTrigger, Tooltip } from '@corral
 import { ChevronDown, CircleCheck, History } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { LatestRunApply, type RunNumber, WorktreeApply } from '../../workbench/RunApply.tsx';
+import {
+  type ApplyVariant,
+  LatestRunApply,
+  type RunNumber,
+  WorktreeApply,
+} from '../../workbench/RunApply.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { CommentsPanel, reviewRequestPending } from './CommentsPanel.tsx';
 import { useReviewDecision } from './DecisionPanel.tsx';
@@ -88,7 +93,7 @@ export function ReviewBar({
   );
   const [sent, setSent] = useState(false);
   const [applySlot, setApplySlot] = useState<HTMLElement | null>(null);
-  const [applyAction, setApplyAction] = useState<HTMLElement | null>(null);
+  const [applyVariant, setApplyVariant] = useState<ApplyVariant | null>(null);
   const returning = useRef(false);
   const focusAsk = (node: HTMLElement | null) => {
     if (!node || !returning.current) return;
@@ -118,7 +123,7 @@ export function ReviewBar({
     quiet: pressing || composing,
     silent: !judged,
     actionSlot: asking ? null : applySlot,
-    actionRef: setApplyAction,
+    onActionVariant: setApplyVariant,
     listed: changes.files.map((file) => file.path),
   };
   const approvable = judged && answered && !settled;
@@ -235,7 +240,7 @@ export function ReviewBar({
                 {drafts ? t('requestCount', { count: drafts }) : t('requestChanges')}
               </Button>
             ) : null}
-            {approvable && !applyAction ? (
+            {approvable && !applyVariant ? (
               <Button
                 variant={pressing || composing ? 'tertiary' : 'primary'}
                 disabled={busy}
@@ -261,7 +266,7 @@ export function ReviewBar({
                     <MenuTrigger
                       render={
                         <Button
-                          variant={applyAction && !apply.quiet ? 'primary' : 'secondary'}
+                          variant={applyVariant ?? 'secondary'}
                           size="icon"
                           aria-label={t('more')}
                           className="peer-not-empty:rounded-l-none pointer-coarse:min-h-11 pointer-coarse:min-w-11"
@@ -272,7 +277,7 @@ export function ReviewBar({
                     </MenuTrigger>
                   </Tooltip>
                   <MenuPopup align="start" side="top" className="min-w-52">
-                    {approvable && applyAction ? (
+                    {approvable && applyVariant ? (
                       <MenuItem onClick={approve}>{t('approveOnly')}</MenuItem>
                     ) : null}
                     {renderPart ? (

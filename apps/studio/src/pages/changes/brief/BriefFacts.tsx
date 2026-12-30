@@ -24,11 +24,13 @@ export function BriefFacts({
   failed,
   jump,
   remoteMoved,
+  compact = false,
 }: {
   brief: ProofBriefView | null;
   failed?: boolean;
   jump?: { ref: Ref<HTMLButtonElement>; target: string; focus: () => void } | undefined;
   remoteMoved?: string | null | undefined;
+  compact?: boolean;
 }) {
   const t = useTranslations('ReviewEvidence');
   const criteria = useTranslations('Criteria');
@@ -39,6 +41,17 @@ export function BriefFacts({
   const label = useStandingLabel(standing) ?? (failed ? t('briefFailed') : tb('tab'));
   const Icon = standing ? standingIcon(standing.state) : failed ? CircleAlert : null;
   if (!standing && !failed && !jump) return null;
+  if (
+    compact &&
+    !failed &&
+    !jump &&
+    standing?.state !== 'fail' &&
+    standing?.state !== 'added' &&
+    standing?.state !== 'open' &&
+    brief?.latestVerdict !== 'revise' &&
+    brief?.overallProvenance.kind !== 'stale'
+  )
+    return null;
   const tone = standing ? CHECK_TONES[standing.state] : failed ? 'fail' : 'quiet';
   const checks = (
     <span
@@ -71,21 +84,25 @@ export function BriefFacts({
           {checks}
           <ArrowDown aria-hidden />
         </Button>
-      ) : (
+      ) : compact && standing?.state === 'unconfigured' ? null : (
         checks
       )}
       {brief ? (
         <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1">
-          <span data-testid="brief-verdict" className="text-caption">
-            {brief.latestVerdict
-              ? criteria('last', { verdict: verdict(brief.latestVerdict) })
-              : criteria('notReviewed')}
-          </span>
-          <Provenance
-            className="h-auto min-h-[2em] min-w-0 max-w-full whitespace-normal wrap-anywhere [&>.trim-label]:[text-box:normal]"
-            provenance={brief.overallProvenance}
-            labels={remoteMoved ? { ...labels, staleDetail: () => remoteMoved } : labels}
-          />
+          {!compact || brief.latestVerdict ? (
+            <span data-testid="brief-verdict" className="text-caption">
+              {brief.latestVerdict
+                ? criteria('last', { verdict: verdict(brief.latestVerdict) })
+                : criteria('notReviewed')}
+            </span>
+          ) : null}
+          {!compact || brief.overallProvenance.kind === 'stale' ? (
+            <Provenance
+              className="h-auto min-h-[2em] min-w-0 max-w-full whitespace-normal wrap-anywhere [&>.trim-label]:[text-box:normal]"
+              provenance={brief.overallProvenance}
+              labels={remoteMoved ? { ...labels, staleDetail: () => remoteMoved } : labels}
+            />
+          ) : null}
         </span>
       ) : null}
     </>

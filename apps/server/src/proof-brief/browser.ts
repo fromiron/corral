@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { resolve, sep } from 'node:path';
+import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assertOwnedBrowserOrigin } from '@corral/adapter-pi';
-import type { ProjectToolConfig, Scheduler } from '@corral/contracts';
-import { type BrowserServer, chromium } from 'playwright';
+import type { ProjectToolConfig, Scheduler, VisualScenarioConfig } from '@corral/contracts';
+import { type BrowserServer, chromium, type Page } from 'playwright';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
 import { ownedConnection, proxyHttp } from '../preview/proxy.ts';
 import { attestProcessConnection } from '../processes/connection-owner.ts';
@@ -13,6 +13,30 @@ import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
 import { matchesLogin } from './auth-state.ts';
 import { CaptureFailure, type CaptureInput } from './pair-capture.ts';
+
+async function screenshot(page: Page, { component, readiness }: VisualScenarioConfig) {
+  const timeout = { timeout: readiness.timeoutMs };
+  const options = { type: 'png', animations: 'disabled', ...timeout } as const;
+  if (!component) return page.screenshot(options);
+
+  const locator = page.locator('css=' + component.selector);
+  await locator.waitFor({ ...timeout, state: 'visible' });
+  if (component.state === 'hover') await locator.hover(timeout);
+  if (component.state === 'focus') await locator.focus(timeout);
+  const bounds = await locator.boundingBox(timeout);
+  if (!bounds || bounds.width > 3840 || bounds.height > 2160)
+    throw new CaptureFailure('fixture_mismatch');
+  const matches = () =>
+    locator.evaluate(
+      (element, state) => state === 'default' || element.matches(':scope:' + state),
+      component.state,
+      timeout,
+    );
+  if (!(await matches())) throw new CaptureFailure('readiness_failed');
+  const image = await locator.screenshot(options);
+  if (!(await matches())) throw new CaptureFailure('readiness_failed');
+  return image;
+}
 
 export function browserCapture(
   service: NonNullable<ProjectToolConfig['previewServices']>[number],
@@ -29,14 +53,24 @@ export function browserCapture(
       throw new CaptureFailure('fixture_mismatch');
     const shell = await resolveShellCommand(service.command, service.shellId);
     const env = commandEnvironment(home);
+    const serviceEnv: NodeJS.ProcessEnv = { ...env, HOST: '127.0.0.1', PORT: String(port) };
+    if (scenario.preparation)
+      serviceEnv.PATH = [
+        dirname(process.execPath),
+        join(cwd, 'node_modules', '.bin'),
+        join(directory, 'node_modules', '.bin'),
+        env.PATH,
+      ]
+        .filter(Boolean)
+        .join(delimiter);
     authorizeLaunch();
+    if (signal?.aborted) throw new CaptureFailure('not_run');
     const child = spawnOwnedProcess(shell.executable, shell.args, {
       cwd,
-      env: { ...env, HOST: '127.0.0.1', PORT: String(port) },
+      env: serviceEnv,
       detached: process.platform !== 'win32',
       stdio: 'ignore',
     });
-    if (child.pid) started?.();
     let failed = false;
     child.once('error', () => {
       failed = true;
@@ -95,6 +129,7 @@ export function browserCapture(
         throw new CaptureFailure('cleanup_unconfirmed');
     };
     try {
+      if (child.pid) started?.();
       const deadline = Date.now() + (service.timeoutMs ?? scenario.readiness.timeoutMs);
       for (;;) {
         if (signal?.aborted) throw new CaptureFailure('not_run');
@@ -190,16 +225,11 @@ export function browserCapture(
                 : page.locator(ready.value);
             await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
             await authenticated();
-            screenshots.push(
-              await page.screenshot({
-                type: 'png',
-                animations: 'disabled',
-                timeout: ready.timeoutMs,
-              }),
-            );
+            screenshots.push(await screenshot(page, scenario));
             await authenticated();
-          } catch {
+          } catch (error) {
             if (revoked) throw new CaptureFailure('auth_unavailable');
+            if (error instanceof CaptureFailure) throw error;
             throw new CaptureFailure(
               signal?.aborted ? 'not_run' : authState ? 'auth_failed' : 'readiness_failed',
             );

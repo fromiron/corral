@@ -131,6 +131,9 @@ test('a reviewed scenario launches and refuses a changed capture at the same rev
     };
     const write = (data: typeof scenario) =>
       writeFileSync(join(folder, 'scenarios.json'), JSON.stringify([data]));
+    const prepared = { ...scenario, preparation: 'pnpm_frozen' };
+    write(prepared);
+    expect(inspectConfig(root).invalid).toMatchObject([{ path: 'scenarios.json' }]);
     write(scenario);
     service.trust('default', root, service.status('default', root).diskHash!);
     const launch = service.scenarioLaunch('default', 'login')!;

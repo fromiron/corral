@@ -2431,6 +2431,19 @@ it('reads the admitted PR comparison after refresh and refuses original apply on
   ).toMatchObject({ status: 200, body: { copyGeneration: 2 } });
   expect(await f.api.runResultBundle(sessionId, runId)).toEqual(bundle);
   expect(await f.api.runResultBundle(sessionId, runId, { scope: 'run' })).toEqual(recorded);
+  const original = await f.api.proofBrief(sessionId, 'en', {
+    runId,
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(original).toMatchObject({
+    baseTree: bundle.reviewComparison?.baseTree,
+    headTree: bundle.reviewComparison?.headTree,
+    details: {
+      presentation: { run: { runId, matches: true } },
+    },
+  });
+  expect(original.details?.files?.length).toBeGreaterThan(0);
 }, 60000);
 
 it('deletes all execution-review evidence owned by the conversation and preserves project and sibling reviews', async () => {

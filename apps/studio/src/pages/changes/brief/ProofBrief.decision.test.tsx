@@ -317,7 +317,7 @@ it('leads to project tools from the panel frame only when no scenario is set up'
     [...(scope?.querySelectorAll('a') ?? [])].find(
       (link) => textOf(link) === messages.Checks.openProjectTools,
     );
-  expect(textOf(panel.container)).toContain('Not configured · Visual comparison');
+  expect(tools(panel.container)?.closest('details')?.open).toBe(false);
   expect(tools(panel.container)?.getAttribute('href')?.split('?')[0]).toBe(
     '/projects/project/tools',
   );
@@ -325,7 +325,7 @@ it('leads to project tools from the panel frame only when no scenario is set up'
   services(brief);
   const page = await render(<ProofBriefPanel session={session} frame="page" />);
   await settle();
-  expect(textOf(page.container)).toContain('Not configured · Visual comparison');
+  expect(textOf(page.container)).not.toContain('Not configured · Visual comparison');
   expect(tools(page.container)).toBeUndefined();
 });
 

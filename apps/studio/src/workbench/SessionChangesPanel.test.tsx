@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { PullRequestView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { act, type ReactNode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -259,6 +260,16 @@ it('keeps commit, review and checkpoint drafts while moving between the views', 
   );
   await act(async () => prepare?.click());
   expect(view.selected()).toBe('git');
+});
+
+it('shows the Brief for the confirmed copy while the branch and pull request are still loading', async () => {
+  const remote = Promise.withResolvers<PullRequestView>();
+  Object.assign(fixture.services.workspaces as object, { pullRequest: () => remote.promise });
+  const view = await mount({ requested: 'brief' });
+  const content = view.container.querySelector<HTMLElement>('[data-testid="review-content"]');
+  expect(content?.dataset.evidenceRead).toBe('true');
+  await act(async () => remote.resolve({ kind: 'hidden', reason: 'not_github' }));
+  expect(view.container.querySelector('[data-testid="review-content"]')).toBe(content);
 });
 
 it('opens on the changes with their evidence, and every other view has one way back', async () => {

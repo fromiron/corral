@@ -38,6 +38,13 @@ const checksOf = (snap: SharedConfigStatus | null) =>
   snap?.items.flatMap((item) => (item.kind === 'check' ? [item.definition] : [])) ?? [];
 export type ReviewRequest = z.infer<typeof TrustSharedConfig>;
 type Binding = { id: string; root_path: string; setup_command: string | null };
+type ExecutionCandidate =
+  | SharedRegistrationPreview
+  | {
+      kind: 'capture';
+      scenario: VisualScenarioConfig;
+      service: NonNullable<ProjectToolConfigRevision['previewServices']>[number];
+    };
 export class SharedConfig {
   readonly decisions: ExecutionDecisions;
   readonly instructions: ProjectInstructions;
@@ -140,7 +147,7 @@ export class SharedConfig {
     if (!scope) throw missing('Folder is not linked');
     return this.inspect(scope, candidate);
   }
-  private inspect(scope: ContentScope, candidate?: SharedRegistrationPreview): ConfigInspection {
+  private inspect(scope: ContentScope, candidate?: ExecutionCandidate): ConfigInspection {
     const { root, projectId } = scope;
     const pinned = scope.sessionId
       ? this.db
@@ -181,8 +188,11 @@ export class SharedConfig {
         view.entries[kind + ':' + id] = e;
     };
     const config = this.tools.latest(projectId);
-    const addScenario = (scenario: VisualScenarioConfig, required: boolean) => {
-      const service = config?.previewServices?.find((p) => p.id === scenario.serviceCommandId);
+    const addScenario = (
+      scenario: VisualScenarioConfig,
+      required: boolean,
+      service = config?.previewServices?.find((p) => p.id === scenario.serviceCommandId),
+    ) => {
       if (!service) return;
       const key = 'scenario:' + scenario.scenarioId;
       add(
@@ -203,6 +213,7 @@ export class SharedConfig {
           service.command,
           service.cwd,
           (p) => reviewTreeBytes(root, baseTree, p),
+          baseTree,
         );
         if (
           (required || base.dynamic || !base.valid || Object.keys(base.inputs).length) &&
@@ -222,6 +233,10 @@ export class SharedConfig {
         this.decisions.source(scope, 'scenario', scenario.scenarioId, scenario)?.source === 'local'
       )
         addScenario(scenario, false);
+    }
+    if (candidate?.kind === 'capture') {
+      const key = 'scenario:' + candidate.scenario.scenarioId;
+      if (!view.entries[key]) addScenario(candidate.scenario, true, candidate.service);
     }
     const setup =
       candidate?.kind === 'setup'
@@ -639,7 +654,7 @@ export class SharedConfig {
       directSnapshot?: boolean;
       automatic?: boolean;
       preview?: boolean;
-      candidate?: SharedRegistrationPreview;
+      candidate?: ExecutionCandidate;
     } = {},
   ): RegisteredExecutionRecord | null {
     const { tree, owner, launchRoot = scope.root, cwd, sideTree, readTree = false } = options;
@@ -662,7 +677,7 @@ export class SharedConfig {
     const own = this.decisions.active(scope.key);
     const pinnedCheck = prepared && options.automatic && sideTree;
     const directSnapshot = kind === 'check' && scope.copyGeneration === 0 && options.directSnapshot;
-    const current = pinnedCheck || directSnapshot ? null : this.view(scope, options.candidate);
+    const current = pinnedCheck || directSnapshot ? null : this.inspect(scope, options.candidate);
     const baseKey = kind + '-base:' + id;
     const separateBase = pinnedCheck
       ? owner && 'side' in owner && owner.side === 'base' && own?.snapshot.entries[baseKey]

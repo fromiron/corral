@@ -8,6 +8,7 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
+import { loadBriefReview } from './briefReviewEntry.ts';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { takeDemoReturn } from './demo/navigation.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
@@ -220,8 +221,7 @@ export const briefReviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/review/$sessionId',
   gcTime: 0,
-  loader: async ({ context, params, cause }) => {
-    const { loadBriefReview } = await import('./pages/review/BriefReviewPage.tsx');
+  loader: ({ context, params, cause }) => {
     const locale =
       cause === 'enter' && context.services.mode === 'server'
         ? document.documentElement.lang === 'ko'

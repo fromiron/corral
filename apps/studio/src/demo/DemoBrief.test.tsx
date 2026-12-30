@@ -25,14 +25,22 @@ it('a cancelled recheck cannot replace the evidence in a reopened example', asyn
     );
   const log = () => textOf(document.querySelector('[aria-label="Check log"]'));
   await open();
+  const comparison = () => textOf(document.querySelector('[data-testid="brief-comparison"]'));
+  expect(comparison()).toContain('Signing out now clears the previous session.');
+  expect(document.querySelector('details[aria-label="Check log"]')?.hasAttribute('open')).toBe(
+    false,
+  );
+  expect(comparison()).not.toContain('Agent summary');
   await action('Change the example file');
+  expect(comparison()).toContain('Signing out also opens the sign-in page.');
   await action('Check again');
   await click(document.querySelector('[aria-label="Close"]'));
   await open();
+  expect(comparison()).toContain('Signing out now clears the previous session.');
   await action('Change the example file');
   await act(async () => clock.advance(2_000));
   expect(log()).toContain('Simulated · v1');
-  expect(textOf(document.querySelector('[role="status"]'))).toContain('Checked an earlier version');
+  expect(textOf(document.querySelector('[role="status"]'))).toContain('Checked v1 · Current v2');
   await action('Check again');
   await act(async () => clock.advance(2_000));
   expect(log()).toContain('Simulated · v2');

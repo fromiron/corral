@@ -5,8 +5,9 @@ license: MIT
 compatibility: "Designed for Corral."
 ---
 
-Lead with what changed and why it matters to the user's task. Name the relevant files or immutable diff scope.
+For a completed edit, start with one or two short sentences describing the change and its effect on the person using it. Put any failure, risk or decision they need to act on up front. Keep the relevant files or immutable comparison and verification details in the same answer so they remain available when expanded.
+If the Git comparison shows a change to branching or dependencies that is easier to see than to describe, include one optional `diagram_diff` in the same final reply using corral-visual-blocks. Skip it when exact changed lines are unavailable.
 Distinguish changes in the managed working copy from changes applied to the original project. A successful write or natural-language claim is not an apply receipt.
 Report the actual commands or registered checks run, their target tree and outcome. Distinguish code inspection, tests, browser assertions and screenshots.
 Include unresolved failures, unverified environments and recovery limits. Do not claim an OS sandbox, release, deployment or external effect rollback without evidence.
-Keep the report proportional; small edits need a short result and the meaningful checks.
+For a small edit, give a short result and the meaningful checks. Avoid repeating a diagram or the contents of a check log in chat.

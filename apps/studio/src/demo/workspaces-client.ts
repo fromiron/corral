@@ -7,7 +7,9 @@ import {
   requestWaits,
 } from '@corral/core';
 import type { DemoWorkspaceCall } from '../runtime.ts';
+import { demoBrief } from './brief.ts';
 import { demoConversationSignals } from './conversation-signals.ts';
+import { loginBug, loginFix } from './examples.ts';
 
 // The browser demo's side of the work folder: the same calls Studio makes to
 // the local server, answered by the demo worker's in-memory folder (demo/workspace.ts).
@@ -101,9 +103,48 @@ export function createDemoWorkspaces(
     worktreeCandidates: async () => [],
     registerInteractiveCanvas: noTasks,
     releaseInteractiveCanvas: async () => undefined,
-    proofBrief: noGit,
+    proofBrief: async (sessionId, locale = 'en', options) => {
+      const runId = options?.runId;
+      const run = runId
+        ? await workspaces.runResultBundle?.(sessionId, runId, { scope: 'run' })
+        : null;
+      const changes =
+        run?.changes.kind === 'snapshot' && run.sessionId === sessionId && run.runId === runId
+          ? run.changes
+          : !runId
+            ? await workspaces.changes(sessionId, { kind: 'session' })
+            : null;
+      if (!changes?.from || !changes.to)
+        throw new ApiError(404, 'TARGET_NOT_FOUND', 'No recorded demo comparison.');
+      const { from, to, files } = changes;
+      const source = files.some((file) => file.path === loginFix.path)
+        ? await workspaces.fileVersions(sessionId, from, to, loginFix.path)
+        : null;
+      const fix =
+        source?.before.kind === 'text' &&
+        source.before.text === loginBug &&
+        source.after.kind === 'text' &&
+        source.after.text === loginFix.text;
+      const reports = await workspaces.verifications(sessionId);
+      return demoBrief({
+        locale,
+        sessionId,
+        baseTree: from,
+        headTree: to,
+        files,
+        reports: run
+          ? reports.filter((row) =>
+              run.checks.some((check) => check.verificationId === row.verificationId),
+            )
+          : reports,
+        login: fix ? 'fix' : undefined,
+        run: run ? { runId: run.runId, status: run.status, matches: true } : undefined,
+      });
+    },
     generateReviewGuide: noGit,
     reviewGuideFile: noGit,
+    proofCaptureOptions: noGit,
+    captureProofBriefOnce: noGit,
     forgetProofSignIn: noGit,
     captureProofBrief: async () => ({
       kind: 'visual_compare',

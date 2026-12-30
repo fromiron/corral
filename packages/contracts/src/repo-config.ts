@@ -10,6 +10,7 @@ import { Identifier } from './ids.ts';
 import { RegisteredCheck } from './project-tools.ts';
 import { VisualScenarioConfig } from './proof-brief.ts';
 export const SharedCheck = RegisteredCheck.omit({ preparation: true });
+export const SharedScenario = VisualScenarioConfig.refine((scenario) => !scenario.preparation);
 export const SharedItem = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('skill'),
@@ -22,7 +23,7 @@ export const SharedItem = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('scenario'),
     path: ResourcePath,
-    definition: VisualScenarioConfig,
+    definition: SharedScenario,
   }),
 ]);
 export type SharedItem = z.infer<typeof SharedItem>;

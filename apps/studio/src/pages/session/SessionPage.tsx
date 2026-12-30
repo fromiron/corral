@@ -477,14 +477,16 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     sessionId: string;
     instance: number;
     anchor: BriefAnchor;
+    pending?: { from: SessionSearch; to: SessionSearch };
   } | null>(null);
   const landingId = useRef(0);
-  const landAtBrief = (next: PanelState, target?: BriefTarget) => {
+  const landAtBrief = (next: PanelState, target?: BriefTarget, to?: SessionSearch) => {
     const tab = next.tabs.find((tab) => tabKey(tab) === next.selected);
     if (!tab || !panelOnScreen(next.presentation)) return;
     setLanding({
       sessionId: session.sessionId,
       instance: tab.instance,
+      ...(to ? { pending: { from: search, to } } : {}),
       anchor: briefAnchor(
         ++landingId.current,
         target,
@@ -704,7 +706,11 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
       own,
     );
     if (target.brief || target.prView === 'brief' || briefTarget === 'evidence')
-      landAtBrief(next, briefTarget === 'evidence' ? undefined : briefTarget);
+      landAtBrief(
+        next,
+        briefTarget === 'evidence' ? undefined : briefTarget,
+        target.panel === 'changes' ? target : undefined,
+      );
     else setLanding(null);
     const leaseTab =
       Boolean(lease) &&
@@ -1024,7 +1030,22 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const target = focusNext.current;
     focusNext.current = null;
     if (target === 'tab' && state.selected && onScreen) {
-      if (!strip.current?.focusTab(state.selected)) side.current?.focus({ preventScroll: true });
+      const selected = state.selected;
+      const focusTab = () => {
+        if (!strip.current?.focusTab(selected)) side.current?.focus({ preventScroll: true });
+      };
+      if (landing?.anchor.prepared) {
+        const from = document.activeElement;
+        queueMicrotask(() => {
+          const panel = panelNow.current;
+          if (
+            document.activeElement === from &&
+            panelOnScreen(panel.presentation) &&
+            panel.selected === selected
+          )
+            focusTab();
+        });
+      } else focusTab();
       return;
     }
     if (target && target !== 'tab' && 'removed' in target) {
@@ -1076,6 +1097,7 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     operable,
     frame.entered,
     frame.returnedToChat,
+    landing,
     session.sessionId,
   ]);
 
@@ -1224,8 +1246,15 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     setLanding(null);
   const readingTrace = onScreen && selectedTab?.kind === 'run';
   const traceRunId = readingTrace ? selectedTab.runId : (currentRunId ?? runIds?.at(-1));
+  const pendingChanges =
+    landing?.pending?.from === search && landing.instance === selectedTab?.instance
+      ? landing.pending.to
+      : undefined;
+  const changesAddress = pendingChanges ?? search;
   const changesFront =
-    search.panel && PANEL_TAB_OF[search.panel] === 'changes' ? search.panel : undefined;
+    changesAddress.panel && PANEL_TAB_OF[changesAddress.panel] === 'changes'
+      ? changesAddress.panel
+      : undefined;
   const checksRunId = sessionRuns.findLast((run) => TERMINAL_RUN_STATUSES.has(run.status))?.runId;
   const panelViews: Record<'files' | 'checks' | 'problems', (headEnd?: ReactNode) => ReactNode> = {
     files: (headEnd) => (
@@ -1253,12 +1282,15 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
     const auxiliary = requestedView === 'problems' ? requestedView : null;
     return (
       <div className="flex h-full min-h-0 flex-col">
-        {search.compare && (search.brief || search.panel === 'checks') ? (
+        {changesAddress.compare && (changesAddress.brief || changesAddress.panel === 'checks') ? (
           <div className="shrink-0 px-3 pt-2">
             <InspectionReturn
-              target={inspectionTarget(search.brief ? 'brief' : 'checks', session.sessionId)}
+              target={inspectionTarget(
+                changesAddress.brief ? 'brief' : 'checks',
+                session.sessionId,
+              )}
               to="comparison"
-              compare={search.compare}
+              compare={changesAddress.compare}
             />
           </div>
         ) : null}
@@ -1268,27 +1300,27 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
             visible={onScreen && selectedKind === 'changes' && !auxiliary}
             checksRunId={checksRunId}
             copyChanged={runVersion}
-            opening={openingForVisit}
+            opening={pendingChanges ? reviewOpening : openingForVisit}
             reviewSearch={
-              search.review && selectedKind === 'changes'
+              changesAddress.review && selectedKind === 'changes'
                 ? {
-                    scope: search.scope,
-                    runId: search.runId,
-                    toolCallId: search.toolCallId,
-                    otherRunId: search.otherRunId,
-                    file: search.file,
-                    compare: search.compare,
+                    scope: changesAddress.scope,
+                    runId: changesAddress.runId,
+                    toolCallId: changesAddress.toolCallId,
+                    otherRunId: changesAddress.otherRunId,
+                    file: changesAddress.file,
+                    compare: changesAddress.compare,
                   }
                 : undefined
             }
             requestedView={
               requestedView === 'checks' || requestedView === 'git'
                 ? requestedView
-                : search.brief && selectedKind === 'changes'
+                : changesAddress.brief && selectedKind === 'changes'
                   ? 'brief'
                   : undefined
             }
-            mergeBranch={search.merge}
+            mergeBranch={changesAddress.merge}
             onReviewChange={(review) => {
               setLanding(null);
               frame.writeTab({

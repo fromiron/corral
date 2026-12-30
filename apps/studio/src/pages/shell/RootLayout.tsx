@@ -352,8 +352,10 @@ function RootFrame({ addToast }: { addToast: (message: ToastMessage) => void }) 
   const [sidebarLayout, setSidebarLayout] = useState(readSidebarLayout);
   const narrow = sidebarLayout === 'drawer';
   const desktopPaneOpen = !narrow && prefs.sidebarOpen;
-  const showTopbarConnection = narrow ? !mobileOpen : !desktopPaneOpen;
   const connection = useConnectionState();
+  const showTopbarConnection =
+    (narrow ? !mobileOpen : !desktopPaneOpen) &&
+    !(location.pathname === '/demo' && connection === 'demo');
   const toggleSidebar = () => {
     if (narrow) setMobileOpen((open) => !open);
     else setSidebarOpen(!prefs.sidebarOpen);

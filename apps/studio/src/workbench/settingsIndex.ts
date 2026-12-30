@@ -180,6 +180,18 @@ export function findSettings(query: string, available: Availability): SettingRow
                   'registered checks 등록 검사',
                 ),
                 row('lsp', 'project', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
+                row(
+                  'preview-services',
+                  'project',
+                  (m) => m.BriefCapture.services,
+                  'brief preview command capture 브리프 미리보기 명령 캡처',
+                ),
+                row(
+                  'visual-scenarios',
+                  'project',
+                  (m) => m.BriefCapture.scenarios,
+                  'brief screen comparison capture component 브리프 화면 비교 캡처 컴포넌트',
+                ),
               ]
             : []),
         ]

@@ -10,7 +10,9 @@ import {
   fontWeights,
   MetaDot,
   rowClass,
+  SizeScope,
   TextAction,
+  Tooltip,
   useUnconfirmedChecks,
 } from '@corral/react/components';
 import {
@@ -25,9 +27,10 @@ import {
 } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
-import { useTranslations } from 'use-intl';
+import { useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import type { CriterionTarget } from './briefAnchor.ts';
+import type { BriefTarget, CriterionTarget } from './briefAnchor.ts';
+import type { ChatEdit } from './briefChat.ts';
 import { CheckChanges } from './CheckChanges.tsx';
 import { touchTarget } from './CheckPreparation.tsx';
 import { useRunSetup } from './CheckSetup.tsx';
@@ -53,7 +56,7 @@ import {
   shownCriteria,
 } from './runResult.ts';
 import { useRunResultBundle } from './runResultData.ts';
-import { type ReviewOpening, reviewFromAnswer } from './runReview.ts';
+import { type ReviewOpening, readAnswerBrief, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
 import { useChecksVersion } from './workspaceEvents.ts';
 
@@ -127,6 +130,9 @@ function OutcomeWords({ outcome, children }: { outcome: WorkOutcome; children?: 
 }
 
 export function RunResult({
+  edit,
+  answerActions,
+  checksPassed = 0,
   outcome = null,
   workRound,
   checksAbove = false,
@@ -141,6 +147,9 @@ export function RunResult({
   onOpenChanges,
   onInspect,
 }: {
+  edit?: ChatEdit | null;
+  answerActions?: ReactNode;
+  checksPassed?: number;
   outcome?: WorkOutcome | null;
   workRound?: number | undefined;
   checksAbove?: boolean;
@@ -150,12 +159,14 @@ export function RunResult({
   held: boolean;
   latest: boolean;
   runNumber?: RunNumber | undefined;
-  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
+  onOpenBrief: (target?: BriefTarget) => void;
   onOpenPanel: (panel: Extract<SessionPanel, 'checks' | 'changes'>) => void;
   onOpenChanges: (review: ReviewSearch, opening?: ReviewOpening) => void;
   onInspect?: () => void;
 }) {
   const t = useTranslations('RunResult');
+  const chat = useTranslations('BriefChat');
+  const locale = useLocale() === 'ko' ? 'ko' : 'en';
   const verdictLabel = useTranslations('RunVerdict');
   const workLabel = useTranslations('WorkResult');
   const identity = useTranslations('RunIdentity');
@@ -225,6 +236,7 @@ export function RunResult({
     );
   }
   const { verdict } = bundle;
+  const compact = edit && bundle.changes.kind === 'snapshot' ? bundle.changes : null;
   const guided = latest && briefed && bundle.sessionReview?.guide === true;
   const review = async (button: HTMLElement, criterion?: CriterionTarget, evidence = false) => {
     if (criterion && (bundle.source !== 'worktree' || !bundle.target))
@@ -235,6 +247,15 @@ export function RunResult({
     button.focus({ preventScroll: true });
     const request = ++comparison.current;
     setComparing(action);
+    if (compact && evidence && latest && !held && mode === 'server') {
+      const prepared = await readAnswerBrief(workspaces, bundle, locale);
+      if (request !== comparison.current) return;
+      if (prepared) {
+        setComparing(null);
+        if (!button.isConnected || document.activeElement !== button) return;
+        return onOpenBrief(guided ? { prepared, guide: true } : { prepared });
+      }
+    }
     const [search, opening] = await reviewFromAnswer(
       workspaces,
       bundle,
@@ -263,6 +284,13 @@ export function RunResult({
       ? t(bundle.source === 'pr_review' ? 'guidePr' : 'guideSession')
       : t('briefLabel');
   const coverage = checkCoverage(bundle);
+  const manual = bundle.sessionReview?.check;
+  const manualFailure =
+    verdict &&
+    manual?.state === 'failed' &&
+    !latestChecks(bundle.checks).some((check) => check.verificationId === manual.verificationId)
+      ? manual
+      : null;
   const separate = (row: { commandId: string }) => !outcome?.checkIds.includes(row.commandId);
   const checks = bundle.checks.filter(separate);
   const queue = bundle.checkQueue.filter(separate);
@@ -303,92 +331,188 @@ export function RunResult({
       <Summary bundle={bundle} coverage={coverage} checksShown={checksAbove} />
     </span>
   );
+  const screens =
+    compact &&
+    bundle.captures.some(
+      (pair) =>
+        pair.baseTree === compact.from &&
+        pair.headTree === compact.to &&
+        pair.provenance.kind === 'observed' &&
+        pair.base.provenance.kind === 'observed' &&
+        pair.base.provenance.tree === compact.from &&
+        pair.head.provenance.kind === 'observed' &&
+        pair.head.provenance.tree === compact.to,
+    );
+  const file = compact?.files[0]?.path;
+  const briefAction = compact ? (
+    <Button
+      data-testid="run-result-brief"
+      variant="secondary"
+      size="row-compact"
+      leadingIcon={PanelRight}
+      className={cn(touchTarget, 'wrap-anywhere')}
+      aria-busy={comparing === 'review' || undefined}
+      onClick={({ currentTarget }) => review(currentTarget, undefined, true)}
+    >
+      {chat(screens ? 'screens' : 'view')}
+    </Button>
+  ) : null;
+  const setupRow = setup ? (
+    <div className={ROW_LINE} data-testid="run-result-setup">
+      {setup}
+    </div>
+  ) : null;
   return (
     <div
       data-testid="run-result"
       data-work-phase={outcome?.phase}
-      className={quietInterruption && !outcome ? cn(QUIET_ROW, 'pb-2') : OUTCOME_CARD}
+      className={compact || (quietInterruption && !outcome) ? cn(QUIET_ROW, 'pb-2') : OUTCOME_CARD}
     >
-      <div className={ROW_LINE}>
-        <TextAction
-          data-testid="run-result-line"
-          aria-expanded={open}
-          aria-controls={id}
-          onClick={toggle}
-          size="inherit"
-          className={touchTarget}
+      {compact ? (
+        <div
+          data-chat-part={answerActions ? 'tail' : undefined}
+          aria-live="off"
+          className="flex min-w-0 flex-wrap items-center gap-1"
         >
-          {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
-          <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
-        </TextAction>
-        <div className={ROW_ACTIONS}>
-          {coverage.earlier.length &&
-          workspaces.changesSinceCheck &&
-          bundle.changes.kind === 'snapshot' ? (
-            <CheckChanges
-              key={runId}
-              runId={runId}
-              sessionId={sessionId}
-              endTree={bundle.changes.to}
-              checks={coverage.earlier}
-              onChecks={() => onOpenPanel('checks')}
-            />
-          ) : !checksAbove &&
-            (coverage.fail ||
-              coverage.unconfirmed.length ||
-              coverage.advised.some(({ advisory }) => advisory !== 'already_failing')) ? (
-            <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
-              {verdictLabel('openChecks')}
-            </Button>
-          ) : null}
-          {briefed ? (
-            <TextAction
-              data-testid="run-result-brief"
-              aria-label={number ? t('openRunBrief', { label: briefLabel, number }) : undefined}
-              onClick={({ currentTarget }) => {
-                if (!latest || (bundle.source === 'worktree' && bundle.target))
-                  return review(currentTarget, undefined, true);
-                if (guided) onOpenBrief('guide');
-                else onOpenBrief();
-              }}
-              size="inherit"
-              className={cn(touchTarget, 'min-w-0 whitespace-normal text-left')}
-            >
-              <PanelRight aria-hidden size={12} />
-              {briefLabel}
-            </TextAction>
-          ) : null}
-          {verdict?.nextAction === 'review_changes' || missingReview ? (
+          {edit === 'typo' ? null : briefAction}
+          <Button
+            size="row-compact"
+            variant="ghost"
+            leadingIcon={FileDiff}
+            className={cn(touchTarget, 'wrap-anywhere tabular-nums')}
+            onClick={() => onOpenChanges({ scope: 'run', runId, file })}
+          >
+            {edit === 'typo' ? file : chat('files', { count: compact.files.length })}
+          </Button>
+          {edit !== 'typo' && onInspect ? (
             <Button
-              variant="secondary"
-              size="compact"
-              aria-busy={comparing === 'review' || undefined}
-              onClick={({ currentTarget }) => review(currentTarget)}
+              size="row-compact"
+              variant="ghost"
+              className={touchTarget}
+              leadingIcon={Activity}
+              onClick={onInspect}
             >
-              {verdictLabel('review')}
-            </Button>
-          ) : !unfinished && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
-            <Button variant="ghost" size="compact" onClick={onInspect}>
-              {traceLabel('inspectFailure')}
+              {chat('history')}
             </Button>
           ) : null}
-          {outcome?.actions}
+          {checksPassed ? (
+            <span className="inline-flex min-w-0 items-center gap-1 px-1 text-muted-foreground tabular-nums">
+              <ToneMark tone="pass" />
+              {t('checks.pass', { count: checksPassed })}
+            </span>
+          ) : null}
+          <Tooltip content={identity('details')}>
+            <Button
+              data-testid="run-result-line"
+              variant="ghost"
+              size="icon-compact"
+              aria-expanded={open}
+              aria-controls={id}
+              aria-label={identity('details')}
+              className={touchTarget}
+              onClick={toggle}
+            >
+              <DisclosureChevron open={open} size={12} />
+            </Button>
+          </Tooltip>
+          {answerActions ? <SizeScope size="compact">{answerActions}</SizeScope> : null}
         </div>
-      </div>
-      {setup ? (
-        <div className={ROW_LINE} data-testid="run-result-setup">
-          {setup}
+      ) : (
+        <div className={ROW_LINE}>
+          <TextAction
+            data-testid="run-result-line"
+            aria-expanded={open}
+            aria-controls={id}
+            onClick={toggle}
+            size="inherit"
+            className={touchTarget}
+          >
+            {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
+            {manualFailure ? (
+              <span className="min-w-0 wrap-anywhere text-destructive">
+                {t('manualFailed', { name: manualFailure.name })}
+              </span>
+            ) : null}
+            <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+          </TextAction>
+          <div className={ROW_ACTIONS}>
+            {coverage.earlier.length &&
+            workspaces.changesSinceCheck &&
+            bundle.changes.kind === 'snapshot' ? (
+              <CheckChanges
+                key={runId}
+                runId={runId}
+                sessionId={sessionId}
+                endTree={bundle.changes.to}
+                checks={coverage.earlier}
+                onChecks={() => onOpenPanel('checks')}
+              />
+            ) : manualFailure ||
+              (!checksAbove &&
+                (coverage.fail ||
+                  coverage.unconfirmed.length ||
+                  coverage.advised.some(({ advisory }) => advisory !== 'already_failing'))) ? (
+              <Button variant="ghost" size="compact" onClick={() => onOpenPanel('checks')}>
+                {verdictLabel('openChecks')}
+              </Button>
+            ) : null}
+            {briefed ? (
+              <TextAction
+                data-testid="run-result-brief"
+                aria-label={number ? t('openRunBrief', { label: briefLabel, number }) : undefined}
+                onClick={({ currentTarget }) => {
+                  if (!latest || (bundle.source === 'worktree' && bundle.target))
+                    return review(currentTarget, undefined, true);
+                  if (guided) onOpenBrief('guide');
+                  else onOpenBrief();
+                }}
+                size="inherit"
+                className={cn(touchTarget, 'min-w-0 whitespace-normal text-left')}
+              >
+                <PanelRight aria-hidden size={12} />
+                {briefLabel}
+              </TextAction>
+            ) : null}
+            {verdict?.nextAction === 'review_changes' || missingReview ? (
+              <Button
+                variant="secondary"
+                size="compact"
+                aria-busy={comparing === 'review' || undefined}
+                onClick={({ currentTarget }) => review(currentTarget)}
+              >
+                {verdictLabel('review')}
+              </Button>
+            ) : !unfinished && bundle.verdict?.nextAction === 'inspect_failure' && onInspect ? (
+              <Button variant="ghost" size="compact" onClick={onInspect}>
+                {traceLabel('inspectFailure')}
+              </Button>
+            ) : null}
+            {outcome?.actions}
+          </div>
         </div>
-      ) : null}
+      )}
+      {compact ? null : setupRow}
       <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
         {seen ? (
           <div className="flex min-w-0 flex-col gap-3">
+            {compact ? (
+              <>
+                <div className={ROW_LINE}>
+                  {outcome ? <OutcomeWords outcome={outcome}>{line}</OutcomeWords> : line}
+                  {edit === 'typo' ? briefAction : null}
+                  {outcome?.actions}
+                </div>
+                {setupRow}
+              </>
+            ) : null}
             {labelLists ? (
               <span className="text-muted-foreground">{workLabel('conditions')}</span>
             ) : null}
             {outcome?.details}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
-              {onInspect && (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
+              {onInspect &&
+              (!compact || edit === 'typo') &&
+              (unfinished || verdict?.nextAction !== 'inspect_failure') ? (
                 <TextAction onClick={onInspect} size="inherit" className="shrink-0">
                   <Activity aria-hidden size={12} />
                   {panelLabel('trace')}

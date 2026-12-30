@@ -37,6 +37,7 @@ import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
 import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
 import { recordedRuns } from '../src/pull-requests/evidence.ts';
+import { writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { checkVersion } from './fixtures/workspace-checks.ts';
 
 const io: {
@@ -84,6 +85,7 @@ async function setup(
   git('add', '.');
   git('commit', '-qm', 'base');
   let during: (host: AgentHost, input: AgentStartInput) => Promise<unknown> | void = () => {};
+  let finalText = 'finished';
   const clock = new FakeClock(stamp);
   const server = await startCorralServer({
     workspace,
@@ -111,7 +113,7 @@ async function setup(
         await host.observe({
           kind: 'model_completed',
           modelCallId: permit.modelCallId,
-          text: 'finished',
+          text: finalText,
           usage: { inputTokens: null, outputTokens: 1 },
         });
         return { outcome: 'succeeded', finalTextModelCallId: permit.modelCallId };
@@ -172,7 +174,9 @@ async function setup(
   };
   const finishRun = async (
     edits: Record<string, string> | ((host: AgentHost) => Promise<unknown> | void) = {},
+    reply = 'finished',
   ) => {
+    finalText = reply;
     const response = await start((host) => {
       if (typeof edits === 'function') return edits(host);
       for (const [path, contents] of Object.entries(edits))
@@ -270,6 +274,81 @@ async function setup(
 }
 
 type Fixture = Awaited<ReturnType<typeof setup>>;
+
+function routingDiagram(path: string) {
+  return [
+    '```corral-visual',
+    JSON.stringify({
+      kind: 'diagram_diff',
+      title: 'Final route',
+      view: 'flow',
+      provenance: { kind: 'agent_summary' },
+      nodes: [{ nodeId: 'route', label: 'Dispatch', change: 'added' }],
+      edges: [],
+      fileBindings: [{ nodeId: 'route', path, side: 'head', line: 1 }],
+    }),
+    '```',
+  ].join('\n');
+}
+
+it('separates the final combined Brief from an earlier run and never substitutes the latest tree', async () => {
+  const s = await setup(true, {}, true);
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...(runId ? { runId } : {}),
+    });
+  const first = await s.finishRun({ 'base.txt': 'first\n' });
+  const live = await read();
+  const result = await s.ws.runResultBundle?.(s.sessionId, first, { scope: 'run' });
+  expect(live.details?.target).toEqual(result?.target);
+  expect(live.details?.presentation?.run).toMatchObject({ runId: first, matches: true });
+  const pinned = await read(first);
+  expect(pinned.details?.target).toBeUndefined();
+  expect(pinned.details?.presentation).toMatchObject({
+    provisional: false,
+    run: { runId: first, matches: true },
+    excerpts: [{ path: 'base.txt', before: [{ text: 'initial' }], after: [{ text: 'first' }] }],
+  });
+  const second = await s.finishRun(
+    { 'base.txt': 'merged\n', 'feature.ts': 'enabled()\n' },
+    routingDiagram('feature.ts'),
+  );
+  const recorded = await read(second);
+  expect(recorded.extraBlocks).toMatchObject([
+    { kind: 'diagram_diff', fileBindings: [{ path: 'feature.ts' }] },
+  ]);
+  await vi.waitFor(() => expect(s.count('run_public_proofs')).toBe(2), RUN_WAIT);
+  const proof = s.db
+    .prepare('SELECT proof_json FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1')
+    .pluck()
+    .get(second) as string;
+  expect(JSON.parse(proof)).toMatchObject({
+    baseTree: pinned.baseTree,
+    headTree: recorded.headTree,
+    extraBlocks: [],
+  });
+  const combined = await read();
+  expect(combined.extraBlocks).toEqual([]);
+  expect(combined.details?.presentation?.combined).toBe(true);
+  expect(combined.details?.presentation?.run).toMatchObject({ runId: second, matches: false });
+  expect(combined.details?.files?.map((file) => file.path)).toEqual(['base.txt', 'feature.ts']);
+  expect(combined.details?.presentation?.excerpts).toContainEqual(
+    expect.objectContaining({
+      path: 'base.txt',
+      before: [{ line: 1, text: 'initial' }],
+      after: [{ line: 1, text: 'merged' }],
+    }),
+  );
+  const past = await read(first);
+  expect(past.headTree).toBe(pinned.headTree);
+  expect(past.details?.presentation).toEqual(pinned.details?.presentation);
+  expect(recorded.details?.presentation?.run?.matches).toBe(true);
+  await expect(read('run_does_not_exist')).rejects.toMatchObject({ code: 'TARGET_NOT_FOUND' });
+  writeFileSync(join(s.copy, 'base.txt'), 'initial\n');
+  expect((await read()).details?.files?.map((file) => file.path)).toEqual(['feature.ts']);
+});
 
 function seedCheck(
   s: Fixture,
@@ -388,8 +467,7 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
   return pair;
 }
 
-it('reads the selected finished Run, its own criteria and checks, and only saved captures of the exact comparison', async () => {
-  const s = await setup();
+async function registerPageScenario(s: Fixture) {
   await s.harness.saveProjectTools(
     'default',
     (await s.harness.projectTools('default'))?.revision ?? 0,
@@ -411,6 +489,37 @@ it('reads the selected finished Run, its own criteria and checks, and only saved
       ],
     },
   );
+}
+
+it('keeps a legacy capture without a receipt out of an identical replacement copy', async () => {
+  const s = await setup();
+  await registerPageScenario(s);
+  const edits = { 'base.txt': 'same edits' };
+  const first = await s.finishRun(edits);
+  const scope = await s.ws.changes(s.sessionId, { kind: 'run', runId: first });
+  assert(scope.from && scope.to);
+  const pair = seedPair(s, 'legacy', scope.from, scope.to);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual([pair]);
+  const original = await (await s.bundle(first)).json();
+  expect(original.captures).toEqual([pair]);
+
+  const plan = await s.ws.removalPlan(s.sessionId);
+  await s.ws.removeWorktree(
+    s.sessionId,
+    original.target.copyGeneration,
+    plan.lossConfirmation ?? undefined,
+  );
+  await s.ws.createWorktree(s.sessionId);
+  const second = await s.finishRun(edits);
+  const replacement = await s.ws.proofBrief(s.sessionId);
+  expect(replacement.headTree).toBe(scope.to);
+  expect(replacement.visualCompare.pairs).toEqual([]);
+  expect((await (await s.bundle(second)).json()).captures).toEqual([]);
+});
+
+it('reads the selected finished Run, its own criteria and checks, and only saved captures of the exact comparison', async () => {
+  const s = await setup();
+  await registerPageScenario(s);
   const setCriteria = async (text: string) => {
     const current = await s.repo.getSession(s.sessionId);
     assert(current);
@@ -1312,9 +1421,27 @@ it('on a local host a run beside an unconfirmed terminal starts and writes, its 
     .prepare(`INSERT INTO workspace_access (owner_kind,owner_id,session_id,worktree_key,copy_generation,writer,state)
     VALUES ('user','terminal',?,?,?,1,'uncertain')`)
     .run(s.sessionId, s.copy, copy.copyGeneration);
-  const runId = await s.finishRun({ 'beside.txt': 'written beside the terminal\n' });
+  const runId = await s.finishRun(
+    { 'beside.txt': 'written beside the terminal\n' },
+    routingDiagram('beside.txt'),
+  );
   const bundle = await (await s.bundle(runId)).json();
   expect(bundle.ownerUnconfirmed).toBe(true);
+  for (const options of [{ runId }, {}]) {
+    const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...options,
+    });
+    expect(brief.details?.presentation).toMatchObject({
+      provisional: true,
+      ownerUnconfirmed: true,
+      run: { runId, matches: false },
+      excerpts: [{ path: 'beside.txt' }],
+      sources: [],
+    });
+    expect(brief.extraBlocks).toEqual([]);
+  }
   expect(bundle.changes).toMatchObject({
     kind: 'snapshot',
     files: [expect.objectContaining({ path: 'beside.txt', provenance: 'unknown' })],
@@ -1479,6 +1606,12 @@ it('shows missing end evidence as unavailable and never substitutes the live tre
   assert(end);
   for (const ref of [`runs/${run}/end`, `checkpoints/${hash(end.checkpointId)}`])
     execFileSync('git', ['update-ref', '-d', `refs/corral/${s.sessionId}/${ref}`], { cwd: s.copy });
+  const unchanged = await s.ws.proofBrief(s.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(unchanged.details?.presentation?.run).toMatchObject({ runId: run, matches: false });
+  expect(unchanged.details?.presentation?.combined).toBeUndefined();
   s.db.prepare("DELETE FROM run_snapshots WHERE run_id=? AND phase='end'").run(run);
   s.db.prepare("DELETE FROM file_checkpoints WHERE run_id=? AND kind='after_run'").run(run);
   writeFileSync(join(s.copy, 'later.txt'), 'later');
@@ -3821,6 +3954,542 @@ it('previews the entire file-to-directory transition as conflicting before writi
   expect(readFileSync(join(s.original, 'base.txt'), 'utf8')).toBe('initial\n');
 });
 
+it('discovers Brief capture commands and changed routes without executing or registering them', async () => {
+  const s = await setup(true, {
+    'package.json': JSON.stringify({
+      packageManager: 'npm@10.0.0',
+      scripts: {
+        dev: 'next dev',
+        start: 'node hidden.cjs && echo PRIVATE_MARKER',
+        storybook: 'storybook dev -p 6006',
+        'dev;echo PRIVATE_MARKER': 'vite',
+      },
+    }),
+    'hidden.cjs': 'require("fs").writeFileSync("started", "yes")',
+  });
+  const page = 'src/app/(account)/login/page.tsx';
+  mkdirSync(join(s.copy, 'src/app/(account)/login'), { recursive: true });
+  writeFileSync(join(s.copy, page), 'export default function Login() {}');
+  writeFileSync(
+    join(s.copy, 'Button.stories.tsx'),
+    "export default { title: 'Forms/Button' }; export const Primary = {};",
+  );
+  const before = await s.harness.projectTools('default');
+  const response = await s.get('/proof-brief/capture-options');
+  expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toContain('no-store');
+  const discovered = await s.ws.proofCaptureOptions(s.sessionId);
+  expect(await response.json()).toEqual(discovered);
+  expect(discovered.candidates).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        source: 'package',
+        command: expect.stringContaining('npm run dev'),
+        port: 3000,
+        route: '/login',
+        relatedPath: page,
+        readiness: expect.objectContaining({ kind: 'selector' }),
+      }),
+      expect.objectContaining({
+        framework: 'Storybook',
+        route: '/iframe.html?id=forms-button--primary&viewMode=story',
+        port: 6006,
+      }),
+    ]),
+  );
+  expect(JSON.stringify(discovered)).not.toContain('PRIVATE_MARKER');
+  expect(existsSync(join(s.copy, 'started'))).toBe(false);
+  expect(await s.harness.projectTools('default')).toEqual(before);
+  expect(s.count('proof_captures')).toBe(0);
+  const next = discovered.candidates.find((candidate) => candidate.route === '/login');
+  assert(next);
+  expect(next.viewports.some((v) => v.width <= 430)).toBe(true);
+  expect(next.viewports.some((v) => v.width >= 1024)).toBe(true);
+  const request = {
+    operationId: 'capture_first',
+    fingerprint: discovered.fingerprint,
+    candidateId: next.id,
+    route: next.route,
+    readiness: next.readiness,
+    viewports: next.viewports,
+    themes: next.themes,
+  };
+  for (const invalid of [
+    { command: 'node hidden.cjs' },
+    { authState: { profileId: 'account' } },
+    { component: { selector: 'a >> text=extra', state: 'hover' } },
+    { route: '//elsewhere.invalid' },
+    { viewports: [next.viewports[0], next.viewports[0]] },
+  ]) {
+    const response = await s.post(s.base + '/proof-brief/capture-once', { ...request, ...invalid });
+    expect(response.status).toBe(400);
+  }
+  writeFileSync(join(s.copy, page), 'export default function Changed() {}');
+  await expect(s.ws.captureProofBriefOnce(s.sessionId, request)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  expect(s.count('proof_captures')).toBe(0);
+});
+
+it('reuses the registered Brief settings for the changed route and keeps service preparation', async () => {
+  const s = await setup(true);
+  const defaults = {
+    serviceCommandId: 'app',
+    revision: 1,
+    viewports: [{ width: 800, height: 600, label: 'Tablet' }],
+    themes: ['dark' as const],
+    readiness: { kind: 'text' as const, value: 'Billing', timeoutMs: 4000 },
+    preparation: 'pnpm_frozen' as const,
+  };
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'app', command: 'vite --port "$PORT"' }],
+      visualScenarios: [
+        {
+          ...defaults,
+          scenarioId: 'home',
+          name: 'Home',
+          route: '/',
+          readiness: { ...defaults.readiness, value: 'Home' },
+        },
+        { ...defaults, scenarioId: 'billing', name: 'Billing', route: '/billing' },
+      ],
+    },
+  );
+  mkdirSync(join(s.copy, 'pages'));
+  writeFileSync(join(s.copy, 'pages/billing.tsx'), 'export default function Billing() {}');
+  writeFileSync(join(s.copy, 'pages/orders.tsx'), 'export default function Orders() {}');
+  const { candidates } = await s.ws.proofCaptureOptions(s.sessionId);
+  expect(candidates).toMatchObject([
+    {
+      route: '/billing',
+      framework: 'Vite',
+      port: 5173,
+      readiness: defaults.readiness,
+      themes: defaults.themes,
+      viewports: defaults.viewports,
+      preparation: 'pnpm_frozen',
+    },
+    {
+      route: '/orders',
+      readiness: { kind: 'selector', value: 'body' },
+      preparation: 'pnpm_frozen',
+    },
+  ]);
+});
+
+it('discovers a direct Node preview without a package manager and omits missing entrypoints', async () => {
+  const s = await setup(true, {
+    'package.json': JSON.stringify({
+      scripts: { dev: 'node app.cjs', start: 'node missing.cjs', serve: 'node --test.js' },
+    }),
+    'app.cjs': 'throw new Error("read only")',
+  });
+  const { candidates } = await s.ws.proofCaptureOptions(s.sessionId);
+  expect(candidates).toMatchObject([{ command: 'node app.cjs', source: 'package' }]);
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'captures a Brief component from a package script once, keeps evidence and saves only on request',
+  async () => {
+    const fixture = (size: number) => `require('node:http').createServer((req,res)=>{
+      res.setHeader('content-type','text/html').end('<style>button{width:${size}px;height:36px}button:hover{width:125px}button:focus{height:41px}</style><button id="pay">Pay</button>');
+    }).listen(Number(process.env.PORT),process.env.HOST);`;
+    const s = await setup(true, {
+      'package.json': JSON.stringify({
+        packageManager: 'npm@10.0.0',
+        scripts: { dev: 'node app.cjs' },
+      }),
+      'app.cjs': fixture(80),
+    });
+    writeFileSync(join(s.copy, 'app.cjs'), fixture(100));
+    const before = await s.harness.projectTools('default');
+    const options = await s.ws.proofCaptureOptions(s.sessionId);
+    const [candidate] = options.candidates;
+    assert(candidate);
+    const input = {
+      operationId: 'capture_component',
+      candidateId: candidate.id,
+      fingerprint: options.fingerprint,
+      route: candidate.route,
+      readiness: candidate.readiness,
+      viewports: candidate.viewports,
+      themes: ['dark' as const],
+      component: { selector: '#pay', state: 'focus' as const },
+    };
+    const capture = await s.ws.captureProofBriefOnce(s.sessionId, input);
+    expect(capture.pairs).toHaveLength(input.viewports.length);
+    for (const pair of capture.pairs) {
+      expect(pair).toMatchObject({
+        componentState: 'focus',
+        base: { width: 80, height: 41 },
+        head: { width: 100, height: 41 },
+        theme: 'dark',
+      });
+      expect(pair.pixelDiffRatio).toBeUndefined();
+    }
+    expect(await s.harness.projectTools('default')).toEqual(before);
+    expect(await s.ws.captureProofBriefOnce(s.sessionId, input)).toEqual(capture);
+    await expect(
+      s.ws.captureProofBriefOnce(s.sessionId, { ...input, route: '/other' }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(s.count('proof_captures')).toBe(1);
+    const brief = await s.ws.proofBrief(s.sessionId);
+    expect(brief.visualCompare.pairs).toEqual(capture.pairs);
+    expect(brief.visualCompare.scenarioStatuses).toHaveLength(1);
+    expect(JSON.stringify(brief)).not.toContain('#pay');
+    const save = {
+      ...input,
+      operationId: 'capture_saved',
+      saveAs: 'Pay button',
+      component: { selector: '#pay', state: 'hover' as const },
+    };
+    const saved = await s.ws.captureProofBriefOnce(s.sessionId, save);
+    expect(saved.provenance.kind, JSON.stringify(saved.provenance)).toBe('observed');
+    expect(saved.pairs[0]).toMatchObject({ componentState: 'hover', head: { width: 125 } });
+    expect(await s.ws.captureProofBriefOnce(s.sessionId, save)).toEqual(saved);
+    const settings = await s.harness.projectTools('default');
+    expect(settings?.visualScenarios).toMatchObject([
+      { name: 'Pay button', component: save.component },
+    ]);
+    expect(settings?.previewServices).toHaveLength(1);
+    const updated = await s.ws.proofCaptureOptions(s.sessionId);
+    expect(updated.candidates[0]?.source).toBe('registered');
+    writeFileSync(join(s.copy, 'app.cjs'), fixture(120));
+    const later = await s.ws.proofBrief(s.sessionId);
+    expect(later.visualCompare.pairs.map((pair) => pair.scenarioId)).not.toContain(
+      capture.pairs[0]?.scenarioId,
+    );
+    expect(later.visualCompare.provenance.kind).toBe('stale');
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'refuses ambiguous or oversized Brief components without saving a scenario or taking a page screenshot',
+  async () => {
+    const s = await setup(true, {
+      'package.json': JSON.stringify({ scripts: { dev: 'node app.cjs' } }),
+      'app.cjs': `require('node:http').createServer((req,res) =>
+        res.setHeader('content-type', 'text/html').end(
+          '<main style="width:4000px"><button>First</button><button>Second</button></main>'
+        )).listen(Number(process.env.PORT), process.env.HOST);`,
+    });
+    const prior = await s.harness.projectTools('default');
+    const options = await s.ws.proofCaptureOptions(s.sessionId);
+    const [candidate] = options.candidates;
+    assert(candidate);
+    for (const [selector, reason] of [
+      ['button', 'readiness_failed'],
+      ['main', 'fixture_mismatch'],
+    ] as const) {
+      const request = {
+        operationId: 'capture_' + selector,
+        candidateId: candidate.id,
+        fingerprint: options.fingerprint,
+        route: candidate.route,
+        readiness: { ...candidate.readiness, timeoutMs: 2000 },
+        viewports: [{ label: 'Test', width: 320, height: 240 }],
+        themes: candidate.themes,
+        component: { selector, state: 'default' as const },
+        saveAs: 'Invalid',
+      };
+      const block = await s.ws.captureProofBriefOnce(s.sessionId, request);
+      expect(block).toMatchObject({ pairs: [], provenance: { kind: 'unavailable', reason } });
+      expect(await s.ws.captureProofBriefOnce(s.sessionId, request)).toEqual(block);
+    }
+    expect(await s.harness.projectTools('default')).toEqual(prior);
+    expect(s.db.prepare('SELECT count(*) FROM proof_images').pluck().get()).toBe(0);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'prepares frozen Brief copies without lifecycle scripts, credentials or a shared install',
+  async () => {
+    const s = await setup(false);
+    writeWorkspace(s.original);
+    const path = join(s.original, 'package.json');
+    const manifest = JSON.parse(readFileSync(path, 'utf8'));
+    manifest.scripts.dev = 'node app.cjs';
+    writeFileSync(path, JSON.stringify(manifest));
+    writeFileSync(
+      join(s.original, 'app.cjs'),
+      `
+      const value = require('fixture-local');
+      if (process.env.TEST_CAPTURE_PRIVATE) process.exit(1);
+      require('node:http').createServer((req,res) => res.setHeader('content-type','text/html').end('<main>' + value + '</main>'))
+        .listen(Number(process.env.PORT), process.env.HOST);
+    `,
+    );
+    execFileSync('git', ['add', '.'], { cwd: s.original });
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.test',
+        'commit',
+        '-qm',
+        'preview',
+      ],
+      { cwd: s.original },
+    );
+    const copy = await s.ws.createWorktree(s.sessionId);
+    const options = await s.ws.proofCaptureOptions(s.sessionId);
+    const [candidate] = options.candidates;
+    assert(candidate);
+    expect(candidate.preparation).toBe('pnpm_frozen');
+    const request = {
+      operationId: 'capture_frozen',
+      candidateId: candidate.id,
+      fingerprint: options.fingerprint,
+      route: '/',
+      readiness: { kind: 'text' as const, value: 'loaded', timeoutMs: 3000 },
+      viewports: [{ label: 'Test', width: 420, height: 300 }],
+      themes: ['light' as const],
+      saveAs: 'Prepared',
+    };
+    vi.stubEnv('TEST_CAPTURE_PRIVATE', 'synthetic');
+    try {
+      const block = await s.ws.captureProofBriefOnce(s.sessionId, request);
+      expect(block.provenance.kind, JSON.stringify(block.provenance)).toBe('observed');
+      expect(block.pairs).toHaveLength(1);
+      expect((await s.harness.projectTools('default'))?.visualScenarios).toMatchObject([
+        { name: 'Prepared', preparation: 'pnpm_frozen' },
+      ]);
+      const [pair] = block.pairs;
+      assert(pair);
+      const again = await s.ws.captureProofBrief(s.sessionId, pair.scenarioId, 'registered_frozen');
+      expect(again.provenance.kind).toBe('observed');
+      expect(again.pairs[0]?.head.captureId).not.toBe(pair.head.captureId);
+      expect(existsSync(join(s.original, 'node_modules'))).toBe(false);
+      expect(existsSync(join(s.root, 'copies', copy.bindingId, s.sessionId, 'node_modules'))).toBe(
+        false,
+      );
+      const reopened = await s.reopen();
+      const replay = await reopened('/proof-brief/capture-once', request);
+      expect(replay.status).toBe(200);
+      expect(await replay.json()).toEqual(block);
+      expect(s.count('proof_captures')).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'cancels a running Brief service before publishing a comparison or saving any settings',
+  async () => {
+    const { createServer } = await import('node:http');
+    let entered = false;
+    const guard = createServer(() => {
+      entered = true;
+    });
+    await new Promise<void>((ok) => guard.listen(0, '127.0.0.1', ok));
+    const signal = new AbortController();
+    try {
+      const address = guard.address();
+      assert(address && typeof address !== 'string');
+      const s = await setup(true, {
+        'app.cjs': `fetch("http://127.0.0.1:${address.port}");`,
+      });
+      const settings = await s.harness.saveProjectTools(
+        'default',
+        (await s.harness.projectTools('default'))?.revision ?? 0,
+        { checks: [], lspServers: [], previewServices: [{ id: 'app', command: 'node app.cjs' }] },
+      );
+      const options = await s.ws.proofCaptureOptions(s.sessionId);
+      const [candidate] = options.candidates;
+      assert(candidate);
+      const request = {
+        operationId: 'capture_cancel',
+        candidateId: candidate.id,
+        fingerprint: options.fingerprint,
+        route: candidate.route,
+        readiness: candidate.readiness,
+        viewports: candidate.viewports,
+        themes: candidate.themes,
+        saveAs: 'Cancelled',
+      };
+      const pending = s.ws.captureProofBriefOnce(s.sessionId, request, signal.signal);
+      const aborted = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(entered).toBe(true), RUN_WAIT);
+      await expect(s.ws.captureProofBriefOnce(s.sessionId, request)).rejects.toMatchObject({
+        code: 'REVISION_CONFLICT',
+      });
+      signal.abort();
+      await aborted;
+      await vi.waitFor(() => {
+        const state = s.db
+          .prepare('SELECT state FROM workbench_operations WHERE operation_id=?')
+          .pluck()
+          .get(request.operationId);
+        expect(state).toBe('cancelled');
+      }, RUN_WAIT);
+      expect(await s.ws.captureProofBriefOnce(s.sessionId, request)).toMatchObject({
+        pairs: [],
+        provenance: { kind: 'unavailable', reason: 'not_run' },
+      });
+      expect(s.count('proof_captures')).toBe(0);
+      expect(await s.harness.projectTools('default')).toEqual(settings);
+    } finally {
+      signal.abort();
+      guard.closeAllConnections();
+      await new Promise<void>((ok) => guard.close(() => ok()));
+    }
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'discards a Brief capture when the session is archived during service startup',
+  async () => {
+    const { createServer } = await import('node:http');
+    const entered = new Gate();
+    const release = new Gate();
+    const guard = createServer(async (_request, response) => {
+      entered.open();
+      await release.wait();
+      response.end();
+    });
+    await new Promise<void>((ok) => guard.listen(0, '127.0.0.1', ok));
+    try {
+      const address = guard.address();
+      assert(address && typeof address !== 'string');
+      const s = await setup(true, {
+        'package.json': JSON.stringify({ scripts: { dev: 'node app.cjs' } }),
+        'app.cjs': `fetch("http://127.0.0.1:${address.port}").then(() =>
+          require('node:http').createServer((req,res) => res.end('Ready'))
+            .listen(Number(process.env.PORT), process.env.HOST));`,
+      });
+      const options = await s.ws.proofCaptureOptions(s.sessionId);
+      const [candidate] = options.candidates;
+      assert(candidate);
+      const request = {
+        operationId: 'capture_archive',
+        candidateId: candidate.id,
+        fingerprint: options.fingerprint,
+        route: candidate.route,
+        readiness: candidate.readiness,
+        viewports: [{ label: 'Test', width: 240, height: 120 }],
+        themes: candidate.themes,
+        saveAs: 'Late',
+      };
+      const before = await s.harness.projectTools('default');
+      const pending = s.ws.captureProofBriefOnce(s.sessionId, request);
+      await Promise.race([entered.wait(), pending]);
+      const session = await s.repo.getSession(s.sessionId);
+      assert(session);
+      expect(
+        await s.repo.updateSession(s.sessionId, {
+          archived: true,
+          expectedRevision: session.revision,
+        }),
+      ).toMatchObject({ ok: true });
+      release.open();
+      expect(await pending).toMatchObject({
+        pairs: [],
+        provenance: { kind: 'unavailable', reason: 'source_drift' },
+      });
+      expect(s.count('proof_captures')).toBe(0);
+      expect(await s.harness.projectTools('default')).toEqual(before);
+      await expect(s.ws.captureProofBriefOnce(s.sessionId, request)).rejects.toMatchObject({
+        code: 'TARGET_TERMINAL',
+      });
+    } finally {
+      release.open();
+      guard.closeAllConnections();
+      await new Promise<void>((ok) => guard.close(() => ok()));
+    }
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'keeps registered and one-off captures on their finished run after an identical replacement copy',
+  async () => {
+    const s = await setup(true, {
+      'app.cjs': `require('node:http').createServer((req,res) => res.end('Hello'))
+        .listen(Number(process.env.PORT), process.env.HOST);`,
+    });
+    await s.harness.saveProjectTools(
+      'default',
+      (await s.harness.projectTools('default'))?.revision ?? 0,
+      {
+        checks: [],
+        lspServers: [],
+        previewServices: [{ id: 'app', command: 'node app.cjs' }],
+        visualScenarios: [
+          {
+            scenarioId: 'page',
+            revision: 1,
+            name: 'Page',
+            serviceCommandId: 'app',
+            route: '/',
+            viewports: [{ label: 'Test', width: 360, height: 200 }],
+            themes: ['light'],
+            readiness: { kind: 'text', value: 'Hello', timeoutMs: 4000 },
+          },
+        ],
+      },
+    );
+    const edits = { 'base.txt': 'same edits' };
+    const first = await s.finishRun(edits);
+    const options = await s.ws.proofCaptureOptions(s.sessionId);
+    const [candidate] = options.candidates;
+    assert(candidate);
+    const request = {
+      operationId: 'capture_retained',
+      candidateId: candidate.id,
+      fingerprint: options.fingerprint,
+      route: candidate.route,
+      readiness: candidate.readiness,
+      viewports: candidate.viewports,
+      themes: candidate.themes,
+    };
+    const capture = (id: string) => s.ws.captureProofBrief(s.sessionId, 'page', id);
+    const registered = await capture('registered_first');
+    expect(registered.pairs).toHaveLength(1);
+    expect(await capture('registered_first')).toEqual(registered);
+    const block = await s.ws.captureProofBriefOnce(s.sessionId, request);
+    expect(block.pairs).toHaveLength(1);
+    const originalPairs = [...registered.pairs, ...block.pairs];
+    expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(originalPairs);
+    const plan = await s.ws.removalPlan(s.sessionId);
+    await s.ws.removeWorktree(
+      s.sessionId,
+      options.copyGeneration,
+      plan.lossConfirmation ?? undefined,
+    );
+    await s.ws.createWorktree(s.sessionId);
+    const second = await s.finishRun(edits);
+    const replacement = await s.ws.proofBrief(s.sessionId);
+    expect(replacement.headTree).toBe(options.headTree);
+    expect(replacement.visualCompare).toMatchObject({
+      pairs: [],
+      provenance: { kind: 'unavailable', reason: 'not_run' },
+    });
+    expect((await (await s.bundle(second)).json()).captures).toEqual([]);
+    await expect(capture('registered_first')).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    const fresh = await capture('registered_second');
+    expect(fresh.pairs).toHaveLength(1);
+    expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(fresh.pairs);
+    expect((await (await s.bundle(second)).json()).captures).toEqual(fresh.pairs);
+    expect((await (await s.bundle(first)).json()).captures).toEqual(originalPairs);
+    const historical = await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      runId: first,
+    });
+    expect(historical.visualCompare.pairs).toEqual(originalPairs);
+    await expect(s.ws.captureProofBriefOnce(s.sessionId, request)).rejects.toMatchObject({
+      code: 'REVISION_CONFLICT',
+    });
+  },
+);
+
 async function privateCaptureFixture(guard?: string) {
   const s = await setup(true, {
     'server.cjs': `const guard=${JSON.stringify(guard ?? '')};
@@ -3944,6 +4613,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'uses a host-bound test sign-in for a real private Base and Head pair through the authenticated local API',
   async () => {
     const s = await privateCaptureFixture();
+    const run = await s.finishRun();
     const saved = await s.save();
     const { baseTree, headTree } = await s.ws.proofBrief(s.sessionId);
     const block = await s.ws.captureProofBrief(s.sessionId, 'local', undefined, {
@@ -3959,6 +4629,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
     const stored = await s.ws.proofBrief(s.sessionId);
     expect(stored.visualCompare.pairs).toHaveLength(1);
     expect(JSON.stringify(stored)).not.toContain('synthetic-session-marker');
+    expect((await (await s.bundle(run)).json()).captures).toEqual([]);
     const [pair] = block.pairs;
     assert(pair);
     for (const side of [pair.base, pair.head]) {

@@ -10,11 +10,13 @@ import {
   ReviewGuideView,
   TreeHash,
 } from '@corral/contracts';
-import { reviewCriteriaHash, ToolRefusal } from '@corral/core';
+import { isSecretName, reviewCriteriaHash, ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import { GitError, git } from '../files/git.ts';
 import { WorkspaceError, type WorktreeView } from '../files/service.ts';
+import { proofLabel } from './extra-block.ts';
 import {
+  checkedGuide,
   REVIEW_GUIDE_PROMPT,
   type ReviewGuideTarget,
   reviewGuideInput,
@@ -32,6 +34,7 @@ export type ProofComparisonTrees = {
   baseTree: string;
   readTree?: string | null;
   headTree: string;
+  changedPaths?: Promise<ReadonlySet<string> | null>;
   copy: GuideCopy | null;
 };
 
@@ -61,7 +64,7 @@ const comparisonMoved = () =>
   new WorkspaceError('REVISION_CONFLICT', 'The comparison changed while generating the guide.');
 const archivedSession = () => new ToolRefusal('TARGET_TERMINAL', 'This conversation is archived.');
 const missingAnchor = () =>
-  new WorkspaceError('TARGET_NOT_FOUND', 'The file from the compared Head could not be verified.');
+  new WorkspaceError('TARGET_NOT_FOUND', 'The file from the comparison could not be verified.');
 
 function staleReason(
   previous: ReviewGuideComparisonKey,
@@ -100,6 +103,32 @@ export class ReviewGuideService {
     this.runGit = deps.git ?? git;
   }
 
+  private async readRef(directory: string, args: string[], absent: string | null = null) {
+    try {
+      const { stdout } = await this.runGit(directory, args, { env: proofGitEnvironment });
+      return stdout.toString('utf8').trim();
+    } catch (error) {
+      if (error instanceof GitError && error.code === 1) return absent;
+      throw error;
+    }
+  }
+
+  private async checkedBase(
+    sessionId: string,
+    directory: string,
+    scope: ReviewGuideScope,
+    baseTree: string,
+  ) {
+    const ref = `refs/corral/${sessionId}/${scope === 'since_read' ? 'reviewed' : 'base'}`;
+    const pin = await this.readRef(directory, ['rev-parse', '--verify', '--quiet', ref]);
+    if (pin !== baseTree)
+      throw new WorkspaceError(
+        'REVISION_CONFLICT',
+        'The Git base pin does not match this comparison.',
+      );
+    return ref;
+  }
+
   private async target(
     sessionId: string,
     {
@@ -119,29 +148,16 @@ export class ReviewGuideService {
     if (!baseTree || (sinceRead && reviewComparison)) throw comparisonMoved();
     if (!copy) throw new WorkspaceError('TARGET_NOT_FOUND', 'No Paddock for this session');
     const baseCommit = TreeHash.parse(copy.baseCommit);
-    const read = async (args: string[], absent: string | null) => {
-      try {
-        const { stdout } = await this.runGit(directory, args, { env: proofGitEnvironment });
-        return stdout.toString('utf8').trim();
-      } catch (error) {
-        if (error instanceof GitError && error.code === 1) return absent;
-        throw error;
-      }
-    };
     const headSha = comparisonBaseCommit
       ? baseCommit
-      : TreeHash.parse(await read(['rev-parse', '--verify', 'HEAD^{commit}'], null));
-    const baseRef = `refs/corral/${sessionId}/${sinceRead ? 'reviewed' : 'base'}`;
-    const [headRef, mergeBase, pinnedBase] = await Promise.all([
-      comparisonBaseCommit ? 'HEAD' : read(['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
-      comparisonBaseCommit ?? read(['merge-base', baseCommit, headSha], null),
-      read(['rev-parse', '--verify', '--quiet', baseRef], null),
+      : TreeHash.parse(await this.readRef(directory, ['rev-parse', '--verify', 'HEAD^{commit}']));
+    const [headRef, mergeBase, baseRef] = await Promise.all([
+      comparisonBaseCommit
+        ? 'HEAD'
+        : this.readRef(directory, ['symbolic-ref', '-q', 'HEAD'], 'HEAD'),
+      comparisonBaseCommit ?? this.readRef(directory, ['merge-base', baseCommit, headSha]),
+      this.checkedBase(sessionId, directory, scope, baseTree),
     ]);
-    if (pinnedBase !== baseTree)
-      throw new WorkspaceError(
-        'REVISION_CONFLICT',
-        'The Git base pin does not match this comparison.',
-      );
     const criteria = readCriteria();
     return {
       directory,
@@ -188,21 +204,36 @@ export class ReviewGuideService {
     const readTree = trees.reviewComparison ? null : (trees.readTree ?? null);
     const range = async (scope: ReviewGuideScope, base: string) => {
       const saved = this.saved(sessionId, { scope, locale }, true);
-      const target = await this.target(sessionId, trees, () => criteria, scope).catch(() => null);
+      const target = saved
+        ? await this.target(sessionId, trees, () => criteria, scope).catch(() => null)
+        : null;
+      const pinned = saved
+        ? !!target
+        : copy && (await this.checkedBase(sessionId, directory, scope, base).catch(() => null));
       let reviewGuide: ReviewGuideView | null = null;
       if (saved) {
         const reason =
           staleReason(saved.comparison, target?.comparison ?? null) ?? trees.reviewDrift;
-        reviewGuide = reason ? { ...saved, status: 'stale', staleReason: reason } : saved;
+        reviewGuide = reason
+          ? { ...saved, status: 'stale', staleReason: reason }
+          : await checkedGuide(saved, directory, runGit).catch(() => ({
+              ...saved,
+              status: 'stale' as const,
+              staleReason: 'comparison_unavailable' as const,
+            }));
       }
-      const totalFiles = !target
-        ? null
-        : reviewGuide?.status === 'current'
-          ? reviewGuide.coverage.totalFiles
-          : await reviewGuidePaths(directory, base, headTree, runGit).then(
-              (paths) => paths.length,
-              () => null,
-            );
+      let totalFiles: number | null = null;
+      if (pinned) {
+        const known = base === baseTree ? await trees.changedPaths : null;
+        totalFiles =
+          reviewGuide?.status === 'current'
+            ? reviewGuide.coverage.totalFiles
+            : (known?.size ??
+              (await reviewGuidePaths(directory, base, headTree, runGit).then(
+                (paths) => paths.length,
+                () => null,
+              )));
+      }
       return { baseTree: base, totalFiles, reviewGuide };
     };
     const [full, since] = await Promise.all([
@@ -232,7 +263,7 @@ export class ReviewGuideService {
     copy: GuideCopy,
     input: ReviewGuideFileRequest,
   ): Promise<ReviewGuideFileView> {
-    const guide = this.parseGuide(
+    const saved = this.parseGuide(
       this.deps.db
         .prepare<[string, string], { guide_json: string }>(
           "SELECT guide_json FROM proof_review_guides WHERE session_id=? AND json_extract(guide_json, '$.guideId')=?",
@@ -240,26 +271,38 @@ export class ReviewGuideService {
         .get(sessionId, input.guideId),
     );
     if (
-      !guide ||
-      guide.guideId !== input.guideId ||
-      guide.comparison.headTree !== input.headTree ||
-      guide.comparison.bindingId !== copy.bindingId ||
-      guide.comparison.copyGeneration !== copy.copyGeneration
+      !saved ||
+      saved.guideId !== input.guideId ||
+      saved.comparison.headTree !== input.headTree ||
+      saved.comparison.bindingId !== copy.bindingId ||
+      saved.comparison.copyGeneration !== copy.copyGeneration
     )
       throw missingAnchor();
-    const { path, line, endLine } = input;
+    const guide = await checkedGuide(saved, directory, this.runGit).catch(() => null);
+    if (!guide) throw missingAnchor();
+    const { path, line, endLine, side = 'head' } = input;
     const matched =
-      guide.stops.some(
-        (stop) => stop.filePath === path && stop.startLine === line && stop.endLine === endLine,
-      ) ||
+      (side === 'head' &&
+        guide.stops.some(
+          (stop) => stop.filePath === path && stop.startLine === line && stop.endLine === endLine,
+        )) ||
       guide.diagram?.fileBindings.some(
-        (binding) => binding.path === path && binding.line === line && binding.line === endLine,
+        (binding) =>
+          (binding.side ?? 'head') === side &&
+          binding.path === path &&
+          binding.line === line &&
+          binding.line === endLine,
       );
-    if (!matched) throw missingAnchor();
-    const text = await treeText(directory, input.headTree, path, this.runGit);
+    if (!line || !matched) throw missingAnchor();
+    const tree = side === 'base' ? guide.comparison.baseTree : guide.comparison.headTree;
+    const text = await treeText(directory, tree, path, this.runGit);
     if (text === null || (endLine !== undefined && endLine > textLineCount(text)))
       throw missingAnchor();
-    return ReviewGuideFileView.parse({ ...input, baseTree: guide.comparison.baseTree, text });
+    return ReviewGuideFileView.parse({
+      ...input,
+      baseTree: guide.comparison.baseTree,
+      text: isSecretName(path) ? proofLabel(text, { preserveLines: true }) : text,
+    });
   }
 
   private requireActiveSession(sessionId: string) {
@@ -320,7 +363,11 @@ export class ReviewGuideService {
     }
     const cached = this.saved(sessionId, selection);
     if (cached && !staleReason(cached.comparison, comparison))
-      return { result: Promise.resolve(withReviewDrift(cached, trees)) };
+      return {
+        result: checkedGuide(cached, target.directory, this.runGit).then((guide) =>
+          withReviewDrift(guide, trees),
+        ),
+      };
     if (trees.reviewDrift) throw comparisonMoved();
     const abort = new AbortController();
     const result: Promise<ReviewGuideView> = this.build(target, selection, abort.signal)

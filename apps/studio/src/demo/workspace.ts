@@ -47,7 +47,7 @@ import {
   usageTotals,
 } from '@corral/core';
 import { diffLines } from '@corral/react/diff';
-import { EXAMPLE_FOLDER_PATH, loginFix } from './examples.ts';
+import { EXAMPLE_FOLDER_PATH, loginBug, loginFix } from './examples.ts';
 
 export { loginFix };
 
@@ -111,11 +111,10 @@ const treeId = (files: Files) =>
       .join('\n'),
   );
 
-const LOGIN_BUG = 'export const logout = (session: string) => ({ session });\n';
 const EXAMPLE_FOLDER: [string, string][] = [
   ['README.md', '# Release notes\n\nNotes for each version live in `notes/`.\n'],
   ['notes/1.3.md', '# 1.3\n\n- Faster start\n- Fixed the export dialog\n'],
-  [loginFix.path, LOGIN_BUG],
+  [loginFix.path, loginBug],
   ['src/version.ts', "export const VERSION = '1.3.0';\n"],
 ];
 

@@ -7,6 +7,7 @@ import {
   closeSettings,
   expectWorktreeHint,
   lastRunSucceeded,
+  makeSessionWorktree,
   newConversation,
   openChangesView,
   openPane,
@@ -88,12 +89,7 @@ async function project(page: Page, corral: Harness, options: { check?: string } 
 
 async function startSession(page: Page) {
   await newConversation(page);
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
-  await openPanelTab(page, 'Changes');
-  const copy = page.getByRole('region', { name: 'Worktree' });
-  await copy.getByRole('button', { name: /Make a worktree from/ }).click();
-  await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
+  const sessionId = await makeSessionWorktree(page);
   return { sessionId, url: page.url().split('?')[0] as string };
 }
 

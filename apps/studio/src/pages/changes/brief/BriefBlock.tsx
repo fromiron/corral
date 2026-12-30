@@ -4,6 +4,7 @@ import {
   BannerActions,
   BannerDescription,
   BannerTitle,
+  cn,
   fontWeights,
   Provenance,
 } from '@corral/react/components';
@@ -51,11 +52,13 @@ export function BriefBlock({
   title,
   provenance,
   testId,
+  framed = true,
   children,
 }: {
   title: string;
   provenance: ProofProvenance;
   testId: string;
+  framed?: boolean;
   children: ReactNode;
 }) {
   const id = useId();
@@ -74,7 +77,7 @@ export function BriefBlock({
     <section
       aria-labelledby={id}
       data-testid={testId}
-      className="@container/block flex min-w-0 flex-col gap-3 fill-group p-3"
+      className={cn('@container/block flex min-w-0 flex-col gap-3', framed && 'fill-group p-3')}
     >
       <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <h3 id={id} className="m-0 text-subtitle" style={semibold}>

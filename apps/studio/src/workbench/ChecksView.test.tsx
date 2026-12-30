@@ -37,6 +37,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 vi.mock('use-intl', () => ({
+  useLocale: () => 'en',
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values?.name || values?.command
       ? `${namespace}.${key}:${values.name ?? values.command}`

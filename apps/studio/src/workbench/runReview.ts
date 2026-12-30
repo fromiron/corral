@@ -1,7 +1,8 @@
-import type { WorkspacesApi } from '@corral/client';
-import { canonicalJson, type RunResultBundle } from '@corral/contracts';
+import type { ChangeSetView, WorkspacesApi } from '@corral/client';
+import { canonicalJson, type RunResultBundle, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { useMemo, useSyncExternalStore } from 'react';
 import type { CriterionTarget } from './briefAnchor.ts';
+import { prepareBriefReader } from './briefReading.ts';
 import type { ReviewSearch, SessionSearch } from './panels/routes.ts';
 import type { ObservedRun } from './RunCommands.tsx';
 import { observeReading } from './reading.ts';
@@ -18,6 +19,8 @@ export type ReviewOpening =
         notice: 'changed' | null;
         from: string;
         to: string;
+        recorded?: ChangeSetView;
+        pinnedPr?: true;
         criterion?: CriterionTarget;
         evidence?: boolean;
       });
@@ -66,7 +69,7 @@ export function useReviewHistory(
     if (!runId || !api) return null;
     return observeReading(async () => {
       const run = await api.runResultBundle?.(sessionId, runId, { scope: 'run' });
-      const opening = completionOpening(run, projectId, sessionId, runId);
+      const opening = recordedBriefOpening(run, projectId, sessionId, runId);
       return opening === 'run' ? null : opening;
     });
   }, [api, projectId, sessionId, runId]);
@@ -78,20 +81,25 @@ export function useReviewHistory(
 
 export function recordedReviewOpening(
   run: RunResultBundle,
-  { from, to }: Extract<RunResultBundle['changes'], { kind: 'snapshot' }>,
+  { from, to, files }: Extract<RunResultBundle['changes'], { kind: 'snapshot' }>,
   notice: 'changed' | null,
 ): Extract<ReviewOpening, { runId: string }> {
+  const review = run.source === 'pr_review' ? run.reviewComparison : null;
   return {
     sessionId: run.sessionId,
     runId: run.runId,
     notice,
-    from,
+    from: review?.baseTree ?? from,
     to,
+    ...(review && review.baseTree !== from
+      ? { pinnedPr: true }
+      : { recorded: { from, to, files, unavailable: null } }),
     checks: run.checks,
     checkQueue: run.checkQueue,
     criteria: run.criteria,
     ...(run.observedCommands?.length
       ? {
+          target: run.target,
           observedCommands: run.observedCommands,
           ...(run.observedCommandsTruncated ? { observedCommandsTruncated: true } : {}),
         }
@@ -99,17 +107,17 @@ export function recordedReviewOpening(
   };
 }
 
-export function completionOpening(
+export function recordedBriefOpening(
   run: RunResultBundle | null | undefined,
   projectId: string,
   sessionId: string,
   runId: string,
-): ReviewOpening | 'run' | null {
+): Extract<ReviewOpening, { runId: string }> | 'run' | null {
   if (
     !run ||
     run.sessionId !== sessionId ||
     run.runId !== runId ||
-    (run.status !== 'succeeded' && run.status !== 'failed') ||
+    !TERMINAL_RUN_STATUSES.has(run.status) ||
     (run.target && (run.target.sessionId !== sessionId || run.target.projectId !== projectId))
   )
     return null;
@@ -120,10 +128,54 @@ export function completionOpening(
     run.changes.kind !== 'snapshot' ||
     !run.changes.from ||
     !run.changes.to ||
-    (run.source === 'pr_review' && !run.reviewComparison)
+    (run.source === 'pr_review' &&
+      (!run.reviewComparison?.baseTree || run.reviewComparison.headTree !== run.changes.to))
   )
     return 'run';
   return { ...recordedReviewOpening(run, run.changes, null), evidence: true };
+}
+
+export async function readAnswerBrief(
+  api: Parameters<typeof prepareBriefReader>[0],
+  answer: RunResultBundle,
+  locale: 'ko' | 'en',
+) {
+  const { changes, target, sessionId } = answer;
+  if (
+    !api.proofBrief ||
+    answer.source !== 'worktree' ||
+    answer.status !== 'succeeded' ||
+    answer.ownerUnconfirmed ||
+    !target ||
+    !('copyGeneration' in target) ||
+    target.sessionId !== sessionId ||
+    changes.kind !== 'snapshot' ||
+    !changes.from ||
+    !changes.to
+  )
+    return;
+  const request = api.proofBrief(sessionId, locale, { readOnly: true, includeDetails: true });
+  const brief = await request.catch(() => null);
+  const details = brief?.details;
+  const comparison = details?.presentation;
+  if (
+    !brief ||
+    brief.sessionId !== sessionId ||
+    brief.reviewComparison ||
+    !details?.target ||
+    canonicalJson(details.target) !== canonicalJson(target) ||
+    !details.files ||
+    brief.baseTree !== changes.from ||
+    brief.headTree !== changes.to ||
+    !comparison?.run?.matches ||
+    comparison.run.runId !== answer.runId ||
+    comparison.run.status !== answer.status ||
+    comparison.provisional ||
+    comparison.ownerUnconfirmed ||
+    comparison.combined
+  )
+    return;
+  return prepareBriefReader(api, sessionId, locale, request);
 }
 
 export async function reviewFromAnswer(
@@ -132,13 +184,33 @@ export async function reviewFromAnswer(
   selected?: { criterion?: CriterionTarget; latest: boolean },
 ): Promise<[ReviewSearch, ReviewOpening]> {
   const { sessionId, runId, target } = answer;
+  const recorded = selected && !selected.latest && !selected.criterion;
   const fallback = (notice: 'unknown' | 'replaced' | null): [ReviewSearch, ReviewOpening] => [
-    { scope: 'session' },
+    recorded ? { scope: 'run', runId } : { scope: 'session' },
     { sessionId, notice, ...(selected?.criterion ? { criteriaUnavailable: true } : {}) },
   ];
   if (!target || target.sessionId !== sessionId || !('copyGeneration' in target))
     return fallback('unknown');
   try {
+    if (recorded) {
+      const run = await api.runResultBundle?.(sessionId, runId, { scope: 'run' });
+      const opening = recordedBriefOpening(run, target.projectId, sessionId, runId);
+      if (
+        !run ||
+        !opening ||
+        opening === 'run' ||
+        run.source !== answer.source ||
+        canonicalJson(run.target) !== canonicalJson(target) ||
+        (run.source === 'pr_review' &&
+          canonicalJson(run.reviewComparison) !== canonicalJson(answer.reviewComparison)) ||
+        answer.changes.kind !== 'snapshot' ||
+        run.changes.kind !== 'snapshot' ||
+        answer.changes.from !== run.changes.from ||
+        answer.changes.to !== run.changes.to
+      )
+        return fallback('unknown');
+      return [{ scope: 'run', runId }, opening];
+    }
     const [current, run] = await Promise.all([
       api.changes(sessionId, { kind: 'session' }),
       api.runResultBundle?.(sessionId, runId, { scope: 'run' }),
@@ -158,11 +230,19 @@ export async function reviewFromAnswer(
       run.source !== answer.source ||
       canonicalJson(run.target) !== canonicalJson(target) ||
       run.changes.kind !== 'snapshot' ||
+      (run.source === 'pr_review' &&
+        (!run.reviewComparison?.baseTree ||
+          run.reviewComparison.headTree !== run.changes.to ||
+          canonicalJson(run.reviewComparison) !== canonicalJson(answer.reviewComparison))) ||
       !run.changes.from ||
       !run.changes.to
     )
       return fallback('unknown');
-    const { from, to, files } = run.changes;
+    const { to, files } = run.changes;
+    const from =
+      run.source === 'pr_review' && run.reviewComparison
+        ? run.reviewComparison.baseTree
+        : run.changes.from;
     const file = files[0]?.path;
     const criterion = selected?.criterion;
     if (
@@ -179,10 +259,9 @@ export async function reviewFromAnswer(
         { sessionId, notice: current.from === from ? null : 'earlier' },
       ];
     return [
-      { scope: 'run', runId, file },
+      { scope: 'run', runId, ...(selected && !criterion ? {} : { file }) },
       {
         ...recordedReviewOpening(run, run.changes, current.to === to ? null : 'changed'),
-        ...(run.observedCommands?.length ? { target: run.target } : {}),
         ...(criterion ? { criterion } : selected ? { evidence: true } : {}),
       },
     ];

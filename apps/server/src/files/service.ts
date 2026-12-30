@@ -308,7 +308,7 @@ const retiredLanguageReservations = new Map<string, HostProcessReservation>();
 type WorkspaceCode = Pick<CodeEngine, 'available' | 'query' | 'close'> &
   Partial<Pick<CodeEngine, 'openContentScan' | 'scanning'>>;
 
-const MAX_TEXT = 1024 * 1024;
+export const MAX_TEXT = 1024 * 1024;
 const LARGE_SEARCH_REPLY = 48 * 1024;
 const ADVANCED_GIT_KINDS = [
   'git.stage_hunks',
@@ -729,7 +729,7 @@ async function gitWorkingHash(root: string, path: string, submodule: boolean) {
   return sha256(bytes);
 }
 
-function decodeText(bytes: Buffer, preserveBom = false): string | null {
+export function decodeText(bytes: Buffer, preserveBom = false): string | null {
   if (bytes.includes(0)) return null;
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: preserveBom }).decode(bytes);
@@ -2530,6 +2530,7 @@ export class WorkspaceService implements FileTools {
   async sealedRunEnd(
     sessionId: string,
     runId: string,
+    { checkpoint: includeCheckpoint = true }: { checkpoint?: boolean } = {},
   ): Promise<{
     target: WorkspaceTarget;
     tree: string;
@@ -2550,14 +2551,16 @@ export class WorkspaceService implements FileTools {
         GIT_NO_LAZY_FETCH: '1',
       }).catch(() => null);
     if ((await retained(`refs/corral/${sessionId}/runs/${runId}/end`)) !== saved.tree) return null;
-    const point = this.checkpoints(sessionId).find(
-      (p) =>
-        p.runId === runId &&
-        p.kind === 'after_run' &&
-        p.state === 'ready' &&
-        p.tree === saved.tree &&
-        p.manifestHash,
-    );
+    const point =
+      includeCheckpoint &&
+      this.checkpoints(sessionId).find(
+        (p) =>
+          p.runId === runId &&
+          p.kind === 'after_run' &&
+          p.state === 'ready' &&
+          p.tree === saved.tree &&
+          p.manifestHash,
+      );
     let checkpoint: FileCheckpoint | null = null;
     if (point) {
       const { state: _state, pinned: _pinned, manifestHash, ...manifest } = point;
@@ -4681,8 +4684,9 @@ export class WorkspaceService implements FileTools {
     draft?: { env: Record<string, string>; excluded: string[]; raw?: boolean },
   ): Promise<string> {
     const index = join(tmpdir(), `corral-index-${randomUUID()}`);
+    const checked = draft?.env ?? (await checkGitEnvironment(worktree));
     const env = {
-      ...(draft?.env ?? (await checkGitEnvironment(worktree))),
+      ...checked,
       GIT_NO_LAZY_FETCH: '1',
       GIT_NO_REPLACE_OBJECTS: '1',
       GIT_INDEX_FILE: index,
@@ -4690,7 +4694,7 @@ export class WorkspaceService implements FileTools {
     try {
       if (isolation || draft?.raw) {
         const entries = await git(worktree, ['ls-files', '--stage', '-z'], {
-          env: await checkGitEnvironment(worktree),
+          env: draft?.raw ? await checkGitEnvironment(worktree) : checked,
         });
         await git(worktree, ['update-index', '-z', '--index-info'], { env, input: entries.stdout });
       } else await git(worktree, ['read-tree', 'HEAD'], { env });
@@ -5525,18 +5529,35 @@ export class WorkspaceService implements FileTools {
       '--no-ext-diff',
       '--no-textconv',
       '--no-abbrev',
+      ...(options.objects ? ['--ignore-submodules=none'] : []),
       ...(options.ignoreWhitespace ? ['--ignore-all-space'] : []),
     ];
-    const read = async (format: string) => {
-      const result = await git(
+    const read = (...formats: string[]) =>
+      git(
         directory,
-        [...args, format, from, to, '--', ...(options.path ? [options.path] : [])],
-        { env, maxBuffer: options.maxBuffer, allowTruncatedStdout: !!options.maxBuffer },
+        [...args, ...formats, from, to, '--', ...(options.path ? [options.path] : [])],
+        {
+          env,
+          maxBuffer: options.maxBuffer,
+          allowTruncatedStdout: formats.length > 1 || !!options.maxBuffer,
+        },
       );
+    const separate = async (format: string) => {
+      const result = await read(format);
       if (result.truncated) throw new ToolRefusal('LIMIT_REACHED', 'comparison_metadata_too_large');
       return result.stdout.toString('utf8').split('\0');
     };
-    const [raw, numstat] = await Promise.all([read('--raw'), read('--numstat')]);
+    const metadata = async () => {
+      const combined =
+        options.objects && !options.maxBuffer ? await read('--raw', '--numstat') : null;
+      if (!combined || combined.truncated)
+        return Promise.all([separate('--raw'), separate('--numstat')]);
+      const rows = combined.stdout.toString('utf8').split('\0');
+      let end = 0;
+      while (rows[end]?.startsWith(':')) end += 2;
+      return [rows.slice(0, end), rows.slice(end)] as const;
+    };
+    const [raw, numstat] = await metadata();
     const counts = new Map<string, { add: number | null; del: number | null }>();
     for (const line of numstat) {
       const match = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(line);

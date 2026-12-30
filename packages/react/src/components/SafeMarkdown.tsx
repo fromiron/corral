@@ -154,7 +154,7 @@ const markdownComponents = (t: Translate): Components => ({
   td: ({ children }) => <TableCell>{children}</TableCell>,
 });
 
-const AnswerBlocks = lazy(() =>
+export const LazyAnswerBlocks = lazy(() =>
   import('../artifacts/AnswerBlocks.tsx').then((module) => ({ default: module.AnswerBlocks })),
 );
 
@@ -282,7 +282,7 @@ export function SafeMarkdown({
           />
         }
       >
-        <AnswerBlocks blocks={item.blocks} openFile={host.openFile} />
+        <LazyAnswerBlocks blocks={item.blocks} openFile={host.openFile} />
       </Suspense>
     );
   };

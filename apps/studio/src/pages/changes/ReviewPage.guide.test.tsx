@@ -76,6 +76,7 @@ async function open({
   overrides = {},
   empty = false,
   failFiles = false,
+  briefRequested = false,
   readBrief,
 }: {
   shown?: ReviewGuideView;
@@ -85,6 +86,7 @@ async function open({
   overrides?: Partial<ProofBriefView>;
   empty?: boolean;
   failFiles?: boolean;
+  briefRequested?: boolean;
   readBrief?: () => Promise<ProofBriefView>;
 } = {}) {
   class ImmediateWorker {
@@ -129,11 +131,11 @@ async function open({
       worktree: async () => ({ missing: false, reviewed: true, copyGeneration }),
       comments: async (): Promise<ReviewCommentView[]> => [],
       changes,
-      fileVersions: async (_s: string, _f: string, _t: string, path: string) => ({
+      fileVersions: vi.fn(async (_s: string, _f: string, _t: string, path: string) => ({
         path,
         before: { kind: 'text', text: 'old\n' },
         after: { kind: 'text', text: 'new\n'.repeat(20) },
-      }),
+      })),
       verifications: async () => [],
       fileOperations: async () => [],
       decisions: async () => [],
@@ -159,12 +161,17 @@ async function open({
       },
     );
   Element.prototype.scrollIntoView ??= () => {};
+  let show: (visible: boolean) => void;
   function Host() {
     useState(reportWidth);
+    const [visible, setVisible] = useState(true);
+    show = setVisible;
     const [search, setSearch] = useState<ReviewSearch>({ scope });
     return (
       <ReviewContent
-        evidence
+        evidence={visible}
+        shown={visible}
+        briefRequested={visible && briefRequested}
         session={session}
         search={search}
         onSearch={(patch) => setSearch((previous) => ({ ...previous, ...patch }))}
@@ -190,7 +197,15 @@ async function open({
     [...within.querySelectorAll<HTMLButtonElement>('button')].filter(
       (button) => textOf(button) === label,
     );
-  return { page, nav, stop, named, generateReviewGuide, changes };
+  return {
+    page,
+    nav,
+    stop,
+    named,
+    generateReviewGuide,
+    changes,
+    show: (visible: boolean) => act(async () => show(visible)),
+  };
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -331,6 +346,24 @@ it('retains a failed refresh as previous evidence and re-reads only the Brief on
   expect(summary()).not.toContain('Showing the previous Brief');
   expect(page.querySelector('[data-evidence=failed]')).toBeNull();
   expect(changes.mock.calls.length).toBe(comparisons);
+});
+
+it('keeps the first file closed when dismissing and revisiting the Brief', async () => {
+  const { page, show } = await open({ width: 580, briefRequested: true });
+  const expandedFile = () => page.querySelector('[data-review-file][aria-expanded="true"]');
+  expect(page.querySelector('[data-review-file]')).not.toBeNull();
+  expect(expandedFile()).toBeNull();
+  await show(false);
+  await settle();
+  expect(expandedFile()).toBeNull();
+  await show(true);
+  await vi.waitFor(() =>
+    expect(page.querySelector('[data-testid="review-guide-nav"]')).not.toBeNull(),
+  );
+  expect(expandedFile()).toBeNull();
+  expect(
+    (fixture.services.workspaces as { fileVersions: unknown }).fileVersions,
+  ).not.toHaveBeenCalled();
 });
 
 it('makes just one session file comparison while the Brief and the file list are both shown', async () => {

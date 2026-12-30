@@ -3,6 +3,8 @@ import type { WorkspacesClient } from './workspaces-client.ts';
 
 export const EXAMPLE_FOLDER_PATH = 'demo://example-repo';
 
+export const loginBug = 'export const logout = (session: string) => ({ session });\n';
+
 export const loginFix = {
   path: 'src/logout.ts',
   text: 'export const logout = () => ({ session: null });\n',

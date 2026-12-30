@@ -6,7 +6,7 @@ import { modalConfirmationOpen } from './modalConfirmation.ts';
 import { sessionIdInPath, settingsInteractionBlocked } from './navigation.ts';
 import { inAppGeneration, preferences } from './preferences.ts';
 import { blockingDialogOpen } from './regionFocus.ts';
-import { completionOpening, type ReviewOpening } from './runReview.ts';
+import { type ReviewOpening, recordedBriefOpening } from './runReview.ts';
 
 export type NotificationTarget = Pick<NeedsYouItem, 'kind' | 'sessionId' | 'runId' | 'terminalId'>;
 export type CompletionTarget = { sessionId: string; kind: 'completion' } & (
@@ -119,7 +119,8 @@ export async function notificationDestination(
     if (target.runId === null || target.destination !== 'brief') return href;
     const { sessionId, runId } = target;
     const run = await source.runResultBundle?.(sessionId, runId, { scope: 'run' });
-    const opening = completionOpening(run, session.projectId, sessionId, runId);
+    if (run?.status !== 'succeeded' && run?.status !== 'failed') return null;
+    const opening = recordedBriefOpening(run, session.projectId, sessionId, runId);
     if (!opening) return null;
     const id = encodeURIComponent(runId);
     if (opening === 'run') return { href: `${href}?panel=run&view=run&run=${id}` };

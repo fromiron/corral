@@ -92,6 +92,8 @@ export function useBriefAction(
     if (waiting && !checking) resume();
   }, [waiting, checking]);
   const request = (target?: BriefTarget) => {
+    if ((linked || checking || failed) && target && target !== 'guide' && 'prepared' in target)
+      target = target.guide ? 'guide' : undefined;
     if (!checking && !failed) return go(target);
     setPending({ sessionId, target, failed, from: document.activeElement });
   };

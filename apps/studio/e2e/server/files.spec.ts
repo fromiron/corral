@@ -7,6 +7,7 @@ import type { Page } from '@playwright/test';
 import {
   closePanel,
   closeSettings,
+  makeSessionWorktree,
   newConversation,
   openChangesView,
   openPanelTab,
@@ -292,11 +293,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await selectPanelTab(page, /^README\.md, project source folder$/);
     await expect(content.getByText('updated outside Corral', { exact: true })).toBeVisible();
     writeFileSync(join(original, 'README.md'), 'hello\n');
-    await openPanelTab(page, 'Changes');
-
-    const copy = page.getByRole('region', { name: 'Worktree' });
-    await copy.getByRole('button', { name: /Make a worktree from/ }).click();
-    await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
+    await makeSessionWorktree(page);
     await closePanel(page);
     await expect(page.getByTestId('pre-run')).toContainText('can change the worktree');
 
@@ -539,13 +536,18 @@ test('a narrow completion notification opens the recorded Brief even after anoth
       );
     });
     await corral.open('/');
-    const { path, write, changeCriteria } = await notesReview(page, corral, original);
+    const { path, copy, write, changeCriteria } = await notesReview(page, corral, original);
     await listening;
     const firstId = await write('notify_first');
+    const readNotes = () => readFileSync(join(copy, 'notes/main.md'), 'utf8');
+    const firstNotes = readNotes();
     const notification = page.getByRole('button', { name: /Notes.*View Brief/ });
     await notification.focus();
     await changeCriteria();
     await write('notify_second');
+    const nextNotes = readNotes();
+    const recordedLine = firstNotes.split('\n').find((line) => line && !nextNotes.includes(line));
+    if (!recordedLine) throw new Error('Expected the second run to change the notes');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(
       ({ pathname, searchParams }) =>
@@ -565,6 +567,20 @@ test('a narrow completion notification opens the recorded Brief even after anoth
       .getByRole('listitem');
     await expect(criterion.getByText('Include a heading', { exact: true })).toBeVisible();
     await expect(evidence).not.toContainText('Include a summary');
+    const comparison = evidence.getByTestId('brief-comparison');
+    await expect(comparison).toContainText(recordedLine);
+    await comparison.getByRole('link', { name: 'View code' }).click();
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('runId') === firstId && searchParams.get('file') === 'notes/main.md',
+    );
+    await expect(heading).toBeVisible();
+    const row = page.locator('[data-review-file="notes/main.md"]').first();
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    const diff = page.getByTestId('file-diff');
+    await expect(diff).toContainText(recordedLine);
+    await expect(diff).toBeInViewport({ ratio: 0.99 });
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });
