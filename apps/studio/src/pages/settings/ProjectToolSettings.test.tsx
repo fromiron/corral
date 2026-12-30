@@ -9,7 +9,9 @@ import { ProjectToolSettings, WorkspaceToolSettings } from './ProjectToolSetting
 
 // What the screen tells the unsaved-changes guard: the guard itself needs the settings frame.
 const forms = vi.hoisted(() => ({ dirty: [] as boolean[] }));
-vi.mock('use-intl', () => ({
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
+  useLocale: () => 'en',
   useTranslations: (namespace: string) =>
     useCallback((key: string) => `${namespace}.${key}`, [namespace]),
 }));
@@ -1050,4 +1052,59 @@ it('reads back preview settings after a lost save reply and blocks a duplicate w
   expect(buttonNamed(previewDialog(), 'BriefCapture.saveService')?.disabled).toBe(true);
   await clickNamed(previewDialog(), 'BriefCapture.saveService');
   expect(saveProjectTools).toHaveBeenCalledOnce();
+});
+
+it('shows the approved recipe and cancellation notice, then reviews the next offer before enabling again', async () => {
+  const recipe = {
+    command: 'pnpm dev',
+    cwd: 'web',
+    installCommand: 'pnpm install --frozen-lockfile',
+    preparation: 'pnpm_frozen',
+  };
+  const currentOffer = {
+    sessionId: 'session',
+    runId: 'run_2',
+    candidateId: 'option',
+    scenarioName: 'Checkout',
+    route: '/checkout',
+    viewports: ['Desktop'],
+    scopeHash: 'd'.repeat(64),
+    recipe: { ...recipe, command: 'pnpm preview' },
+  };
+  const approved = { projectId: 'project', state: 'approved', revision: 2, approvedRecipe: recipe };
+  const off = { projectId: 'project', state: 'off', revision: 3, currentOffer };
+  let status: unknown = approved;
+  const decideProjectAutoCapture = vi.fn(async (_id: string, body: { action: string }) => {
+    status =
+      body.action === 'off'
+        ? off
+        : { ...approved, revision: 4, approvedRecipe: currentOffer.recipe };
+    return status;
+  });
+  services.current = {
+    workspaces: { projectAutoCapture: async () => status, decideProjectAutoCapture },
+  };
+  const { container } = await show(toolConfig([]), {});
+  expect(container.textContent).toContain('pnpm dev');
+  expect(container.textContent).toContain('pending captures');
+  await clickNamed(container, 'Turn off automatic capture');
+  expect(decideProjectAutoCapture).toHaveBeenCalledWith('project', {
+    operationId: expect.any(String),
+    expectedRevision: 2,
+    action: 'off',
+  });
+  expect(container.textContent).toContain('pnpm preview');
+  expect(container.textContent).toContain('web');
+  expect(container.textContent).toContain('pnpm install --frozen-lockfile');
+  await clickNamed(container, 'Allow and compare · auto next time');
+  expect(decideProjectAutoCapture).toHaveBeenCalledWith('project', {
+    action: 'approve',
+    operationId: expect.any(String),
+    sessionId: 'session',
+    runId: 'run_2',
+    candidateId: 'option',
+    expectedRevision: 3,
+    expectedHash: currentOffer.scopeHash,
+  });
+  expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
 });

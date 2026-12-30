@@ -217,3 +217,20 @@ function RouterLink({
 }
 
 export const routerMock = () => ({ Link: RouterLink, useNavigate: () => async () => {} });
+
+export const captureOffer = {
+  sessionId: 'session',
+  runId: 'run_2',
+  candidateId: 'option_checkout',
+  scenarioName: 'Checkout',
+  route: '/checkout',
+  viewports: ['Desktop', 'Mobile'],
+  recipe: {
+    command: 'pnpm dev',
+    cwd: 'apps/web',
+    preparation: 'pnpm_frozen' as const,
+    installCommand:
+      'pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-runtime',
+  },
+  scopeHash: 'f'.repeat(64),
+};

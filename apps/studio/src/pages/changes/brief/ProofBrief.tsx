@@ -39,12 +39,18 @@ import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
+import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
 import { noChecks, noCriteria } from './BriefEvidence.tsx';
 import { BriefFacts } from './BriefFacts.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
-import { noVisual, useBriefSelection, useProofBrief } from './useProofBrief.tsx';
+import {
+  noVisual,
+  type ProofBriefReading,
+  useBriefSelection,
+  useProofBrief,
+} from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -106,11 +112,13 @@ export function ProofBrief({
   brief,
   presentation,
   captureInSettings,
+  captureProjectId,
   needsPreview,
   captureSetup,
   reports,
   scenarios,
   imageUrl,
+  autoRetry,
   onCapture,
   onForget,
   guideActions,
@@ -131,6 +139,7 @@ export function ProofBrief({
   brief: ProofBriefView;
   presentation?: BriefPresentation | undefined;
   captureInSettings?: boolean;
+  captureProjectId?: string | undefined;
   needsPreview?: boolean;
   captureSetup?: ReactNode;
   files?: readonly FileChangeView[] | null | undefined;
@@ -144,6 +153,7 @@ export function ProofBrief({
   reports?: ReadonlyMap<string, BriefReportView>;
   scenarios?: readonly BriefScenarioView[];
   imageUrl: (captureId: string) => string;
+  autoRetry?: ProofBriefReading['autoRetry'];
   onCapture?: (scenarioId: string, profileId?: string) => Promise<unknown>;
   onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
   guideActions?: GuideActions | undefined;
@@ -191,9 +201,11 @@ export function ProofBrief({
     !brief.guideContext?.sinceRead;
   const visual = !visualEmpty ? (
     <VisualCompare
+      preferred={focus.screens.preferred}
       expandable
       block={brief.visualCompare}
       imageUrl={imageUrl}
+      autoRetry={autoRetry}
       onCapture={onCapture}
       profiles={brief.reviewComparison ? undefined : brief.authProfiles}
       onForget={onForget}
@@ -210,7 +222,7 @@ export function ProofBrief({
         key={brief.sessionId}
         brief={brief}
         actions={guideActions}
-        featured={focus.primary === 'guide'}
+        featured={focus.supporting === 'guide'}
         focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
       />
     ) : null;
@@ -269,9 +281,14 @@ export function ProofBrief({
         files={files}
         fileLink={fileLink}
         visual={visual}
+        captureNotice={
+          <AutoCaptureNotice brief={brief} screens={focus.screens} projectId={captureProjectId} />
+        }
         guide={guide}
       />
-      {focus.primary !== 'visual' ? visual : null}
+      {focus.primary !== 'visual' ? (
+        <SecondaryScreens screens={focus.screens}>{visual}</SecondaryScreens>
+      ) : null}
       {needsPreview ? setupAction : quietCapture ? null : captureSetup}
       {focus.remaining.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-3">
@@ -283,7 +300,7 @@ export function ProofBrief({
           />
         </div>
       ) : null}
-      {focus.primary !== 'guide' && !guideInSettings ? guide : null}
+      {focus.supporting !== 'guide' && !guideInSettings ? guide : null}
       {!checksEmpty || brief.checksCompare.structural || !criteriaEmpty || criteriaUnavailable ? (
         <details
           data-testid="brief-review-details"
@@ -462,6 +479,7 @@ export function ProofBriefPanel({
           brief={brief}
           presentation={brief.details?.presentation}
           captureInSettings={reading.captureInSettings}
+          captureProjectId={reading.captureProjectId}
           needsPreview={reading.needsPreview}
           captureSetup={reading.captureSetup}
           suggest={editable}
@@ -484,6 +502,7 @@ export function ProofBriefPanel({
           anchor={selection.anchor}
           criteriaUnavailable={selection.unavailable}
           imageUrl={reading.imageUrl}
+          autoRetry={reading.autoRetry}
           onCapture={reading.onCapture}
           onForget={reading.onForget}
           guideActions={reading.guideActions}

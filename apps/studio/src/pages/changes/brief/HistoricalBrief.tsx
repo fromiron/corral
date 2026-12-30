@@ -9,8 +9,12 @@ import {
   briefFocus,
 } from '../../../workbench/BriefComparison.tsx';
 import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
+import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import { useReading } from '../../../workbench/reading.ts';
+import { useReviewSettlement } from '../../../workbench/runResultData.ts';
 import type { ReviewOpening } from '../../../workbench/runReview.ts';
+import { useSessionReviewVersion } from '../../../workbench/workspaceEvents.ts';
+import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
 import { PreviewSettings } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
 
@@ -20,9 +24,10 @@ export function useHistoricalBrief(past: Recorded | null) {
   const { workspaces, workspaceId, mode } = useServices();
   const locale = useLocale() === 'ko' ? 'ko' : 'en';
   const [attempt, retry] = useState(0);
+  const briefVersion = useSessionReviewVersion(workspaces, past?.sessionId ?? null, 'brief');
   const read = useReading(
     JSON.stringify([mode, workspaceId, past?.sessionId, past?.runId, past?.from, past?.to, locale]),
-    String(attempt),
+    `${attempt}:${briefVersion}`,
     async () => {
       if (!past) return null;
       const { sessionId, runId, from, to } = past;
@@ -41,6 +46,8 @@ export function useHistoricalBrief(past: Recorded | null) {
         : null;
     },
   );
+  const capturing = capturePending(read.value?.autoCapture);
+  useReviewSettlement(past?.sessionId ?? '', capturing ? past?.runId : undefined, capturing);
   return { read, retry: () => retry(attempt + 1) };
 }
 
@@ -80,6 +87,7 @@ export function HistoricalBrief({
   const focus = briefFocus(brief, presentation);
   const visual = brief.visualCompare.pairs.length ? (
     <VisualCompare
+      preferred={focus.screens.preferred}
       expandable
       block={brief.visualCompare}
       scenarios={brief.details?.scenarios ?? []}
@@ -94,10 +102,13 @@ export function HistoricalBrief({
         presentation={presentation}
         focus={focus}
         visual={visual}
+        captureNotice={<AutoCaptureNotice brief={brief} screens={focus.screens} />}
         files={brief.details?.files}
         fileLink={fileLink}
       />
-      {focus.primary !== 'visual' ? visual : null}
+      {focus.primary !== 'visual' ? (
+        <SecondaryScreens screens={focus.screens}>{visual}</SecondaryScreens>
+      ) : null}
       {previewProjectId &&
       !visual &&
       hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (

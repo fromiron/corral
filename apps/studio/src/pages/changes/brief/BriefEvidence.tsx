@@ -28,6 +28,7 @@ import {
 } from '../../../workbench/HarnessActions.tsx';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
+import { AutoCaptureNotice } from './AutoCapture.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import {
@@ -382,9 +383,11 @@ function BriefRows({
 
   const visual = (
     <VisualCompare
+      preferred={focus.screens.preferred}
       expandable
       block={visualCompare}
       imageUrl={reading.imageUrl}
+      autoRetry={reading.autoRetry}
       onCapture={reading.onCapture}
       profiles={brief.reviewComparison ? undefined : brief.authProfiles}
       onForget={reading.onForget}
@@ -398,7 +401,7 @@ function BriefRows({
       brief={brief}
       actions={guideActions}
       stopsElsewhere={guideInNavigation}
-      featured={focus.primary === 'guide'}
+      featured={focus.supporting === 'guide'}
       focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
     />
   );
@@ -413,6 +416,13 @@ function BriefRows({
           previous={reading.read.state === 'failed'}
           files={loaded?.files}
           visual={visual}
+          captureNotice={
+            <AutoCaptureNotice
+              brief={brief}
+              screens={focus.screens}
+              projectId={reading.captureProjectId}
+            />
+          }
           guide={guideBlock}
           fileLink={fileLink}
         />
@@ -429,6 +439,8 @@ function BriefRows({
           opened={
             reading.onCapture &&
             loaded?.scenarios.length &&
+            !focus.screens.unchanged &&
+            !focus.screens.uncertain &&
             (!visualCompare.pairs.length || staleCapture)
               ? 0
               : undefined
@@ -448,7 +460,7 @@ function BriefRows({
           {visual}
         </EvidenceRow>
       )}
-      {guided && !guideInSettings && focus.primary !== 'guide' ? (
+      {guided && !guideInSettings && focus.supporting !== 'guide' ? (
         <EvidenceRow
           name="guide"
           icon={<Sparkles />}

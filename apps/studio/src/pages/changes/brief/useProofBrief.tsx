@@ -11,6 +11,7 @@ import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
+import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import { briefAnchor, useBriefAnchor } from '../../../workbench/briefAnchor.ts';
 import {
   needsPreviewService,
@@ -263,11 +264,18 @@ export function useProofBrief({
   const tick = attempt + review;
   const brief = read.value ?? null;
   const run = brief?.details?.presentation?.run;
+  const capturing = shown && capturePending(brief?.autoCapture);
+  const reviewRun = brief?.criteriaRef?.runId ?? session.readState?.latestRunId ?? run?.runId;
   useReviewSettlement(
     session.sessionId,
     readOnly && shown && brief && (!run || TERMINAL_RUN_STATUSES.has(run.status))
-      ? (brief.criteriaRef?.runId ?? session.readState?.latestRunId ?? run?.runId)
+      ? reviewRun
       : undefined,
+  );
+  useReviewSettlement(
+    session.sessionId,
+    capturing ? (brief?.autoCapture?.runId ?? reviewRun) : undefined,
+    capturing,
   );
   const current = read.state === 'ready' ? read.value : null;
   const basis = JSON.stringify([
@@ -412,6 +420,11 @@ export function useProofBrief({
       : undefined;
   const canConfigure = !readOnly && !session.archivedAt && services.mode === 'server';
   const actionable = current && canConfigure;
+  const captureProjectId =
+    actionable && !current.reviewComparison && !session.reviewPrOrigin
+      ? session.projectId
+      : undefined;
+  const auto = current?.autoCapture;
   const captureKey = JSON.stringify([
     services.workspaceId,
     session.sessionId,
@@ -438,6 +451,28 @@ export function useProofBrief({
     guideActions,
     imageUrl: (captureId: string) =>
       workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? '',
+    autoRetry:
+      captureProjectId &&
+      workspaces?.retryProofAutoCapture &&
+      auto?.status === 'completed' &&
+      !auto.offer &&
+      auto.canRetry &&
+      auto.candidateId &&
+      auto.runId
+        ? {
+            scenarioId: `auto_${auto.candidateId}`,
+            retry: async () => {
+              try {
+                await workspaces.retryProofAutoCapture?.(session.sessionId, {
+                  operationId: `capture_${crypto.randomUUID()}`,
+                  runId: auto.runId,
+                });
+              } finally {
+                readSessionReviewAgain(workspaces, session.sessionId, 'brief');
+              }
+            },
+          }
+        : undefined,
     onCapture:
       actionable && brief
         ? async (scenarioId: string, profileId?: string) => {
@@ -467,6 +502,7 @@ export function useProofBrief({
     ),
     needsPreview,
     captureInSettings,
+    captureProjectId,
     keepCapture: keepCaptureMounted,
     captureSetup:
       canConfigure && brief && brief.baseTree !== brief.headTree ? (

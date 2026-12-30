@@ -1,6 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from 'react';
 import { type StudioServices, useServices } from '../services.tsx';
-import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
+import { capturePending, checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
 import { briefMissedCheck } from './briefReading.ts';
 import { readSessionReviewAgain, useSessionReviewVersion } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
@@ -12,7 +12,11 @@ function readReviewBundle(
   key: string,
 ) {
   return serverResult(client?.runResultBundle?.(sessionId, runId)).then((bundle) => {
-    const transition = checkTurns.note(key, checksOpen(bundle));
+    const transition = checkTurns.note(
+      key,
+      checksOpen(bundle),
+      capturePending(bundle?.autoCapture),
+    );
     if (
       client &&
       (transition === 'settled' ||
@@ -23,17 +27,34 @@ function readReviewBundle(
   });
 }
 
-export function useReviewSettlement(sessionId: string, runId: string | undefined) {
+export function useReviewSettlement(
+  sessionId: string,
+  runId: string | undefined,
+  capturing = false,
+) {
   const { workspaces, workspaceId } = useServices();
   const key = JSON.stringify([workspaceId, sessionId, runId]);
   const subscribe = useCallback(
     (listener: () => void) => {
-      if (!runId || !workspaces?.runResultBundle) return () => {};
-      return checkTurns.watch(key, listener, () =>
-        readReviewBundle(workspaces, sessionId, runId, key),
+      if (!workspaces) return () => {};
+      if (!runId || !workspaces.runResultBundle) {
+        return capturing
+          ? checkTurns.watch(
+              key,
+              listener,
+              async () => readSessionReviewAgain(workspaces, sessionId, 'brief'),
+              { capturing, immediate: false },
+            )
+          : () => {};
+      }
+      return checkTurns.watch(
+        key,
+        listener,
+        () => readReviewBundle(workspaces, sessionId, runId, key),
+        { capturing },
       );
     },
-    [workspaces, sessionId, runId, key],
+    [workspaces, sessionId, runId, key, capturing],
   );
   const read = () => checkTurns.open(key);
   return useSyncExternalStore(subscribe, read, read);
