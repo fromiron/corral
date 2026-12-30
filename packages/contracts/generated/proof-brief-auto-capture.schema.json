@@ -100,7 +100,10 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "const": "pnpm_frozen"
+                  "enum": [
+                    "pnpm_frozen",
+                    "npm_ci"
+                  ]
                 },
                 {
                   "type": "null"
@@ -169,7 +172,10 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "const": "pnpm_frozen"
+                  "enum": [
+                    "pnpm_frozen",
+                    "npm_ci"
+                  ]
                 },
                 {
                   "type": "null"
