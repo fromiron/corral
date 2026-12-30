@@ -1415,4 +1415,135 @@ CREATE TABLE IF NOT EXISTS pending_session_cleanup (
 ) STRICT;
 `;
 
-export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS;
+export const V4_ADDITIONS = `
+CREATE TABLE IF NOT EXISTS proof_visual_conditions (
+  id INTEGER PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  binding_id TEXT NOT NULL,
+  copy_generation INTEGER NOT NULL CHECK(copy_generation >= 1),
+  browser_kind TEXT NOT NULL CHECK(length(browser_kind) > 0),
+  browser_version TEXT NOT NULL CHECK(length(browser_version) > 0),
+  recipe_json TEXT NOT NULL CHECK(json_valid(recipe_json) AND json_type(recipe_json) = 'object'),
+  UNIQUE(session_id, binding_id, copy_generation, browser_kind, browser_version, recipe_json)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS proof_visual_snapshots (
+  id TEXT PRIMARY KEY,
+  condition_id INTEGER NOT NULL REFERENCES proof_visual_conditions(id) ON DELETE CASCADE,
+  tree TEXT NOT NULL CHECK(length(tree) IN (40, 64) AND tree NOT GLOB '*[^a-f0-9]*'),
+  is_baseline INTEGER NOT NULL CHECK(is_baseline IN (0, 1)),
+  stability TEXT NOT NULL DEFAULT 'stable' CHECK(stability IN ('stable', 'unstable')),
+  width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 3840),
+  height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 2160),
+  png_bytes INTEGER NOT NULL CHECK(png_bytes > 0),
+  png_sha256 TEXT NOT NULL CHECK(length(png_sha256) = 64),
+  captured_at TEXT NOT NULL,
+  UNIQUE(condition_id, tree),
+  UNIQUE(condition_id, id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS proof_visual_run_variants (
+  run_id TEXT NOT NULL REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL,
+  scenario_revision INTEGER NOT NULL CHECK(scenario_revision > 0),
+  scenario_name TEXT,
+  ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 0 AND 7),
+  viewport_label TEXT NOT NULL,
+  head_id TEXT NOT NULL REFERENCES proof_visual_snapshots(id) ON DELETE CASCADE,
+  PRIMARY KEY(run_id, scenario_id, ordinal)
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_visual_variants_head ON proof_visual_run_variants(head_id);
+
+CREATE TABLE IF NOT EXISTS proof_visual_diffs (
+  condition_id INTEGER NOT NULL,
+  base_id TEXT NOT NULL,
+  head_id TEXT NOT NULL CHECK(head_id <> base_id),
+  algorithm_version INTEGER NOT NULL CHECK(algorithm_version >= 1),
+  dimension_mismatch INTEGER NOT NULL CHECK(dimension_mismatch IN (0, 1)),
+  changed_pixels INTEGER,
+  pixel_diff_ratio REAL,
+  diff_id TEXT UNIQUE,
+  diff_bytes INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(base_id, head_id, algorithm_version),
+  FOREIGN KEY(condition_id, base_id) REFERENCES proof_visual_snapshots(condition_id, id) ON DELETE CASCADE,
+  FOREIGN KEY(condition_id, head_id) REFERENCES proof_visual_snapshots(condition_id, id) ON DELETE CASCADE,
+  CHECK((diff_id IS NULL AND diff_bytes = 0) OR (diff_id IS NOT NULL AND diff_bytes > 0)),
+  CHECK((dimension_mismatch = 1 AND changed_pixels IS NULL AND pixel_diff_ratio IS NULL AND diff_id IS NULL)
+     OR (dimension_mismatch = 0 AND changed_pixels IS NOT NULL AND changed_pixels >= 0
+         AND pixel_diff_ratio IS NOT NULL AND pixel_diff_ratio BETWEEN 0 AND 1))
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_visual_diffs_head ON proof_visual_diffs(head_id);
+
+CREATE TABLE IF NOT EXISTS proof_session_capture_clock (
+  session_id TEXT PRIMARY KEY REFERENCES work_sessions(id) ON DELETE CASCADE,
+  fixed_time TEXT NOT NULL CHECK(length(fixed_time) > 0),
+  timezone TEXT NOT NULL CHECK(length(timezone) > 0),
+  locale TEXT NOT NULL CHECK(length(locale) > 0),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS project_auto_capture (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  binding_id TEXT,
+  original_id TEXT,
+  state TEXT NOT NULL CHECK(state IN ('ask', 'approved', 'declined', 'off')),
+  scope_hash TEXT,
+  approval_ref TEXT,
+  approved_recipe_json TEXT CHECK(approved_recipe_json IS NULL OR (json_valid(approved_recipe_json) AND json_type(approved_recipe_json) = 'object')),
+  revision INTEGER NOT NULL CHECK(revision >= 1),
+  updated_at TEXT NOT NULL,
+  CHECK (
+    (state = 'approved' AND binding_id IS NOT NULL AND original_id IS NOT NULL
+      AND scope_hash IS NOT NULL AND approval_ref IS NOT NULL AND approved_recipe_json IS NOT NULL)
+    OR (state <> 'approved' AND scope_hash IS NULL AND approval_ref IS NULL AND approved_recipe_json IS NULL)
+  )
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS proof_auto_runs (
+  run_id TEXT PRIMARY KEY REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  binding_id TEXT NOT NULL,
+  copy_generation INTEGER NOT NULL CHECK(copy_generation >= 1),
+  original_id TEXT,
+  copy_identity TEXT,
+  session_base_tree TEXT,
+  run_start_tree TEXT,
+  run_end_tree TEXT NOT NULL,
+  approval_revision INTEGER,
+  approval_ref TEXT,
+  plan_json TEXT CHECK(plan_json IS NULL OR json_valid(plan_json)),
+  state TEXT NOT NULL CHECK(state IN ('pending_discovery', 'waiting', 'running', 'completed', 'skipped', 'superseded', 'failed', 'cancelled', 'cleanup_unconfirmed')),
+  skip_code TEXT,
+  failure_stage TEXT,
+  reason TEXT,
+  route_override TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_auto_runs_session_state ON proof_auto_runs(session_id, state, created_at);
+CREATE INDEX IF NOT EXISTS proof_auto_runs_state_created ON proof_auto_runs(state, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS proof_auto_runs_one_running_per_session ON proof_auto_runs(session_id) WHERE state = 'running';
+
+CREATE TABLE IF NOT EXISTS proof_auto_attempts (
+  operation_id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES proof_auto_runs(run_id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  binding_id TEXT NOT NULL,
+  copy_generation INTEGER NOT NULL CHECK(copy_generation >= 1),
+  tree TEXT NOT NULL CHECK(length(tree) IN (40, 64) AND tree NOT GLOB '*[^a-f0-9]*'),
+  conditions_hash TEXT NOT NULL,
+  is_manual INTEGER NOT NULL DEFAULT 0 CHECK(is_manual IN (0, 1)),
+  state TEXT NOT NULL CHECK(state IN ('running', 'completed', 'failed', 'cancelled', 'cleanup_unconfirmed')),
+  failure_stage TEXT,
+  reason TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_auto_attempts_lookup ON proof_auto_attempts(session_id, binding_id, copy_generation, tree, conditions_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS proof_auto_attempts_auto_per_run ON proof_auto_attempts(run_id, tree, conditions_hash) WHERE is_manual = 0;
+`;
+
+export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS;

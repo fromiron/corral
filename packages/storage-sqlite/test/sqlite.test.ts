@@ -26,12 +26,14 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initialize } from '../src/database.ts';
 import {
+  deleteSessionRecords,
   openReadOnlyDatabase,
   openDatabase as openSqliteDatabase,
+  previewSessionDeletion,
   SqliteCorralRepository,
   SqliteRunStore,
 } from '../src/index.ts';
-import { V1_SCHEMA } from '../src/schema.ts';
+import { V1_SCHEMA, V2_ADDITIONS, V3_ADDITIONS } from '../src/schema.ts';
 
 const dirs: string[] = [];
 const databases: Database.Database[] = [];
@@ -127,6 +129,22 @@ function rawState(db: Database.Database) {
   };
 }
 
+const sessionCaptureTables = [
+  'proof_visual_conditions',
+  'proof_visual_snapshots',
+  'proof_visual_run_variants',
+  'proof_visual_diffs',
+  'proof_session_capture_clock',
+  'proof_auto_runs',
+  'proof_auto_attempts',
+];
+
+async function captureSession(db: Database.Database) {
+  const created = await repository(db).createSession({ projectId: 'default', title: 'Capture' });
+  if (!created.ok) throw new Error(created.message);
+  return created.session.sessionId;
+}
+
 describe('SQLite schema upgrades', () => {
   it.each(['none', 'indexes', 'all'] as const)(
     'preserves v1 sessions, events and recorded check revisions with %s of the additions',
@@ -157,7 +175,7 @@ describe('SQLite schema upgrades', () => {
       db.close();
 
       const upgraded = openDatabase(file);
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(4);
       expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
       expect(await repository(upgraded).getSession(created.session.sessionId)).toEqual(session);
       expect(new SqliteRunStore(upgraded).readEvents(runId, 0)).toEqual(events);
@@ -179,7 +197,31 @@ describe('SQLite schema upgrades', () => {
     const upgraded = openDatabase(file);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(upgraded.prepare('SELECT id FROM review_comments').pluck().all()).toEqual(['draft']);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(4);
+  });
+
+  it('preserves v3 proof captures and adds the same strict tables as a fresh v4 database', async () => {
+    const file = tempFile();
+    const db = legacyDatabase(file);
+    db.exec(V2_ADDITIONS + V3_ADDITIONS);
+    db.pragma('user_version = 3');
+    const sessionId = await captureSession(db);
+    db.prepare(`INSERT INTO proof_captures VALUES (7, ?, 'checkout', 2, '{"title":"Before"}')`).run(
+      sessionId,
+    );
+    const captures = db.prepare('SELECT * FROM proof_captures').all();
+    db.close();
+
+    const upgraded = openDatabase(file);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(4);
+    expect(upgraded.prepare('SELECT * FROM proof_captures').all()).toEqual(captures);
+    expect(
+      upgraded
+        .prepare("SELECT name FROM pragma_table_list WHERE schema='main' AND strict=1")
+        .pluck()
+        .all(),
+    ).toEqual(expect.arrayContaining([...sessionCaptureTables, 'project_auto_capture']));
+    expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
   });
 
   it('drops the retired work_sessions.playbook_json column when migrating v1 to v2', async () => {
@@ -203,7 +245,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(3);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(4);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
       sessionId: created.session.sessionId,
@@ -325,6 +367,158 @@ describe('SQLite schema upgrades', () => {
   );
 });
 
+describe('SQLite automatic visual captures', () => {
+  const tree = 'a'.repeat(40);
+
+  function addRun(db: Database.Database, sessionId: string, runId: string) {
+    new SqliteRunStore(db).insertRun({
+      sessionId,
+      runId,
+      snapshot: runSnapshot({ requestId: `request_${runId}` }),
+      projection: { ...emptyProjection(runId), status: 'succeeded' },
+    });
+    db.prepare(`INSERT INTO result_run_targets
+      (run_id, session_id, source, lineage_json, project_id, observation_id)
+      VALUES (?, ?, 'copy', '{}', 'default', ?)`).run(runId, sessionId, runId);
+    db.prepare(`INSERT INTO proof_auto_runs
+      (run_id, session_id, project_id, binding_id, copy_generation, run_end_tree, state, created_at, updated_at)
+      VALUES (?, ?, 'default', 'binding', 1, ?, 'waiting', 't', 't')`).run(runId, sessionId, tree);
+  }
+
+  function addCondition(db: Database.Database, sessionId: string, id: number) {
+    db.prepare(`INSERT INTO proof_visual_conditions
+      (id, session_id, binding_id, copy_generation, browser_kind, browser_version, recipe_json)
+      VALUES (?, ?, 'binding', 1, 'chromium', '132', ?)`).run(
+      id,
+      sessionId,
+      JSON.stringify({ route: `/page/${id}` }),
+    );
+  }
+
+  function addSnapshot(db: Database.Database, conditionId: number, id: 'base' | 'head') {
+    db.prepare(`INSERT INTO proof_visual_snapshots
+      (id, condition_id, tree, is_baseline, width, height, png_bytes, png_sha256, captured_at)
+      VALUES (?, ?, ?, ?, 800, 600, 128, ?, 't')`).run(
+      id,
+      conditionId,
+      id === 'base' ? 'b'.repeat(40) : tree,
+      Number(id === 'base'),
+      'f'.repeat(64),
+    );
+  }
+
+  function addDiff(db: Database.Database, conditionId: number) {
+    db.prepare(`INSERT INTO proof_visual_diffs
+      (condition_id, base_id, head_id, algorithm_version, dimension_mismatch, changed_pixels, pixel_diff_ratio, created_at)
+      VALUES (?, 'base', 'head', 1, 0, 0, 0, 't')`).run(conditionId);
+  }
+
+  function addAttempt(
+    db: Database.Database,
+    sessionId: string,
+    runId: string,
+    operationId: string,
+    manual = false,
+  ) {
+    db.prepare(`INSERT INTO proof_auto_attempts
+      (operation_id, run_id, session_id, binding_id, copy_generation, tree, conditions_hash, is_manual, state, started_at)
+      VALUES (?, ?, ?, 'binding', 1, ?, 'same', ?, 'failed', 't')`).run(
+      operationId,
+      runId,
+      sessionId,
+      tree,
+      Number(manual),
+    );
+  }
+
+  it('rejects a diff when either snapshot belongs to a different condition', async () => {
+    const db = openDatabase(':memory:');
+    const sessionId = await captureSession(db);
+    addCondition(db, sessionId, 1);
+    addCondition(db, sessionId, 2);
+    addSnapshot(db, 1, 'base');
+    addSnapshot(db, 2, 'head');
+    expect(() => addDiff(db, 1)).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => addDiff(db, 2)).toThrow(/FOREIGN KEY constraint failed/);
+  });
+
+  it('allows only one running capture per session until the active run finishes', async () => {
+    const db = openDatabase(':memory:');
+    const sessionId = await captureSession(db);
+    addRun(db, sessionId, 'first');
+    addRun(db, sessionId, 'next');
+    addRun(db, await captureSession(db), 'other');
+    const start = db.prepare("UPDATE proof_auto_runs SET state='running' WHERE run_id=?");
+    start.run('first');
+    start.run('other');
+    expect(() => start.run('next')).toThrow(/UNIQUE constraint failed: proof_auto_runs.session_id/);
+    db.exec("UPDATE proof_auto_runs SET state='completed' WHERE run_id='first'");
+    expect(start.run('next').changes).toBe(1);
+  });
+
+  it('suppresses a repeated automatic attempt only for the failed run and permits manual retries', async () => {
+    const db = openDatabase(':memory:');
+    const sessionId = await captureSession(db);
+    addRun(db, sessionId, 'first');
+    addRun(db, sessionId, 'next');
+    addAttempt(db, sessionId, 'first', 'auto');
+    expect(() => addAttempt(db, sessionId, 'first', 'duplicate')).toThrow(
+      /UNIQUE constraint failed: proof_auto_attempts.run_id/,
+    );
+    db.exec("UPDATE proof_auto_runs SET route_override='/checkout' WHERE run_id='first'");
+    addAttempt(db, sessionId, 'first', 'manual', true);
+    addAttempt(db, sessionId, 'next', 'retry');
+    expect(
+      db
+        .prepare('SELECT operation_id FROM proof_auto_attempts ORDER BY operation_id')
+        .pluck()
+        .all(),
+    ).toEqual(['auto', 'manual', 'retry']);
+  });
+
+  it('invalidates deletion after a new snapshot and cascades only session-owned captures', async () => {
+    const db = openDatabase(':memory:');
+    const sessionId = await captureSession(db);
+    const copiesRoot = tempFile('copies');
+    const revision = () => {
+      const preview = previewSessionDeletion(db, sessionId);
+      if (!preview) throw new Error('Missing session deletion preview');
+      return preview.revision;
+    };
+    db.exec(`INSERT INTO project_auto_capture
+      (project_id, binding_id, original_id, state, scope_hash, approval_ref, approved_recipe_json, revision, updated_at)
+      VALUES ('default', 'binding', 'original', 'approved', 'scope', 'approval', '{}', 1, 't')`);
+    db.prepare("INSERT INTO proof_session_capture_clock VALUES (?, 't', 'UTC', 'en-US', 't')").run(
+      sessionId,
+    );
+    addRun(db, sessionId, 'run');
+    addAttempt(db, sessionId, 'run', 'auto');
+    addCondition(db, sessionId, 1);
+    addSnapshot(db, 1, 'base');
+    const before = revision();
+    addSnapshot(db, 1, 'head');
+    expect(revision()).not.toBe(before);
+    expect(deleteSessionRecords(db, sessionId, before, copiesRoot)).toEqual({
+      ok: false,
+      error: 'conflict',
+    });
+
+    addDiff(db, 1);
+    db.exec(`INSERT INTO proof_visual_run_variants
+      (run_id, scenario_id, scenario_revision, ordinal, viewport_label, head_id)
+      VALUES ('run', 'checkout', 1, 0, 'desktop', 'head')`);
+    expect(deleteSessionRecords(db, sessionId, revision(), copiesRoot)).toEqual({ ok: true });
+    for (const table of sessionCaptureTables)
+      expect(db.prepare(`SELECT 1 FROM ${table}`).get(), table).toBeUndefined();
+    expect(db.prepare('SELECT state FROM project_auto_capture').pluck().all()).toEqual([
+      'approved',
+    ]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    db.exec("DELETE FROM projects WHERE id='default'");
+    expect(db.prepare('SELECT 1 FROM project_auto_capture').get()).toBeUndefined();
+  });
+});
+
 describe('SQLite database', () => {
   it('refuses an unrelated SQLite file without changing its data or journal mode', () => {
     const path = tempFile('foreign.db');
@@ -440,7 +634,7 @@ describe('SQLite database', () => {
   it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
     expect(db.pragma('application_id', { simple: true })).toBe(0x43524c50);
-    expect(db.pragma('user_version', { simple: true })).toBe(3);
+    expect(db.pragma('user_version', { simple: true })).toBe(4);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
@@ -500,7 +694,7 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it.each(['application_id = 123', 'user_version = 0', 'user_version = 4', 'user_version = 999'])(
+  it.each(['application_id = 123', 'user_version = 0', 'user_version = 5', 'user_version = 999'])(
     'refuses %s for writing and read-only history without changes',
     (pragma) => {
       const file = tempFile();

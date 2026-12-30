@@ -140,6 +140,141 @@ export const ProofCaptureOnceRequest = CaptureSettings.safeExtend({
   saveAs: ScenarioName.optional(),
 });
 export type ProofCaptureOnceRequest = z.infer<typeof ProofCaptureOnceRequest>;
+
+export const AutoCaptureStateSchema = z.enum(['ask', 'approved', 'declined', 'off']);
+export type AutoCaptureState = z.infer<typeof AutoCaptureStateSchema>;
+export const AutoCaptureChangeReasonSchema = z.enum([
+  'command_changed',
+  'cwd_changed',
+  'install_changed',
+  'project_folder_changed',
+]);
+export type AutoCaptureChangeReason = z.infer<typeof AutoCaptureChangeReasonSchema>;
+export const AutoCaptureRecipeSummarySchema = z.strictObject({
+  command: ProofCaptureCandidate.shape.command,
+  cwd: ProofCaptureCandidate.shape.cwd.unwrap(),
+  installCommand: ProofCaptureCandidate.shape.command.nullish(),
+  preparation: ProofCaptureCandidate.shape.preparation.nullable(),
+});
+export type AutoCaptureRecipeSummary = z.infer<typeof AutoCaptureRecipeSummarySchema>;
+export const AutoCaptureOfferSchema = z.strictObject({
+  sessionId: Identifier.optional(),
+  runId: Identifier.optional(),
+  candidateId: Identifier,
+  scenarioName: ScenarioName,
+  route: CaptureSettings.shape.route,
+  viewports: z.array(Viewport.shape.label).min(1).max(4),
+  recipe: AutoCaptureRecipeSummarySchema,
+  scopeHash: ContentHash,
+  changedReasons: z.array(AutoCaptureChangeReasonSchema).min(1).optional(),
+  previousRecipe: AutoCaptureRecipeSummarySchema.optional(),
+});
+export type AutoCaptureOffer = z.infer<typeof AutoCaptureOfferSchema>;
+
+export const AutoCaptureRunStatusSchema = z.enum([
+  'idle',
+  'queued',
+  'capturing',
+  'completed',
+  'skipped',
+  'failed',
+]);
+export type AutoCaptureRunStatus = z.infer<typeof AutoCaptureRunStatusSchema>;
+const CaptureFailureStage = z.enum([
+  'install',
+  'start',
+  'browser',
+  'readiness',
+  'cleanup',
+  'other',
+]);
+export const ProofBriefAutoCaptureSchema = z
+  .strictObject({
+    state: AutoCaptureStateSchema,
+    revision: z.int().nonnegative(),
+    status: AutoCaptureRunStatusSchema,
+    offer: AutoCaptureOfferSchema.optional(),
+    reason: z.string().min(1).max(512).optional(),
+    skipCode: z
+      .enum([
+        'unsupported_manager_yarn',
+        'unsupported_manager_bun',
+        'unsupported_manager_npm',
+        'no_preview_candidate',
+        'external_review',
+        'independent_review',
+        'direct_mode',
+        'superseded',
+        'disabled',
+        'not_approved',
+        'no_visual_changes',
+        'capacity_exceeded',
+        'other',
+      ])
+      .optional(),
+    failureStage: CaptureFailureStage.optional(),
+    canRetry: z.boolean().optional(),
+    runId: Identifier.optional(),
+    candidateId: Identifier.optional(),
+    route: CaptureSettings.shape.route.optional(),
+  })
+  .refine(
+    ({ state, offer }) =>
+      !offer || state === 'ask' || (state === 'approved' && !!offer.changedReasons?.length),
+    'capture offers require a pending decision or a changed approval scope',
+  )
+  .meta({
+    dependentSchemas: {
+      offer: {
+        anyOf: [
+          { properties: { state: { const: 'ask' } } },
+          {
+            properties: {
+              state: { const: 'approved' },
+              offer: { type: 'object', required: ['changedReasons'] },
+            },
+          },
+        ],
+      },
+    },
+  });
+export type ProofBriefAutoCapture = z.infer<typeof ProofBriefAutoCaptureSchema>;
+
+export const ProjectAutoCaptureStatusSchema = z.strictObject({
+  projectId: Identifier,
+  state: AutoCaptureStateSchema,
+  revision: z.int().nonnegative(),
+  scopeHash: ContentHash.nullish(),
+  approvedRecipe: AutoCaptureRecipeSummarySchema.nullish(),
+  changedReasons: z.array(AutoCaptureChangeReasonSchema).optional(),
+  currentOffer: AutoCaptureOfferSchema.nullish(),
+  updatedAt: z.iso.datetime().nullish(),
+});
+export type ProjectAutoCaptureStatus = z.infer<typeof ProjectAutoCaptureStatusSchema>;
+const AutoCaptureDecision = z.strictObject({
+  operationId: Identifier,
+  expectedRevision: z.int().nonnegative(),
+  expectedHash: ContentHash,
+  sessionId: Identifier,
+  runId: Identifier.optional(),
+  candidateId: Identifier,
+});
+export const ProjectAutoCaptureDecisionRequestSchema = z.discriminatedUnion('action', [
+  AutoCaptureDecision.extend({ action: z.literal('approve') }),
+  AutoCaptureDecision.partial({ expectedHash: true, sessionId: true, candidateId: true }).extend({
+    action: z.enum(['decline', 'off']),
+  }),
+]);
+export type ProjectAutoCaptureDecisionRequest = z.infer<
+  typeof ProjectAutoCaptureDecisionRequestSchema
+>;
+export const ProofAutoCaptureRetryRequestSchema = z.strictObject({
+  operationId: Identifier,
+  runId: Identifier.optional(),
+  route: CaptureSettings.shape.route.optional(),
+});
+export type ProofAutoCaptureRetryRequest = z.infer<typeof ProofAutoCaptureRetryRequestSchema>;
+
 const Image = z.strictObject({
   captureId: Identifier,
   width: z.int().positive(),
@@ -158,6 +293,7 @@ export const VisualCapturePair = z.strictObject({
   base: Image,
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
+  stability: z.enum(['stable', 'unstable']).optional(),
   provenance: ProofProvenance,
 });
 export type VisualCapturePair = z.infer<typeof VisualCapturePair>;
@@ -165,6 +301,7 @@ export const VisualCompareBlock = z.strictObject({
   private: z.literal(true).optional(),
   kind: z.literal('visual_compare'),
   pairs: z.array(VisualCapturePair),
+  failureStage: CaptureFailureStage.optional(),
   scenarioStatuses: z
     .array(
       z.strictObject({
@@ -493,6 +630,7 @@ export const ProofBriefView = z.strictObject({
   criteriaMatrix: CriteriaMatrixBlock,
   checksCompare: ChecksCompareBlock,
   visualCompare: VisualCompareBlock,
+  autoCapture: ProofBriefAutoCaptureSchema.optional(),
   extraBlocks: z.array(
     z.discriminatedUnion('kind', [DataChartBlock, MetricCompareBlock, DiagramDiffBlock]),
   ),
@@ -515,6 +653,7 @@ export const ProofBriefView = z.strictObject({
 export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
   authProfiles: true,
+  autoCapture: true,
   criteriaRef: true,
   criteriaSource: true,
   reviewGuide: true,
