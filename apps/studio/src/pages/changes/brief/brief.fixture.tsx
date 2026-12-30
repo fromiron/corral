@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { afterEach, vi } from 'vitest';
 import messages from '../../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import ko from '../../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 
 import {
   BriefAnchorContext,
@@ -133,7 +134,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-export async function render(node: ReactNode, target?: BriefTarget) {
+export async function render(node: ReactNode, target?: BriefTarget, locale: 'en' | 'ko' = 'en') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -162,7 +163,7 @@ export async function render(node: ReactNode, target?: BriefTarget) {
     act(async () => {
       node = next;
       root.render(
-        <IntlProvider locale="en" messages={messages} timeZone="UTC">
+        <IntlProvider locale={locale} messages={locale === 'ko' ? ko : messages} timeZone="UTC">
           <BriefAnchorContext value={opening}>{next}</BriefAnchorContext>
         </IntlProvider>,
       );

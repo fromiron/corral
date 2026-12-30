@@ -1,4 +1,27 @@
+import type { VisualCapturePreparation } from '@corral/contracts';
+import { FROZEN_INSTALL_COMMAND } from '@corral/react';
 import { createTranslator, useLocale } from 'use-intl';
+
+export const captureInstallCommands: Record<VisualCapturePreparation, string> = {
+  pnpm_frozen: FROZEN_INSTALL_COMMAND,
+  npm_ci: 'npm ci --ignore-scripts',
+};
+
+export function missingNpm({
+  reason,
+  detail,
+  message,
+}: {
+  reason?: string;
+  detail?: string;
+  message?: string;
+}) {
+  return (
+    detail === 'missing_npm' ||
+    reason === 'missing_npm' ||
+    (reason === 'runtime_unavailable' && Boolean(message?.includes('missing_npm')))
+  );
+}
 
 const en = {
   title: 'Automatic screen capture',
@@ -23,6 +46,12 @@ const en = {
   cwd: 'Working directory',
   install: 'Install command',
   none: 'No install step',
+  npmRefused: {
+    runtime_unavailable:
+      'Corral couldn’t find the npm executable on this computer. Check that npm is installed outside the repository.',
+    preparation_inputs_unsupported:
+      'Check the dependencies in package.json and the .npmrc settings in both versions. Each version must track package-lock.json or npm-shrinkwrap.json at the project root.',
+  },
   approve: 'Allow and compare · auto next time',
   once: 'Compare this time only',
   dismiss: 'Dismiss automatic capture',
@@ -62,7 +91,8 @@ const en = {
   skipped: {
     unsupported_manager_yarn: 'Corral cannot prepare Yarn projects automatically yet',
     unsupported_manager_bun: 'Corral cannot prepare Bun projects automatically yet',
-    unsupported_manager_npm: 'Corral cannot prepare npm projects automatically yet',
+    unsupported_manager_npm:
+      'Corral couldn’t prepare dependencies automatically. Check for npm on this computer. Both versions must track package-lock.json or npm-shrinkwrap.json at the project root.',
     no_preview_candidate: 'No compatible preview was found',
     external_review: 'Automatic capture is unavailable for external reviews',
     independent_review: 'Automatic capture is unavailable for independent reviews',
@@ -99,6 +129,12 @@ const ko: typeof en = {
   cwd: '작업 폴더',
   install: '설치 명령',
   none: '설치 단계 없음',
+  npmRefused: {
+    runtime_unavailable:
+      '이 컴퓨터에서 npm 실행 파일을 찾지 못했습니다. 저장소 밖에 npm이 설치되어 있는지 확인하세요.',
+    preparation_inputs_unsupported:
+      '변경 전후 두 버전의 package.json 의존성과 .npmrc 설정을 확인하세요. 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
+  },
   approve: '허용하고 비교 · 이후 자동',
   once: '이번만 비교',
   dismiss: '자동 캡처 제안 닫기',
@@ -138,7 +174,8 @@ const ko: typeof en = {
   skipped: {
     unsupported_manager_yarn: 'Yarn 프로젝트는 아직 자동으로 준비하지 못합니다',
     unsupported_manager_bun: 'Bun 프로젝트는 아직 자동으로 준비하지 못합니다',
-    unsupported_manager_npm: 'npm 프로젝트는 아직 자동으로 준비하지 못합니다',
+    unsupported_manager_npm:
+      '의존성을 자동으로 준비하지 못했습니다. 이 컴퓨터의 npm 설치 여부를 확인하세요. 변경 전후 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
     no_preview_candidate: '실행할 수 있는 미리보기를 찾지 못했습니다',
     external_review: '외부 검토에서는 자동으로 캡처하지 않습니다',
     independent_review: '독립 검토에서는 자동으로 캡처하지 않습니다',

@@ -3,10 +3,9 @@ import type {
   AutoCaptureRecipeSummary,
   ProjectAutoCaptureDecisionRequest,
 } from '@corral/contracts';
-import { FROZEN_INSTALL_COMMAND } from '@corral/react';
 import { fontWeights } from '@corral/react/components';
 import { useLocale } from 'use-intl';
-import { useCaptureText } from './autoCaptureMessages.ts';
+import { captureInstallCommands, useCaptureText } from './autoCaptureMessages.ts';
 
 export function offerDecision(
   offer: AutoCaptureOffer,
@@ -35,7 +34,8 @@ export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) 
           ['cwd', recipe.cwd],
           [
             'install',
-            recipe.installCommand ?? (recipe.preparation ? FROZEN_INSTALL_COMMAND : t('none')),
+            recipe.installCommand ??
+              (recipe.preparation ? captureInstallCommands[recipe.preparation] : t('none')),
           ],
         ] as const
       ).map(([key, value]) => (

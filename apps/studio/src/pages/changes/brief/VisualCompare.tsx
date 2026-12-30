@@ -3,7 +3,7 @@ import type { ProofAuthProfile, VisualCapturePair, VisualCompareBlock } from '@c
 import { Button, fontWeights, Select, useNow } from '@corral/react/components';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import { missingNpm, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import {
   preferredVisualPair,
   visualScenarioKey,
@@ -136,8 +136,9 @@ export function VisualCompare({
       ) as VisualCompareBlock | undefined;
       const source = outcome?.provenance;
       if (source?.kind === 'unavailable') {
-        const message =
-          source.reason === 'not_run'
+        const message = missingNpm(source)
+          ? capture('npmRefused.runtime_unavailable')
+          : source.reason === 'not_run'
             ? missing('notRun.visual')
             : missing(`reason.${source.reason}`);
         setFailure({ id: selected.key, text: action === 'signed' ? t('privateFailure') : message });
@@ -155,17 +156,22 @@ export function VisualCompare({
         return;
       }
       const message =
-        cause instanceof ApiError
-          ? tc(
-              cause.code === 'REVISION_CONFLICT'
-                ? 'stale'
-                : cause.code === 'REPOSITORY_TRUST_REQUIRED'
-                  ? 'trustRequired'
-                  : 'unconfirmed',
-            )
-          : cause instanceof Error
-            ? cause.message
-            : tc('unconfirmed');
+        action === 'anonymous' &&
+        cause instanceof ApiError &&
+        cause.code === 'CAPABILITY_DENIED' &&
+        missingNpm(cause)
+          ? capture('npmRefused.runtime_unavailable')
+          : cause instanceof ApiError
+            ? tc(
+                cause.code === 'REVISION_CONFLICT'
+                  ? 'stale'
+                  : cause.code === 'REPOSITORY_TRUST_REQUIRED'
+                    ? 'trustRequired'
+                    : 'unconfirmed',
+              )
+            : cause instanceof Error
+              ? cause.message
+              : tc('unconfirmed');
       setFailure({
         id: selected.key,
         text: action === 'anonymous' ? t('captureFailed', { message }) : t('privateFailure'),

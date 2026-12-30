@@ -10,7 +10,7 @@ import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
 import { OfferSummary, offerDecision } from '../../../workbench/AutoCaptureOffer.tsx';
-import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import { missingNpm, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import type { visualFocus } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
@@ -110,20 +110,42 @@ export function AutoCaptureNotice({
         if (once && result.state === 'declined') {
           const block = await workspaces.captureProofBriefOnce(sessionId, once);
           if (block.provenance.kind === 'unavailable' || !block.pairs.length)
-            setError(t(`failure.${block.failureStage ?? 'other'}`));
+            setError(
+              block.provenance.kind === 'unavailable' && missingNpm(block.provenance)
+                ? t('npmRefused.runtime_unavailable')
+                : t(`failure.${block.failureStage ?? 'other'}`),
+            );
         }
       }
       readSessionReviewAgain(workspaces, sessionId, 'brief');
     } catch (cause) {
-      setError(
-        t(
-          cause instanceof ApiError && cause.code === 'REVISION_CONFLICT'
-            ? 'stale'
-            : action === 'retry' || action === 'once'
-              ? 'retryFailed'
-              : 'saveFailed',
-        ),
-      );
+      if (
+        action === 'once' &&
+        cause instanceof ApiError &&
+        cause.code === 'CAPABILITY_DENIED' &&
+        (missingNpm(cause) ||
+          (offer?.recipe.preparation === 'npm_ci' &&
+            (cause.reason === 'runtime_unavailable' ||
+              cause.reason === 'preparation_inputs_unsupported')))
+      ) {
+        setError(
+          t(
+            cause.reason === 'preparation_inputs_unsupported'
+              ? 'npmRefused.preparation_inputs_unsupported'
+              : 'npmRefused.runtime_unavailable',
+          ),
+        );
+      } else {
+        setError(
+          t(
+            cause instanceof ApiError && cause.code === 'REVISION_CONFLICT'
+              ? 'stale'
+              : action === 'retry' || action === 'once'
+                ? 'retryFailed'
+                : 'saveFailed',
+          ),
+        );
+      }
       readSessionReviewAgain(workspaces, sessionId, 'brief');
     } finally {
       pending.current = false;
@@ -192,11 +214,13 @@ export function AutoCaptureNotice({
           role="status"
           className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-warning"
         >
-          {t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
+          {missingNpm(auto)
+            ? t('npmRefused.runtime_unavailable')
+            : t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
           {retry}
         </div>
       ) : auto?.status === 'skipped' && !offer ? (
-        <p role="status" className="m-0 text-caption text-muted-foreground">
+        <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {t(`skipped.${auto.skipCode ?? 'other'}`)}
         </p>
       ) : null}

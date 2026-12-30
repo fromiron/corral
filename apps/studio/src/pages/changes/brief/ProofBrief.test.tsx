@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { ExternalTurnView, ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
@@ -1697,6 +1698,34 @@ it.each([
 });
 
 it.each([
+  ['en', 'Install command', 'Previously approved'],
+  ['ko', '설치 명령', '이전에 허용한 설정'],
+] as const)(
+  'compares the new npm and previous pnpm commands in the %s approval card',
+  async (locale, install, previous) => {
+    const offer = {
+      ...captureOffer,
+      recipe: { command: 'npm run dev', cwd: 'apps/web', preparation: 'npm_ci' as const },
+      previousRecipe: captureOffer.recipe,
+      changedReasons: ['install_changed' as const],
+    };
+    services({
+      decideProjectAutoCapture: vi.fn(),
+      proofBrief: async () =>
+        withScreens({ autoCapture: { ...auto, state: 'ask', status: 'idle', offer } }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+    const details = container.querySelector('[data-testid="brief-comparison"] details');
+    await click(details?.querySelector('summary'));
+    expect(textOf(details)).toContain(install);
+    expect(textOf(details)).toContain(previous);
+    const [current, approved] = details?.querySelectorAll('dl') ?? [];
+    expect(textOf(current)).toContain('npm ci --ignore-scripts');
+    expect(textOf(approved)).toContain(captureOffer.recipe.installCommand);
+  },
+);
+
+it.each([
   ['missing candidate', []],
   ['replaced command', [{ id: captureOffer.candidateId, command: 'pnpm different' }]],
 ] as const)('keeps the offer undecided when a one-time capture has a %s', async (_, candidates) => {
@@ -1853,12 +1882,51 @@ it.each([
     runId: 'run_2',
   });
 });
-it.each(['yarn', 'bun', 'npm'] as const)('explains why %s was skipped', async (manager) => {
+
+it.each([
+  ['en', 'npm executable', 'outside the repository'],
+  ['ko', 'npm 실행 파일', '저장소 밖'],
+] as const)(
+  'explains a missing host npm after automatic capture fails in %s',
+  async (locale, tool, hint) => {
+    const brief = withScreens({
+      autoCapture: { ...auto, status: 'failed', failureStage: 'install', reason: 'missing_npm' },
+    });
+    const { container } = await render(
+      <ProofBrief brief={brief} imageUrl={imageUrl} />,
+      undefined,
+      locale,
+    );
+    const message = [...container.querySelectorAll('[role="status"]')].map(textOf).join(' ');
+    expect(message).toContain(tool);
+    expect(message).toContain(hint);
+    expect(message).not.toMatch(/Could not install dependencies|의존성을 설치하지 못했습니다/);
+  },
+);
+
+it.each(['yarn', 'bun'] as const)('explains why %s was skipped', async (manager) => {
   const brief = withScreens({
     autoCapture: { ...auto, status: 'skipped', skipCode: `unsupported_manager_${manager}` },
   });
   const { container } = await render(<ProofBrief brief={brief} imageUrl={imageUrl} />);
   expect(textOf(container).toLowerCase()).toContain(`${manager} projects`);
+});
+
+it.each([
+  ['en', 'npm on this computer'],
+  ['ko', '이 컴퓨터의 npm'],
+] as const)('explains npm prerequisites for a skipped capture in %s', async (locale, runtime) => {
+  const brief = withScreens({
+    autoCapture: { ...auto, status: 'skipped', skipCode: 'unsupported_manager_npm' },
+  });
+  const { container } = await render(
+    <ProofBrief brief={brief} imageUrl={imageUrl} />,
+    undefined,
+    locale,
+  );
+  expect(textOf(container)).toContain(runtime);
+  expect(textOf(container)).toContain('package-lock.json');
+  expect(textOf(container)).toContain('npm-shrinkwrap.json');
 });
 
 it('refreshes the panel in place when capture finishes before other checks', async ({
@@ -1981,4 +2049,65 @@ it('shows historical code before an unchanged capture without offering to run it
     false,
   );
   expect(captureButton(container, 'Specify route')).toBeUndefined();
+});
+
+it('shows npm runtime guidance when compare-this-time-only fails with missing_npm', async () => {
+  const npmOffer = {
+    ...captureOffer,
+    recipe: {
+      ...captureOffer.recipe,
+      preparation: 'npm_ci' as const,
+      installCommand: 'npm ci --ignore-scripts',
+    },
+  };
+  const captureProofBriefOnce = vi.fn().mockRejectedValue(
+    new ApiError(
+      403,
+      'CAPABILITY_DENIED',
+      'Couldn’t verify the host npm executable (missing_npm).',
+      {
+        reason: 'runtime_unavailable',
+      },
+    ),
+  );
+  const brief = withScreens({
+    autoCapture: { state: 'ask', revision: 0, status: 'idle', offer: npmOffer },
+  });
+  services({
+    proofBrief: async () => brief,
+    proofCaptureOptions: vi.fn().mockResolvedValue({
+      baseTree: BASE,
+      headTree: HEAD,
+      copyGeneration: 1,
+      fingerprint: 'b'.repeat(64),
+      canSave: true,
+      candidates: [
+        {
+          id: npmOffer.candidateId,
+          source: 'package',
+          command: npmOffer.recipe.command,
+          cwd: npmOffer.recipe.cwd,
+          preparation: 'npm_ci',
+          route: npmOffer.route,
+          readiness: { kind: 'selector', value: 'body', timeoutMs: 15000 },
+          viewports: [
+            { label: 'Desktop', width: 1440, height: 900 },
+            { label: 'Mobile', width: 390, height: 844 },
+          ],
+          themes: ['light'],
+        },
+      ],
+    }),
+    decideProjectAutoCapture: vi.fn().mockResolvedValue({
+      projectId: 'project_1',
+      state: 'declined',
+      revision: 1,
+    }),
+    captureProofBriefOnce,
+  });
+  const { container } = await render(<ProofBriefPanel session={session} />);
+  await click(captureButton(container, 'Compare this time only'));
+  expect(captureProofBriefOnce).toHaveBeenCalledTimes(1);
+  expect(textOf(container)).toContain('npm executable on this computer');
+  expect(textOf(container)).not.toContain('Could not start capture');
 });
