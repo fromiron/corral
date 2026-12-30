@@ -81,6 +81,7 @@ export function HistoricalBrief({
     <VisualCompare
       expandable
       block={brief.visualCompare}
+      scenarios={brief.details?.scenarios ?? []}
       imageUrl={(id) => workspaces?.proofCaptureImageUrl(sessionId, id) ?? ''}
     />
   ) : null;

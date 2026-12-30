@@ -30,11 +30,14 @@ import {
 import { usageTotals } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { PNG } from 'pngjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { skippedRunChecks } from '../src/background-checks/queue-read.ts';
 import { ResultBundles } from '../src/files/run-result-bundle.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
+import * as preflight from '../src/preview/preflight.ts';
+import * as browser from '../src/proof-brief/browser.ts';
 import { PrBlockInputs } from '../src/pull-requests/block-inputs.ts';
 import { recordedRuns } from '../src/pull-requests/evidence.ts';
 import { writeWorkspace } from './fixtures/frozen-workspace.ts';
@@ -676,7 +679,13 @@ function seedCheck(
   return report;
 }
 
-function seedPair(s: Fixture, id: string, from: string, to: string) {
+function seedPair(
+  s: Fixture,
+  id: string,
+  from: string,
+  to: string,
+  adjust?: (pair: VisualCompareBlock['pairs'][number]) => void,
+) {
   const image = (side: string, tree: string) => {
     const captureId = `capture_00000000-0000-4000-8000-${hash(id + side).slice(0, 12)}`;
     return {
@@ -694,7 +703,7 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
   };
   const base = image('base', from),
     head = image('head', to);
-  const pair = {
+  const pair: VisualCompareBlock['pairs'][number] = {
     baseTree: from,
     headTree: to,
     scenarioId: 'page',
@@ -705,6 +714,7 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
     head,
     provenance: head.provenance,
   };
+  adjust?.(pair);
   const block = VisualCompareBlock.parse({
     kind: 'visual_compare',
     pairs: [pair],
@@ -732,17 +742,17 @@ function seedPair(s: Fixture, id: string, from: string, to: string) {
   return pair;
 }
 
-async function registerPageScenario(s: Fixture) {
-  await s.harness.saveProjectTools(
+async function registerPageScenario(s: Fixture, command = 'echo fixture', scenarioId = 'page') {
+  return s.harness.saveProjectTools(
     'default',
     (await s.harness.projectTools('default'))?.revision ?? 0,
     {
       checks: [],
       lspServers: [],
-      previewServices: [{ id: 'serve', command: 'echo fixture' }],
+      previewServices: [{ id: 'serve', command }],
       visualScenarios: [
         {
-          scenarioId: 'page',
+          scenarioId,
           revision: 1,
           name: 'Page',
           serviceCommandId: 'serve',
@@ -756,6 +766,280 @@ async function registerPageScenario(s: Fixture) {
   );
 }
 
+function fixtureScreenshots() {
+  const probe = vi.spyOn(preflight, 'verifyPreviewBrowserPreflight').mockResolvedValue({
+    ok: true,
+    executablePath: 'fixture',
+  });
+  const capture = vi
+    .spyOn(browser, 'browserCapture')
+    .mockImplementation(
+      (_service, _path, _timers, authorize, _signal, started) =>
+        async ({ scenario }) => {
+          authorize();
+          started?.();
+          return scenario.viewports.flatMap(({ width, height }) =>
+            scenario.themes.map(() => PNG.sync.write(new PNG({ width, height }))),
+          );
+        },
+    );
+  cleanups.push(async () => {
+    capture.mockRestore();
+    probe.mockRestore();
+  });
+}
+
+function useLegacyCaptureReceipt(s: Fixture, operationId: string) {
+  s.db
+    .prepare(`
+    UPDATE workbench_operations SET result_json=json_object('capture',json_extract(result_json,'$.capture'))
+    WHERE kind='proof.capture' AND operation_id=?
+  `)
+    .run(operationId);
+}
+
+it('keeps the captured pair and name saved after an edit in its historical Brief', async () => {
+  const s = await setup();
+  fixtureScreenshots();
+  const tools = {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'serve', command: 'echo fixture' }],
+  };
+  const before = await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    tools,
+  );
+  const runId = await s.finishRun({ 'Page.tsx': 'export const title = "Checkout";' });
+  expect((await (await s.bundle(runId)).json()).captures).toEqual([]);
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  const [candidate] = options.candidates;
+  assert(candidate);
+  const once = {
+    candidateId: candidate.id,
+    fingerprint: options.fingerprint,
+    route: candidate.route,
+    readiness: candidate.readiness,
+    viewports: [{ width: 64, height: 64, label: 'Small' }],
+    themes: candidate.themes,
+  };
+  const first = await s.ws.captureProofBriefOnce(s.sessionId, { ...once, operationId: 'first' });
+  const last = await s.ws.captureProofBriefOnce(s.sessionId, { ...once, operationId: 'last' });
+  expect(first.pairs).toHaveLength(1);
+  expect(last.pairs).toHaveLength(1);
+  const request = { ...once, operationId: 'save_checkout', saveAs: 'Checkout' };
+  const capture = await s.ws.captureProofBriefOnce(s.sessionId, request);
+  const [pair] = capture.pairs;
+  assert(pair);
+  expect(await s.ws.captureProofBriefOnce(s.sessionId, request)).toEqual(capture);
+  useLegacyCaptureReceipt(s, request.operationId);
+  const saved = await s.harness.projectTools('default');
+  const scenario = saved?.visualScenarios?.[0];
+  assert(saved && scenario);
+  expect(saved.revision).toBe(before.revision + 1);
+  await s.harness.saveProjectTools('default', saved.revision, {
+    ...tools,
+    visualScenarios: [{ ...scenario, revision: 2, name: 'Renamed later' }],
+  });
+  await s.finishRun({ 'Page.tsx': 'export const title = "Payment";' });
+  expect((await (await s.bundle(runId)).json()).captures).toEqual([
+    ...first.pairs,
+    ...last.pairs,
+    pair,
+  ]);
+  const read = () =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  const brief = await read();
+  expect.soft(brief.visualCompare.pairs).toEqual([pair, ...last.pairs]);
+  expect(brief.visualCompare.provenance).toEqual(capture.provenance);
+  expect(brief.visualCompare.scenarioStatuses?.map((status) => status.scenarioId)).toEqual([
+    pair.scenarioId,
+    last.pairs[0]?.scenarioId,
+  ]);
+  expect
+    .soft(brief.details?.scenarios)
+    .toEqual([{ scenarioId: pair.scenarioId, revision: 1, name: 'Checkout' }]);
+  expect(brief.details).not.toHaveProperty('captureCandidateAvailable');
+  expect(s.count('proof_captures')).toBe(3);
+  const dir = join(s.workspace, '.corral-state', 'proof-brief', 'images', hash(s.sessionId));
+  rmSync(join(dir, `${pair.head.captureId}.png`));
+  const missing = await read();
+  expect(missing.visualCompare.pairs).toEqual(last.pairs);
+  expect(missing.details?.scenarios).toEqual([]);
+});
+
+it('uses the reviewed copy name and excludes a different revision of a pinned scenario', async () => {
+  const s = await setup();
+  fixtureScreenshots();
+  const tools = await registerPageScenario(s);
+  const page = tools.visualScenarios?.[0];
+  assert(page);
+  const shared = { ...page, scenarioId: 'checkout', name: 'Reviewed checkout' };
+  const runId = await s.finishRun(() => {
+    mkdirSync(join(s.copy, '.corral'));
+    writeFileSync(join(s.copy, '.corral/scenarios.json'), JSON.stringify([shared]));
+    writeFileSync(join(s.copy, 'Page.tsx'), 'export const title = "Checkout";');
+  });
+  expect((await (await s.bundle(runId)).json()).captures).toEqual([]);
+  const read = () =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  expect((await read()).visualCompare.provenance).toEqual({
+    kind: 'unavailable',
+    reason: 'not_run',
+  });
+  const { diskHash } = await (await s.get('/shared-config')).json();
+  expect((await s.post(`${s.base}/shared-config/trust`, { expectedHash: diskHash })).ok).toBe(true);
+  const captured = await s.ws.captureProofBrief(s.sessionId, shared.scenarioId, 'reviewed');
+  expect(captured.pairs).toHaveLength(1);
+  const current = await s.ws.proofBrief(s.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(current.visualCompare.scenarioStatuses).toContainEqual({
+    scenarioId: page.scenarioId,
+    scenarioRevision: page.revision,
+    provenance: { kind: 'unavailable', reason: 'not_run' },
+  });
+  useLegacyCaptureReceipt(s, 'reviewed');
+  await s.harness.saveProjectTools('default', tools.revision, {
+    checks: [],
+    lspServers: [],
+    previewServices: tools.previewServices,
+    visualScenarios: [
+      { ...page, revision: 2, name: 'New page' },
+      { ...shared, name: 'Unrelated project checkout' },
+    ],
+  });
+  const changed = await s.ws.captureProofBrief(s.sessionId, page.scenarioId, 'new_page');
+  expect(changed.pairs).toHaveLength(1);
+  await s.finishRun({ '.corral/scenarios.json': '[]', 'Page.tsx': 'export const title = "New";' });
+  expect((await (await s.bundle(runId)).json()).captures).toEqual([
+    ...captured.pairs,
+    ...changed.pairs,
+  ]);
+  const brief = await read();
+  expect.soft(brief.visualCompare.pairs).toEqual(captured.pairs);
+  expect.soft(brief.visualCompare.provenance).toEqual(captured.provenance);
+  expect
+    .soft(brief.visualCompare.scenarioStatuses?.map((s) => s.scenarioId) ?? [])
+    .not.toContain('page');
+  expect
+    .soft(brief.details?.scenarios)
+    .toEqual([{ scenarioId: 'checkout', revision: 1, name: 'Reviewed checkout' }]);
+});
+
+it('shows only the latest matching capture with all its variants, even after an earlier retry', async () => {
+  const s = await setup();
+  fixtureScreenshots();
+  const runId = await s.finishRun({ 'Page.tsx': 'export const title = "First";' });
+  expect((await (await s.bundle(runId)).json()).captures).toEqual([]);
+  const tools = await registerPageScenario(s);
+  const page = tools.visualScenarios?.[0];
+  assert(page);
+  const capture = (operationId: string) =>
+    s.ws.captureProofBrief(s.sessionId, page.scenarioId, operationId);
+  expect((await capture('initial')).pairs).toHaveLength(1);
+  await s.harness.saveProjectTools('default', tools.revision, {
+    checks: [],
+    lspServers: [],
+    previewServices: tools.previewServices,
+    visualScenarios: [
+      {
+        ...page,
+        revision: 2,
+        name: 'Checkout',
+        viewports: [...page.viewports, { label: 'Large', width: 32, height: 24 }],
+        themes: ['light', 'dark'],
+      },
+    ],
+  });
+  const earlier = await capture('earlier');
+  const latest = await capture('latest');
+  expect(latest.pairs).toHaveLength(4);
+  expect(await capture('earlier')).toEqual(earlier);
+  const read = () =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  const brief = await read();
+  expect.soft(brief.visualCompare).toEqual(latest);
+  expect
+    .soft(brief.details?.scenarios)
+    .toEqual([{ scenarioId: 'page', revision: 2, name: 'Checkout' }]);
+  const dir = join(s.workspace, '.corral-state', 'proof-brief', 'images', hash(s.sessionId));
+  for (const pair of latest.pairs) rmSync(join(dir, `${pair.head.captureId}.png`));
+  expect((await read()).visualCompare).toEqual(earlier);
+});
+
+it.each(['page', `brief_${'a'.repeat(40)}`])(
+  'keeps a reviewed copy label after a manual recapture with a changed preview input for %s',
+  async (id) => {
+    const s = await setup(true, { 'app.cjs': 'console.log("before")' });
+    fixtureScreenshots();
+    const tools = await registerPageScenario(s, 'node app.cjs', id);
+    const page = tools.visualScenarios?.[0];
+    assert(page);
+    const runId = await s.finishRun(() => {
+      mkdirSync(join(s.copy, '.corral'));
+      writeFileSync(
+        join(s.copy, '.corral/scenarios.json'),
+        JSON.stringify([{ ...page, name: 'Copy checkout' }]),
+      );
+      writeFileSync(join(s.copy, 'app.cjs'), 'console.log("after")');
+    });
+    const script = join(s.copy, 'app.cjs');
+    writeFileSync(script, 'console.log("before")');
+    const { diskHash } = await (await s.get('/shared-config')).json();
+    expect((await s.post(`${s.base}/shared-config/trust`, { expectedHash: diskHash })).ok).toBe(
+      true,
+    );
+    expect((await s.ws.captureProofBrief(s.sessionId, id, 'before')).pairs).toHaveLength(1);
+    writeFileSync(script, 'console.log("after")');
+    const captured = await s.ws.captureProofBrief(s.sessionId, id, 'after');
+    expect(captured.pairs).toHaveLength(1);
+    expect((await (await s.get('/shared-config')).json()).executions).toContainEqual(
+      expect.objectContaining({
+        executionTrust: expect.objectContaining({
+          owner: { operationId: 'after', side: 'head' },
+          reviewRef: expect.stringMatching(/^unreviewed_/),
+        }),
+      }),
+    );
+    const read = () =>
+      s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+    const brief = await read();
+    expect(brief.visualCompare.pairs).toEqual(captured.pairs);
+    expect
+      .soft(brief.details?.scenarios)
+      .toEqual([{ scenarioId: id, revision: 1, name: 'Copy checkout' }]);
+    useLegacyCaptureReceipt(s, 'after');
+    const legacy = await read();
+    expect(legacy.visualCompare.pairs).toEqual(captured.pairs);
+    expect(legacy.details?.scenarios).toEqual([]);
+  },
+);
+
+it('keeps anonymous historical evidence separate from later labels and unrelated image sources', async () => {
+  const s = await setup();
+  const runId = await s.finishRun({ 'base.txt': 'first edit' });
+  const { from, to } = (await (await s.bundle(runId)).json()).changes;
+  const visible = seedPair(s, 'public', from, to);
+  seedPair(s, 'private', from, to, (pair) => {
+    pair.private = true;
+  });
+  seedPair(s, 'misattributed', from, to, (pair) => {
+    pair.base.provenance = visible.base.provenance;
+  });
+  s.clock.advance(1000);
+  await registerPageScenario(s);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+    runId,
+  });
+  expect(brief.visualCompare.pairs).toEqual([visible]);
+  expect(brief.details?.scenarios).toEqual([]);
+});
+
 it('keeps a legacy capture without a receipt out of an identical replacement copy', async () => {
   const s = await setup();
   await registerPageScenario(s);
@@ -767,6 +1051,11 @@ it('keeps a legacy capture without a receipt out of an identical replacement cop
   expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual([pair]);
   const original = await (await s.bundle(first)).json();
   expect(original.captures).toEqual([pair]);
+  const read = () =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId: first });
+  expect((await read()).details?.scenarios).toEqual([
+    { scenarioId: 'page', revision: 1, name: 'Page' },
+  ]);
 
   const plan = await s.ws.removalPlan(s.sessionId);
   await s.ws.removeWorktree(
@@ -780,6 +1069,7 @@ it('keeps a legacy capture without a receipt out of an identical replacement cop
   expect(replacement.headTree).toBe(scope.to);
   expect(replacement.visualCompare.pairs).toEqual([]);
   expect((await (await s.bundle(second)).json()).captures).toEqual([]);
+  expect((await read()).visualCompare.pairs).toEqual([]);
 });
 
 it('reads the selected finished Run, its own criteria and checks, and only saved captures of the exact comparison', async () => {

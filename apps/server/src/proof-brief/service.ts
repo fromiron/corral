@@ -45,7 +45,13 @@ import type { ProofAuth } from './auth.ts';
 import { browserCapture } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import { planPreparation, prepareCapture } from './capture-preparation.ts';
-import { captureReceipt, oneOffBlocks, oneOffPrefix, savedCaptures } from './capture-records.ts';
+import {
+  captureReceipt,
+  historicalBlocks,
+  oneOffBlocks,
+  oneOffPrefix,
+  savedCaptures,
+} from './capture-records.ts';
 import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
 import {
@@ -462,8 +468,12 @@ export class ProofBriefService {
     if (!listed)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
     const diff = briefDiff(trees);
-    const [{ view, comparison, explanation }, excerpts] = await Promise.all([
-      this.project(sessionId, target.projectId, trees, run, { completion: bundle, diff }),
+    const [{ view, scenarios, comparison, explanation }, excerpts] = await Promise.all([
+      this.project(sessionId, target.projectId, trees, run, {
+        completion: bundle,
+        historical: true,
+        diff,
+      }),
       briefExcerpts(listed, diff),
     ]);
     const sources = await briefSources(view.extraBlocks, diff);
@@ -473,7 +483,7 @@ export class ProofBriefService {
         workingHead: null,
         files: listed,
         reports: briefReportDetails(db, sessionId, view.checksCompare),
-        scenarios: [],
+        scenarios,
         presentation: {
           excerpts,
           sources,
@@ -550,7 +560,7 @@ export class ProofBriefService {
           runGit?: typeof git;
           config?: Pick<ProjectToolConfigRevision, 'checks' | 'visualScenarios'>;
         }
-      | { completion: RunResultBundle }
+      | { completion: RunResultBundle; historical?: true }
     ) & { diff?: ReturnType<typeof briefDiff> },
   ): Promise<{
     view: ProofBriefView;
@@ -635,15 +645,23 @@ export class ProofBriefService {
       !completion && config?.visualScenarios?.length
         ? savedCaptures(db, sessionId, trees.copy, 'latest')
         : [];
-    const blocks = (config?.visualScenarios ?? []).map((scenario) => {
-      if (completion) {
-        const pairs = completion.captures.filter(
+    const historical = 'historical' in options && options.historical;
+    const captured = completion?.captures.filter(
+      (pair) =>
+        !pair.private &&
+        pair.baseTree === baseTree &&
+        pair.headTree === headTree &&
+        (!historical ||
+          (observedImage(pair.base.provenance, pair.base.captureId, baseTree) &&
+            observedImage(pair.head.provenance, pair.head.captureId, headTree) &&
+            observedImage(pair.provenance, pair.head.captureId, headTree))),
+    );
+    const configured = config?.visualScenarios ?? [];
+    const configuredBlock = (scenario: VisualScenarioConfig) => {
+      if (captured) {
+        const pairs = captured.filter(
           (pair) =>
-            !pair.private &&
-            pair.scenarioId === scenario.scenarioId &&
-            pair.scenarioRevision === scenario.revision &&
-            pair.baseTree === baseTree &&
-            pair.headTree === headTree,
+            pair.scenarioId === scenario.scenarioId && pair.scenarioRevision === scenario.revision,
         );
         const block: VisualCompareBlock = pairs[0]
           ? { kind: 'visual_compare', pairs, provenance: pairs[0].provenance }
@@ -668,7 +686,11 @@ export class ProofBriefService {
           block.provenance;
       }
       return { scenario, block };
-    });
+    };
+    const blocks =
+      captured && historical
+        ? historicalBlocks(db, sessionId, projectId, configured, captured)
+        : configured.map(configuredBlock);
     const target = completion?.target;
     const oneOff = oneOffBlocks(
       db,
@@ -676,10 +698,12 @@ export class ProofBriefService {
       target && 'copyGeneration' in target ? target : trees.copy,
       baseTree,
       headTree,
-      completion?.captures,
+      captured,
     );
     const comparisons = [...blocks, ...oneOff];
-    let visual = comparisons[0]?.block ?? unavailable('scenario_not_configured');
+    let visual =
+      comparisons[0]?.block ??
+      unavailable(configured.length ? 'not_run' : 'scenario_not_configured');
     if (comparisons.length > 1 || oneOff.length) {
       const statuses = comparisons.map(({ scenario, block }) => ({
         scenarioId: scenario.scenarioId,
@@ -755,11 +779,9 @@ export class ProofBriefService {
         ? await this.deps.reviewGuides.view(sessionId, trees, inputs.lines, options.locale, runGit)
         : { reviewGuide: null }),
     });
-    const scenarios = blocks.map(({ scenario: { scenarioId, name, revision } }) => ({
-      scenarioId,
-      name,
-      revision,
-    }));
+    const scenarios = blocks.flatMap(({ scenario: { scenarioId, name, revision }, block }) =>
+      name && (!completion || block.pairs.length) ? [{ scenarioId, name, revision }] : [],
+    );
     return { view, scenarios, comparison, explanation, visualRun };
   }
   private async captureSettings(sessionId: string, projectId: string, trees: ProofComparisonTrees) {
@@ -1111,7 +1133,12 @@ export class ProofBriefService {
               id,
               row.lastInsertRowid,
             );
-          receipt?.finish(result.images.size ? 'succeeded' : 'failed', row.lastInsertRowid);
+          const keepName = result.images.size && !authState && (!once || once.saveAs);
+          receipt?.finish(
+            result.images.size ? 'succeeded' : 'failed',
+            row.lastInsertRowid,
+            keepName ? scenario.name : undefined,
+          );
         })();
       } catch (error) {
         await Promise.all(stored.map((path) => rm(path, { force: true })));
@@ -1141,6 +1168,14 @@ export class ProofBriefService {
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
     return readFile(join(this.imageDirectory(sessionId, Boolean(record.restricted)), id + '.png'));
   }
+}
+function observedImage(source: ProofProvenance, id: string, tree: string) {
+  return (
+    source.kind === 'observed' &&
+    source.sourceKind === 'capture' &&
+    source.sourceId === id &&
+    source.tree === tree
+  );
 }
 function recheck(p: ProofProvenance, currentTree: string): ProofProvenance {
   if (p.kind !== 'observed' || p.tree === currentTree) return p;

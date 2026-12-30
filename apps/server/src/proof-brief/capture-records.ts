@@ -4,6 +4,7 @@ import {
   type ProofCaptureRequest,
   type VisualCapturePair,
   VisualCompareBlock,
+  type VisualScenarioConfig,
   type WorkspaceTarget,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
@@ -12,6 +13,7 @@ import { hashValue } from '../repo-config/content.ts';
 import { unavailable } from './pair-capture.ts';
 
 type Copy = Pick<WorkspaceTarget, 'bindingId' | 'copyGeneration'>;
+const oneOffId = /^brief_once_[0-9a-f]{24}_[0-9a-f]{40}$/;
 
 export function oneOffPrefix(sessionId: string, copy: Copy) {
   return (
@@ -61,10 +63,119 @@ export function savedCaptures(
   `)
     .all(params);
   return rows.filter(
-    ({ scenario_id }) =>
-      !/^brief_once_[0-9a-f]{24}_[0-9a-f]{40}$/.test(scenario_id) ||
-      (prefix && scenario_id.startsWith(prefix)),
+    ({ scenario_id }) => !oneOffId.test(scenario_id) || (prefix && scenario_id.startsWith(prefix)),
   );
+}
+
+type CaptureReceipt = {
+  capture: number;
+  operationId: string;
+  completedAt: string;
+  name: string | null;
+};
+
+function legacyScenarioName(
+  db: Db,
+  sessionId: string,
+  projectId: string,
+  receipt: CaptureReceipt,
+  pair: VisualCapturePair,
+) {
+  const { scenarioId, scenarioRevision, headTree } = pair;
+  const params = {
+    sessionId,
+    operationId: receipt.operationId,
+    scenarioId,
+    scenarioRevision,
+    headTree,
+  };
+  const review = db
+    .prepare<
+      typeof params,
+      { ref: string | null; previousDigest: string | null; name: string | null }
+    >(`
+      SELECT json_extract(l.evidence_json,'$.reviewRef') AS ref,
+        json_extract(l.evidence_json,'$.previousDigest') AS previousDigest,
+        json_extract(item.value,'$.definition.name') AS name
+      FROM registered_launch_records l
+      LEFT JOIN execution_review_versions v ON v.review_ref=json_extract(l.evidence_json,'$.reviewRef')
+      LEFT JOIN json_each(v.snapshot_json,'$.items') item ON json_extract(item.value,'$.kind')='scenario'
+        AND json_extract(item.value,'$.definition.scenarioId')=@scenarioId
+        AND json_extract(item.value,'$.definition.revision')=@scenarioRevision
+      WHERE l.session_id=@sessionId AND json_extract(l.evidence_json,'$.owner.operationId')=@operationId
+        AND json_extract(l.evidence_json,'$.owner.side')='head'
+        AND json_extract(l.evidence_json,'$.launchedCommand') IS NOT NULL
+        AND json_extract(l.evidence_json,'$.commandId')=@scenarioId
+        AND json_extract(l.evidence_json,'$.tree')=@headTree
+    `)
+    .get(params);
+  if (review?.name) return review.name;
+  if (review?.ref?.startsWith('unreviewed_')) {
+    const savedOnce =
+      !review.previousDigest && scenarioRevision === 1 && /^brief_[0-9a-f]{40}$/.test(scenarioId);
+    if (!savedOnce) return;
+  }
+  return db
+    .prepare<[string, string, string, number], { name: string }>(`
+      SELECT json_extract(s.value,'$.name') AS name
+      FROM project_tool_revisions p, json_each(p.config_json,'$.visualScenarios') s
+      WHERE p.project_id=? AND json_extract(p.config_json,'$.createdAt')<=?
+        AND json_extract(s.value,'$.scenarioId')=? AND json_extract(s.value,'$.revision')=?
+      ORDER BY p.revision LIMIT 1
+    `)
+    .get(projectId, receipt.completedAt, scenarioId, scenarioRevision)?.name;
+}
+
+export function historicalBlocks(
+  db: Db,
+  sessionId: string,
+  projectId: string,
+  configured: VisualScenarioConfig[],
+  pairs: VisualCapturePair[],
+) {
+  const pinned = new Map(configured.map((scenario) => [scenario.scenarioId, scenario]));
+  const eligible = pairs.filter(({ scenarioId, scenarioRevision }) => {
+    const scenario = pinned.get(scenarioId);
+    return !oneOffId.test(scenarioId) && (!scenario || scenario.revision === scenarioRevision);
+  });
+  if (!eligible.length) return [];
+  const images = db
+    .prepare<[string, string], { position: number; capture: number }>(`
+      SELECT image.key AS position, c.id AS capture FROM json_each(?) image
+      JOIN proof_images i ON i.id=image.value JOIN proof_captures c ON c.id=i.capture
+      WHERE c.session_id=? ORDER BY c.id DESC, image.key
+    `)
+    .all(JSON.stringify(eligible.map((pair) => pair.head.captureId)), sessionId);
+  const latest = new Map<
+    string,
+    { capture: number; pairs: [VisualCapturePair, ...VisualCapturePair[]] }
+  >();
+  for (const { position, capture } of images) {
+    const pair = eligible[position];
+    if (!pair) continue;
+    const selected = latest.get(pair.scenarioId);
+    if (!selected) latest.set(pair.scenarioId, { capture, pairs: [pair] });
+    else if (selected.capture === capture) selected.pairs.push(pair);
+  }
+  const groups = [...latest.values()];
+  const receipts = db
+    .prepare<[string, string], CaptureReceipt>(`
+      SELECT json_extract(result_json,'$.capture') AS capture, operation_id AS operationId,
+        updated_at AS completedAt, json_extract(result_json,'$.scenarioName') AS name
+      FROM workbench_operations WHERE kind='proof.capture' AND state='succeeded'
+        AND json_extract(target_json,'$.sessionId')=?
+        AND json_extract(result_json,'$.capture') IN (SELECT value FROM json_each(?))
+    `)
+    .all(sessionId, JSON.stringify(groups.map(({ capture }) => capture)));
+  return groups.map(({ capture, pairs }) => {
+    const { scenarioId, scenarioRevision: revision, provenance } = pairs[0];
+    const receipt = receipts.find((r) => r.capture === capture);
+    const name = receipt
+      ? (receipt.name ?? legacyScenarioName(db, sessionId, projectId, receipt, pairs[0]))
+      : pinned.get(scenarioId)?.name;
+    const block: VisualCompareBlock = { kind: 'visual_compare', pairs, provenance };
+    return { scenario: { scenarioId, revision, name }, block };
+  });
 }
 
 export function oneOffBlocks(
@@ -164,9 +275,14 @@ export function captureReceipt(
       if (!row.changes) throw new ToolRefusal('REVISION_CONFLICT', 'The capture already started.');
       pending = true;
     },
-    finish(state: 'succeeded' | 'failed' | 'cancelled', capture?: number | bigint) {
+    finish(
+      state: 'succeeded' | 'failed' | 'cancelled',
+      capture?: number | bigint,
+      scenarioName?: string,
+    ) {
       if (!pending) return;
-      const result = capture === undefined ? null : JSON.stringify({ capture: Number(capture) });
+      const result =
+        capture === undefined ? null : JSON.stringify({ capture: Number(capture), scenarioName });
       const updated = db
         .prepare(`
         UPDATE workbench_operations SET state=?,result_json=?,updated_at=?
