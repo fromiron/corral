@@ -875,6 +875,7 @@ async function createCorralServer(
   });
   resources.defer(() => previews.dispose());
   const previewTools = new PreviewToolsBroker(previews, {
+    proof: { db, clock },
     privateDirectory: join(privateProofRoot, 'previews'),
     sessionOfRun: (runId) => files.sessionOfRun(runId),
     directory: join(workspace.root, '.corral-state', 'previews'),

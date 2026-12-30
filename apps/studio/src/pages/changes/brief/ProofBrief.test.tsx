@@ -1606,6 +1606,12 @@ const captureButton = (container: HTMLElement, label: string) =>
   [...container.querySelectorAll('button')].find(
     (node) => (node.getAttribute('aria-label') ?? textOf(node)) === label,
   );
+async function enterRoute(field: HTMLInputElement, path: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, path);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 const auto = { state: 'approved', revision: 4, runId: 'run_2' } as const;
 const withScreens = (brief: Partial<ProofBriefView>) => ({
   ...briefView({
@@ -1620,6 +1626,227 @@ const withScreens = (brief: Partial<ProofBriefView>) => ({
     workingHead: null,
   },
 });
+
+it.each([
+  [
+    'en',
+    'Serve static files directly',
+    'No install',
+    'without running repository commands',
+    'isolated browser',
+    'Found from changed file',
+  ],
+  [
+    'ko',
+    '정적 파일 직접 제공',
+    '설치 없음',
+    '저장소 명령을 실행하지 않고',
+    '격리된 브라우저',
+    '바뀐 파일에서 찾음',
+  ],
+] as const)(
+  'explains static HTML before approval in %s',
+  async (locale, method, install, direct, browser, reason) => {
+    const offer = {
+      ...captureOffer,
+      routeSource: 'direct_file' as const,
+      recipe: { ...captureOffer.recipe, source: 'static' as const },
+    };
+    services({
+      decideProjectAutoCapture: vi.fn(),
+      proofBrief: async () =>
+        withScreens({ autoCapture: { ...auto, state: 'ask', status: 'idle', offer } }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+    const card = container.querySelector('[data-testid="brief-comparison"] section[aria-label]');
+    expect(textOf(card)).toContain(reason);
+    expect(textOf(card)).toContain(direct);
+    expect(textOf(card)).toContain(browser);
+    expect(textOf(card)).toContain(
+      locale === 'ko' ? '에이전트가 수정한 스크립트' : 'scripts an agent edits',
+    );
+    await click(card?.querySelector('summary'));
+    expect(textOf(card)).toContain(method);
+    expect(textOf(card)).toContain(install);
+    expect(textOf(card)).not.toMatch(/npm|pnpm/);
+  },
+);
+
+it.each([
+  [
+    'en',
+    'Opened in preview during this run',
+    'Page importing changed component',
+    'Saved route from earlier choice',
+  ],
+  ['ko', '실행 중 연 미리보기 경로', '바뀐 컴포넌트를 쓰는 화면', '이전에 지정한 경로'],
+] as const)(
+  'shows how automatic capture found the route in %s',
+  async (locale, navigation, component, saved) => {
+    const view = (routeSource: 'agent_navigation' | 'component_import' | 'saved_route') => (
+      <ProofBrief
+        brief={withScreens({
+          autoCapture: { ...auto, status: 'completed', route: '/orders', routeSource },
+        })}
+        imageUrl={imageUrl}
+      />
+    );
+    const { container, rerender } = await render(view('agent_navigation'), undefined, locale);
+    expect(textOf(container)).toContain(navigation);
+    await rerender(view('component_import'));
+    expect(textOf(container)).toContain(component);
+    await rerender(view('saved_route'));
+    expect(textOf(container)).toContain(saved);
+  },
+);
+
+it.each([
+  ['en', 'Allow automatic capture and enter path', 'Compare this time only'],
+  ['ko', '자동 캡처 허용 후 경로 입력', '이번만 비교'],
+] as const)('keeps the missing path behind approval in %s', async (locale, approve, once) => {
+  const unresolved = {
+    ...auto,
+    route: '/',
+    routeSource: 'home_fallback',
+    needsRoutePrompt: true,
+  } as const;
+  const offer = { ...captureOffer, route: '/', routeSource: unresolved.routeSource };
+  const retryProofAutoCapture = vi.fn();
+  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'approved', revision: 5 }));
+  const proofBrief = vi
+    .fn()
+    .mockResolvedValueOnce(
+      withScreens({
+        autoCapture: { ...unresolved, status: 'idle', state: 'ask', offer, canRetry: false },
+      }),
+    )
+    .mockResolvedValue(
+      withScreens({ autoCapture: { ...unresolved, status: 'skipped', canRetry: true } }),
+    );
+  services({ proofBrief, decideProjectAutoCapture, retryProofAutoCapture });
+  const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+  expect(container.querySelector('input[name="route"]')).toBeNull();
+  expect(captureButton(container, once)).toBeUndefined();
+  expect(textOf(container)).not.toContain(locale === 'ko' ? '기본 홈 화면' : 'Default home screen');
+  await click(captureButton(container, approve));
+  expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    expect.objectContaining({ action: 'approve', runId: 'run_2' }),
+  );
+  expect(container.querySelectorAll('input[name="route"]')).toHaveLength(1);
+  expect(container.querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe('');
+  expect(retryProofAutoCapture).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['en', 'Couldn’t find the changed screen.', 'use it next time', 'Screen path', 'Capture screen'],
+  [
+    'ko',
+    '바뀐 화면의 경로를 찾지 못했습니다.',
+    '다음부터 이 경로를 씁니다',
+    '화면 경로',
+    '화면 찍기',
+  ],
+] as const)(
+  'asks for one missing path and captures it for this run in %s',
+  async (locale, prompt, remember, label, action) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    const proofBrief = vi
+      .fn()
+      .mockResolvedValueOnce(
+        withScreens({
+          autoCapture: { ...auto, status: 'skipped', canRetry: true, needsRoutePrompt: true },
+        }),
+      )
+      .mockResolvedValue(withScreens({ autoCapture: { ...auto, status: 'queued' } }));
+    services({ retryProofAutoCapture, proofBrief });
+    const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+    expect(textOf(container)).toContain(prompt);
+    expect(textOf(container)).toContain(remember);
+    const fields = container.querySelectorAll<HTMLInputElement>('input[name="route"]');
+    expect(fields).toHaveLength(1);
+    const field = fields.item(0);
+    expect(field.getAttribute('aria-label')).toBe(label);
+    for (const path of [
+      '',
+      'orders/7',
+      '/orders?token=1',
+      '/orders#details',
+      '/iframe.html?id=atoms-widget--demo',
+      '/orders/7',
+    ]) {
+      await enterRoute(field, path);
+      await click(captureButton(container, action));
+      if (path !== '/orders/7') {
+        expect(retryProofAutoCapture).not.toHaveBeenCalled();
+        expect(textOf(container.querySelector('[role="alert"]'))).toContain('/checkout');
+      }
+    }
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^capture_/),
+      runId: 'run_2',
+      route: '/orders/7',
+    });
+    expect(container.querySelector('input[name="route"]')).toBeNull();
+  },
+);
+
+it.each([
+  ['en', 'Reference images (captured during work · unverified version)'],
+  ['ko', '참고 이미지 (작업 중 촬영 · 버전 미확인)'],
+] as const)(
+  'keeps reference images separate from the primary comparison in %s',
+  async (locale, label) => {
+    const image = {
+      evidenceId: 'photo',
+      runId: 'run_2',
+      url: '/api/v1/sessions/session/preview-evidence/photo',
+      recordedAt: observed().recordedAt,
+    };
+    const brief = withScreens({
+      referenceImages: [
+        { ...image, route: '/cart' },
+        { ...image, evidenceId: 'second', url: '/api/v1/sessions/session/preview-evidence/second' },
+      ],
+    });
+    services({ proofBrief: async () => brief });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId="session" shown reading={reading} />;
+    }
+    const { container, rerender } = await render(
+      <ProofBriefPanel session={session} />,
+      undefined,
+      locale,
+    );
+    const check = async () => {
+      const primary = container.querySelector('[data-testid="brief-comparison"]');
+      expect(primary?.getAttribute('data-primary')).toBe('text');
+      expect(primary?.querySelector('img')).toBeNull();
+      const summary = [...container.querySelectorAll('summary')].find(
+        (node) => textOf(node) === label,
+      );
+      const group = summary?.closest('details');
+      expect(group?.open).toBe(false);
+      expect(primary?.contains(group ?? null)).toBe(false);
+      await click(summary);
+      expect(textOf(group)).toContain('/cart');
+      expect(
+        [...(group?.querySelectorAll('img') ?? [])].map((item) => item.getAttribute('src')),
+      ).toEqual(brief.referenceImages?.map((item) => item.url));
+    };
+    await check();
+    await rerender(<Inline />);
+    await check();
+    await rerender(
+      <HistoricalBrief
+        history={{ read: { state: 'ready', value: brief }, retry: vi.fn() }}
+        fileLink={() => <a href="/file">Code</a>}
+      />,
+    );
+    await check();
+  },
+);
 
 it.each([
   ['Allow and compare · auto next time', 'approve', false],
@@ -1728,6 +1955,18 @@ it.each([
 it.each([
   ['missing candidate', []],
   ['replaced command', [{ id: captureOffer.candidateId, command: 'pnpm different' }]],
+  [
+    'changed static serving mode',
+    [
+      {
+        ...captureOffer.recipe,
+        source: 'static',
+        id: captureOffer.candidateId,
+        route: captureOffer.route,
+        viewports: captureOffer.viewports.map((label) => ({ ...pair().viewport, label })),
+      },
+    ],
+  ],
 ] as const)('keeps the offer undecided when a one-time capture has a %s', async (_, candidates) => {
   const captureProofBriefOnce = vi.fn();
   const decideProjectAutoCapture = vi.fn(async () => ({ state: 'declined', revision: 5 }));
@@ -1819,46 +2058,178 @@ it.each([
   expect(disclosure?.querySelector('img')).toBeTruthy();
 });
 
-it('keeps identical photos secondary in the evidence row and retries with a path only', async () => {
-  const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
-  services({
-    retryProofAutoCapture,
-    proofBrief: async () =>
-      withScreens({
-        autoCapture: { ...auto, status: 'completed', route: '/orders' },
-        visualCompare: visualBlock({
-          pairs: [pair({ pixelDiffRatio: 0 })],
-          provenance: observed(),
+it.each([
+  [
+    'en',
+    'No difference was visible on /orders.',
+    'Specify route',
+    'use this path next time',
+    'Retry capture',
+  ],
+  [
+    'ko',
+    '/orders에서는 차이가 보이지 않았습니다.',
+    '화면 지정',
+    '다음부터 이 경로를 씁니다',
+    '다시 찍기',
+  ],
+] as const)(
+  'keeps identical photos secondary in the evidence row and retries with a path only in %s',
+  async (locale, unchanged, specify, remember, retry) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: { ...auto, status: 'completed', route: '/orders' },
+          visualCompare: visualBlock({
+            pairs: [pair({ pixelDiffRatio: 0 })],
+            provenance: observed(),
+          }),
         }),
-      }),
-  });
-  function Inline() {
-    const reading = useProofBrief({ session, inline: true });
-    return <BriefEvidence sessionId="session" shown reading={reading} />;
-  }
-  const { container } = await render(<Inline />);
-  expect(textOf(container)).toContain('No difference was visible on /orders.');
-  const toggle = container.querySelector('[data-evidence="visual"] button[aria-expanded]');
-  expect(toggle?.getAttribute('aria-expanded')).toBe('false');
-  await click(toggle);
-  expect(container.querySelector('[data-evidence="visual"] img')).toBeTruthy();
-  await click(captureButton(container, 'Specify route'));
-  const input = container.querySelector<HTMLInputElement>('input[placeholder="/checkout"]');
-  if (!input) throw new Error('Missing route field');
-  for (const path of ['//example.com', '/checkout']) {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, path);
-      input.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId="session" shown reading={reading} />;
+    }
+    const { container } = await render(<Inline />, undefined, locale);
+    expect(textOf(container)).toContain(unchanged);
+    const toggle = container.querySelector('[data-evidence="visual"] button[aria-expanded]');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle);
+    expect(container.querySelector('[data-evidence="visual"] img')).toBeTruthy();
+    await click(captureButton(container, specify));
+    expect(textOf(container)).toContain(remember);
+    const input = container.querySelector<HTMLInputElement>('input[placeholder="/checkout"]');
+    if (!input) throw new Error('Missing route field');
+    for (const path of ['//example.com', '/checkout']) {
+      await enterRoute(input, path);
+      await click(captureButton(container, retry));
+      if (path.startsWith('//')) expect(retryProofAutoCapture).not.toHaveBeenCalled();
+    }
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^[A-Za-z]/),
+      runId: 'run_2',
+      route: '/checkout',
+    });
+  },
+);
+
+it.each([
+  ['en', 'Specify route', 'Retry capture', '/iframe.html?id=atoms-widget--preview'],
+  ['ko', '화면 지정', '다시 찍기', '/iframe.html?viewMode=story&id=atoms-widget--preview'],
+] as const)(
+  'validates Storybook paths after identical captures in %s',
+  async (locale, specify, retry, correction) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: { ...auto, status: 'completed', storybook: true, route: '/' },
+          visualCompare: visualBlock({
+            pairs: [pair({ pixelDiffRatio: 0 })],
+            provenance: observed(),
+          }),
+        }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+    await click(captureButton(container, specify));
+    const field = container.querySelector<HTMLInputElement>('input[name="route"]');
+    if (!field) throw new Error('Missing route field');
+    for (const invalid of ['/checkout', `${correction}&extra=1`]) {
+      await enterRoute(field, invalid);
+      await click(captureButton(container, retry));
+      expect(retryProofAutoCapture).not.toHaveBeenCalled();
+      expect(textOf(container.querySelector('[role="alert"]'))).toContain('/iframe.html?id=');
+    }
+    await enterRoute(field, correction);
+    await click(captureButton(container, retry));
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^capture_/),
+      runId: 'run_2',
+      route: correction,
+    });
+  },
+);
+
+it.each([
+  ['/iframe.html?id=atoms-widget--demo&viewMode=story', undefined],
+  ['/checkout', undefined],
+  ['/checkout', ' /checkout '],
+] as const)(
+  'retries a readiness failure on %s without overriding the route (edit: %s)',
+  async (route, edit) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'failed',
+            canRetry: true,
+            failureStage: 'readiness',
+            needsRoutePrompt: false,
+            route,
+          },
+        }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />);
+    if (edit) {
+      const field = container.querySelector<HTMLInputElement>('input[name="route"]');
+      if (!field) throw new Error('Missing route field');
+      await enterRoute(field, edit);
+    }
     await click(captureButton(container, 'Retry capture'));
-    if (path.startsWith('//')) expect(retryProofAutoCapture).not.toHaveBeenCalled();
-  }
-  expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
-    operationId: expect.stringMatching(/^[A-Za-z]/),
-    runId: 'run_2',
-    route: '/checkout',
-  });
-});
+    expect(retryProofAutoCapture.mock.calls).toStrictEqual([
+      ['session', { operationId: expect.stringMatching(/^capture_/), runId: 'run_2' }],
+    ]);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
+it.each([
+  ['readiness', false, '/checkout', '/billing'],
+  [
+    'readiness',
+    false,
+    '/iframe.html?id=atoms-widget--demo',
+    '/iframe.html?id=atoms-widget--preview&viewMode=story',
+  ],
+  ['browser', true, '/typo', '/orders/42'],
+] as const)(
+  'lets the user correct the failed path after a %s failure (prompt: %s, path: %s)',
+  async (failureStage, needsRoutePrompt, route, correction) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'failed',
+            canRetry: true,
+            failureStage,
+            needsRoutePrompt,
+            route,
+          },
+        }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />);
+    const fields = container.querySelectorAll<HTMLInputElement>('input[name="route"]');
+    expect(fields).toHaveLength(1);
+    const field = fields.item(0);
+    expect(field.value).toBe(route);
+    await enterRoute(field, correction);
+    await click(captureButton(container, 'Retry capture'));
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^capture_/),
+      runId: 'run_2',
+      route: correction,
+    });
+  },
+);
 
 it.each([
   ['install', 'Could not install dependencies'],

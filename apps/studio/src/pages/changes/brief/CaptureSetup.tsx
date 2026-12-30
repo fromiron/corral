@@ -74,6 +74,10 @@ function captureFields({ candidate, edits }: Draft): CaptureFields {
   return { route, readiness, viewports, themes, ...edits };
 }
 
+function canSaveScenario(options: ProofCaptureOptions, candidate: ProofCaptureCandidate) {
+  return options.canSave && candidate.source !== 'static';
+}
+
 function suggestion(
   options: ProofCaptureOptions,
   candidate: ProofCaptureCandidate,
@@ -85,7 +89,7 @@ function suggestion(
       options,
       candidate,
       edits: previous?.edits ?? {},
-      saveAs: options.canSave ? (previous?.saveAs ?? null) : null,
+      saveAs: canSaveScenario(options, candidate) ? (previous?.saveAs ?? null) : null,
     },
   };
 }
@@ -142,6 +146,7 @@ function CaptureEntry({
   const release = useCallback(() => () => request.current?.abort(), []);
   const [panel, setPanel] = useState<Panel | null>(null);
   const busy = panel?.state === 'draft' && Boolean(panel.busy);
+  const direct = panel?.state === 'draft' && panel.draft.candidate.source === 'static';
   useModalConfirmation(Boolean(panel));
 
   function close() {
@@ -173,6 +178,7 @@ function CaptureEntry({
             ? options.candidates.find(
                 (item) =>
                   item.id === previous.candidate.id &&
+                  item.source === previous.candidate.source &&
                   item.command === previous.candidate.command &&
                   item.cwd === previous.candidate.cwd &&
                   item.preparation === previous.candidate.preparation &&
@@ -206,7 +212,7 @@ function CaptureEntry({
         candidateId: candidate.id,
         fingerprint: options.fingerprint,
         ...captureFields(draft),
-        ...(options.canSave && saveAs !== null ? { saveAs } : {}),
+        ...(canSaveScenario(options, candidate) && saveAs !== null ? { saveAs } : {}),
       },
     );
     if (!parsed.success) {
@@ -229,13 +235,14 @@ function CaptureEntry({
         return;
       }
       if (source.kind === 'unavailable' && source.reason !== 'source_drift') {
-        const error = missingNpm(source)
-          ? capture('npmRefused.runtime_unavailable')
-          : source.reason === 'not_run'
-            ? missing('notRun.visual')
-            : source.reason === 'readiness_failed' && parsed.data.component
-              ? t('componentNotReady', { state: parsed.data.component.state })
-              : `${missing(`reason.${source.reason}`)} ${missing(`next.${source.reason}`)}`;
+        const error =
+          candidate.source !== 'static' && missingNpm(source)
+            ? capture('npmRefused.runtime_unavailable')
+            : source.reason === 'not_run'
+              ? missing('notRun.visual')
+              : source.reason === 'readiness_failed' && parsed.data.component
+                ? t('componentNotReady', { state: parsed.data.component.state })
+                : `${missing(`reason.${source.reason}`)} ${missing(`next.${source.reason}`)}`;
         setPanel({ state: 'draft', draft, error });
         return;
       }
@@ -255,7 +262,12 @@ function CaptureEntry({
       reconcile(Boolean(parsed.data.saveAs));
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (cause instanceof ApiError && cause.code === 'CAPABILITY_DENIED' && missingNpm(cause)) {
+      if (
+        candidate.source !== 'static' &&
+        cause instanceof ApiError &&
+        cause.code === 'CAPABILITY_DENIED' &&
+        missingNpm(cause)
+      ) {
         setPanel({
           state: 'notice',
           message: capture('npmRefused.runtime_unavailable'),
@@ -264,6 +276,7 @@ function CaptureEntry({
         return;
       }
       if (
+        candidate.source !== 'static' &&
         candidate.preparation &&
         cause instanceof ApiError &&
         cause.code === 'CAPABILITY_DENIED' &&
@@ -336,7 +349,9 @@ function CaptureEntry({
                   {t(panel.state === 'captured' ? 'comparisonReady' : 'title')}
                 </DialogTitle>
                 {panel.state === 'draft' ? (
-                  <DialogDescription>{t('description')}</DialogDescription>
+                  <DialogDescription>
+                    {direct ? capture('staticFiles') : t('description')}
+                  </DialogDescription>
                 ) : null}
               </DialogHeader>
               <DialogPanel
@@ -404,7 +419,7 @@ function CaptureEntry({
                 ) : null}
                 {panel.state === 'draft' && !busy ? (
                   <p id={trustId} className="mt-3 text-caption text-muted-foreground">
-                    {t('trust')}
+                    {direct ? capture('staticTrust') : t('trust')}
                   </p>
                 ) : null}
                 <DialogFooter className="mt-3 flex-wrap">
@@ -444,13 +459,11 @@ function CaptureEntry({
                       loading={busy}
                       onClick={() => void launch(panel.draft, panel.retry)}
                     >
-                      {t(
-                        panel.retry
-                          ? 'retryCapture'
-                          : panel.draft.saveAs === null
-                            ? 'launch'
-                            : 'launchSave',
-                      )}
+                      {panel.retry
+                        ? t('retryCapture')
+                        : direct
+                          ? t('open')
+                          : t(panel.draft.saveAs === null ? 'launch' : 'launchSave')}
                     </Button>
                   ) : null}
                 </DialogFooter>
@@ -473,23 +486,35 @@ function CaptureDraft({
   update: (panel: Panel) => void;
 }) {
   const t = useTranslations('BriefCapture');
+  const capture = useCaptureText();
   const { options, candidate, edits, saveAs } = draft;
+  const direct = candidate.source === 'static';
+  const canSave = canSaveScenario(options, candidate);
+  const suggested = edits.route === undefined || edits.route === candidate.route;
+  const previewName = (item: ProofCaptureCandidate) =>
+    item.source === 'static'
+      ? capture('staticMethod')
+      : (item.framework ?? t(item.source === 'registered' ? 'registered' : 'detected'));
   const patch = (changes: Partial<Draft>) =>
     update({ state: 'draft', draft: { ...draft, ...changes } });
   return (
     <fieldset disabled={disabled} className="@container/capture flex min-w-0 flex-col gap-2">
       {options.candidates.length > 1 ? (
         <Select
-          label={t('candidate')}
+          label={
+            options.candidates.some((item) => item.source === 'static')
+              ? capture('method')
+              : t('candidate')
+          }
           value={candidate.id}
           disabled={disabled}
           options={options.candidates.map((item) => ({
             value: item.id,
-            label: `${item.framework ?? t(item.source === 'registered' ? 'registered' : 'detected')} · ${item.route}`,
+            label: `${previewName(item)} · ${item.route}`,
             hint: (
               <code className="whitespace-pre-wrap wrap-anywhere">
                 {item.cwd && item.cwd !== '.' ? `${item.cwd} · ` : ''}
-                {item.command}
+                {item.source === 'static' ? capture('noInstall') : item.command}
               </code>
             ),
           }))}
@@ -500,34 +525,48 @@ function CaptureDraft({
         />
       ) : null}
       <div className="flex min-w-0 flex-col gap-1 rounded-lg bg-muted p-3 text-caption wrap-anywhere">
-        <span className="text-muted-foreground">
-          {[candidate.framework, t(candidate.source === 'registered' ? 'registered' : 'detected')]
-            .filter(Boolean)
-            .join(' · ')}
-        </span>
-        {candidate.preparation ? (
-          <code>{captureInstallCommands[candidate.preparation]}</code>
+        {direct ? (
+          <span>
+            {capture('staticMethod')} · {capture('noInstall')}
+          </span>
+        ) : (
+          <>
+            <span className="text-muted-foreground">
+              {[
+                candidate.framework,
+                t(candidate.source === 'registered' ? 'registered' : 'detected'),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            {candidate.preparation ? (
+              <code>{captureInstallCommands[candidate.preparation]}</code>
+            ) : null}
+            <code className="whitespace-pre-wrap">{candidate.command}</code>
+            {candidate.cwd && candidate.cwd !== '.' ? (
+              <span>{t('location', { path: candidate.cwd })}</span>
+            ) : null}
+            <span>
+              {candidate.port ? t('port', { port: String(candidate.port) }) : t('autoPort')}
+            </span>
+            {candidate.source === 'registered' ? <span>{t('registeredHint')}</span> : null}
+          </>
+        )}
+        {suggested && candidate.routeSource ? (
+          <span className="text-muted-foreground">
+            {capture(`source.${candidate.routeSource}`)}
+          </span>
         ) : null}
-        <code className="whitespace-pre-wrap">{candidate.command}</code>
-        {candidate.cwd && candidate.cwd !== '.' ? (
-          <span>{t('location', { path: candidate.cwd })}</span>
-        ) : null}
-        <span>{candidate.port ? t('port', { port: String(candidate.port) }) : t('autoPort')}</span>
-        {candidate.source === 'registered' ? <span>{t('registeredHint')}</span> : null}
       </div>
       <VisualScenarioFields
         key={candidate.id}
         value={captureFields(draft)}
         initialViewports={candidate.viewports}
-        relatedPath={
-          edits.route === undefined || edits.route === candidate.route
-            ? candidate.relatedPath
-            : undefined
-        }
+        relatedPath={suggested ? candidate.relatedPath : undefined}
         disabled={disabled}
         onChange={(changes) => patch({ edits: { ...edits, ...changes } })}
         extraOption={
-          options.canSave ? (
+          canSave ? (
             <Checkbox
               className={captureOption}
               label={t('save')}
@@ -538,7 +577,7 @@ function CaptureDraft({
           ) : null
         }
       />
-      {options.canSave && saveAs !== null ? (
+      {canSave && saveAs !== null ? (
         <label className="flex min-w-0 flex-col gap-1">
           {t('name')}
           <Input

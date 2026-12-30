@@ -174,7 +174,8 @@ export function editPreview(text: string, surface: 'chat' | 'brief' = 'chat') {
 export function hasVisualChanges(files: readonly { path: string }[]) {
   return files.some(
     ({ path }) =>
-      /\.(?:[jt]sx|vue|svelte|astro|html?|css|less|s[ac]ss|svg|stories\.[cm]?[jt]s)$/i.test(path) ||
+      /\.(?:[jt]sx|vue|svelte|astro|html?|css|less|s[ac]ss|stories\.[cm]?[jt]s)$/i.test(path) ||
+      /\.(?:svg|png|jpe?g|webp|gif|avif|ico|bmp)$/i.test(path) ||
       /(?:^|\/)(?:components?|pages|screens|views|styles|templates|ui)\//i.test(path),
   );
 }

@@ -1,5 +1,24 @@
 import { expect, it } from 'vitest';
-import { editPreview, editSummary } from '../src/edit-summary.ts';
+import { editPreview, editSummary, hasVisualChanges } from '../src/edit-summary.ts';
+
+it.each([
+  'public/img.png',
+  'assets/photo.jpg',
+  'assets/photo.JPEG',
+  'assets/banner.webp',
+  'assets/loader.gif',
+  'assets/background.avif',
+  'favicon.ico',
+  'assets/icon.bmp',
+  'styles/site.css',
+  'index.html',
+])('detects a visual change when only %s changes', (path) => {
+  expect(hasVisualChanges([{ path }])).toBe(true);
+});
+
+it('ignores non-visual code and documentation changes', () => {
+  expect(hasVisualChanges([{ path: 'src/math.ts' }, { path: 'README.md' }])).toBe(false);
+});
 
 const opening = '장바구니 목록을 개선했습니다.';
 const detail = '상품 간격을 늘렸습니다.';

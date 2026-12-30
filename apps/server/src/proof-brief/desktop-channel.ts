@@ -20,7 +20,13 @@ type Request = {
   stabilize?: boolean;
 };
 type Result = Identity & {
-  images: { pngBase64: string; width: number; height: number; stability: Stability }[];
+  images: {
+    pngBase64: string;
+    width: number;
+    height: number;
+    stability: Stability;
+    blockedExternalRequests?: number;
+  }[];
   cleanupConfirmed: boolean;
 };
 export interface DesktopProofCapture {

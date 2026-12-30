@@ -7,12 +7,7 @@ import {
   type VisualCapturePreparation,
   type VisualScenarioConfig,
 } from '@corral/contracts';
-import {
-  hasVisualChanges,
-  isSecretName,
-  redactCredentials,
-  redactPortableText,
-} from '@corral/core';
+import { isSecretName, redactCredentials, redactPortableText } from '@corral/core';
 import { managerFor } from '../files/check-candidates.ts';
 import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { git, readBlobBatch } from '../files/git.ts';
@@ -21,17 +16,27 @@ import { hashValue } from '../repo-config/content.ts';
 import type { ContentScope } from '../repo-config/decisions.ts';
 import type { ProofComparisonTrees } from './review-guide.ts';
 import { REVIEW_DIFF_OPTIONS } from './review-guide-diff.ts';
+import {
+  inServiceScope,
+  isStoryRoute,
+  type RouteHistory,
+  routeDiscovery,
+  type Target,
+  visualFile,
+} from './route-discovery.ts';
+import { regularFiles, staticTargets } from './static-tree.ts';
 import { proofGitEnvironment, treeText } from './tree-file.ts';
 
 type Manifest = { packageManager?: unknown; scripts?: Record<string, unknown> };
 type Service = NonNullable<ProjectToolConfigRevision['previewServices']>[number];
 type Suggestion = {
   service: Service;
-  candidate: ProofCaptureCandidate;
+  scopeRank: number;
+  candidate: ProofCaptureCandidate & { routeSource: Target['routeSource'] };
   saved?: VisualScenarioConfig;
   scriptName?: string;
+  needsRoutePrompt?: true;
 };
-type Target = { route: string; relatedPath?: string };
 type Files = ReadonlyMap<string, string>;
 type CaptureTrees = ProofComparisonTrees & {
   objects?: Parameters<typeof readNpmPreparationInputs>[2];
@@ -100,64 +105,6 @@ function scriptInfo(scripts: Manifest['scripts'], name: string, automatic = fals
     if (hint && hint > 65535) return;
     return { framework, port: hint, flags, entry: match[0] };
   }
-}
-
-function pageRoute(path: string): string | undefined {
-  const file = path.replace(/^src\//, '');
-  let route: string;
-  if (/^app\/(?:.*\/)?page\.[jt]sx?$/.test(file))
-    route = file.slice(4).replace(/page\.[jt]sx?$/, '');
-  else if (/^routes\/(?:.*\/)?\+page\.svelte$/.test(file))
-    route = file.slice(7).replace(/\+page\.svelte$/, '');
-  else if (/^pages\/(?!api\/|_).+\.(?:[jt]sx?|vue|astro)$/.test(file))
-    route = file
-      .slice(6)
-      .replace(/\.[^.]+$/, '')
-      .replace(/(^|\/)index$/, '');
-  else if (/^routes\/[\w/-]+\.[jt]sx?$/.test(file))
-    route = file
-      .slice(7)
-      .replace(/\.[jt]sx?$/, '')
-      .replace(/(^|\/)index$/, '');
-  else return;
-  const parts = route.split('/').filter((part) => part && !/^\([\w-]+\)$/.test(part));
-  if (parts.every((part) => /^[\p{L}\p{N}_-]+$/u.test(part))) return '/' + parts.join('/');
-}
-
-function storyRoute(source: string | null) {
-  if (!source) return;
-  const title = /\btitle\s*:\s*['"]([\w /.-]{1,120})['"]/.exec(source)?.[1];
-  const story = /\bexport\s+(?:const|function)\s+([A-Z][a-zA-Z0-9_]{0,79})\b/.exec(source)?.[1];
-  if (!title || !story || redactPortableText(title) !== title) return;
-  const slug = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-  const id = slug(title);
-  if (id)
-    return (
-      '/iframe.html?id=' +
-      id +
-      '--' +
-      slug(story.replace(/([a-z])([A-Z])/g, '$1-$2')) +
-      '&viewMode=story'
-    );
-}
-
-async function regularFiles(directory: string, tree: string, runGit: typeof git) {
-  const { stdout } = await runGit(directory, ['ls-tree', '-rz', tree], {
-    env: proofGitEnvironment,
-    maxBuffer: 8 * 1024 * 1024,
-  });
-  const files = new Map<string, string>();
-  for (const entry of stdout.toString().split('\0')) {
-    const [, oid, path] = /^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(entry) ?? [];
-    if (!oid || !path || /(?:^|\/)(?:\.git|\.corral(?:-state)?|node_modules)(?:\/|$)/.test(path))
-      continue;
-    files.set(path, oid);
-  }
-  return files;
 }
 
 function manifest(text: string | null) {
@@ -232,6 +179,22 @@ function supportsNpm({ directory, baseTree, headTree, objects }: CaptureTrees) {
   }
 }
 
+function preparationSupport(trees: CaptureTrees, before: Files, after: Files) {
+  let pnpmSupported: boolean | undefined;
+  let npmSupported: boolean | undefined;
+  return (preparation?: VisualCapturePreparation) => {
+    if (preparation === 'pnpm_frozen') {
+      pnpmSupported ??= [before, after].every(pnpmLocked) && supportsPnpm(trees);
+      return pnpmSupported;
+    }
+    if (preparation === 'npm_ci') {
+      npmSupported ??= [before, after].every(npmLocked) && supportsNpm(trees);
+      return npmSupported;
+    }
+    return true;
+  };
+}
+
 async function packagePreviews(
   before: Files,
   after: Files,
@@ -242,10 +205,16 @@ async function packagePreviews(
   const root = await read('.');
   const previews = [];
   let unsupported: 'npm' | 'bun' | 'yarn' | undefined;
+  let canServeStatic = true;
   for (const cwd of directories) {
     const [previous, head] = cwd === '.' ? root : await read(cwd);
     const base = previous ?? (automatic ? head : undefined);
-    if (!base || !head) continue;
+    if (!head) continue;
+    const hasPreviewScript = scriptNames.some((name) => scriptInfo(head.scripts, name, true));
+    if (!base) {
+      if (hasPreviewScript) canServeStatic = false;
+      continue;
+    }
     const managers = await Promise.all(
       [before, after].map((files, side) => {
         const declared = (side ? head : base).packageManager;
@@ -258,13 +227,12 @@ async function packagePreviews(
       }),
     );
     const manager = managers[1];
-    if (manager !== managers[0]) continue;
+    if (manager !== managers[0]) {
+      if (hasPreviewScript) canServeStatic = false;
+      continue;
+    }
     const npm =
       manager === 'npm' && !!previous && root.every(Boolean) && [before, after].every(npmLocked);
-    if (automatic && manager && manager !== 'pnpm' && !npm) {
-      unsupported ??= manager;
-      if (manager !== 'npm') continue;
-    }
     const frozen =
       manager === 'pnpm' &&
       !!previous &&
@@ -275,6 +243,11 @@ async function packagePreviews(
           typeof manifest?.packageManager === 'string' &&
           /^pnpm@12\.\d+\.\d+$/.test(manifest.packageManager),
       );
+    if (hasPreviewScript && !frozen && !npm) {
+      canServeStatic = false;
+      if (manager && manager !== 'pnpm') unsupported ??= manager;
+    }
+    if (automatic && (manager === 'yarn' || manager === 'bun')) continue;
     for (const name of scriptNames) {
       const info = scriptInfo(head.scripts, name, automatic);
       if (!info || (!automatic && scriptInfo(base.scripts, name)?.entry !== info.entry)) continue;
@@ -303,7 +276,7 @@ async function packagePreviews(
       previews.push({ service, info, preparation, scriptName: name });
     }
   }
-  return { previews, unsupported };
+  return { previews, unsupported, canServeStatic };
 }
 
 export async function captureCandidateAvailable(
@@ -313,7 +286,7 @@ export async function captureCandidateAvailable(
   runGit = git,
   cached?: ReadonlyMap<string, Buffer>,
 ) {
-  if (!hasVisualChanges(files)) return;
+  if (!files.some(({ path }) => visualFile(path))) return;
   const config = readConfig();
   if (config?.visualScenarios?.length) return;
   if (config?.previewServices?.some(registeredPreview)) return true;
@@ -337,17 +310,22 @@ export async function captureCandidateAvailable(
     }
   }
   const bodies = await readBlobBatch(directory, requested, { env: proofGitEnvironment }, runGit);
-  const { previews } = await packagePreviews(before, after, directories, async (cwd) =>
-    [before, after].map((side) => {
-      const oid = side.get(posix.join(cwd, 'package.json'));
-      if (!oid) return undefined;
-      const body = cached?.get(oid) ?? bodies.get(oid);
-      return body && manifest(decodeText(body, true));
-    }),
+  const { previews, canServeStatic } = await packagePreviews(
+    before,
+    after,
+    directories,
+    async (cwd) =>
+      [before, after].map((side) => {
+        const oid = side.get(posix.join(cwd, 'package.json'));
+        if (!oid) return undefined;
+        const body = cached?.get(oid) ?? bodies.get(oid);
+        return body && manifest(decodeText(body, true));
+      }),
   );
+  const supported = preparationSupport(trees, before, after);
   return (
-    previews.some(({ preparation }) => preparation !== 'npm_ci') ||
-    (previews.length > 0 && supportsNpm(trees))
+    previews.some(({ preparation }) => supported(preparation)) ||
+    (canServeStatic && (await staticTargets(directory, after, changed, runGit)).length > 0)
   );
 }
 
@@ -357,6 +335,7 @@ export async function discoverCaptures(
   config: ProjectToolConfigRevision | null,
   runGit = git,
   automatic = false,
+  history: RouteHistory = { navigated: [] },
 ) {
   const { directory, baseTree, headTree } = trees;
   const names = runGit(
@@ -367,8 +346,7 @@ export async function discoverCaptures(
       maxBuffer: 1024 * 1024,
     },
   ).then((diff) => diff.stdout.toString().split('\0'));
-  const visible = (paths: string[]) => hasVisualChanges(paths.map((path) => ({ path })));
-  const empty = automatic && !visible(await names);
+  const empty = automatic && !(await names).some(visualFile);
   const head = empty
     ? Promise.resolve(new Map<string, string>())
     : regularFiles(directory, headTree, runGit);
@@ -379,34 +357,11 @@ export async function discoverCaptures(
   ]);
   const changed = changedFiles(paths, after);
   const directories = packageDirectories(changed, after);
-  const storyFiles = new Set(changed.filter((path) => /\.stories\.[jt]sx?$/.test(path)));
-  for (const path of changed) {
-    const prefix = path.replace(/\.(?:[jt]sx?|vue|svelte|css)$/, '');
-    for (const ext of ['tsx', 'jsx', 'ts', 'js']) {
-      const story = prefix + '.stories.' + ext;
-      if (after.has(story) && ResourcePath.safeParse(story).success) storyFiles.add(story);
-    }
-  }
-  const stories: Target[] = [];
-  for (const relatedPath of [...storyFiles].slice(0, 6)) {
-    const route = storyRoute(await treeText(directory, headTree, relatedPath, runGit));
-    if (route) stories.push({ route, relatedPath });
-  }
-  const targets = (cwd: string, storybook: boolean): Target[] => {
-    const prefix = cwd === '.' ? '' : cwd + '/';
-    const scoped = changed.filter((p) => p.startsWith(prefix));
-    const found = storybook
-      ? stories.filter((s) => s.relatedPath?.startsWith(prefix))
-      : scoped.flatMap((relatedPath) => {
-          const route = pageRoute(relatedPath.slice(prefix.length));
-          return route ? [{ route, relatedPath }] : [];
-        });
-    return found.length ? found.slice(0, 4) : [{ route: '/' }];
-  };
-  const suggestions: Suggestion[] = [];
-  let pnpmSupported: boolean | undefined;
-  let npmSupported: boolean | undefined;
-  const add = (
+  const visualPaths = changed.filter(visualFile);
+  const targets = routeDiscovery(directory, headTree, after, visualPaths, runGit, history);
+  const supported = preparationSupport(trees, before, after);
+  const add = async (
+    suggestions: Suggestion[],
     service: Service,
     source: ProofCaptureCandidate['source'],
     framework?: string,
@@ -414,24 +369,25 @@ export async function discoverCaptures(
     preparation?: VisualCapturePreparation,
     scriptName?: string,
   ) => {
+    const cwd = service.cwd ?? '.';
     const storybook = framework === 'Storybook';
+    const inScope = visualPaths.some((path) => inServiceScope(path, cwd, storybook));
     const configured =
-      config?.visualScenarios?.filter((s) => s.serviceCommandId === service.id) ?? [];
-    for (const target of targets(service.cwd ?? '.', storybook)) {
+      config?.visualScenarios?.filter(
+        (s) => s.serviceCommandId === service.id && (!storybook || isStoryRoute(s.route)),
+      ) ?? [];
+    const routes: Target[] =
+      source === 'static'
+        ? await staticTargets(directory, after, changed, runGit)
+        : await targets(cwd, storybook);
+    for (const target of routes) {
       const saved =
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
         (automatic ? configured[0] : undefined);
       const prepared =
         preparation ??
         (saved ? saved.preparation : configured.find((s) => s.preparation)?.preparation);
-      if (prepared === 'pnpm_frozen') {
-        pnpmSupported ??= [before, after].every(pnpmLocked) && supportsPnpm(trees);
-        if (!pnpmSupported) continue;
-      }
-      if (prepared === 'npm_ci') {
-        npmSupported ??= [before, after].every(npmLocked) && supportsNpm(trees);
-        if (!npmSupported) continue;
-      }
+      if (!supported(prepared)) continue;
       const route = saved?.route ?? target.route;
       if (
         suggestions.some(
@@ -444,11 +400,14 @@ export async function discoverCaptures(
         continue;
       suggestions.push({
         service,
+        scopeRank: !inScope ? 0 : cwd === '.' ? 1 : 2,
         ...(saved ? { saved } : {}),
+        ...(!saved && target.needsRoutePrompt ? { needsRoutePrompt: true } : {}),
         ...(scriptName ? { scriptName } : {}),
         candidate: {
           id: 'option_' + hashValue([source, service, route]).slice(0, 24),
           source,
+          routeSource: saved ? 'configured' : target.routeSource,
           command: service.command,
           ...(service.cwd ? { cwd: service.cwd } : {}),
           ...(framework ? { framework } : {}),
@@ -470,19 +429,21 @@ export async function discoverCaptures(
       });
     }
   };
+  const suggestions: Suggestion[] = [];
   for (const service of config?.previewServices ?? []) {
     if (!registeredPreview(service)) continue;
     const launcher = launchers.find(({ pattern }) => pattern.test(service.command.trim()));
     const storybook = /\bstorybook\b/.test(service.command);
     const port = Number(/(?:--port|-p|PORT)[= ](\d{1,5})\b/.exec(service.command)?.[1]);
-    add(
+    await add(
+      suggestions,
       service,
       'registered',
       storybook ? 'Storybook' : launcher?.framework,
       port && port <= 65535 ? port : storybook ? 6006 : launcher?.port,
     );
   }
-  const { previews, unsupported } = await packagePreviews(
+  const { previews, unsupported, canServeStatic } = await packagePreviews(
     before,
     after,
     directories,
@@ -495,9 +456,35 @@ export async function discoverCaptures(
     automatic,
   );
   for (const { service, info, preparation, scriptName } of previews)
-    add(service, 'package', info.framework, info.port, preparation, scriptName);
-  if (automatic) suggestions.sort((left, right) => Number(!!right.saved) - Number(!!left.saved));
-  const selected = suggestions.slice(0, 32);
+    await add(suggestions, service, 'package', info.framework, info.port, preparation, scriptName);
+  const staticFallback = async () => {
+    if (!canServeStatic) return [];
+    const fallback: Suggestion[] = [];
+    await add(fallback, { id: 'proof_static_tree', command: 'static-tree', cwd: '.' }, 'static');
+    return fallback;
+  };
+  const priority = [
+    'configured',
+    'direct_file',
+    'agent_navigation',
+    'component_import',
+    'saved_route',
+    'home_fallback',
+  ];
+  suggestions.sort(
+    (left, right) =>
+      right.scopeRank - left.scopeRank ||
+      (automatic
+        ? priority.indexOf(left.candidate.routeSource) -
+            priority.indexOf(right.candidate.routeSource) ||
+          Number(!!right.needsRoutePrompt) - Number(!!left.needsRoutePrompt)
+        : 0),
+  );
+  const includeStatic =
+    !suggestions.length ||
+    (!automatic && suggestions.every((s) => s.candidate.source === 'registered'));
+  const fallback = includeStatic ? await staticFallback() : [];
+  const selected = [...suggestions.slice(0, 32 - fallback.length), ...fallback];
   const candidates = selected.map(({ candidate }) => candidate);
   const options = ProofCaptureOptions.parse({
     baseTree,
@@ -505,6 +492,7 @@ export async function discoverCaptures(
     copyGeneration: scope.copyGeneration,
     fingerprint: hashValue([scope.key, baseTree, headTree, config?.hash ?? null, candidates]),
     canSave:
+      candidates.some((candidate) => candidate.source !== 'static') &&
       !scope.reviewOrigin &&
       !scope.independentReview &&
       (config?.visualScenarios?.length ?? 0) < 16 &&
@@ -514,7 +502,11 @@ export async function discoverCaptures(
   return {
     options,
     selected,
+    async *withStaticFallback() {
+      yield* selected;
+      if (!includeStatic) yield* await staticFallback();
+    },
     unsupported,
-    visual: visible(paths),
+    visual: paths.some(visualFile),
   };
 }

@@ -114,9 +114,19 @@ export const VisualScenarioConfig = CaptureSettings.safeExtend({
   fixtureNote: z.string().max(1000).optional(),
 });
 export type VisualScenarioConfig = z.infer<typeof VisualScenarioConfig>;
+export const RouteDiscoverySourceSchema = z.enum([
+  'direct_file',
+  'agent_navigation',
+  'component_import',
+  'saved_route',
+  'home_fallback',
+  'configured',
+]);
+export type RouteDiscoverySource = z.infer<typeof RouteDiscoverySourceSchema>;
 export const ProofCaptureCandidate = CaptureSettings.safeExtend({
   id: Identifier,
-  source: z.enum(['registered', 'package']),
+  source: z.enum(['registered', 'package', 'static']),
+  routeSource: RouteDiscoverySourceSchema.optional(),
   command: z.string().min(1).max(32000),
   cwd: z.union([z.literal('.'), ResourcePath]).optional(),
   framework: z.string().min(1).max(80).optional(),
@@ -153,6 +163,7 @@ export const AutoCaptureChangeReasonSchema = z.enum([
 ]);
 export type AutoCaptureChangeReason = z.infer<typeof AutoCaptureChangeReasonSchema>;
 export const AutoCaptureRecipeSummarySchema = z.strictObject({
+  source: ProofCaptureCandidate.shape.source.optional(),
   command: ProofCaptureCandidate.shape.command,
   cwd: ProofCaptureCandidate.shape.cwd.unwrap(),
   installCommand: ProofCaptureCandidate.shape.command.nullish(),
@@ -165,6 +176,7 @@ export const AutoCaptureOfferSchema = z.strictObject({
   candidateId: Identifier,
   scenarioName: ScenarioName,
   route: CaptureSettings.shape.route,
+  routeSource: RouteDiscoverySourceSchema.optional(),
   viewports: z.array(Viewport.shape.label).min(1).max(4),
   recipe: AutoCaptureRecipeSummarySchema,
   scopeHash: ContentHash,
@@ -219,6 +231,9 @@ export const ProofBriefAutoCaptureSchema = z
     runId: Identifier.optional(),
     candidateId: Identifier.optional(),
     route: CaptureSettings.shape.route.optional(),
+    routeSource: RouteDiscoverySourceSchema.optional(),
+    storybook: z.boolean().optional(),
+    needsRoutePrompt: z.boolean().optional(),
   })
   .refine(
     ({ state, offer }) =>
@@ -277,6 +292,10 @@ export const ProofAutoCaptureRetryRequestSchema = z.strictObject({
 });
 export type ProofAutoCaptureRetryRequest = z.infer<typeof ProofAutoCaptureRetryRequestSchema>;
 
+export function isStorybookCaptureRoute(route: string) {
+  return /^\/iframe\.html\?(?:id=[\w-]+(?:&viewMode=story)?|viewMode=story&id=[\w-]+)$/.test(route);
+}
+
 const Image = z.strictObject({
   captureId: Identifier,
   width: z.int().positive(),
@@ -296,6 +315,8 @@ export const VisualCapturePair = z.strictObject({
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
+  routeSource: RouteDiscoverySourceSchema.optional(),
+  blockedExternalRequests: z.int().nonnegative().optional(),
   provenance: ProofProvenance,
 });
 export type VisualCapturePair = z.infer<typeof VisualCapturePair>;
@@ -606,6 +627,14 @@ export const MeetingCriteriaSource = z.strictObject({
     .max(100),
 });
 export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
+export const ProofReferenceImageSchema = z.strictObject({
+  evidenceId: z.union([ContentHash, Identifier]),
+  url: z.string().min(1).max(512),
+  route: CaptureSettings.shape.route.optional(),
+  runId: Identifier,
+  recordedAt: z.iso.datetime(),
+});
+export type ProofReferenceImage = z.infer<typeof ProofReferenceImageSchema>;
 export const ProofBriefView = z.strictObject({
   authProfiles: z.array(ProofAuthProfile).max(16).optional(),
   criteriaRef: z.strictObject({ runId: Identifier, versionId: Identifier }).optional(),
@@ -633,6 +662,7 @@ export const ProofBriefView = z.strictObject({
   checksCompare: ChecksCompareBlock,
   visualCompare: VisualCompareBlock,
   autoCapture: ProofBriefAutoCaptureSchema.optional(),
+  referenceImages: z.array(ProofReferenceImageSchema).max(8).optional(),
   extraBlocks: z.array(
     z.discriminatedUnion('kind', [DataChartBlock, MetricCompareBlock, DiagramDiffBlock]),
   ),
@@ -656,6 +686,7 @@ export type ProofBriefView = z.infer<typeof ProofBriefView>;
 export const PublicProofBriefView = ProofBriefView.omit({
   authProfiles: true,
   autoCapture: true,
+  referenceImages: true,
   criteriaRef: true,
   criteriaSource: true,
   reviewGuide: true,

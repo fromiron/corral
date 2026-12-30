@@ -121,6 +121,8 @@ Linux 데스크톱 배포판은 [익명 캡처](features/proof-brief.md#시각-�
 - tree·화면 크기·테마 조합마다 새 메모리 파티션을 만들고 디스크에 세션을 남기지 않는다.
   캡처 창에는 `offscreen: true`, `sandbox: true`, `contextIsolation: true`를 적용하고 preload를 넣지 않는다.
 - 페이지는 번들 서버의 로컬 프록시를 통해서만 해당 앱에 연결한다. 외부 요청, Service Worker와 WebSocket을 차단한다.
+  차단한 외부 HTTP(S) 요청 수를 tree·화면 크기·테마 조합별로 세어 `blockedExternalRequests`로 반환한다.
+  차단한 요청이 있으면 브리프는 외부 CDN의 이미지나 글꼴 등이 빠질 수 있다고 캡처 이미지 옆에 알린다.
 - 캡처 창과 세션, 프록시의 정리를 확인한 뒤에만 스냅숏을 공개한다. 캡처뿐 아니라 사전 확인(`preflight`) 취소 시에도 같은 요청 ID의 종료 응답을 기다린다.
   연결이 끊기거나 응답 시간이 지나 정리를 확인하지 못하면 `cleanup_unconfirmed`로 기록하며, 앱 종료·작업 공간 전환 중 창 정리가 확인되지 않으면 해당 실패 상태를 유지해 정리되지 않은 채 다른 작업 공간을 다시 열지 않도록 막는다.
 

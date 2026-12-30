@@ -11,6 +11,7 @@ import {
   type ProofCaptureOnceRequest,
   type ProofCaptureRequest,
   type ProofProvenance,
+  type ProofReferenceImage,
   type ReviewGuideFileRequest,
   type ReviewGuideLocale,
   type ReviewGuideRequest,
@@ -69,6 +70,7 @@ import {
 } from './presentation.ts';
 import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
+import { routeHistory } from './route-discovery.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
 import { VisualSnapshots } from './visual-snapshots.ts';
@@ -815,7 +817,20 @@ export class ProofBriefService {
           });
           return auth ? [auth] : [];
         });
+    const referenceRun = completion?.runId ?? null;
+    const referenceImages = db
+      .prepare<unknown[], Omit<ProofReferenceImage, 'url' | 'route'> & { route: string | null }>(
+        `SELECT evidence_id evidenceId,run_id runId,route,recorded_at recordedAt
+       FROM proof_run_reference_images WHERE session_id=? AND (? IS NULL OR run_id=?) ORDER BY id DESC LIMIT 8`,
+      )
+      .all(sessionId, referenceRun, referenceRun)
+      .map(({ route, ...image }) => ({
+        ...image,
+        ...(route ? { route } : {}),
+        url: `/api/v1/sessions/${encodeURIComponent(sessionId)}/preview-evidence/${image.evidenceId}`,
+      }));
     const view = ProofBriefView.parse({
+      ...(referenceImages.length ? { referenceImages } : {}),
       ...(authProfiles.length ? { authProfiles } : {}),
       ...(reviewComparison ? { reviewComparison } : {}),
       ...(run
@@ -898,6 +913,8 @@ export class ProofBriefService {
       scope,
       config,
       (cwd, args, options) => git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
+      false,
+      routeHistory(this.deps.db, projectId, sessionId, this.latestRun(sessionId)?.runId),
     );
     if (files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration)
       throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
@@ -942,11 +959,20 @@ export class ProofBriefService {
         once ? undefined : config?.hash,
       );
       if (once && receipt.replay) return receipt.replay;
-      const discovery = once ? await discoverCaptures(trees, scope, config) : undefined;
+      const discovery = once
+        ? await discoverCaptures(
+            trees,
+            scope,
+            config,
+            undefined,
+            false,
+            routeHistory(db, projectId, sessionId, this.latestRun(sessionId)?.runId),
+          )
+        : undefined;
       const selected = discovery?.selected.find((item) => item.candidate.id === once?.candidateId);
       if (once && (!selected || discovery?.options.fingerprint !== once.fingerprint))
         throw new WorkspaceError('REVISION_CONFLICT', 'The preview or comparison changed.');
-      if (once?.saveAs && !discovery?.options.canSave)
+      if (once?.saveAs && (!discovery?.options.canSave || selected?.candidate.source === 'static'))
         throw new WorkspaceError(
           'CAPABILITY_DENIED',
           'Cannot save a scenario for this comparison.',
@@ -1062,28 +1088,31 @@ export class ProofBriefService {
         )
           throw new CaptureFailure('source_drift');
       };
+      const staticTree = selected?.candidate.source === 'static';
       const scenarioContent = (
         tree: string,
         directory = scope.root,
         fromTree = false,
         side: 'base' | 'head' = 'head',
       ) =>
-        files.sharedConfig.execution(
-          scope,
-          'scenario',
-          scenarioId,
-          { scenario, service },
-          service.command,
-          {
-            tree,
-            owner: { operationId, side },
-            launchRoot: directory,
-            cwd: service.cwd,
-            sideTree: tree,
-            readTree: fromTree,
-            ...(once ? { candidate: { kind: 'capture' as const, scenario, service } } : {}),
-          },
-        );
+        staticTree
+          ? null
+          : files.sharedConfig.execution(
+              scope,
+              'scenario',
+              scenarioId,
+              { scenario, service },
+              service.command,
+              {
+                tree,
+                owner: { operationId, side },
+                launchRoot: directory,
+                cwd: service.cwd,
+                sideTree: tree,
+                readTree: fromTree,
+                ...(once ? { candidate: { kind: 'capture' as const, scenario, service } } : {}),
+              },
+            );
       if (trees.baseTree && trees.headTree) {
         authorizeLaunch();
         let pending: ContentReviewRequired | undefined;
@@ -1132,6 +1161,12 @@ export class ProofBriefService {
       authorizeLaunch();
       receipt.begin();
       const result = await capturePair({
+        staticTree,
+        routeSource: selected
+          ? once?.route === selected.candidate.route
+            ? selected.candidate.routeSource
+            : undefined
+          : 'configured',
         ...(login
           ? {
               authState: {

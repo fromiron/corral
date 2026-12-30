@@ -7,26 +7,24 @@ type Capture = Parameters<DesktopProofCapture['capture']>[0];
 type Result = Awaited<ReturnType<DesktopProofCapture['capture']>>;
 type Preflight = Awaited<ReturnType<DesktopProofCapture['preflight']>>;
 type Variant = Capture['variants'][number];
-type Image = Result['images'][number];
+type Image = Result['images'][number] & { blockedExternalRequests: number };
+type Frame = Omit<Image, 'blockedExternalRequests'>;
 type Request =
   | { type: 'proof-capture-preflight'; requestId: string }
   | { type: 'proof-capture-run'; requestId: string; capture: Capture }
   | { type: 'proof-capture-abort'; requestId: string };
 
+export function proofRequestPolicy(origin: string, raw: string, resourceType: string) {
+  const restricted = resourceType === 'webSocket' || resourceType === 'serviceWorker';
+  if (raw === 'about:blank') return restricted ? 'block' : 'allow';
+  const url = URL.parse(raw);
+  if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return 'block';
+  if (url.origin !== origin) return 'block-external';
+  return restricted || url.username || url.password ? 'block' : 'allow';
+}
+
 export function proofRequestAllowed(origin: string, raw: string, resourceType: string) {
-  if (resourceType === 'webSocket' || resourceType === 'serviceWorker') return false;
-  if (raw === 'about:blank') return true;
-  try {
-    const url = new URL(raw);
-    return (
-      (url.protocol === 'http:' || url.protocol === 'https:') &&
-      url.origin === origin &&
-      !url.username &&
-      !url.password
-    );
-  } catch {
-    return false;
-  }
+  return proofRequestPolicy(origin, raw, resourceType) === 'allow';
 }
 
 export function proofCaptureTargetAllowed(
@@ -60,11 +58,14 @@ export function proofHeadersAllowed(headers: Record<string, string>) {
 }
 
 function restrictSession(ephemeral: Session, origin: string, requestId: string) {
+  const counts = { blockedExternalRequests: 0 };
   ephemeral.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ephemeral.setPermissionCheckHandler(() => false);
   ephemeral.on('will-download', (event) => event.preventDefault());
   ephemeral.webRequest.onBeforeRequest(({ url, resourceType }, callback) => {
-    callback({ cancel: !proofRequestAllowed(origin, url, resourceType) });
+    const policy = proofRequestPolicy(origin, url, resourceType);
+    if (policy === 'block-external') counts.blockedExternalRequests++;
+    callback({ cancel: policy !== 'allow' });
   });
   ephemeral.webRequest.onBeforeSendHeaders(({ url, resourceType, requestHeaders }, callback) => {
     if (!proofRequestAllowed(origin, url, resourceType) || !proofHeadersAllowed(requestHeaders))
@@ -76,6 +77,7 @@ function restrictSession(ephemeral: Session, origin: string, requestId: string) 
     }
     callback({ requestHeaders });
   });
+  return counts;
 }
 
 class Deadline extends Error {}
@@ -141,7 +143,7 @@ async function openCapture(
   let window: BrowserWindow | undefined;
   try {
     const origin = run?.capture.allowedOrigin ?? '';
-    restrictSession(ephemeral, origin, requestId);
+    const counts = restrictSession(ephemeral, origin, requestId);
     if (run)
       await bounded(
         ephemeral.setProxy({ proxyRules: run.capture.proxyUrl, proxyBypassRules: '<-loopback>' }),
@@ -181,7 +183,8 @@ async function openCapture(
     await bounded(configure(wc, run.variant, run.capture.clock), 5000, signal);
     try {
       await bounded(preparePage(wc, run.capture, signal), run.capture.ready.timeoutMs, signal);
-      return await snapshot(wc, run.capture, signal);
+      const frame = await snapshot(wc, run.capture, signal);
+      return { ...frame, ...counts };
     } catch {
       throw new ReadinessFailure();
     }
@@ -322,10 +325,10 @@ async function screenshot(wc: WebContents, component?: Component) {
   return data as string;
 }
 
-async function snapshot(wc: WebContents, capture: Capture, signal: AbortSignal): Promise<Image> {
+async function snapshot(wc: WebContents, capture: Capture, signal: AbortSignal): Promise<Frame> {
   const { nativeImage } = await import('electron');
   const deadline = performance.now() + (capture.stabilize ? 2500 : capture.ready.timeoutMs);
-  let last: Image | undefined;
+  let last: Frame | undefined;
   let pixels: Buffer | undefined;
   for (let index = 0; index < 6; index++) {
     signal.throwIfAborted();

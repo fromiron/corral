@@ -42,6 +42,7 @@ import { DecisionPanel } from '../DecisionPanel.tsx';
 import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
 import { noChecks, noCriteria } from './BriefEvidence.tsx';
 import { BriefFacts } from './BriefFacts.tsx';
+import { ReferenceImages } from './CaptureImages.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import { type GuideActions, prComparisonDrift, ReviewGuideSection } from './ReviewGuideSection.tsx';
@@ -289,6 +290,7 @@ export function ProofBrief({
       {focus.primary !== 'visual' ? (
         <SecondaryScreens screens={focus.screens}>{visual}</SecondaryScreens>
       ) : null}
+      <ReferenceImages images={brief.referenceImages} />
       {needsPreview ? setupAction : quietCapture ? null : captureSetup}
       {focus.remaining.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-3">

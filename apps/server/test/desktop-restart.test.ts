@@ -113,7 +113,7 @@ it('a pending HTTP mutation blocks restart before the route can start a Run', as
   expect(await response).toBe(201);
   expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
   const storageVersion = server.desktopStorageVersion();
-  expect(storageVersion).toBe(4);
+  expect(storageVersion).toBe(5);
   expect(await server.closeIfIdle(true)).toBe(true);
   const backups = join(workspace, '.corral-state', 'update-backups');
   const names = readdirSync(backups);
@@ -184,7 +184,7 @@ it('restores a pre-update v1 snapshot into a separate workspace and upgrades onl
     copyFileSync(join(snapshot, name), join(target, name));
   writeFileSync(join(target, 'workspace-id'), metadata.workspaceId);
   const restored = await start(undefined, recovery);
-  expect(restored.server.desktopStorageVersion()).toBe(4);
+  expect(restored.server.desktopStorageVersion()).toBe(5);
   const repo = new RestCorralRepository({ baseUrl: restored.server.url, fetch: restored.call });
   expect(await repo.getSession(created.session.sessionId)).toEqual(session);
   expect(() => openReadOnlyDatabase(join(snapshot, 'corral.db'))).toThrow(/writable.*upgrade/i);

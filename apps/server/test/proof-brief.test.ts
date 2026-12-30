@@ -1051,3 +1051,79 @@ it.skipIf(process.platform === 'win32')(
     }
   },
 );
+
+it('serves only supported regular blobs at safe paths from the pinned static tree', async () => {
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-'));
+  const run = (...args: string[]) => gitText(root.path, args);
+  await run('init', '-q');
+  for (const path of [
+    'index.html',
+    'sub/index.html',
+    'sub/theme.css',
+    'sub/hero.bmp',
+    '.hidden/page.html',
+    '.env',
+    '.npmrc',
+    'id_rsa',
+    'secrets.json',
+    'credentials/data.txt',
+    'private.bin',
+  ]) {
+    await mkdir(dirname(join(root.path, path)), { recursive: true });
+    await writeFile(join(root.path, path), 'pinned ' + path);
+  }
+  await run('add', '-f', '.');
+  await run(
+    'update-index',
+    '--add',
+    '--cacheinfo',
+    '120000,' + (await run('rev-parse', ':index.html')) + ',link.html',
+  );
+  const tree = await run('write-tree');
+  await writeFile(join(root.path, 'index.html'), 'uncommitted');
+  await writeFile(join(root.path, 'missing.html'), 'uncommitted');
+  const { staticTree } = await import('../src/proof-brief/static-tree.ts');
+  const read = await staticTree(root.path, tree);
+  expect((await read('/'))?.bytes.toString()).toBe('pinned index.html');
+  expect((await read('/sub/'))?.bytes.toString()).toBe('pinned sub/index.html');
+  expect((await read('/sub/theme.css?v=2'))?.type).toMatch(/^text\/css/);
+  expect(await read('/sub/hero.bmp')).toEqual({
+    type: 'image/bmp',
+    bytes: Buffer.from('pinned sub/hero.bmp'),
+  });
+  for (const path of [
+    '/.env',
+    '/.git/config',
+    '/.npmrc',
+    '/id_rsa',
+    '/secrets.json',
+    '/credentials/data.txt',
+    '/%73ecrets.json',
+    '/.hidden/page.html',
+    '/link.html',
+    '/missing.html',
+    '/private.bin',
+    '/../index.html',
+    '/sub/%2e%2e/index.html',
+    '/sub/..%2Findex.html',
+    '//index.html',
+    '/sub%5Ctheme.css',
+    '/sub\\theme.css',
+    '/index.html%00',
+    '/%zz',
+    'index.html',
+  ])
+    expect(await read(path), path).toBeNull();
+});
+
+it('does not share static approval with a registered command named static-tree', async () => {
+  const { captureContent, captureScope, changedReasons } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  const service = { id: 'serve', command: 'static-tree' };
+  const recipe = captureContent('', { scenario, service, source: 'static' }, head).recipe;
+  const command = captureContent('', { scenario, service, source: 'registered' }, head).recipe;
+  expect(captureScope(binding, recipe)).not.toBe(captureScope(binding, command));
+  expect(changedReasons(recipe, command, false)).toEqual(['command_changed']);
+});

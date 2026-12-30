@@ -20,6 +20,7 @@ import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts'
 import { matchesLogin } from './auth-state.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
+import { staticTree } from './static-tree.ts';
 
 async function screenshot(
   page: Page,
@@ -169,6 +170,7 @@ async function captureDesktop(
   origin: string,
   proxyUrl: string,
   secret: string,
+  blockedExternalRequests: number[],
   automatic?: AutomaticBrowser,
   signal?: AbortSignal,
 ) {
@@ -209,6 +211,9 @@ async function captureDesktop(
   return result.images.map((image) => {
     if (image.stability !== 'stable' && image.stability !== 'unstable')
       throw new CaptureFailure('fixture_mismatch');
+    const blocked = image.blockedExternalRequests ?? 0;
+    if (!Number.isSafeInteger(blocked) || blocked < 0) throw new CaptureFailure('fixture_mismatch');
+    blockedExternalRequests.push(blocked);
     automatic?.stability.push(image.stability);
     return Buffer.from(image.pngBase64, 'base64');
   });
@@ -224,41 +229,64 @@ export function browserCapture(
   authorizeSignIn?: () => void,
   automatic?: AutomaticBrowser,
 ): CaptureInput['capture'] {
-  return async ({ directory, home, port, scenario, authState }) => {
+  return async ({
+    directory,
+    home,
+    port,
+    scenario,
+    authState,
+    tree,
+    staticTree: isStatic,
+    blockedExternalRequests,
+  }) => {
     if ((automatic || typeof backend !== 'string') && authState)
       throw new CaptureFailure('auth_unavailable');
-    const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
-    if (cwd !== directory && !cwd.startsWith(directory + sep))
-      throw new CaptureFailure('fixture_mismatch');
-    const shell = await resolveShellCommand(service.command, service.shellId);
     const env = commandEnvironment(home);
-    const serviceEnv: NodeJS.ProcessEnv = { ...env, HOST: '127.0.0.1', PORT: String(port) };
-    if (scenario.preparation)
-      serviceEnv.PATH = [
-        dirname(process.execPath),
-        join(cwd, 'node_modules', '.bin'),
-        join(directory, 'node_modules', '.bin'),
-        env.PATH,
-      ]
-        .filter(Boolean)
-        .join(delimiter);
-    if (signal?.aborted) throw new CaptureFailure('not_run');
-    authorizeLaunch();
-    if (signal?.aborted) throw new CaptureFailure('not_run');
-    const child = spawnOwnedProcess(shell.executable, shell.args, {
-      cwd,
-      env: serviceEnv,
-      detached: process.platform !== 'win32',
-      stdio: 'ignore',
-    });
+    let child: ReturnType<typeof spawnOwnedProcess> | undefined;
     let failed = false;
-    child.once('error', () => {
-      failed = true;
-    });
+    let readStatic: Awaited<ReturnType<typeof staticTree>> | undefined;
+    if (isStatic) {
+      if (
+        authState ||
+        scenario.preparation ||
+        service.command !== 'static-tree' ||
+        (service.cwd ?? '.') !== '.'
+      )
+        throw new CaptureFailure('fixture_mismatch');
+      authorizeLaunch();
+      readStatic = await staticTree(directory, tree, signal);
+    } else {
+      const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
+      if (cwd !== directory && !cwd.startsWith(directory + sep))
+        throw new CaptureFailure('fixture_mismatch');
+      const shell = await resolveShellCommand(service.command, service.shellId);
+      const serviceEnv: NodeJS.ProcessEnv = { ...env, HOST: '127.0.0.1', PORT: String(port) };
+      if (scenario.preparation)
+        serviceEnv.PATH = [
+          dirname(process.execPath),
+          join(cwd, 'node_modules', '.bin'),
+          join(directory, 'node_modules', '.bin'),
+          env.PATH,
+        ]
+          .filter(Boolean)
+          .join(delimiter);
+      if (signal?.aborted) throw new CaptureFailure('not_run');
+      authorizeLaunch();
+      if (signal?.aborted) throw new CaptureFailure('not_run');
+      child = spawnOwnedProcess(shell.executable, shell.args, {
+        cwd,
+        env: serviceEnv,
+        detached: process.platform !== 'win32',
+        stdio: 'ignore',
+      });
+      child.once('error', () => {
+        failed = true;
+      });
+    }
     const origin = authState?.origin ?? 'http://proof.test';
     const secret = randomUUID();
     const attest = (_: string, listener: number, peer: number) =>
-      attestProcessConnection(child, listener, peer);
+      child ? attestProcessConnection(child, listener, peer) : Promise.resolve(false);
     let revoked = false;
     const beforeWrite = () => {
       if (signal?.aborted) throw new CaptureFailure('not_run');
@@ -275,6 +303,28 @@ export function browserCapture(
         const url = assertOwnedBrowserOrigin(request.url ?? '', { origin });
         if (request.headers['x-corral-preview'] !== secret || request.headers.host !== url.host)
           throw new Error();
+        if (readStatic) {
+          beforeWrite();
+          const raw = request.url ?? '';
+          if (
+            !raw.startsWith(origin + '/') ||
+            (request.method !== 'GET' && request.method !== 'HEAD')
+          )
+            throw new Error();
+          void readStatic(raw.slice(origin.length)).then((file) => {
+            if (!file || signal?.aborted) return response.writeHead(404).end();
+            response
+              .writeHead(200, {
+                'content-type': file.type,
+                'content-length': file.bytes.length,
+                'x-content-type-options': 'nosniff',
+                'cache-control': 'no-store',
+                'referrer-policy': 'no-referrer',
+              })
+              .end(request.method === 'HEAD' ? undefined : file.bytes);
+          });
+          return;
+        }
         request.url = url.pathname + url.search;
         void proxyHttp({
           operationId: secret,
@@ -291,13 +341,13 @@ export function browserCapture(
     });
     let browser: BrowserServer | undefined;
     const stop = () => {
-      killProcessGroup(child);
+      if (child) killProcessGroup(child);
       void browser?.kill().catch(() => undefined);
     };
     signal?.addEventListener('abort', stop, { once: true });
     const cleanup = async () => {
       signal?.removeEventListener('abort', stop);
-      killProcessGroup(child);
+      if (child) killProcessGroup(child);
       const closed =
         (await browser?.close().then(
           () => true,
@@ -305,13 +355,13 @@ export function browserCapture(
         )) ?? true;
       proxy.closeAllConnections();
       if (proxy.listening) await new Promise<void>((ok) => proxy.close(() => ok()));
-      if (!(await (child.pid ? processGroupGone(child.pid, timers) : true)) || !closed)
+      if (!(await (child?.pid ? processGroupGone(child.pid, timers) : true)) || !closed)
         throw new CaptureFailure('cleanup_unconfirmed');
     };
     try {
-      if (child.pid) started?.();
+      if (child?.pid) started?.();
       const deadline = Date.now() + (service.timeoutMs ?? scenario.readiness.timeoutMs);
-      for (;;) {
+      while (child) {
         if (signal?.aborted) throw new CaptureFailure('not_run');
         if (
           failed ||
@@ -327,6 +377,7 @@ export function browserCapture(
         }
         await delay(50);
       }
+      if (signal?.aborted) throw new CaptureFailure('not_run');
       await new Promise<void>((ok, bad) => {
         proxy.once('error', bad);
         proxy.listen(0, '127.0.0.1', ok);
@@ -336,7 +387,16 @@ export function browserCapture(
       if (automatic) authorizeLaunch();
       const proxyUrl = `http://127.0.0.1:${address.port}`;
       if (typeof backend !== 'string')
-        return await captureDesktop(backend, scenario, origin, proxyUrl, secret, automatic, signal);
+        return await captureDesktop(
+          backend,
+          scenario,
+          origin,
+          proxyUrl,
+          secret,
+          blockedExternalRequests,
+          automatic,
+          signal,
+        );
       const { chromium } = await import('playwright').catch(() => {
         throw new CaptureFailure('browser_unavailable');
       });
@@ -375,13 +435,23 @@ export function browserCapture(
             extraHTTPHeaders: { 'x-corral-preview': secret },
           });
           try {
+            let blocked = 0;
             await context.route('**/*', async (route) => {
+              const url = route.request().url();
               try {
-                assertOwnedBrowserOrigin(route.request().url(), { origin });
-                await route.continue();
+                assertOwnedBrowserOrigin(url, { origin });
               } catch {
+                const request = URL.parse(url);
+                if (
+                  request &&
+                  ['http:', 'https:'].includes(request.protocol) &&
+                  request.origin !== origin
+                )
+                  blocked++;
                 await route.abort('blockedbyclient').catch(() => {});
+                return;
               }
+              await route.continue().catch(() => {});
             });
             await context.routeWebSocket('**/*', (socket) => socket.close());
             let refused = false;
@@ -426,6 +496,7 @@ export function browserCapture(
                 : await screenshot(page, scenario),
             );
             await authenticated();
+            blockedExternalRequests.push(blocked);
           } catch (error) {
             if (revoked) throw new CaptureFailure('auth_unavailable');
             if (error instanceof CaptureFailure) throw error;

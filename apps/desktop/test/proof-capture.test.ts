@@ -11,6 +11,7 @@ import {
   proofCaptureTargetAllowed,
   proofHeadersAllowed,
   proofRequestAllowed,
+  proofRequestPolicy,
 } from '../src/proof-capture.ts';
 
 const origin = 'http://proof.test';
@@ -208,8 +209,26 @@ it('denies non-HTTP requests, other origins and service workers or sockets at bo
     expect(proofHeadersAllowed(headers)).toBe(false);
 });
 
+it('classifies only cross-origin HTTP(S) blocks as external requests', () => {
+  for (const [url, type] of [
+    ['https://cdn.test/styles.css', 'stylesheet'],
+    ['http://proof.test:8080/font.woff2', 'font'],
+    ['https://proof.test/data', 'xhr'],
+  ] as const)
+    expect(proofRequestPolicy(origin, url, type)).toBe('block-external');
+  for (const url of [
+    'about:blank',
+    target.url,
+    'blob:https://cdn.test/id',
+    'wss://cdn.test/',
+    'invalid',
+  ])
+    expect(proofRequestPolicy(origin, url, 'other')).not.toBe('block-external');
+  expect(proofRequestPolicy(origin, target.url, 'serviceWorker')).toBe('block');
+});
+
 it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process.env.DISPLAY))(
-  'captures isolated offscreen variants, matches text across whitespace, and blocks service workers, sockets and external requests in Electron',
+  'captures isolated variants, counts blocked external requests per image, matches text across whitespace, and blocks service workers and sockets in Electron',
   async () => {
     const folder = await mkdtemp(join(tmpdir(), 'corral-proof-test-'));
     try {

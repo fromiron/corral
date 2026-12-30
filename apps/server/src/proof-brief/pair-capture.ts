@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type {
   ProofBriefAutoCapture,
   ProofProvenance,
+  RouteDiscoverySource,
   VisualCompareBlock,
   VisualScenarioConfig,
 } from '@corral/contracts';
@@ -45,6 +46,8 @@ export class DesktopCleanupFailure extends CaptureFailure {
 }
 export interface CaptureInput {
   authState?: ProofLogin;
+  staticTree?: boolean;
+  routeSource?: RouteDiscoverySource;
   scenario: VisualScenarioConfig | undefined;
   baseTree: string;
   headTree: string;
@@ -56,6 +59,8 @@ export interface CaptureInput {
   current: () => Promise<boolean>;
   capture: (input: {
     authState?: ProofLogin;
+    staticTree?: boolean;
+    blockedExternalRequests: number[];
     tree: string;
     side: 'base' | 'head';
     directory: string;
@@ -89,11 +94,14 @@ export async function captureTree(
   input: TreeCapture,
   scenario: VisualScenarioConfig,
   tree: string,
+  blockedExternalRequests: number[] = [],
 ) {
   await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
+  if (input.staticTree)
+    return captureSide(input, scenario, tree, 0, 'head', blockedExternalRequests);
   const reservation = await reservePort();
   await reservation.close();
-  return captureSide(input, scenario, tree, reservation.port, 'head');
+  return captureSide(input, scenario, tree, reservation.port, 'head', blockedExternalRequests);
 }
 async function captureSide(
   input: TreeCapture,
@@ -101,9 +109,11 @@ async function captureSide(
   tree: string,
   port: number,
   side: 'base' | 'head',
+  blockedExternalRequests: number[],
 ) {
-  const env = await checkGitEnvironment(input.sourceDirectory);
-  const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
+  if (input.staticTree && (input.authState || scenario.preparation))
+    throw new CaptureFailure('fixture_mismatch');
+  const env = input.staticTree ? undefined : await checkGitEnvironment(input.sourceDirectory);
   const root = await mkdtemp(join(input.copyRoot, 'side-'));
   const directory = join(root, 'copy'),
     home = join(root, 'home');
@@ -120,12 +130,17 @@ async function captureSide(
   };
   try {
     await mkdir(home, { mode: 0o700 });
-    await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], { env });
-    added = true;
+    if (env) {
+      const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
+      await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], { env });
+      added = true;
+    }
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
     if (!(await input.current())) throw new CaptureFailure('source_drift');
     return await input.capture({
-      directory,
+      directory: input.staticTree ? input.sourceDirectory : directory,
+      staticTree: input.staticTree,
+      blockedExternalRequests,
       home,
       port,
       scenario,
@@ -159,17 +174,33 @@ export async function capturePair(
     if (!ready) throw new CaptureFailure('browser_unavailable');
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
     await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
-    const first = await reservePort();
+    const baseBlocked: number[] = [],
+      headBlocked: number[] = [];
+    const first = input.staticTree ? undefined : await reservePort();
     let second: Awaited<ReturnType<typeof reservePort>> | undefined;
     let base: Buffer[], head: Buffer[];
     try {
-      second = await reservePort();
-      await first.close();
-      base = await captureSide(input, scenario, input.baseTree, first.port, 'base');
-      await second.close();
-      head = await captureSide(input, scenario, input.headTree, second.port, 'head');
+      if (!input.staticTree) second = await reservePort();
+      await first?.close();
+      base = await captureSide(
+        input,
+        scenario,
+        input.baseTree,
+        first?.port ?? 0,
+        'base',
+        baseBlocked,
+      );
+      await second?.close();
+      head = await captureSide(
+        input,
+        scenario,
+        input.headTree,
+        second?.port ?? 0,
+        'head',
+        headBlocked,
+      );
     } finally {
-      await first.close();
+      await first?.close();
       await second?.close();
     }
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
@@ -214,8 +245,14 @@ export async function capturePair(
             if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
           pixelDiffRatio = changed / (left.image.width * left.image.height);
         }
+        const blockedExternalRequests = Math.max(
+          baseBlocked[pairs.length] ?? 0,
+          headBlocked[pairs.length] ?? 0,
+        );
         pairs.push({
           ...privacy,
+          ...(input.routeSource ? { routeSource: input.routeSource } : {}),
+          ...(blockedExternalRequests ? { blockedExternalRequests } : {}),
           baseTree: input.baseTree,
           headTree: input.headTree,
           scenarioId: scenario.scenarioId,

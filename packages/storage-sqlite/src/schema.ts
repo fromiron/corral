@@ -1546,4 +1546,47 @@ CREATE INDEX IF NOT EXISTS proof_auto_attempts_lookup ON proof_auto_attempts(ses
 CREATE UNIQUE INDEX IF NOT EXISTS proof_auto_attempts_auto_per_run ON proof_auto_attempts(run_id, tree, conditions_hash) WHERE is_manual = 0;
 `;
 
-export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS;
+export const V5_ADDITIONS = `
+CREATE TABLE IF NOT EXISTS proof_run_navigated_routes (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  route TEXT NOT NULL CHECK(length(route) > 0 AND substr(route, 1, 1) = '/'),
+  recorded_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_run_navigated_routes_run ON proof_run_navigated_routes(run_id, id DESC);
+CREATE INDEX IF NOT EXISTS proof_run_navigated_routes_session ON proof_run_navigated_routes(session_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS proof_route_memory (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  cwd TEXT NOT NULL,
+  route TEXT NOT NULL CHECK(length(route) > 0 AND substr(route, 1, 1) = '/'),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(project_id, cwd)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS proof_run_reference_images (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  evidence_id TEXT NOT NULL,
+  route TEXT CHECK(route IS NULL OR (length(route) > 0 AND substr(route, 1, 1) = '/')),
+  recorded_at TEXT NOT NULL,
+  UNIQUE(run_id, evidence_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS proof_run_reference_images_session ON proof_run_reference_images(session_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS proof_visual_snapshot_signals (
+  snapshot_id TEXT PRIMARY KEY REFERENCES proof_visual_snapshots(id) ON DELETE CASCADE,
+  blocked_external_requests INTEGER NOT NULL DEFAULT 0 CHECK(blocked_external_requests >= 0)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS proof_visual_run_route_sources (
+  run_id TEXT NOT NULL REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL,
+  route_source TEXT NOT NULL CHECK(route_source IN ('direct_file', 'agent_navigation', 'component_import', 'saved_route', 'home_fallback', 'configured')),
+  PRIMARY KEY(run_id, scenario_id)
+) STRICT;
+`;
+
+export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS;

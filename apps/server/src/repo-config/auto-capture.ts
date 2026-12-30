@@ -14,7 +14,7 @@ export type CaptureDefinition = {
   scenario: VisualScenarioConfig;
   service: NonNullable<ProjectToolConfigRevision['previewServices']>[number];
   scriptName?: string;
-  source: 'registered' | 'package';
+  source: 'registered' | 'package' | 'static';
 };
 export type AutoCaptureExecution = {
   runId: string;
@@ -36,14 +36,21 @@ export type CaptureRecipe = AutoCaptureRecipeSummary & {
     ignoreScripts: true;
   };
 };
-export function recipeSummary({ command, cwd, installCommand, preparation }: CaptureRecipe) {
-  return { command, cwd, installCommand, preparation };
+export function recipeSummary({
+  source,
+  command,
+  cwd,
+  installCommand,
+  preparation,
+}: CaptureRecipe) {
+  return { ...(source ? { source } : {}), command, cwd, installCommand, preparation };
 }
 export function captureScope(binding: CaptureBinding, recipe: CaptureRecipe) {
   const { projectId, bindingId, originalId } = binding;
   const { shellId, command, cwd, selectedScriptHashes: scripts, install } = recipe;
   return hashValue({
     purpose: 'proof.auto-capture',
+    ...(recipe.source === 'static' ? { source: 'static' } : {}),
     version: 1,
     projectId,
     bindingId,
@@ -60,6 +67,7 @@ export function changedReasons(
 ) {
   const reasons: AutoCaptureChangeReason[] = [];
   if (
+    (previous.source === 'static') !== (current.source === 'static') ||
     previous.command !== current.command ||
     previous.shellId !== current.shellId ||
     hashValue(previous.selectedScriptHashes) !== hashValue(current.selectedScriptHashes)
@@ -72,6 +80,28 @@ export function changedReasons(
 }
 export function captureContent(root: string, definition: CaptureDefinition, tree?: string) {
   const { scenario, service } = definition;
+  if (definition.source === 'static') {
+    if (
+      !tree ||
+      service.command !== 'static-tree' ||
+      (service.cwd ?? '.') !== '.' ||
+      service.shellId ||
+      definition.scriptName ||
+      scenario.preparation
+    )
+      throw new ContentReviewRequired();
+    const recipe: CaptureRecipe = {
+      source: 'static',
+      command: 'static-tree',
+      cwd: '.',
+      shellId: null,
+      selectedScriptHashes: [],
+      preparation: null,
+      installCommand: null,
+      install: null,
+    };
+    return { recipe, digest: hashValue({ tree, definition }) };
+  }
   const entry = executionContent(
     root,
     'scenario',

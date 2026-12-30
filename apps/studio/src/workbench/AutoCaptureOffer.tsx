@@ -26,17 +26,18 @@ export function offerDecision(
 
 export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) {
   const t = useCaptureText();
+  const direct = recipe.source === 'static';
+  const install = direct
+    ? t('noInstall')
+    : (recipe.installCommand ??
+      (recipe.preparation ? captureInstallCommands[recipe.preparation] : t('none')));
   return (
     <dl className="m-0 grid min-w-0 gap-2 rounded-lg bg-muted p-3 text-caption">
       {(
         [
-          ['command', recipe.command],
+          [direct ? 'method' : 'command', direct ? t('staticMethod') : recipe.command],
           ['cwd', recipe.cwd],
-          [
-            'install',
-            recipe.installCommand ??
-              (recipe.preparation ? captureInstallCommands[recipe.preparation] : t('none')),
-          ],
+          ['install', install],
         ] as const
       ).map(([key, value]) => (
         <div key={key} className="min-w-0">
@@ -53,9 +54,11 @@ export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) 
 export function OfferSummary({
   offer,
   expanded = false,
+  needsRoutePrompt = false,
 }: {
   offer: AutoCaptureOffer;
   expanded?: boolean;
+  needsRoutePrompt?: boolean;
 }) {
   const t = useCaptureText();
   const locale = useLocale();
@@ -65,6 +68,7 @@ export function OfferSummary({
   });
   const viewports = locale === 'ko' ? labels.join('과 ') : new Intl.ListFormat('en').format(labels);
   const recipe = <CaptureRecipe recipe={offer.recipe} />;
+  const direct = offer.recipe.source === 'static';
   return (
     <>
       <div className="min-w-0 wrap-anywhere">
@@ -72,11 +76,17 @@ export function OfferSummary({
           {t('compare', { name: offer.scenarioName })}
         </p>
         <p className="m-0 text-caption text-muted-foreground">
-          {t('target', { route: offer.route, viewports })}
+          {t('target', {
+            route: needsRoutePrompt ? t('pathAfterApproval') : offer.route,
+            viewports,
+          })}
+          {!needsRoutePrompt && offer.routeSource ? ` · ${t(`source.${offer.routeSource}`)}` : null}
         </p>
       </div>
       <p className="m-0 text-body">
-        {t(offer.recipe.installCommand || offer.recipe.preparation ? 'explain' : 'runOnly')}
+        {direct
+          ? `${t('staticFiles')} ${t('staticAutomatic')}`
+          : t(offer.recipe.installCommand || offer.recipe.preparation ? 'explain' : 'runOnly')}
       </p>
       {offer.changedReasons?.length ? (
         <p className="m-0 text-body text-warning">
@@ -91,7 +101,9 @@ export function OfferSummary({
         recipe
       ) : (
         <details className="min-w-0 text-caption">
-          <summary className="cursor-pointer py-1">{t('details')}</summary>
+          <summary className="cursor-pointer py-1">
+            {t(direct ? 'staticDetails' : 'details')}
+          </summary>
           {recipe}
           {offer.previousRecipe ? (
             <>

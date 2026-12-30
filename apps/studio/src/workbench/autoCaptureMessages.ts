@@ -35,6 +35,28 @@ const en = {
     'Corral installs both versions in temporary folders and runs them on this computer. If you allow automatic capture, code an agent changes in this project will also run automatically.',
   runOnly:
     'Corral runs both versions from temporary folders on this computer. If you allow automatic capture, code an agent changes in this project will also run automatically.',
+  staticFiles:
+    'Corral serves the pinned static HTML files directly without running repository commands. Page scripts still run in an isolated browser.',
+  staticAutomatic:
+    'If you allow automatic capture, scripts an agent edits later will also run automatically.',
+  pathAfterApproval: 'Enter the screen path after approval',
+  staticMethod: 'Serve static files directly',
+  noInstall: 'No install',
+  staticTrust: 'Capture only if you trust the page scripts in both versions.',
+  method: 'Preview method',
+  staticDetails: 'Static preview details',
+  blocked:
+    'Blocked {count, plural, one {# external request} other {# external requests}}. External CDN assets may be missing.',
+  source: {
+    direct_file: 'Found from changed file',
+    agent_navigation: 'Opened in preview during this run',
+    component_import: 'Page importing changed component',
+    saved_route: 'Saved route from earlier choice',
+    home_fallback: 'Default home screen',
+    configured: 'Saved scenario',
+  },
+  references: 'Reference images (captured during work · unverified version)',
+  referenceAlt: 'Reference image {number}',
   changed: 'The {items} changed. Review the new settings before approving.',
   command_changed: 'start command',
   cwd_changed: 'working directory',
@@ -53,6 +75,7 @@ const en = {
       'Check the dependencies in package.json and the .npmrc settings in both versions. Each version must track package-lock.json or npm-shrinkwrap.json at the project root.',
   },
   approve: 'Allow and compare · auto next time',
+  approveForRoute: 'Allow automatic capture and enter path',
   once: 'Compare this time only',
   dismiss: 'Dismiss automatic capture',
   state: {
@@ -73,8 +96,14 @@ const en = {
   capturing: 'Capturing screens',
   retry: 'Retry capture',
   specify: 'Specify route',
+  prompt:
+    'Couldn’t find the changed screen. Enter one path to capture it now and use it next time.',
+  remember: 'Corral will use this path next time.',
+  captureScreen: 'Capture screen',
   route: 'Screen path',
   invalid: 'Enter a path such as /checkout, without a host, query or fragment.',
+  invalidStory:
+    'Enter a local Storybook path such as {example}. The only optional parameter is viewMode=story.',
   unchangedHome:
     'No difference was visible on the home screen. The change may be on another screen.',
   unchangedRoute: 'No difference was visible on {route}. The change may be on another screen.',
@@ -118,6 +147,26 @@ const ko: typeof en = {
     '두 버전을 임시 폴더에 설치하고 이 컴퓨터에서 실행합니다. 허용하면 이후 이 프로젝트에서 에이전트가 바꾼 코드도 자동으로 실행됩니다.',
   runOnly:
     '두 버전을 이 컴퓨터의 임시 폴더에서 실행합니다. 허용하면 이후 이 프로젝트에서 에이전트가 바꾼 코드도 자동으로 실행됩니다.',
+  staticFiles:
+    '저장소 명령을 실행하지 않고 고정된 정적 HTML 파일을 직접 제공합니다. 페이지 안의 스크립트는 격리된 브라우저에서 실행됩니다.',
+  staticAutomatic: '자동 캡처를 허용하면 이후 에이전트가 수정한 스크립트도 자동으로 실행됩니다.',
+  pathAfterApproval: '허용 후 화면 경로 입력',
+  staticMethod: '정적 파일 직접 제공',
+  noInstall: '설치 없음',
+  staticTrust: '변경 전후 두 버전의 페이지 스크립트를 모두 신뢰할 때만 캡처하세요.',
+  method: '미리보기 방식',
+  staticDetails: '정적 파일 미리보기 정보',
+  blocked: '외부 요청 {count, number}건을 차단했습니다. 외부 CDN 자원이 빠졌을 수 있습니다.',
+  source: {
+    direct_file: '바뀐 파일에서 찾음',
+    agent_navigation: '실행 중 연 미리보기 경로',
+    component_import: '바뀐 컴포넌트를 쓰는 화면',
+    saved_route: '이전에 지정한 경로',
+    home_fallback: '기본 홈 화면',
+    configured: '저장된 시나리오',
+  },
+  references: '참고 이미지 (작업 중 촬영 · 버전 미확인)',
+  referenceAlt: '참고 이미지 {number}',
   changed: '다시 허용하기 전에 바뀐 항목({items})을 확인해 주세요.',
   command_changed: '시작 명령',
   cwd_changed: '작업 폴더',
@@ -136,6 +185,7 @@ const ko: typeof en = {
       '변경 전후 두 버전의 package.json 의존성과 .npmrc 설정을 확인하세요. 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
   },
   approve: '허용하고 비교 · 이후 자동',
+  approveForRoute: '자동 캡처 허용 후 경로 입력',
   once: '이번만 비교',
   dismiss: '자동 캡처 제안 닫기',
   state: {
@@ -157,8 +207,14 @@ const ko: typeof en = {
   capturing: '화면을 찍고 있습니다',
   retry: '다시 찍기',
   specify: '화면 지정',
+  prompt:
+    '바뀐 화면의 경로를 찾지 못했습니다. 경로 하나만 입력하면 바로 찍고 다음부터 이 경로를 씁니다.',
+  remember: '다음부터 이 경로를 씁니다.',
+  captureScreen: '화면 찍기',
   route: '화면 경로',
   invalid: '호스트, 쿼리, 해시 없이 /checkout 같은 경로를 입력해 주세요.',
+  invalidStory:
+    'Storybook 경로를 {example} 형식으로 입력해 주세요. id 외에는 viewMode=story만 추가할 수 있습니다.',
   unchangedHome: '홈 화면에서는 차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
   unchangedRoute: '{route}에서는 차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
   unchanged: '차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',

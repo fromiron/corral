@@ -10,6 +10,12 @@ import {
 import { DEFAULT_PROJECT_ID } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
+export function clearDeletedProjectRoutes(db: Db, projectId?: string) {
+  db.prepare(
+    'DELETE FROM proof_route_memory WHERE project_id IN (SELECT id FROM projects WHERE deleted_at IS NOT NULL AND (? IS NULL OR id=?))',
+  ).run(projectId ?? null, projectId ?? null);
+}
+
 export function changeProject(
   db: Db,
   clock: Clock,
@@ -24,10 +30,11 @@ export function changeProject(
         'SELECT request,event FROM project_lifecycle_events WHERE command_id=?',
       )
       .get(cmd.commandId);
-    if (prior)
-      return prior.request === request
-        ? { ok: true as const, event: JSON.parse(prior.event) as ProjectLifecycleEvent }
-        : rejected('IDEMPOTENCY_CONFLICT');
+    if (prior) {
+      if (prior.request !== request) return rejected('IDEMPOTENCY_CONFLICT');
+      if (cmd.type === 'remove_project') clearDeletedProjectRoutes(db, id);
+      return { ok: true as const, event: JSON.parse(prior.event) as ProjectLifecycleEvent };
+    }
     const project = db
       .prepare<[string], { revision: number; pinned_at: string | null; deleted_at: string | null }>(
         'SELECT revision,pinned_at,deleted_at FROM projects WHERE id=?',
@@ -58,6 +65,7 @@ export function changeProject(
       'UPDATE projects SET pinned_at=?,deleted_at=?,revision=?,updated_at=? WHERE id=?',
     ).run(event.pinnedAt, event.deletedAt, event.revision, at, id);
     if (cmd.type === 'remove_project') {
+      clearDeletedProjectRoutes(db, id);
       db.prepare('DELETE FROM proof_auto_runs WHERE project_id=?').run(id);
       db.prepare('DELETE FROM project_auto_capture WHERE project_id=?').run(id);
       db.prepare(
