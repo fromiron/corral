@@ -56,6 +56,7 @@ import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.t
 import { readBundledNotices } from './notices.ts';
 import { DesktopPreviews } from './preview.ts';
 import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
+import { closeProofCaptures, forwardProofCapture } from './proof-capture.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
 import {
   type DesktopCommand,
@@ -351,14 +352,39 @@ async function confirmSwitch(nextWorkspace: string): Promise<boolean> {
   return result.response === 1;
 }
 
+function reportCleanupFailure() {
+  cleanupFailed = true;
+  status = 'failed';
+  origin = null;
+  if (window && !window.isDestroyed()) {
+    void window
+      .loadURL(STARTUP)
+      .catch(() =>
+        dialog.showErrorBox(
+          'Corral cleanup is incomplete',
+          'Some resources could not be stopped safely. The app will retain ownership and will not reopen or switch workspaces.',
+        ),
+      );
+    showWindow();
+  }
+}
+
+async function stopProofCaptures() {
+  const { cleanupConfirmed } = await closeProofCaptures();
+  if (!cleanupConfirmed && !cleanupFailed) reportCleanupFailure();
+  return !cleanupFailed;
+}
+
 async function stopServer(idleOnly = false) {
+  if (!idleOnly) await stopProofCaptures();
   if (cleanupFailed) return false;
   if (!idleOnly) {
     previews.closeAll();
     browserTabs?.closeAll();
   }
   const sidecar = child;
-  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode !== null) return true;
+  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode !== null)
+    return stopProofCaptures();
   const stopped = await new Promise<boolean>((done) => {
     const finish = (confirmed: boolean) => {
       clearTimeout(force);
@@ -376,20 +402,7 @@ async function stopServer(idleOnly = false) {
         'cleanupFailed' in message &&
         message.cleanupFailed === true
       ) {
-        cleanupFailed = true;
-        status = 'failed';
-        origin = null;
-        if (window && !window.isDestroyed()) {
-          void window
-            .loadURL(STARTUP)
-            .catch(() =>
-              dialog.showErrorBox(
-                'Corral cleanup is incomplete',
-                'Some resources could not be stopped safely. The app will retain ownership and will not reopen or switch workspaces.',
-              ),
-            );
-          showWindow();
-        }
+        reportCleanupFailure();
         finish(false);
         return;
       }
@@ -425,6 +438,7 @@ async function stopServer(idleOnly = false) {
   }
   if (child === sidecar) child = null;
   generation++;
+  if (!(await stopProofCaptures())) return false;
   origin = null;
   previews.closeAll();
   browserTabs?.closeAll();
@@ -515,15 +529,13 @@ async function startServer() {
         void stopServer();
       }
     }, SERVER_START_LIMIT_MS);
+    const send = (message: object) => {
+      if (sidecar.connected) sidecar.send(message, () => {});
+    };
     sidecar.on('message', (value: unknown) => {
       if (own !== generation) return;
-      if (
-        browserTabs &&
-        forwardPreviewBrowser(browserTabs, value, (message) => {
-          if (sidecar.connected) sidecar.send(message, () => {});
-        })
-      )
-        return;
+      if (forwardProofCapture(value, send)) return;
+      if (browserTabs && forwardPreviewBrowser(browserTabs, value, send)) return;
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
@@ -580,11 +592,17 @@ async function startServer() {
         void openRoute();
       }
     });
+    const cancelCaptures = () => {
+      if (own === generation) void stopProofCaptures();
+    };
+    sidecar.once('disconnect', cancelCaptures);
     sidecar.once('error', () => {
+      cancelCaptures();
       clearTimeout(timer);
       fail();
     });
     sidecar.once('exit', () => {
+      cancelCaptures();
       clearTimeout(timer);
       if (serverMonitor?.child === sidecar) serverMonitor = null;
       if (own === generation) browserTabs?.closeAll();
@@ -636,7 +654,9 @@ async function quit() {
 }
 
 async function hasUnsavedEdits() {
-  return hasWindowUnsavedEdits(BrowserWindow.getAllWindows());
+  return hasWindowUnsavedEdits(
+    BrowserWindow.getAllWindows().filter((item) => !item.webContents.isOffscreen()),
+  );
 }
 
 async function chooseWorkspace() {

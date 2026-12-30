@@ -1,0 +1,472 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DesktopProofCapture } from '@corral/server';
+import type { BrowserWindow, Session, WebContents } from 'electron';
+
+type Capture = Parameters<DesktopProofCapture['capture']>[0];
+type Result = Awaited<ReturnType<DesktopProofCapture['capture']>>;
+type Preflight = Awaited<ReturnType<DesktopProofCapture['preflight']>>;
+type Variant = Capture['variants'][number];
+type Image = Result['images'][number];
+type Request =
+  | { type: 'proof-capture-preflight'; requestId: string }
+  | { type: 'proof-capture-run'; requestId: string; capture: Capture }
+  | { type: 'proof-capture-abort'; requestId: string };
+
+export function proofRequestAllowed(origin: string, raw: string, resourceType: string) {
+  if (resourceType === 'webSocket' || resourceType === 'serviceWorker') return false;
+  if (raw === 'about:blank') return true;
+  try {
+    const url = new URL(raw);
+    return (
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.origin === origin &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function proofCaptureTargetAllowed(
+  target: Pick<Capture, 'url' | 'allowedOrigin' | 'proxyUrl'>,
+) {
+  const port = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(target.proxyUrl)?.[1];
+  return (
+    !!port &&
+    Number(port) <= 65535 &&
+    target.url !== 'about:blank' &&
+    proofRequestAllowed(target.allowedOrigin, target.url, 'mainFrame')
+  );
+}
+
+export function proofHeadersAllowed(headers: Record<string, string>) {
+  return Object.entries(headers).every(([key, value]) => {
+    switch (key.toLowerCase()) {
+      case 'service-worker':
+        return false;
+      case 'sec-fetch-dest':
+        return value.trim().toLowerCase() !== 'serviceworker';
+      case 'upgrade':
+        return !value
+          .toLowerCase()
+          .split(',')
+          .some((token) => token.trim() === 'websocket');
+      default:
+        return true;
+    }
+  });
+}
+
+function restrictSession(ephemeral: Session, origin: string, requestId: string) {
+  ephemeral.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  ephemeral.setPermissionCheckHandler(() => false);
+  ephemeral.on('will-download', (event) => event.preventDefault());
+  ephemeral.webRequest.onBeforeRequest(({ url, resourceType }, callback) => {
+    callback({ cancel: !proofRequestAllowed(origin, url, resourceType) });
+  });
+  ephemeral.webRequest.onBeforeSendHeaders(({ url, resourceType, requestHeaders }, callback) => {
+    if (!proofRequestAllowed(origin, url, resourceType) || !proofHeadersAllowed(requestHeaders))
+      return callback({ cancel: true });
+    if (url !== 'about:blank') {
+      for (const name of Object.keys(requestHeaders))
+        if (name.toLowerCase() === 'x-corral-preview') delete requestHeaders[name];
+      requestHeaders['x-corral-preview'] = requestId;
+    }
+    callback({ requestHeaders });
+  });
+}
+
+class Deadline extends Error {}
+class ReadinessFailure extends Error {}
+class CleanupFailure extends Error {}
+
+async function bounded<T>(work: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Deadline()), timeoutMs);
+        if (!signal) return;
+        abort = () => reject(signal.reason);
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (abort) signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function teardown(ephemeral: Session, window?: BrowserWindow) {
+  const steps = [
+    () => {
+      if (!window || window.isDestroyed()) return;
+      const cdp = window.webContents.debugger;
+      if (cdp.isAttached()) cdp.detach();
+      if (cdp.isAttached()) throw new CleanupFailure();
+    },
+    () => {
+      if (!window || window.isDestroyed()) return;
+      window.destroy();
+      if (!window.isDestroyed()) throw new CleanupFailure();
+    },
+    () => ephemeral.closeAllConnections(),
+    () => ephemeral.clearStorageData(),
+    () => ephemeral.clearCache(),
+  ];
+  const results = await Promise.allSettled(
+    steps.map((step) => bounded(Promise.resolve().then(step), 4000)),
+  );
+  if (results.some((result) => result.status === 'rejected')) {
+    cleanupUnconfirmed = true;
+    throw new CleanupFailure();
+  }
+}
+
+async function openCapture(
+  requestId: string,
+  signal: AbortSignal,
+  run?: { capture: Capture; variant: Variant },
+) {
+  const { session, BrowserWindow } = await import('electron');
+  signal.throwIfAborted();
+  const ephemeral = session.fromPartition(`proof-capture-${randomUUID()}`);
+  if (ephemeral.isPersistent() !== false || ephemeral.getStoragePath() !== null)
+    throw new Error('Persistent capture session');
+  let window: BrowserWindow | undefined;
+  try {
+    const origin = run?.capture.allowedOrigin ?? '';
+    restrictSession(ephemeral, origin, requestId);
+    if (run)
+      await bounded(
+        ephemeral.setProxy({ proxyRules: run.capture.proxyUrl, proxyBypassRules: '<-loopback>' }),
+        5000,
+        signal,
+      );
+    signal.throwIfAborted();
+    const { width, height } = run?.variant.viewport ?? { width: 320, height: 240 };
+    window = new BrowserWindow({
+      show: false,
+      width,
+      height,
+      useContentSize: true,
+      webPreferences: {
+        offscreen: true,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        session: ephemeral,
+        disableDialogs: true,
+      },
+    });
+    const wc = window.webContents;
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-frame-navigate', (event) => {
+      if (!proofRequestAllowed(origin, event.url, 'subFrame')) event.preventDefault();
+    });
+    wc.on('will-redirect', (event) => {
+      if (!proofRequestAllowed(origin, event.url, 'mainFrame')) event.preventDefault();
+    });
+    await bounded(wc.loadURL('about:blank'), 5000, signal);
+    wc.debugger.attach('1.3');
+    await bounded(wc.debugger.sendCommand('Page.enable'), 5000, signal);
+    if (!run) return;
+    await bounded(configure(wc, run.variant, run.capture.clock), 5000, signal);
+    try {
+      await bounded(preparePage(wc, run.capture, signal), run.capture.ready.timeoutMs, signal);
+      return await snapshot(wc, run.capture, signal);
+    } catch {
+      throw new ReadinessFailure();
+    }
+  } finally {
+    await teardown(ephemeral, window);
+  }
+}
+
+function installPageDefaults(time: number | null) {
+  if (navigator.serviceWorker)
+    Object.defineProperty(navigator.serviceWorker, 'register', {
+      value: () => Promise.reject(new DOMException('Service workers disabled', 'SecurityError')),
+    });
+  if (time === null) return;
+  globalThis.Date = new Proxy(Date, {
+    apply: (ctor) => new ctor(time).toString(),
+    construct: (ctor, args, target) => Reflect.construct(ctor, args.length ? args : [time], target),
+  });
+  Date.now = () => time;
+}
+
+async function configure(wc: WebContents, { viewport, theme }: Variant, clock: Capture['clock']) {
+  const cdp = wc.debugger;
+  const { width, height } = viewport;
+  await cdp.sendCommand('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: width < 600,
+  });
+  await cdp.sendCommand('Emulation.setEmulatedMedia', {
+    features: [
+      { name: 'prefers-color-scheme', value: theme },
+      { name: 'prefers-reduced-motion', value: 'reduce' },
+    ],
+  });
+  await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+  if (clock) {
+    await cdp.sendCommand('Emulation.setTimezoneOverride', { timezoneId: clock.timezone });
+    await cdp.sendCommand('Emulation.setLocaleOverride', { locale: clock.locale });
+  }
+  await cdp.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(${installPageDefaults})(${clock ? Date.parse(clock.fixedTime) : null})`,
+  });
+}
+
+async function evaluate<T, R>(wc: WebContents, fn: (arg: T) => R, arg: T): Promise<Awaited<R>> {
+  return wc.executeJavaScriptInIsolatedWorld(1001, [{ code: `(${fn})(${JSON.stringify(arg)})` }]);
+}
+
+function pageReady(ready: Capture['ready']) {
+  for (const animation of document.getAnimations()) {
+    const timing = animation.effect?.getComputedTiming();
+    if (timing && Number.isFinite(timing.endTime) && animation.playbackRate) animation.finish();
+    else animation.cancel();
+  }
+  const nodes = document.querySelectorAll(ready.kind === 'selector' ? ready.value : 'body, body *');
+  const normalize = (text: string) =>
+    text
+      .replace(/[\u200b\u00ad]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const expected = ready.kind === 'text' ? normalize(ready.value) : undefined;
+  return Array.from(nodes).some((node) => {
+    // biome-ignore lint/performance/useDomNodeTextContent: Hidden descendants must not satisfy visible text readiness.
+    if (expected !== undefined && normalize((node as HTMLElement).innerText ?? '') !== expected)
+      return false;
+    const { width, height } = node.getBoundingClientRect();
+    return width > 0 && height > 0 && node.checkVisibility({ visibilityProperty: true });
+  });
+}
+
+type Component = NonNullable<Capture['component']>;
+function componentBox({ selector, state, prepare }: Component & { prepare: boolean }) {
+  const matches = document.querySelectorAll<HTMLElement>(selector);
+  const node = matches[0];
+  if (!node || matches.length !== 1 || !node.checkVisibility({ visibilityProperty: true }))
+    return null;
+  if (prepare) {
+    node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    if (state === 'focus') node.focus({ preventScroll: true });
+  } else if (state !== 'default' && !node.matches(`:${state}`)) return null;
+  const { x, y, width, height } = node.getBoundingClientRect();
+  if (width <= 0 || height <= 0 || width > 3840 || height > 2160) return null;
+  return {
+    mouse: { x: x + width / 2, y: y + height / 2 },
+    clip: { x: x + scrollX, y: y + scrollY, width, height, scale: 1 },
+  };
+}
+
+async function preparePage(wc: WebContents, capture: Capture, signal: AbortSignal) {
+  let status = 0;
+  wc.once('did-navigate', (_event, _url, code) => {
+    status = code;
+  });
+  await wc.loadURL(capture.url);
+  if (status < 200 || status >= 300 || new URL(wc.getURL()).origin !== capture.allowedOrigin)
+    throw new ReadinessFailure();
+  await wc.insertCSS(
+    '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; caret-color: transparent !important; }',
+    { cssOrigin: 'user' },
+  );
+  while (!(await evaluate(wc, pageReady, capture.ready))) await delay(50, undefined, { signal });
+  await evaluate(
+    wc,
+    async () => {
+      await document.fonts.ready;
+    },
+    null,
+  );
+  const { component } = capture;
+  if (component) {
+    for (;;) {
+      const box = await evaluate(wc, componentBox, { ...component, prepare: true });
+      if (box) {
+        if (component.state === 'hover')
+          await wc.debugger.sendCommand('Input.dispatchMouseEvent', {
+            type: 'mouseMoved',
+            ...box.mouse,
+          });
+        if (await evaluate(wc, componentBox, { ...component, prepare: false })) break;
+      }
+      await delay(50, undefined, { signal });
+    }
+  }
+}
+
+async function screenshot(wc: WebContents, component?: Component) {
+  const box = component && (await evaluate(wc, componentBox, { ...component, prepare: false }));
+  if (component && !box) throw new ReadinessFailure();
+  const { data } = await wc.debugger.sendCommand('Page.captureScreenshot', {
+    format: 'png',
+    fromSurface: true,
+    ...(box ? { clip: box.clip, captureBeyondViewport: true } : {}),
+  });
+  if (component && !(await evaluate(wc, componentBox, { ...component, prepare: false })))
+    throw new ReadinessFailure();
+  return data as string;
+}
+
+async function snapshot(wc: WebContents, capture: Capture, signal: AbortSignal): Promise<Image> {
+  const { nativeImage } = await import('electron');
+  const deadline = performance.now() + (capture.stabilize ? 2500 : capture.ready.timeoutMs);
+  let last: Image | undefined;
+  let pixels: Buffer | undefined;
+  for (let index = 0; index < 6; index++) {
+    signal.throwIfAborted();
+    if (index) {
+      if (performance.now() + 150 >= deadline) break;
+      await delay(150, undefined, { signal });
+    }
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    let pngBase64: string;
+    try {
+      pngBase64 = await bounded(screenshot(wc, capture.component), remaining, signal);
+    } catch (error) {
+      if (last && error instanceof Deadline) break;
+      throw error;
+    }
+    const frame = nativeImage.createFromBuffer(Buffer.from(pngBase64, 'base64'));
+    if (frame.isEmpty()) throw new ReadinessFailure();
+    const { width, height } = frame.getSize(1);
+    const current = capture.stabilize ? frame.toBitmap({ scaleFactor: 1 }) : undefined;
+    if (
+      !capture.stabilize ||
+      (last?.width === width && last.height === height && current && pixels?.equals(current))
+    )
+      return { pngBase64, width, height, stability: 'stable' };
+    last = { pngBase64, width, height, stability: 'unstable' };
+    pixels = current;
+  }
+  if (!last) throw new ReadinessFailure();
+  return last;
+}
+
+let available: Preflight | undefined;
+let cleanupUnconfirmed = false;
+const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+
+async function execute(
+  request: Exclude<Request, { type: 'proof-capture-abort' }>,
+  signal: AbortSignal,
+  platform: NodeJS.Platform,
+): Promise<Preflight | Result> {
+  const { requestId } = request;
+  const identity = {
+    browserKind: 'electron-chromium' as const,
+    browserVersion: `chrome-${process.versions.chrome}/electron-${process.versions.electron}`,
+  };
+  if (request.type === 'proof-capture-preflight') {
+    if (platform !== 'linux') return { available: false, reason: 'unsupported_platform', platform };
+    if (available) return available;
+    try {
+      await openCapture(requestId, signal);
+      signal.throwIfAborted();
+      if (!process.versions.chrome || !process.versions.electron) throw new Error();
+      available = { available: true, platform, ...identity };
+      return available;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return {
+        available: false,
+        reason: error instanceof CleanupFailure ? 'cleanup_unconfirmed' : 'browser_unavailable',
+        platform,
+      };
+    }
+  }
+  const { capture } = request;
+  if (
+    platform !== 'linux' ||
+    !proofCaptureTargetAllowed(capture) ||
+    !capture.variants.length ||
+    capture.variants.length > 8
+  )
+    throw new Error('Invalid capture');
+  const images: Image[] = [];
+  for (const variant of capture.variants) {
+    const { width, height } = variant.viewport;
+    if (
+      !Number.isInteger(width) ||
+      !Number.isInteger(height) ||
+      width < 1 ||
+      width > 3840 ||
+      height < 1 ||
+      height > 2160
+    )
+      throw new Error('Invalid viewport');
+    const image = await openCapture(requestId, signal, { capture, variant });
+    signal.throwIfAborted();
+    if (!image) throw new ReadinessFailure();
+    images.push(image);
+  }
+  return { ...identity, images, cleanupConfirmed: true };
+}
+
+export function forwardProofCapture(
+  raw: unknown,
+  send: (message: object) => void,
+  platform = process.platform,
+) {
+  if (!raw || typeof raw !== 'object') return false;
+  const request = raw as Request;
+  const { requestId, type } = request;
+  if (typeof requestId !== 'string' || !requestId) return false;
+  if (type === 'proof-capture-abort') {
+    active.get(requestId)?.controller.abort();
+    return true;
+  }
+  if (type !== 'proof-capture-preflight' && type !== 'proof-capture-run') return false;
+  if (active.has(requestId)) return true;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const reply = { type: 'proof-capture-reply', requestId };
+  const done = execute(request, signal, platform)
+    .then(
+      (result) => send({ ...reply, ok: true, result }),
+      (cause) => {
+        const cleanupConfirmed = !(cause instanceof CleanupFailure);
+        const error = !cleanupConfirmed
+          ? {
+              stage: 'cleanup',
+              code: 'cleanup_unconfirmed',
+              message: 'Capture cleanup unconfirmed',
+            }
+          : signal.aborted
+            ? { stage: 'other', code: 'aborted', message: 'Capture aborted' }
+            : cause instanceof ReadinessFailure
+              ? { stage: 'readiness', code: 'readiness_failed', message: 'Capture not ready' }
+              : { stage: 'browser', code: 'browser_unavailable', message: 'Capture unavailable' };
+        send({ ...reply, ok: false, error: { ...error, cleanupConfirmed } });
+      },
+    )
+    .finally(() => active.delete(requestId));
+  active.set(requestId, { controller, done });
+  return true;
+}
+
+export async function closeProofCaptures() {
+  const pending = [...active.values()];
+  for (const job of pending) job.controller.abort();
+  try {
+    await bounded(Promise.all(pending.map((job) => job.done)), 5000);
+  } catch {
+    cleanupUnconfirmed = true;
+  }
+  return { cleanupConfirmed: !cleanupUnconfirmed };
+}
