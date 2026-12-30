@@ -340,7 +340,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const outside = useRouterState({
     select: (s) => (s.location.state as LocationState).corralEntry === 'outside',
   });
-  const seen = useRef<{ key: string | null; sessionId: string | null; search: SessionSearch }>({
+  const seen = useRef<TabVisit & { key: string | null; sessionId: string | null }>({
     key: null,
     sessionId: null,
     search: {},
@@ -354,7 +354,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     // The address has moved on before the page's conversation did: wait for it.
     if (!here) return;
     if (previous.key === locationKey && previous.sessionId === sessionId) return;
-    seen.current = { key: locationKey, sessionId, search };
+    seen.current = { key: locationKey, sessionId, search, reviewId };
     lastWritten.current = null;
     const action = historyActionOf(router.history, locationKey);
     const held = search.review && reviewId !== undefined;
@@ -407,7 +407,11 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     else if (!outside && ownMark?.startsWith(`${nonce}:`)) return;
     // The address shown already (or a change only to what the frame does not read): no way
     // opened anything, so no focus moves and no opener changes, whoever navigated.
-    else if (!held && same(frameParams(previous.search), frameParams(search))) return;
+    else if (
+      previous.reviewId === reviewId &&
+      same(frameParams(previous.search), frameParams(search))
+    )
+      return;
     else {
       const result = dispatch({ type: 'follow', search, source: outside ? 'outside' : 'in-app' });
       evidence(result.state);

@@ -35,6 +35,7 @@ import type { ReviewOpening } from './runReview.ts';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 export type ChangesView = 'review' | 'git' | 'checkpoints' | 'checks';
+type ReviewDisplay = 'brief' | 'evidence' | undefined;
 
 interface CopyState {
   worktree: WorktreeView | null;
@@ -270,7 +271,7 @@ export function SessionChangesPanel({
   reviewSearch?: ReviewSearch | undefined;
   opening?: ReviewOpening | undefined;
   requestedView?: ChangesView | 'brief' | undefined;
-  onReviewChange(search: ReviewSearch | undefined): void;
+  onReviewChange(search: ReviewSearch | undefined, display?: ReviewDisplay): void;
   onOpenWholeBrief?: () => void;
   onViewChange?: ((view: Exclude<ChangesView, 'review'>) => void) | undefined;
   onSessionChange?: () => void | Promise<void>;
@@ -304,9 +305,17 @@ export function SessionChangesPanel({
       />
     ) : null;
   const reviewing = reviewSearch !== undefined;
-  const [remembered, setRemembered] = useState<ReviewSearch | undefined>(reviewSearch);
-  if (reviewSearch && reviewSearch !== remembered) setRemembered(reviewSearch);
-  const search = briefed ? WHOLE : (reviewSearch ?? remembered ?? WHOLE);
+  const current = briefed ? WHOLE : reviewSearch;
+  const recorded =
+    current?.scope === 'run' &&
+    opening &&
+    'runId' in opening &&
+    opening.sessionId === session.sessionId &&
+    current.runId === opening.runId &&
+    opening.evidence;
+  const display: ReviewDisplay = briefed ? 'brief' : recorded ? 'evidence' : undefined;
+  const [remembered, setRemembered] = useState({ search: current, display });
+  const search = current ?? remembered.search ?? WHOLE;
   const entry =
     reviewing || briefed ? 'review' : requestedView === 'brief' ? null : (requestedView ?? null);
   const [view, setView] = useState<ChangesView | null>(entry);
@@ -319,6 +328,12 @@ export function SessionChangesPanel({
   }
   const shown: ChangesView =
     demo && (chosen === 'git' || chosen === 'checkpoints') ? 'review' : (chosen ?? 'review');
+  if (
+    shown === 'review' &&
+    current &&
+    (current !== remembered.search || display !== remembered.display)
+  )
+    setRemembered({ search: current, display });
   const [visited, setVisited] = useState<ReadonlySet<ChangesView>>(() => new Set([shown]));
   if (!visited.has(shown)) setVisited(new Set([...visited, shown]));
   const [rangeSlot, setRangeSlot] = useState<HTMLDivElement | null>(null);
@@ -339,7 +354,7 @@ export function SessionChangesPanel({
   const childCopyChanged = refreshTick ? `${copyChanged ?? ''}\n${refreshTick}` : copyChanged;
   const choose = (next: ChangesView) => {
     setView(next);
-    if (next === 'review') onReviewChange(search);
+    if (next === 'review') onReviewChange(search, remembered.display);
     else if (onViewChange) onViewChange(next);
     else if (reviewing) onReviewChange(undefined);
   };
@@ -354,13 +369,6 @@ export function SessionChangesPanel({
       search.scope === 'review');
   const missing = copy.state === 'none';
   const failed = copy.state === 'failed';
-  const recorded =
-    search.scope === 'run' &&
-    opening &&
-    'runId' in opening &&
-    opening.sessionId === session.sessionId &&
-    search.runId === opening.runId &&
-    opening.evidence;
   const titles = { git: tg('title'), checkpoints: tp('tab'), checks: tl('menuChecks') };
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col scroll-py-2 overflow-x-clip overflow-y-auto">

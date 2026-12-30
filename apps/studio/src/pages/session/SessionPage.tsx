@@ -1328,7 +1328,12 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
                   : undefined
             }
             mergeBranch={changesAddress.merge}
-            onReviewChange={(review) => {
+            onReviewChange={(review, display) => {
+              if (display === 'brief') return brief.local();
+              if (display === 'evidence' && review?.runId) {
+                open({ panel: 'changes', review: true, ...review }, 'way', undefined, 'evidence');
+                return;
+              }
               setLanding(null);
               frame.writeTab({
                 panel: 'changes',

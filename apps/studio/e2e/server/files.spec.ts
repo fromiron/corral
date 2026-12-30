@@ -13,6 +13,7 @@ import {
   openPanelTab,
   openProjectSettings,
   openReviewFile,
+  panelContent,
   panelToggle,
   requestBox,
   selectPanelTab,
@@ -609,6 +610,20 @@ test('opening code from a recent run keeps its Brief and the way back to all cha
     await selectPanelTab(page, 'Changes');
     await expect(heading).toBeVisible();
     await expect(comparison).toContainText(recorded);
+    const returnToChanges = panelContent(page, 'Changes').getByRole('button', {
+      name: 'Changes',
+      exact: true,
+    });
+    await openChangesView(page, 'Check records');
+    await returnToChanges.click();
+    await expect(heading).toBeVisible();
+    await expect(comparison).toContainText(recorded);
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(choices).toBeVisible();
+    await openChangesView(page, 'Git');
+    await returnToChanges.click();
+    await expect(choices).toBeVisible();
+    await expect(heading).toHaveCount(0);
     expect(corral.errors).toEqual([]);
   } finally {
     rmSync(original, { recursive: true, force: true });

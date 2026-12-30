@@ -8,7 +8,7 @@ import { FRESH_TREE, treeState, updateTreeState } from '../../workbench/fileTree
 import { panelMemoryKey, serializePanelMemory } from '../../workbench/panel/memory.ts';
 import type { PanelTab, TabKey } from '../../workbench/panel/tabs.ts';
 import { planFile, resultBundle, wholeCopyPlan } from '../../workbench/runResult.fixture.ts';
-import { holdReview } from '../../workbench/runReview.ts';
+import { holdReview, reviewOpeningState } from '../../workbench/runReview.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { briefView, criteriaBlock } from '../changes/brief/brief.fixture.tsx';
 import {
@@ -2581,6 +2581,27 @@ it('opens evidence from a completion in an active conversation and on repeated n
   await act(async () => composer()?.querySelector('textarea')?.focus());
   await activateCompletion(first);
   expect(document.activeElement).toBe(briefHeading());
+});
+
+it('keeps a recorded Brief withdrawn while opening and closing settings', async () => {
+  const { shell, first, sessionId } = await answerReview();
+  await act(async () => {
+    await shell.router.navigate({
+      to: '/sessions/$sessionId',
+      params: { sessionId },
+      search: { panel: 'changes', review: true, scope: 'run', runId: first } as never,
+      state: reviewOpeningState(first),
+    });
+  });
+  await until(() => briefHeading()?.textContent === 'Evidence from Run #1');
+  await shell.setWidth(NARROW);
+  expect(presentation()).toBe('withdrawn');
+  await press(buttons(W.settings).find(operable));
+  await until(() => search(shell).settings !== undefined);
+  expect(presentation()).toBe('withdrawn');
+  await key(document.activeElement ?? window, { key: 'Escape' });
+  await until(() => search(shell).settings === undefined);
+  expect(presentation()).toBe('withdrawn');
 });
 
 async function checkFirstRunCriteria() {
