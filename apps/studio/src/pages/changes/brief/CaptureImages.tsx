@@ -188,7 +188,7 @@ export function CaptureImages({
     expandable && !expanded && zoom === 100 ? (
       <button
         type="button"
-        className={cn(rowClass, 'absolute inset-0 cursor-zoom-in focus-visible:-outline-offset-2')}
+        className={cn(rowClass, 'absolute inset-0 cursor-zoom-in')}
         aria-label={capture('expand') + ' · ' + name}
         aria-haspopup="dialog"
         onClick={(event) => {

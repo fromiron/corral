@@ -2,13 +2,18 @@ import type { HarnessApi } from '@corral/client';
 import { type ProjectToolConfigRevision, RegisteredLspServer } from '@corral/contracts';
 import { Button, Input, Textarea } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { useSettingsNavigation } from '../../workbench/navigation.ts';
 import { useReading } from '../../workbench/reading.ts';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
-import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
+import {
+  focusSettingsRow,
+  SettingsRowFocus,
+  useSettingsRowTarget,
+} from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain, WORKSPACE_CHANGED } from '../../workbench/workspaceEvents.ts';
 import { DeploymentSettings } from './DeploymentSettings.tsx';
 import { PreviewSettings } from './PreviewSettings.tsx';
@@ -399,6 +404,20 @@ function ToolRow({
 
 export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
   const { harnesses: api } = useServices();
+  const { item } = useSettingsNavigation();
+  const focus = useMemo(() => {
+    if (!item?.startsWith('row:')) return focusSettingsRow;
+    const origin = document.activeElement;
+    return (row: HTMLElement | null) => {
+      const active = document.activeElement;
+      if (
+        active === origin ||
+        active === document.body ||
+        active?.matches('[data-settings-screen], [data-sidebar="menu-button"][data-active="true"]')
+      )
+        focusSettingsRow(row);
+    };
+  }, [item]);
   const t = useTranslations('Harness');
   const files = useTranslations('Files');
   const [config, setConfig] = useState<ProjectToolConfigRevision | null>(),
@@ -443,14 +462,16 @@ export function WorkspaceToolSettings({ projectId }: { projectId: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {alert}
-      <ProjectToolSettings
-        api={api}
-        projectId={projectId}
-        config={config}
-        refreshing={refreshing}
-        stale={Boolean(error)}
-        onChange={setConfig}
-      />
+      <SettingsRowFocus.Provider value={focus}>
+        <ProjectToolSettings
+          api={api}
+          projectId={projectId}
+          config={config}
+          refreshing={refreshing}
+          stale={Boolean(error)}
+          onChange={setConfig}
+        />
+      </SettingsRowFocus.Provider>
     </div>
   );
 }

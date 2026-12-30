@@ -1,3 +1,4 @@
+import { createContext, useContext } from 'react';
 import { useSettingsNavigation } from './navigation.ts';
 
 export function focusSettingsRow(node: HTMLElement | null) {
@@ -7,14 +8,17 @@ export function focusSettingsRow(node: HTMLElement | null) {
   node.scrollIntoView?.({ block: 'nearest' });
 }
 
-export function settingsRowTarget(item: string | undefined, id: string) {
+export const SettingsRowFocus = createContext(focusSettingsRow);
+
+export function settingsRowTarget(item: string | undefined, id: string, focus = focusSettingsRow) {
   return {
     'data-settings-row': id,
-    ...(item === `row:${id}` ? { 'data-settings-match': id, ref: focusSettingsRow } : {}),
+    ...(item === `row:${id}` ? { 'data-settings-match': id, ref: focus } : {}),
   };
 }
 
 export function useSettingsRowTarget() {
   const { item } = useSettingsNavigation();
-  return (id: string) => settingsRowTarget(item, id);
+  const focus = useContext(SettingsRowFocus);
+  return (id: string) => settingsRowTarget(item, id, focus);
 }
