@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import type { BriefTarget } from '../../../workbench/briefAnchor.ts';
 import { checkStanding } from '../../../workbench/briefStanding.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
+import { EvidenceRow } from '../EvidenceRow.tsx';
 import { BriefEvidence } from './BriefEvidence.tsx';
 import {
   BASE,
@@ -37,27 +38,26 @@ const check = (name: string, verdict: Check['head']['verdict'], old = false): Ch
   head: { verdict, provenance: old ? stale(OLDER, HEAD) : observed(HEAD) },
   change: 'only_on_head',
 });
+const readingFor = (
+  brief: ProofBriefView | null,
+  reading: Partial<ProofBriefReading> = {},
+): ProofBriefReading =>
+  ({
+    read: { state: brief ? 'ready' : 'loading' },
+    again: vi.fn(),
+    brief,
+    current: brief,
+    imageUrl: () => '',
+    setupAction: null,
+    ...reading,
+  }) as unknown as ProofBriefReading;
 const mount = (
   brief: ProofBriefView | null,
   reading: Partial<ProofBriefReading> = {},
   target?: BriefTarget,
 ) =>
   render(
-    <BriefEvidence
-      sessionId="session"
-      shown
-      reading={
-        {
-          read: { state: brief ? 'ready' : 'loading' },
-          again: vi.fn(),
-          brief,
-          current: brief,
-          imageUrl: () => '',
-          setupAction: null,
-          ...reading,
-        } as unknown as ProofBriefReading
-      }
-    >
+    <BriefEvidence sessionId="session" shown reading={readingFor(brief, reading)}>
       <p data-evidence="writes">writes</p>
     </BriefEvidence>,
     target,
@@ -227,6 +227,31 @@ it.each([
     expect(textOf(row(container, 'absent'))).toContain('Not configured · Criteria');
   },
 );
+
+it('keeps a proposal open and focused when the brief finishes loading', async () => {
+  const panel = (brief: ProofBriefView | null) => (
+    <BriefEvidence sessionId="session" shown reading={readingFor(brief)}>
+      <EvidenceRow
+        name="proposals"
+        icon={null}
+        title="Language server proposals"
+        result="1 to review"
+      >
+        <button type="button">Review Rename to renamed</button>
+      </EvidenceRow>
+    </BriefEvidence>
+  );
+  const { container, rerender } = await render(panel(null));
+  await click(head(container, 'proposals'));
+  const review = row(container, 'proposals')?.querySelector<HTMLButtonElement>(
+    'button:not([aria-expanded])',
+  );
+  review?.focus();
+  await rerender(panel(briefView()));
+  expect(row(container, 'presentation')).not.toBeNull();
+  expect(head(container, 'proposals')?.getAttribute('aria-expanded')).toBe('true');
+  expect(document.activeElement).toBe(review);
+});
 
 it('gathers what has nothing to show in one last line instead of empty rows', async () => {
   const { container } = await mount(

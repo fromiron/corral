@@ -16,7 +16,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from '@corral/react/icons';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { BriefComparison, BriefVisual, briefFocus } from '../../../workbench/BriefComparison.tsx';
 import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
@@ -101,28 +101,15 @@ export function BriefEvidence({
           </Button>
         </div>
       ) : null}
-      {brief ? (
-        <BriefRows
-          brief={brief}
-          reading={reading}
-          selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
-          guideInNavigation={guideInNavigation}
-          onOpenChecks={onOpenChecks}
-          fileLink={fileLink}
-        >
-          {children}
-        </BriefRows>
-      ) : read.state === 'loading' ? (
-        <p
-          data-evidence="reading"
-          className="m-0 flex min-h-9 items-center px-3 text-caption text-muted-foreground"
-        >
-          {t('reading')}
-        </p>
-      ) : criteriaUnavailable ? (
-        <CriteriaUnavailable />
-      ) : null}
-      {!brief ? children : null}
+      <BriefRows
+        reading={reading}
+        selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
+        guideInNavigation={guideInNavigation}
+        onOpenChecks={onOpenChecks}
+        fileLink={fileLink}
+      >
+        {children}
+      </BriefRows>
     </>
   );
 }
@@ -268,7 +255,6 @@ export function CriteriaEvidence({
 
 function BriefRows({
   children,
-  brief,
   reading,
   selection,
   guideInNavigation,
@@ -277,18 +263,34 @@ function BriefRows({
 }: {
   children?: ReactNode;
   guideInNavigation: boolean;
-  brief: ProofBriefView;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
   onOpenChecks?: (() => void) | undefined;
   fileLink?: BriefFileLink | undefined;
 }) {
   const t = useTranslations('ReviewEvidence');
-  const { anchor } = selection;
+  const { anchor, brief } = selection;
   const change = useTranslations('BriefChange');
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
+  const records = <Fragment key="records">{children}</Fragment>;
+  if (!brief)
+    return (
+      <>
+        {reading.read.state === 'loading' ? (
+          <p
+            data-evidence="reading"
+            className="m-0 flex min-h-9 items-center px-3 text-caption text-muted-foreground"
+          >
+            {t('reading')}
+          </p>
+        ) : selection.unavailable ? (
+          <CriteriaUnavailable />
+        ) : null}
+        {records}
+      </>
+    );
   const presentation = reading.brief?.details?.presentation;
   const focus = briefFocus(brief, presentation);
   const { loaded, guideActions, setupAction, captureInSettings: quietCapture } = reading;
@@ -549,7 +551,7 @@ function BriefRows({
           </div>
         </EvidenceRow>
       ) : null}
-      {children}
+      {records}
       <AbsentEvidence
         brief={brief}
         setupAction={
