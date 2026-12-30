@@ -1,7 +1,7 @@
 import { TERMINAL_EXECUTION_STATUSES, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import {
   canReadArtifactBody,
-  editSummary,
+  editPreview,
   pendingInteractions,
   type RunProjection,
   type RunSnapshot,
@@ -78,7 +78,14 @@ import { ProposalCard, proposalCalls } from './ProposalCard.tsx';
 import type { SessionPanel } from './panels/registry.ts';
 import type { SessionSearch } from './panels/routes.ts';
 import { type ChatDensity, preferences } from './preferences.ts';
-import { chooseProcess, keepRowHeight, processChoice, rowHeight } from './processChoices.ts';
+import {
+  chooseProcess,
+  keepRowHeight,
+  processChoice,
+  rememberFoldable,
+  rowHeight,
+  wasFoldable,
+} from './processChoices.ts';
 import { ReplyBody } from './ReplySelection.tsx';
 import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
@@ -206,7 +213,7 @@ export function RunMessage({
   listedPresence,
   readSkillBody,
   changesBelow = false,
-  compactResult,
+  resultRow,
   onPanel,
 }: {
   runId: string;
@@ -227,9 +234,9 @@ export function RunMessage({
   listedPresence?: Presence;
   readSkillBody?: ReadSkillBody;
   changesBelow?: boolean;
-  compactResult?:
+  resultRow?:
     | ((selection: RunSnapshot['checks']) => {
-        canFold: boolean;
+        fold: 'allow' | 'keep' | 'full' | null;
         render: (actions?: ReactNode) => ReactNode;
       })
     | undefined;
@@ -378,7 +385,23 @@ export function RunMessage({
   if (hold !== null && settled && !bodiesPending) setHold(null);
   const held = hold !== null ? { ref: rowRef, minHeight: hold } : { ref: rowRef };
   const projection = state.projection;
-  const compact = compactResult?.(state.snapshot?.checks);
+  const row = resultRow?.(state.snapshot?.checks);
+  const withResult = (tail: ReactNode, actions?: ReactNode, compact = false) => {
+    if (!row) return tail;
+    const answerActions = actions ? (
+      <div data-chat-part={!tail && !compact ? 'tail' : undefined} className="min-w-0">
+        {actions}
+      </div>
+    ) : null;
+    return (
+      <>
+        {tail}
+        <div data-chat-part={!tail && compact ? 'tail' : undefined}>
+          {row.render(answerActions)}
+        </div>
+      </>
+    );
+  };
   const say = useSimulatedText(projection?.mode);
   const nowDoing = useNowDoing(projection?.mode === 'mock');
   // The turn's observed work steps; the conversation's process lists them.
@@ -405,12 +428,7 @@ export function RunMessage({
             </Skeleton>
           </RunHead>
         }
-        tail={
-          <>
-            <RunTail />
-            {compact?.render()}
-          </>
-        }
+        tail={withResult(<RunTail />)}
       >
         {state.streamError ? (
           <p role="alert" className="text-body text-destructive">
@@ -768,8 +786,8 @@ export function RunMessage({
     const blocks = visible.filter((result) => !inline(result)).length;
     const shownBlocks = shownResults.filter((result) => !inline(result));
     const tailText = tailResult ? textOf(tailResult) : undefined;
-    const summary =
-      compact?.canFold &&
+    const version =
+      row?.fold &&
       tailResult &&
       projection.runId === runId &&
       projection.status === 'succeeded' &&
@@ -791,13 +809,20 @@ export function RunMessage({
       !projection.meetingHandoff &&
       state.snapshot?.input.taskScope !== 'review_only' &&
       tailText
-        ? editSummary(tailText)
+        ? tailResult.artifactVersionId
+        : null;
+    const previous = version ? wasFoldable(runId, version) : undefined;
+    const summary =
+      version &&
+      tailText &&
+      previous !== false &&
+      (row?.fold === 'allow' || (row?.fold === 'keep' && previous))
+        ? editPreview(tailText)
         : null;
     const resultBlock = (result: ResultItem, index: number) => {
       const text = result === tailResult ? tailText : textOf(result);
       const call = projection.artifacts[result.artifactVersionId]?.modelCallId;
-      const excerpt = result === tailResult && summary !== text?.trim() ? summary : null;
-      if (inline(result) && text !== undefined && (call || excerpt)) {
+      if (inline(result) && text !== undefined && (call || version)) {
         return (
           <ReplyText
             key={result === tailResult && !shownText ? 'reply' : result.artifactVersionId}
@@ -805,7 +830,8 @@ export function RunMessage({
             runId={runId}
             modelCallId={call ?? null}
             text={text}
-            excerpt={excerpt}
+            preview={result === tailResult ? summary : null}
+            foldVersion={version}
             answer
           >
             {result === tailResult ? null : (
@@ -875,17 +901,55 @@ export function RunMessage({
         : null,
       blocks ? { key: 'results', node: tturn('results', { count: blocks }) } : null,
     ].filter((value) => value !== null);
-    const joined = !!summary && !receipt && !tailValues.length;
-    const resultActions = tailResult ? (
+    const actions = answer ? (
+      <TurnActions joined={!!row}>
+        {reviewAction}
+        <CopyTextButton text={answer.text} />
+      </TurnActions>
+    ) : tailResult && tailText !== undefined ? (
       <ResultActions
         projection={projection}
         result={tailResult}
         reviewAction={reviewAction}
         text={tailText}
         sessionId={sessionId}
-        joined={joined}
+        joined={!!row}
       />
+    ) : kept !== null || reviewAction ? (
+      <TurnActions joined={!!row}>
+        {reviewAction}
+        {kept !== null ? <CopyTextButton text={kept} /> : null}
+        {kept !== null && preservedTurn?.artifactVersionId && preservedTurn.answer === kept ? (
+          <BranchDraftAction
+            sessionId={sessionId}
+            anchor={{
+              kind: 'answer',
+              runId,
+              artifactVersionId: preservedTurn.artifactVersionId,
+            }}
+          />
+        ) : null}
+      </TurnActions>
     ) : null;
+    const tail =
+      row && actions && !receipt && !tailValues.length ? null : (
+        <RunTail values={tailValues}>
+          {receipt ? (
+            <span
+              role="note"
+              data-testid="question-receipt"
+              title={receipt.full}
+              className="@container/receipt min-w-0 grow basis-48 truncate"
+            >
+              <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
+              <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
+                {receipt.compact}
+              </span>
+            </span>
+          ) : null}
+          {row ? null : actions}
+        </RunTail>
+      );
     // The head names the answering role and the run's state: a reason saying only that this
     // role failed, or that the run was cancelled, would say it again.
     const code = projection.statusReason;
@@ -977,56 +1041,7 @@ export function RunMessage({
         }
         tail={
           // What waits on the person comes right under the last step; no line is held between them.
-          working && interactions.length ? null : joined && compact ? (
-            compact.render(resultActions)
-          ) : (
-            <>
-              <RunTail values={tailValues}>
-                {/* The answer's actions keep their place whatever the line holds after them. */}
-                {answer ? (
-                  <TurnActions>
-                    <CopyTextButton text={answer.text} />
-                    {reviewAction}
-                  </TurnActions>
-                ) : resultActions ? (
-                  resultActions
-                ) : kept !== null ? (
-                  <TurnActions>
-                    <CopyTextButton text={kept} />
-                    {reviewAction}
-                    {sessionId &&
-                    preservedTurn?.artifactVersionId &&
-                    preservedTurn.answer === kept ? (
-                      <BranchDraftAction
-                        sessionId={sessionId}
-                        anchor={{
-                          kind: 'answer',
-                          runId,
-                          artifactVersionId: preservedTurn.artifactVersionId,
-                        }}
-                      />
-                    ) : null}
-                  </TurnActions>
-                ) : reviewAction ? (
-                  <TurnActions>{reviewAction}</TurnActions>
-                ) : null}
-                {receipt ? (
-                  <span
-                    role="note"
-                    data-testid="question-receipt"
-                    title={receipt.full}
-                    className="@container/receipt min-w-0 grow basis-48 truncate"
-                  >
-                    <span className="@max-[30rem]/receipt:sr-only">{receipt.full}</span>
-                    <span aria-hidden="true" className="@min-[30rem]/receipt:hidden">
-                      {receipt.compact}
-                    </span>
-                  </span>
-                ) : null}
-              </RunTail>
-              {compact?.render()}
-            </>
-          )
+          working && interactions.length ? null : withResult(tail, actions, !!summary)
         }
       >
         {[
@@ -1341,7 +1356,8 @@ function ReplyText({
   runId,
   modelCallId,
   text,
-  excerpt,
+  preview,
+  foldVersion,
   answer = false,
   children,
   ...props
@@ -1351,20 +1367,31 @@ function ReplyText({
   runId: string;
   modelCallId: string | null;
   text: string;
-  excerpt?: string | null;
+  preview?: ReturnType<typeof editPreview>;
+  foldVersion?: string | null;
   answer?: boolean;
   children?: ReactNode;
 }) {
   useReviewed(answer);
+  const foldable = !!preview;
+  const remember = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (node && foldVersion && wasFoldable(runId, foldVersion) !== foldable)
+        rememberFoldable(runId, foldVersion, foldable);
+    },
+    [runId, foldVersion, foldable],
+  );
+  const excerpt = preview && preview.text !== text.trim() ? preview : null;
   const t = useTranslations('BriefChat');
   const id = useId();
   const [expanded, setExpanded] = useRemembered(
     excerpt ? `corral:chat-answer:v1:${runId}:${modelCallId ?? 'final'}` : null,
     false,
   );
-  const body = <SafeMarkdown text={excerpt && !expanded ? excerpt : text} size="chat" />;
+  const hidden = !expanded && excerpt?.hiddenSentences;
+  const body = <SafeMarkdown text={excerpt && !expanded ? excerpt.text : text} size="chat" />;
   return (
-    <div {...props} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+    <div {...props} ref={remember} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
       <div id={id}>
         {modelCallId ? (
           <ReplyBody runId={runId} modelCallId={modelCallId}>
@@ -1375,16 +1402,20 @@ function ReplyText({
         )}
       </div>
       {excerpt ? (
-        <TextAction
-          data-expand-answer=""
-          aria-expanded={expanded}
-          aria-controls={id}
-          className={touchTarget}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {t('original')}
-          <DisclosureChevron open={expanded} size={12} />
-        </TextAction>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-caption text-muted-foreground">
+          <TextAction
+            data-expand-answer=""
+            aria-expanded={expanded}
+            aria-controls={id}
+            aria-describedby={hidden ? `${id}-more` : undefined}
+            className={touchTarget}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {t('original')}
+            <DisclosureChevron open={expanded} size={12} />
+          </TextAction>
+          {hidden ? <span id={`${id}-more`}>{t('more', { count: hidden })}</span> : null}
+        </div>
       ) : null}
       {children}
     </div>
@@ -1445,8 +1476,8 @@ function ResultActions({
   const { location, search } = resultLink(projection, sessionId);
   return (
     <TurnActions joined={joined}>
-      {text !== undefined ? <CopyTextButton text={text} /> : null}
       {reviewAction}
+      {text !== undefined ? <CopyTextButton text={text} /> : null}
       {sessionId &&
       TERMINAL_RUN_STATUSES.has(projection.status) &&
       projection.output?.artifactVersionIds.includes(result.artifactVersionId) ? (

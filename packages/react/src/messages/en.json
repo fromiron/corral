@@ -2249,7 +2249,8 @@
     "screens": "View Brief · Screen comparison",
     "files": "{count, plural, one {# changed file} other {# changed files}}",
     "history": "Run history",
-    "original": "Full answer"
+    "original": "Full answer",
+    "more": "{count, plural, one {# more sentence} other {# more sentences}}"
   },
   "RunResult": {
     "readFailed": "The result could not be read.",

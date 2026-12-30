@@ -452,7 +452,7 @@ export const RunCard = memo(function RunCard({
   endActions?: (continuable: boolean) => ReactNode;
   readWithin?: readonly RunInstruction[] | undefined;
 }) {
-  const { harnesses, transport, live } = useServices();
+  const { harnesses, transport, live, workspaces } = useServices();
   const t = useTranslations('Sessions');
   const ended = TERMINAL_RUN_STATUSES.has(run.status);
   const revised = runs.some((item) => item.requestId === run.requestId && item.round > run.round);
@@ -488,10 +488,18 @@ export const RunCard = memo(function RunCard({
     !revised &&
     ['failed', 'cancelled', 'interrupted'].includes(run.status);
   const { bundle } = result;
-  const edit =
+  const candidate =
     revised || review.answer || readWithin?.length
       ? null
       : chatEdit(entry, run, current.work, bundle);
+  const edit = candidate === 'checking' ? null : candidate;
+  const hasResultRow = !!(outcome || (bundle && workspaces?.runResultBundle));
+  const fallback =
+    candidate === 'checking'
+      ? 'keep'
+      : run.work?.phase === 'checking' || (bundle && (!run.work || current.work))
+        ? 'full'
+        : null;
   const resultRow = (checks: EditChecks | null = null, answerActions?: ReactNode) =>
     ended && sessionId ? (
       <RunResult
@@ -536,12 +544,16 @@ export const RunCard = memo(function RunCard({
         live={!ended}
         listedPresence={runPresence(run, [], [])}
         changesBelow={countsChangedFiles(result)}
-        compactResult={
-          edit && bundle
+        resultRow={
+          hasResultRow
             ? (selection) => {
-                const checks = editChecks(bundle, entry, current.work, selection);
+                const checks =
+                  edit && bundle ? editChecks(bundle, entry, current.work, selection) : null;
                 return {
-                  canFold: checks.state === 'pass' || checks.state === 'unconfigured',
+                  fold:
+                    checks?.state === 'pass' || checks?.state === 'unconfigured'
+                      ? 'allow'
+                      : fallback,
                   render: (actions) => resultRow(checks, actions),
                 };
               }
@@ -573,7 +585,7 @@ export const RunCard = memo(function RunCard({
         answer={review.answer}
       />
       {review.reviewPanel}
-      {edit ? null : resultRow()}
+      {hasResultRow ? null : resultRow()}
     </section>
   );
 });

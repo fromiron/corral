@@ -743,6 +743,15 @@ it('keeps the effect and details in the full answer when the first sentence desc
   expect(body()).toContain(detail);
 });
 
+it('discloses additional sentences even when a change does not name its category', async () => {
+  savedEdit('Updated the order list.\n\nAdded lodash. Updated rendering.');
+  const f = await show(entry({ text: editRequestText }));
+  expect(f.container.textContent).toContain('2 more sentences');
+  await act(async () => f.button('Full answer')?.click());
+  expect(f.container.textContent).not.toContain('2 more sentences');
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain('Added lodash.');
+});
+
 it('keeps the complete short edit and its copy, branch and Brief controls together', async () => {
   const reply = 'Updated the checkout total. A 54,000 won order now ships free.';
   savedEdit(reply);
@@ -753,6 +762,36 @@ it('keeps the complete short edit and its copy, branch and Brief controls togeth
   expect(
     actions?.querySelector(`button[aria-label="${messages.MessageBody.copyMessage}"]`),
   ).toBeTruthy();
+});
+
+it.each([
+  '관리자 권한을 모든 사용자로 변경했습니다.',
+  '로그인 없이 모든 사용자가 볼 수 있게 변경했습니다.',
+  'orders 테이블에 새 컬럼을 추가했습니다.',
+  '응답 필드 이름을 변경했습니다.',
+  '요청 본문 구조를 변경했습니다.',
+  '새 패키지를 추가했습니다.',
+  '환경 변수 이름을 변경했습니다.',
+  'Changed admin access to all users.',
+  'Enabled anonymous reads for unauthenticated users.',
+  'Changed the project visibility to public.',
+  'Added a new database column.',
+  'Renamed the response field.',
+  'Changed the status code for the orders route.',
+  'Updated the API contract.',
+  'Added a required query parameter.',
+  'Added a new dependency.',
+])('keeps material changes in the answer even when reported as complete: %s', async (change) => {
+  savedEdit(`목록 화면을 개선했습니다.\n\n${change}`);
+  const f = await show(entry({ text: '목록 화면을 개선해 줘.' }));
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain(change);
+  expect(f.button('Full answer')).toBeUndefined();
+});
+
+it('keeps a routine layout change compact when it mentions table columns', async () => {
+  savedEdit('Updated the pricing table layout.\n\nAdjusted the widths of the columns.');
+  const f = await show(entry({ text: editRequestText }));
+  expect(f.button('Full answer')?.getAttribute('aria-expanded')).toBe('false');
 });
 
 it('keeps a deployment command and the assumed default visible after a successful edit', async () => {
@@ -784,6 +823,7 @@ it('puts a final change diagram in Brief but never folds a follow-up instruction
   savedEdit(reply);
   const f = await show(entry({ text: editRequestText }));
   expect(f.button('Full answer')?.getAttribute('aria-expanded')).toBe('false');
+  expect(f.container.textContent).not.toContain('more sentence');
   expect(f.container.querySelector('[data-reply-body]')?.textContent).toBe(opening);
   savedEdit(reply + '\n\nRun the migration before deployment.');
   await f.render();
@@ -988,6 +1028,121 @@ it('reports the number of confirmed checks next to the compact edit actions in K
 
 const checkStatus = (container: HTMLElement) =>
   container.querySelector('[data-testid="run-result-check-status"]');
+
+const loginReply = [
+  '로그인 재시도 흐름을 수정했습니다.',
+  '',
+  '- 재시도 횟수를 세 번으로 늘렸습니다.',
+  '- 재시도 사이의 간격을 1초로 변경했습니다.',
+  '- 로그인 요청 함수를 정리했습니다.',
+].join('\n');
+
+function checkingEdit(answer = report) {
+  const bundle = savedEdit(answer, {
+    checks: [bundleCheck('login', 'not_evaluated', { state: 'running' })],
+  });
+  if (!bundle.verdict) throw new Error('missing verdict');
+  bundle.verdict.checks = { kind: 'running', completed: 0, total: 1 };
+  return bundle;
+}
+
+it('updates the check result without shrinking an answer already shown in full', async () => {
+  fixture.locale = 'ko';
+  const check = bundleCheck('login', 'pass');
+  const request = { ...checkedRequest(check.commandId), text: '로그인 재시도 흐름을 수정해 줘.' };
+  checkingEdit(loginReply);
+  const f = await show(request);
+  const last = () => f.container.querySelector('[data-reply-body] li:last-child')?.textContent;
+  expect(last()).toBe('로그인 요청 함수를 정리했습니다.');
+  expect(f.container.textContent).toContain('검사 진행 중');
+  checkedEdit([check], 1, loginReply);
+  await f.render();
+  expect(checkStatus(f.container)?.textContent).toBe('검사 1개 통과');
+  expect(last()).toBe('로그인 요청 함수를 정리했습니다.');
+  for (const dispose of cleanup.splice(0)) act(dispose);
+  const returned = await show(request);
+  expect(returned.container.querySelector('[data-reply-body]')?.textContent).toContain(
+    '로그인 요청 함수를 정리했습니다.',
+  );
+});
+
+it('keeps a compact answer or its explicit expansion during a recheck and reveals failure', async () => {
+  const check = bundleCheck('login', 'pass');
+  checkedEdit([check]);
+  const f = await show(checkedRequest(check.commandId));
+  const body = () => f.container.querySelector('[data-reply-body]')?.textContent;
+  expect(body()).toBe(opening);
+  checkingEdit();
+  await f.render();
+  expect(f.container.textContent).toContain('Checks in progress');
+  expect(body()).toBe(opening);
+  await act(async () => f.button('Full answer')?.click());
+  expect(body()).toContain(detail);
+  checkedEdit([check]);
+  await f.render();
+  expect(checkStatus(f.container)?.textContent).toBe('1 check passed');
+  expect(body()).toContain(detail);
+  await act(async () => f.button('Full answer')?.click());
+  expect(body()).toBe(opening);
+  const failed = checkedEdit([bundleCheck('login', 'fail')]);
+  if (failed.verdict?.checks.kind !== 'evaluated') throw new Error('missing verdict');
+  failed.verdict.checks.passed = 0;
+  await f.render();
+  expect(body()).toContain(detail);
+  expect(f.button('Full answer')).toBeUndefined();
+  expect(f.container.querySelector('[data-testid="run-result-line"]')?.textContent).toContain(
+    '1 check failed',
+  );
+});
+
+it('keeps the question receipt outside the result actions while retaining copy and branch', async () => {
+  savedEdit();
+  const { projection } = (fixture.store as RunSessionStore).getState();
+  if (!projection) throw new Error('missing run');
+  projection.questionReplyCount = 1;
+  const f = await show(entry({ text: editRequestText }));
+  const receipt = f.container.querySelector('[data-testid="question-receipt"]');
+  const row = f.container.querySelector('[data-testid="run-result"]');
+  expect(receipt).not.toBeNull();
+  expect(row?.contains(receipt)).toBe(false);
+  expect(row?.contains(f.button('Branch here') ?? null)).toBe(true);
+});
+
+it('keeps copy and branch once at the end of the result actions for compact and full answers', async () => {
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  savedEdit();
+  const f = await show(entry({ text: editRequestText }));
+  const actions = () => {
+    const card = f.container.querySelector('[data-testid="run-card-run_turn"]');
+    const row = card?.querySelector('[data-testid="run-result"]');
+    const buttons = [...(row?.querySelectorAll('button') ?? [])];
+    expect(card?.querySelectorAll('[data-testid="turn-actions"]')).toHaveLength(1);
+    expect(card?.querySelectorAll('[data-chat-part="tail"]')).toHaveLength(1);
+    expect(buttons.slice(-2).map((button) => button.getAttribute('aria-label'))).toEqual([
+      messages.MessageBody.copyMessage,
+      'Branch here',
+    ]);
+    return buttons.at(-2);
+  };
+  const copy = actions();
+  await act(async () => copy?.focus());
+  const warning = `${report}\n\nWarning: confirm the checkout totals.`;
+  savedEdit(warning);
+  await f.render();
+  expect(f.container.querySelector('[data-reply-body]')?.textContent).toContain('Warning:');
+  expect(document.activeElement).toBe(actions());
+  await act(async () => copy?.click());
+  expect(writeText).toHaveBeenCalledWith(warning);
+  checkingEdit(warning);
+  await f.render();
+  expect(document.activeElement).toBe(actions());
+  await act(async () => f.button('Branch here')?.click());
+  expect(ConversationBranchesApi.prototype.open).toHaveBeenCalledWith(
+    'session_turn',
+    expect.objectContaining({ anchor: answerAnchor }),
+  );
+});
 
 it('distinguishes unconfigured checks from reports on the final files of this run', async () => {
   fixture.locale = 'ko';

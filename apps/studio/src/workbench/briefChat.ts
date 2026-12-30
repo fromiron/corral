@@ -106,15 +106,12 @@ function needsAttention(bundle: RunResultBundle) {
     verdict.nextAction !== 'review_changes' ||
     verdict.unresolvedToolFailures ||
     verdict.usageCompleteness === 'partial_unreported' ||
-    verdict.checks.kind === 'running' ||
     (verdict.checks.kind === 'evaluated' &&
       verdict.checks.passed !== verdict.checks.evaluatedTotal) ||
     coverage.fail ||
     coverage.unconfirmed.length ||
     coverage.advised.length ||
     coverage.earlier.length ||
-    bundle.checkQueue.some((item) => item.state !== 'skipped') ||
-    bundle.checks.some((row) => row.state === 'running' || row.state === 'queued') ||
     criteria.reviewPending ||
     (criteria.latestVerdict && criteria.latestVerdict !== 'pass') ||
     bundle.proposals.some((proposal) => proposal.state === 'pending') ||
@@ -123,7 +120,6 @@ function needsAttention(bundle: RunResultBundle) {
       (command) => command.outcome !== 'exited' || command.exitCode !== 0,
     ) ||
     bundle.integrations.some((item) => item.state !== 'applied' || item.revert) ||
-    sessionReview?.check?.state === 'running' ||
     Object.values(reviewNeeds(sessionReview)).some(Boolean)
   );
 }
@@ -133,7 +129,7 @@ export function chatEdit(
   run: RunSummary,
   work: WorkRequest | null,
   bundle: RunResultBundle | null,
-): ChatEdit | null {
+): ChatEdit | 'checking' | null {
   if (
     run.status !== 'succeeded' ||
     run.aside ||
@@ -164,6 +160,13 @@ export function chatEdit(
     return null;
   const request = editRequest(entry, run, work);
   if (!request) return null;
+  if (
+    bundle.verdict.checks.kind === 'running' ||
+    bundle.checkQueue.some((item) => item.state !== 'skipped') ||
+    bundle.checks.some((row) => row.state === 'running' || row.state === 'queued') ||
+    bundle.sessionReview?.check?.state === 'running'
+  )
+    return 'checking';
   const [file] = changes.files;
   return file &&
     changes.files.length === 1 &&

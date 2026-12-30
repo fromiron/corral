@@ -326,6 +326,17 @@ it('keeps the change and effect from a short final list and drops sensitive or i
   expect(
     await explain('Updated the retry delay.\nSlow connections get another second to respond.'),
   ).toBe('Updated the retry delay. Slow connections get another second to respond.');
+  expect(
+    await explain('목록 화면을 개선했습니다.\n\n관리자 권한을 모든 사용자로 변경했습니다.'),
+  ).toBe('목록 화면을 개선했습니다. 관리자 권한을 모든 사용자로 변경했습니다.');
+  expect(await explain('Updated the order list.\n\nAdded a new database column.')).toBe(
+    'Updated the order list. Added a new database column.',
+  );
+  expect(
+    await explain(
+      '목록 화면을 개선했습니다.\n\n- 간격을 조정했습니다.\n- 관리자 권한을 모든 사용자로 변경했습니다.',
+    ),
+  ).toBe('목록 화면을 개선했습니다. 관리자 권한을 모든 사용자로 변경했습니다.');
   for (const message of [
     'Fixed the login error. Users no longer lose their session.',
     '배송비 계산 오류를 수정했습니다. 5만 원 이상이면 배송비가 붙지 않습니다.',

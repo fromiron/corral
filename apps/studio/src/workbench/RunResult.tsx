@@ -224,6 +224,11 @@ export function RunResult({
     setSeen(true);
     setOpen((value) => !value);
   };
+  const answerButtons = answerActions ? (
+    <SizeScope key="answer" size="compact">
+      {answerActions}
+    </SizeScope>
+  ) : null;
   if (!workspaces?.runResultBundle || !bundle) {
     const failure =
       workspaces?.runResultBundle && result.failed ? (
@@ -257,7 +262,10 @@ export function RunResult({
                 <OutcomeWords outcome={outcome} />
               </span>
             )}
-            <div className={ROW_ACTIONS}>{outcome.actions}</div>
+            <div className={ROW_ACTIONS}>
+              {outcome.actions}
+              {answerButtons}
+            </div>
           </div>
           {outcome.details ? (
             <Collapse id={id} open={open} hideWhenClosed {...FOLD}>
@@ -407,11 +415,7 @@ export function RunResult({
       className={compact || (quietInterruption && !outcome) ? cn(QUIET_ROW, 'pb-2') : OUTCOME_CARD}
     >
       {compact ? (
-        <div
-          data-chat-part={answerActions ? 'tail' : undefined}
-          aria-live="off"
-          className="flex min-w-0 flex-wrap items-center gap-1"
-        >
+        <div aria-live="off" className="flex min-w-0 flex-wrap items-center gap-1">
           {edit === 'typo' ? null : briefAction}
           <Button
             size="row-compact"
@@ -448,7 +452,9 @@ export function RunResult({
               <DisclosureChevron open={open} size={12} />
             </Button>
           </Tooltip>
-          {answerActions ? <SizeScope size="compact">{answerActions}</SizeScope> : null}
+          <div key="actions" className="contents">
+            {answerButtons}
+          </div>
         </div>
       ) : (
         <div className={ROW_LINE}>
@@ -468,7 +474,7 @@ export function RunResult({
             ) : null}
             <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
           </TextAction>
-          <div className={ROW_ACTIONS}>
+          <div key="actions" className={ROW_ACTIONS}>
             {coverage.earlier.length &&
             workspaces.changesSinceCheck &&
             bundle.changes.kind === 'snapshot' ? (
@@ -521,6 +527,7 @@ export function RunResult({
               </Button>
             ) : null}
             {outcome?.actions}
+            {answerButtons}
           </div>
         </div>
       )}

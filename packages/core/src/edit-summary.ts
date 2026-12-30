@@ -16,6 +16,17 @@ const keepFullAnswer = [
   /\b(?:env(?:ironment)? (?:var\w*|settings?)|config(?:uration)?|settings?|migrat\w*|incompatible|backwards? compatib\w*)\b|\.env\b|환경\s*변수|설정\s*(?:파일|키|값)|설정(?:을|이)?\s*(?:변경|수정|제거|삭제|바꿨)|마이그레이션|호환성/iu,
   /(?:^|[.!。！]\s+)(?:run|install|restart|rebuild|deploy|set|export|enable|disable|update|check|apply|execute)\s/imu,
 ];
+const materialChanges = [
+  /\b(?:access|permissions?|privileges?|roles?|admin(?:istrator)?s?|auth(?:entication|ori[sz]ation)?|unauthenticated|anonymous|rbac|acl|public|private|everyone|all users)\b/iu,
+  /권한|관리자|접근|인증|역할|공개\s*범위|전체\s*공개|비공개|모든\s*사용자|누구나|로그인\s*없이|비로그인|익명|(?:^|\s)인가(?:\s|를|가)/u,
+  /\b(?:databases?|db|schemas?|(?:primary|foreign) keys?|(?:added|renamed|removed|dropped) (?:\w+ ){0,4}(?:tables?|columns?))\b/iu,
+  /데이터베이스|스키마|(?:기본|외래)\s*키|(?:테이블|컬럼|칼럼)(?:을|를|의)?\s*(?:추가|제거|삭제|이름|타입|자료형)|테이블에/u,
+  /\b(?:apis?|endpoints?|contracts?|payloads?|parameters?|status codes?|(?:request|return|response|json)\s+(?:fields?|headers?|types?|formats?|body|values?|keys?|schema|structure))\b/iu,
+  /엔드포인트|계약|페이로드|파라미터|매개\s*변수|상태\s*코드|(?:요청|응답|반환)\s*(?:필드|키|헤더|본문|형식|구조|타입|값|코드)/u,
+  /\b(?:packages?(?!\/)|(?:dev|peer)?dependenc(?:y|ies)|librar(?:y|ies)|lockfiles?)\b|패키지|의존성|종속성|라이브러리/iu,
+];
+const materialChange = (text: string) => materialChanges.some((rule) => rule.test(text));
+
 const changedEnglish =
   /(?:fixed|changed|updated|edited|corrected|implemented|replaced|added|created|built|wrote|renamed|refactored|improved|optimi[sz]ed|moved|merged|redesigned|rewrote|adjusted|increased|decreased|reduced|raised|lowered|shortened|extended|prevented|enabled|disabled|restored|resolved|applied|patched|cleared)/;
 const changedKorean =
@@ -48,7 +59,8 @@ const finished = [
 const instruction =
   /[,:;`|<>_]|\b(?:you|your|run|deploy|install|restart|rebuild|so|then|before|after|once|when|if|until|unless)\b|하면|배포|다음에|전에|뒤에|후에/iu;
 
-function finishedChanges(text: string, sentences: Intl.Segmenter) {
+function countFinishedSentences(text: string, sentences: Intl.Segmenter) {
+  let count = 0;
   for (const line of text.split(/\r?\n/u)) {
     const trimmed = line.trim();
     if (!trimmed || changeHeading.test(trimmed)) continue;
@@ -60,10 +72,11 @@ function finishedChanges(text: string, sentences: Intl.Segmenter) {
         instruction.test(sentence) ||
         !finished.some((rule) => rule.test(sentence))
       )
-        return false;
+        return null;
+      count++;
     }
   }
-  return true;
+  return count;
 }
 
 function proseBeforeFinalDiagram(text: string) {
@@ -87,11 +100,19 @@ function proseBeforeFinalDiagram(text: string) {
 }
 
 function briefOpening(text: string) {
-  const lines = text
+  const [first = '', ...rest] = text
     .replace(/^#{1,4}\s+(?:changes?|summary|what changed|변경 사항|변경 내용|요약)\s*\r?\n/iu, '')
-    .split(/\r?\n/u, 2)
+    .split(/\r?\n/u)
     .map((line) => line.trim().replace(/^(?:[-+*]|\d+[.)])\s+/u, ''));
-  const [first = '', second] = lines;
+  const [next, afterBreak] = rest;
+  let second = next || (afterBreak && concreteChange(afterBreak) ? afterBreak : null);
+  for (const line of rest) {
+    if (block.test(line)) break;
+    if (complete.test(line) && materialChange(line) && concreteChange(line)) {
+      second = line;
+      break;
+    }
+  }
   return second && complete.test(first) && complete.test(second) && !block.test(second)
     ? `${first} ${second}`
     : first;
@@ -108,10 +129,15 @@ function withoutResolvedIssues(source: string) {
 }
 
 export function editSummary(text: string, surface: 'chat' | 'brief' = 'chat'): string | null {
+  return editPreview(text, surface)?.text ?? null;
+}
+
+export function editPreview(text: string, surface: 'chat' | 'brief' = 'chat') {
   const source = text.trim();
   if (!source || source.length > 16384 || typeof Intl.Segmenter !== 'function') return null;
   const caution = surface === 'brief' ? withoutResolvedIssues(source) : source;
   if (keepFullAnswer.some((rule) => rule.test(caution))) return null;
+  if (surface === 'chat' && materialChange(source)) return null;
   const first = surface === 'brief' ? briefOpening(source) : (source.split(/\r?\n/u, 1)[0] ?? '');
   if (block.test(first)) return null;
   let excerpt = '';
@@ -126,16 +152,17 @@ export function editSummary(text: string, surface: 'chat' | 'brief' = 'chat'): s
   }
   const summary = excerpt.trim();
   if (!summary || !complete.test(summary)) return null;
-  if (surface === 'brief') return summary;
+  if (surface === 'brief') return { text: summary, hiddenSentences: 0 };
   const prose = (source.includes('corral-visual') && proseBeforeFinalDiagram(source)) || source;
-  if (finishedChanges(prose.slice(excerpt.length), sentences)) return summary;
+  const hiddenSentences = countFinishedSentences(prose.slice(excerpt.length), sentences);
+  if (hiddenSentences !== null) return { text: summary, hiddenSentences };
   if (
     prose.length <= 260 &&
     complete.test(prose) &&
     prose.split(/\r?\n/u).every((line) => !block.test(line.trim())) &&
     [...sentences.segment(prose)].filter(({ segment }) => segment.trim()).length <= 2
   )
-    return prose;
+    return { text: prose, hiddenSentences: 0 };
   return null;
 }
 

@@ -2249,7 +2249,8 @@
     "screens": "브리프 보기 · 화면 비교",
     "files": "변경 파일 {count, number}",
     "history": "실행 기록",
-    "original": "답변 원문"
+    "original": "답변 원문",
+    "more": "{count, number}문장 더 있음"
   },
   "RunResult": {
     "readFailed": "결과를 읽지 못했습니다.",
