@@ -376,12 +376,15 @@ function Chapter({
   shared: Shared;
 }) {
   const t = useTranslations('BriefChange');
-  const recorded = (file?: string) => (
+  const recorded = (file?: string, source?: Parameters<BriefFileLink>[1]) => (
     <Link
       to="/sessions/$sessionId"
       params={{ sessionId }}
       search={reviewSessionSearch({ scope: 'run', runId, ...(file ? { file } : {}) })}
-      state={reviewOpeningState(runId)}
+      state={reviewOpeningState(
+        runId,
+        file && source ? { path: file, line: source.line, side: source.side } : undefined,
+      )}
     />
   );
   const standing = [

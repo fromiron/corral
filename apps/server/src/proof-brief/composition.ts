@@ -6,6 +6,7 @@ import type {
   BriefValueRow,
   FileChangeView,
 } from '@corral/client';
+import { hasBriefEvidence } from '@corral/client';
 import type {
   BriefPlan,
   BriefPlanBlock,
@@ -136,6 +137,21 @@ function screenGap(
   };
 }
 
+function codeExcerpt(path: string, diff: Diff, line: number | undefined, side: 'base' | 'head') {
+  if (!line) return excerpt(path, diff);
+  let nearest: number | undefined;
+  for (const range of diff.ranges) {
+    const count = side === 'base' ? range.removed : range.added;
+    if (!count) continue;
+    const start = range[side];
+    const candidate = Math.min(Math.max(line, start), start + count - 1);
+    if (nearest === undefined || Math.abs(candidate - line) < Math.abs(nearest - line))
+      nearest = candidate;
+    if (nearest === line) break;
+  }
+  return (nearest && excerpt(path, diff, { line: nearest, side })) || excerpt(path, diff);
+}
+
 async function resolvePart(
   block: BriefPlanBlock,
   fallback: BriefPlanBlock | undefined,
@@ -155,8 +171,7 @@ async function resolvePart(
     case 'code': {
       const { path, line, side = 'head' } = block;
       const diff = await evidence.diff(path);
-      const at = line ? { line, side } : undefined;
-      return { ...base, kind: 'code', path, excerpt: diff && excerpt(path, diff, at) };
+      return { ...base, kind: 'code', path, excerpt: diff && codeExcerpt(path, diff, line, side) };
     }
     case 'diagram': {
       const { nodes, edges, fileBindings = [], view = 'flow' } = block;
@@ -246,7 +261,7 @@ export async function resolveBrief(
 export async function leadPart({ sections }: BriefPlan, evidence: BriefEvidence) {
   for (const section of sections) {
     const { cells } = await resolveSection(section, evidence);
-    const lead = cells.find(({ part }) => part.kind !== 'text');
+    const lead = cells.find(({ part }) => hasBriefEvidence(part));
     if (lead) return lead.part;
   }
 }

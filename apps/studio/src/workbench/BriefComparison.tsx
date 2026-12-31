@@ -1,4 +1,4 @@
-import type { BriefPresentation, FileChangeView } from '@corral/client';
+import { type BriefPresentation, type FileChangeView, hasBriefEvidence } from '@corral/client';
 import type { ProofBriefView } from '@corral/contracts';
 import {
   AnswerHostContext,
@@ -66,11 +66,15 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
   const composition = presentation?.composition;
   const composed = !!(composition || presentation?.chapters);
   const primary = composed ? 'composition' : captured ? 'visual' : comparison;
-  const supporting = composed
+  const illustrated = composition
+    ? composition.sections.some(({ cells }) => cells.some(({ part }) => hasBriefEvidence(part)))
+    : presentation?.chapters?.some(({ part }) => part && hasBriefEvidence(part));
+  const showVisual = captured && !illustrated;
+  const supporting = illustrated
     ? null
-    : captured && brief.autoCapture?.status === 'completed'
-      ? comparison
-      : primary;
+    : showVisual && brief.autoCapture?.status !== 'completed'
+      ? 'visual'
+      : comparison;
   const block = supporting === 'extra' ? (diagram ?? measurement) : undefined;
   const paired =
     supporting === 'visual' &&
@@ -120,6 +124,7 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     (composed || !!heading || context?.totalFiles === 1);
   return {
     screens,
+    showVisual,
     supporting,
     primary,
     block,
@@ -485,7 +490,7 @@ export function BriefComparison({
         </div>
       ) : null}
       {primary === 'composition' ? composed : null}
-      {primary === 'visual' ? (
+      {focus.showVisual ? (
         <>
           {visual}
           {captureNotice}
@@ -513,7 +518,7 @@ export function BriefComparison({
       ) : hasChanges && !heading && !primary ? (
         <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
       ) : null}
-      {primary === 'visual' ? null : captureNotice}
+      {focus.showVisual ? null : captureNotice}
       {extra.length || sampled ? (
         <div className="flex flex-col items-start gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">

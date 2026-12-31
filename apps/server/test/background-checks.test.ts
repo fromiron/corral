@@ -3146,6 +3146,79 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   expect(combined?.chapters?.[1]).not.toHaveProperty('part');
 });
 
+it('skips a missing screen and unconfirmed values when picking a chapter example', async () => {
+  enableScreenProposals();
+  const s = await setup({ 'index.html': 'before', 'limit.ts': 'const limit = 6;\n' });
+  await s.finishRun({ 'readme.txt': 'Release' });
+  const missed = await reportedRun(
+    s,
+    { 'index.html': 'after' },
+    {
+      screens: [openCoupon],
+      brief: {
+        title: 'Coupon dialog',
+        sections: [
+          {
+            blocks: [
+              { id: 'modal', kind: 'screen', screen: 1, fallback: 'words' },
+              { id: 'words', kind: 'text', text: 'Apply coupons at checkout.' },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  await captureEnded(s, missed, 'skipped');
+  expect.soft((await readBrief(s))?.chapters).toBeUndefined();
+  const run = await reportedRun(
+    s,
+    { 'limit.ts': 'const limit = 9;\n' },
+    {
+      brief: {
+        title: 'Raised limit',
+        sections: [
+          {
+            blocks: [
+              {
+                id: 'limit',
+                kind: 'values',
+                rows: [{ label: 'Limit', before: '6', after: '8', path: 'limit.ts' }],
+              },
+            ],
+          },
+          { blocks: [{ id: 'actual', kind: 'code', path: 'limit.ts' }] },
+        ],
+      },
+    },
+  );
+  expect((await readBrief(s))?.chapters).toMatchObject([
+    { runId: run, part: { id: 'actual' } },
+    { runId: missed, title: 'Coupon dialog' },
+  ]);
+});
+
+it('shows the closest changed code when the proposed line names the enclosing function', async () => {
+  enableScreenProposals();
+  const source = (name: string, limit: number) =>
+    `const name = "${name}";\n\nexport function check(n) {\n  return n <= ${limit};\n}\n`;
+  const s = await setup({ 'limit.ts': source('old', 10) });
+  await reportedRun(
+    s,
+    { 'limit.ts': source('new', 20) },
+    {
+      brief: {
+        title: 'Raised limit',
+        sections: [{ blocks: [{ id: 'limit', kind: 'code', path: 'limit.ts', line: 3 }] }],
+      },
+    },
+  );
+  const result = await readBrief(s);
+  expect(result?.composition?.sections[0]?.cells[0]?.part).toMatchObject({
+    excerpt: { after: [{ line: 4, text: '  return n <= 20;' }] },
+  });
+  expect(result?.uncovered).toBeUndefined();
+});
+
 it('keeps diagram sources from the described run after an introductory section', async () => {
   enableScreenProposals();
   const s = await setup({ 'pay.ts': 'charge();\n' });

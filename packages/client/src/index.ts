@@ -2915,6 +2915,21 @@ export type BriefPart = Pick<
     | { kind: 'text'; text: string }
   );
 
+export function hasBriefEvidence(part: BriefPart): boolean {
+  switch (part.kind) {
+    case 'screen':
+      return part.fallback ? hasBriefEvidence(part.fallback) : part.pairs.length > 0;
+    case 'values':
+      return part.rows.some(({ source }) => !!source);
+    case 'code':
+      return !!part.excerpt;
+    case 'diagram':
+      return part.block.fileBindings.length > 0;
+    case 'text':
+      return false;
+  }
+}
+
 export interface BriefComposition {
   title: string;
   summary?: string;

@@ -518,6 +518,20 @@ export function ReviewContent({
     onSearch({ file });
   };
   const [jump, setJump] = useState<ComparisonJump | null>(null);
+  const [lastSource, setLastSource] = useState<NonNullable<typeof requested>['lineTarget']>();
+  if (lastSource !== requested?.lineTarget) {
+    setLastSource(requested?.lineTarget);
+    if (requested?.lineTarget) {
+      const { lineTarget, from, to } = requested;
+      setJump({
+        ...lineTarget,
+        from,
+        to,
+        at: lineTarget.side === 'base' ? -lineTarget.line : lineTarget.line,
+      });
+      setFromBrief({ readFor, file: lineTarget.path });
+    }
+  }
   const numbered = runs.toReversed().sort((a, b) => a.startedAt.localeCompare(b.startedAt));
   const runNumber = (runId: string) => numbered.findIndex((run) => run.runId === runId) + 1;
   const thisRun =
@@ -663,7 +677,8 @@ export function ReviewContent({
   );
 
   const fileNav = useRef<HTMLElement>(null);
-  const linked = fromBrief?.readFor === readFor && fromBrief.file === search.file;
+  const linked =
+    fromBrief?.readFor === readFor && fromBrief.file === search.file && (!requested || !!changes);
   const mountFiles = useCallback(
     (node: HTMLElement | null) => {
       fileNav.current = node;

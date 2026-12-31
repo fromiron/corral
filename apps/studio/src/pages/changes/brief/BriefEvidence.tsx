@@ -453,7 +453,7 @@ function BriefRows({
           {reading.needsPreview ? setupAction : reading.captureSetup}
         </div>
       )}
-      {visualEmpty || focus.primary === 'visual' ? null : (
+      {visualEmpty || focus.showVisual ? null : (
         <EvidenceRow
           name="visual"
           tone={staleCapture ? 'warn' : 'quiet'}

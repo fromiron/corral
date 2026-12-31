@@ -154,7 +154,7 @@ export function HistoricalBrief({
         files={brief.details?.files}
         fileLink={fileLink}
       />
-      {visual && focus.primary !== 'visual' ? (
+      {visual && !focus.showVisual ? (
         <SecondaryScreens
           screens={focus.screens}
           folded={focus.primary === 'composition' || focus.screens.secondary}

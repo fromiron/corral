@@ -3840,6 +3840,56 @@ describe('a brief the agent composed', () => {
   const placed = (container: HTMLElement) =>
     container.querySelector('[data-composition-item="panel"]');
 
+  it('shows the ordinary comparison alongside a plan without confirmed evidence', async () => {
+    const explain = (part: BriefPart, brief: Partial<ProofBriefView> = {}) => (
+      <ProofBrief
+        brief={withScreens(brief)}
+        presentation={{
+          ...base,
+          excerpts: [valueChange],
+          composition: {
+            title: 'Wait longer',
+            sections: [{ columns: 1, cells: [{ column: [0, 0], row: [0, 0], part }] }],
+          },
+        }}
+        imageUrl={imageUrl}
+      />
+    );
+    const words = { id: 'note', kind: 'text', text: 'Allow time for large orders.' } as const;
+    const { container, rerender } = await render(explain(words));
+    const comparison = () => container.querySelector('[data-testid="brief-comparison"]');
+    expect(textOf(comparison())).toContain(words.text);
+    expect.soft(textOf(comparison())).toContain('const timeout = 1500;');
+    const missed = {
+      id: 'panel',
+      kind: 'screen',
+      screen,
+      view: 'change',
+      pairs: [],
+      gap: { state: 'missed', reason: 'missing' },
+    } satisfies Screen;
+    await rerender(explain({ ...missed, fallback: words }));
+    expect(textOf(placed(container))).toContain('could not find the requested element');
+    expect.soft(textOf(comparison())).toContain('const timeout = 1500;');
+    await rerender(
+      explain({
+        ...missed,
+        fallback: {
+          id: 'change',
+          kind: 'code',
+          path: valueChange.path,
+          excerpt: valueChange,
+        },
+      }),
+    );
+    expect(textOf(comparison()).split('const timeout = 1500;')).toHaveLength(2);
+    await rerender(
+      explain(words, { visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }) }),
+    );
+    expect(comparison()?.querySelector('[data-testid="brief-visual"]')).toBeTruthy();
+    expect(container.querySelectorAll('[data-testid="brief-visual"]')).toHaveLength(1);
+  });
+
   it('fills a waiting place with its own capture and never with another screen', async () => {
     const running = { ...auto, runId: 'run_1', status: 'capturing' } as const;
     const other = pair({ route: '/home' });

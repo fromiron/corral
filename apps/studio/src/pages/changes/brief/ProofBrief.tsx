@@ -319,7 +319,7 @@ export function ProofBrief({
         }
         guide={guide}
       />
-      {visual && focus.primary !== 'visual' ? (
+      {visual && !focus.showVisual ? (
         <SecondaryScreens
           screens={focus.screens}
           folded={focus.primary === 'composition' || focus.screens.secondary}
