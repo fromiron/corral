@@ -11460,17 +11460,17 @@ export class Coordinator {
       if (!batches.some((batch) => !batch.stopped && batch.taskIds.includes(task.taskId)))
         delegation.pending.delete(task.taskId);
     }
-    const stopped = !run.interruptions?.size
-      ? []
-      : taskIds.flatMap((taskId) => {
-          const executionId = this.latestTaskExecution(run, taskId);
-          if (!executionId || !run.interruptions?.delete(executionId)) return [];
-          return [
-            { taskId, executionId, attemptNo: run.projection.executions[executionId]!.attemptNo },
-          ];
-        });
-    for (const child of stopped)
-      if (delegation.collected.has(child.taskId)) delegation.stopped.push(child);
+    const stopped: StoppedChild[] = [];
+    if (run.interruptions?.size) {
+      for (const taskId of taskIds) {
+        const id = this.latestTaskExecution(run, taskId);
+        const execution = id && run.projection.executions[id];
+        if (!execution || !run.interruptions.delete(execution.executionId)) continue;
+        const child = { taskId, executionId: execution.executionId, attemptNo: execution.attemptNo };
+        stopped.push(child);
+        if (delegation.collected.has(taskId)) delegation.stopped.push(child);
+      }
+    }
     for (const question of parentQuestions) delegation.deliveredQuestions.add(question.questionId);
     return {
       ok: true,

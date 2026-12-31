@@ -299,7 +299,7 @@ describe('approvals a run ends with', () => {
     await drain();
     const other = required(s.hosts[2]);
     const { modelCallId } = await other.prepareModelRequest();
-    await other.modelRequestDispatched!(modelCallId);
+    await required(other.modelRequestDispatched)(modelCallId);
     const childWait = await stall(s, child);
     const [approval] = pendingOf(s.projection());
     s.send(
@@ -313,7 +313,7 @@ describe('approvals a run ends with', () => {
       text: 'New evidence',
       usage: { inputTokens: 1, outputTokens: 2 },
     });
-    s.exits[2]!({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    required(s.exits[2])({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
     const collected = await parent.invokeTool({
       name: 'await_tasks',
       args: { taskIds: s.inputs.slice(1).map((input) => input.taskId) },
@@ -323,7 +323,7 @@ describe('approvals a run ends with', () => {
       result: { tasks: [{ status: 'cancelled' }, { status: 'completed' }] },
     });
     expect(pendingOf(s.projection())).toEqual([approval]);
-    s.exits[0]!(await finishReply(parent, 'One check completed.'));
+    required(s.exits[0])(await finishReply(parent, 'One check completed.'));
     await drain();
     const final = s.projection();
     expect(final.status).toBe('succeeded');
