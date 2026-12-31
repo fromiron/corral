@@ -31,56 +31,136 @@ export type BriefEvidence = {
   diff: ReadDiff;
 };
 
-const word = /[\p{L}\p{N}_]/u;
-function positions(line: string, value: string) {
-  const found: number[] = [];
-  for (let at = line.indexOf(value); at !== -1; at = line.indexOf(value, at + 1)) {
-    const left = line.slice(0, at);
-    const right = line.slice(at + value.length);
-    const joined =
-      (word.test(value[0] ?? '') && /[\p{L}\p{N}_]$/u.test(left)) ||
-      (word.test(value.at(-1) ?? '') && /^[\p{L}\p{N}_]/u.test(right)) ||
-      (/^\d/.test(value) && /(?:\d[.,]|(?:^|[^\p{L}\p{N}_)\]\s])\s*-)$/u.test(left)) ||
-      (/\d$/.test(value) && /^[.,]\d/.test(right));
-    if (!joined) found.push(at);
+const startsWord = /^[\p{L}\p{N}_]/u;
+const endsWord = /(?:\p{L}|\p{N}|_)$/u;
+
+function wholeValue(text: string, at: number, value: string) {
+  const left = text.slice(Math.max(0, at - 2), at);
+  const end = at + value.length;
+  const right = text.slice(end, end + 2);
+  if (startsWord.test(value) && endsWord.test(left)) return false;
+  if (endsWord.test(value) && startsWord.test(right)) return false;
+  if (/\d$/.test(value) && /^[.,]\d/.test(right)) return false;
+  if (/^\d/.test(value)) {
+    if (/\d[.,]$/.test(left)) return false;
+    if (left.endsWith('-')) {
+      let sign = at - 1;
+      while (sign && /\s/.test(text[sign - 1] ?? '')) sign--;
+      const operand = text.slice(Math.max(0, sign - 2), sign);
+      if (!endsWord.test(operand) && !operand.endsWith(')') && !operand.endsWith(']')) return false;
+    }
+  }
+  return true;
+}
+
+function valuePosition(text: string, value: string) {
+  for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + 1)) {
+    if (wholeValue(text, at, value)) return at;
+  }
+  return -1;
+}
+
+function replacement(old: string, next: string, before: string, after: string) {
+  const rest = old.length - before.length;
+  if (rest < 0 || rest !== next.length - after.length) return -1;
+  let prefix = 0;
+  while (prefix < rest && old[prefix] === next[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < rest && old[old.length - 1 - suffix] === next[next.length - 1 - suffix]) suffix++;
+  for (let at = rest - suffix; at <= prefix; at++) {
+    if (
+      old.startsWith(before, at) &&
+      next.startsWith(after, at) &&
+      wholeValue(old, at, before) &&
+      wholeValue(next, at, after)
+    )
+      return at;
+  }
+  return -1;
+}
+
+function uniqueContext(lines: string[], prefix: string, suffix: string) {
+  let found = false;
+  for (const line of lines) {
+    if (
+      line.length < prefix.length + suffix.length ||
+      !line.startsWith(prefix) ||
+      !line.endsWith(suffix)
+    )
+      continue;
+    if (found) return false;
+    found = true;
   }
   return found;
 }
 
-function replaced(old: string, next: string, before: string, after: string) {
-  return positions(old, before).some((at) => {
-    const prefix = old.slice(0, at);
-    const suffix = old.slice(at + before.length);
-    return positions(next, after).some((to) => {
-      if (next.slice(0, to) !== prefix) return false;
-      return word.test(prefix) || next.slice(to + after.length) === suffix;
-    });
-  });
+function sourceLine(text: string, line: number, side: 'base' | 'head', at: number, size: number) {
+  const budget = 240;
+  if (text.length <= budget) return { text, line, side };
+  const width = budget - 2;
+  let start = Math.max(0, Math.min(text.length - width, at - Math.floor((width - size) / 2)));
+  let end = start + width;
+  if (/[\uDC00-\uDFFF]/.test(text[start] ?? '')) start++;
+  if (/[\uD800-\uDBFF]/.test(text[end - 1] ?? '')) end--;
+  return {
+    line,
+    side,
+    text: (start ? '…' : '') + text.slice(start, end) + (end < text.length ? '…' : ''),
+  };
 }
 
-const rangeLines = 60;
 function changedLine(diff: Diff, { before, after }: Row) {
-  const side = (map: Map<number, string>, start: number, count: number) =>
-    Array.from({ length: Math.min(count, rangeLines) }, (_, i) => start + i).flatMap((line) => {
-      const text = map.get(line);
-      return text === undefined ? [] : [{ line, text }];
-    });
-  for (const range of diff.ranges) {
-    const old = side(diff.base, range.base, range.removed);
-    const next = side(diff.head, range.head, range.added);
-    if (before && after) {
-      if (before === after) return;
-      const head = next.find((line) =>
-        old.some((was) => replaced(was.text, line.text, before, after)),
-      );
-      if (head) return { ...head, side: 'head' as const };
-      continue;
+  if (!before || !after) {
+    const value = after || before;
+    if (!value) return;
+    const side = after ? 'head' : 'base';
+    for (const text of (after ? diff.base : diff.head).values()) {
+      if (valuePosition(text, value) !== -1) return;
     }
-    const value = after ?? before ?? '';
-    const [lines, others] = after ? [next, diff.base] : [old, diff.head];
-    if ([...others.values()].some((text) => positions(text, value).length)) continue;
-    const found = lines.find(({ text }) => positions(text, value).length);
-    if (found) return { ...found, side: after ? ('head' as const) : ('base' as const) };
+    for (const [line, raw] of diff[side]) {
+      const text = raw.trim();
+      const at = valuePosition(text, value);
+      if (at !== -1) return sourceLine(text, line, side, at, value.length);
+    }
+    return;
+  }
+  if (before === after) return;
+
+  let shiftedPairsLeft = 256;
+  for (const { base, head, removed, added } of diff.ranges) {
+    if (!removed || !added) continue;
+    const old = Array.from({ length: removed }, (_, i) => diff.base.get(base + i)?.trim() ?? '');
+    const next = Array.from({ length: added }, (_, i) => diff.head.get(head + i)?.trim() ?? '');
+    if (removed === added) {
+      for (const [i, text] of next.entries()) {
+        const at = replacement(old[i] ?? '', text, before, after);
+        if (at !== -1) return sourceLine(text, head + i, 'head', at, after.length);
+      }
+      if (removed === 1) continue;
+    }
+    if (!shiftedPairsLeft) continue;
+    const candidates = new Map<number, string[]>();
+    for (const text of old) {
+      if (!text.includes(before)) continue;
+      const length = text.length - before.length;
+      const group = candidates.get(length);
+      if (group) group.push(text);
+      else candidates.set(length, [text]);
+    }
+    for (const [i, text] of next.entries()) {
+      if (!text.includes(after)) continue;
+      for (const was of candidates.get(text.length - after.length) ?? []) {
+        if (!shiftedPairsLeft) break;
+        shiftedPairsLeft--;
+        const at = replacement(was, text, before, after);
+        if (at === -1) continue;
+        const prefix = text.slice(0, at);
+        const suffix = text.slice(at + after.length);
+        if (uniqueContext(old, prefix, suffix) && uniqueContext(next, prefix, suffix))
+          return sourceLine(text, head + i, 'head', at, after.length);
+      }
+      if (!shiftedPairsLeft) break;
+    }
   }
 }
 
@@ -92,9 +172,7 @@ async function valueRow(row: Row, read: ReadDiff): Promise<BriefValueRow> {
     label,
     ...(before ? { before } : {}),
     ...(after ? { after } : {}),
-    ...(path && source
-      ? { source: { ...source, path, text: source.text.trim().slice(0, 240) } }
-      : {}),
+    ...(path && source ? { source: { ...source, path } } : {}),
   };
 }
 

@@ -3146,6 +3146,97 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   expect(combined?.chapters?.[1]).not.toHaveProperty('part');
 });
 
+it('confirms only unambiguous value replacements and shows the actual match on long lines', async () => {
+  enableScreenProposals();
+  const rules = (updated: boolean) =>
+    [
+      ...(updated ? ['set(4);', 'set(7);'] : ['set(3);', 'set(6);']),
+      '// Tiers',
+      ...(updated ? ['tier(12);'] : ['tier(10);', '  tier(11);']),
+      '// Unit',
+      updated ? 'wait("8 s");' : 'wait("2 ms");',
+      '// Batch',
+      updated ? 'batch([15, 20]);' : 'batch([13, 14]);',
+      '// Limits',
+      ...(updated ? ['next();', '  const limit = 26;'] : ['const limit = 25;']),
+      '// Terms',
+      updated ? '𠀀42' : '𠀀41',
+      '// Long change',
+      ...Array.from({ length: 80 }, (_, i) => `const item${i} = ${updated ? 'true' : 'false'};`),
+      `label(32, "${'할인🎫'.repeat(100)}", ${updated ? 32 : 31});`,
+      '',
+    ].join('\n');
+  const s = await setup({ 'rules.ts': rules(false) });
+  const rows = (pairs: [string, string][]) =>
+    pairs.map(([before, after]) => ({
+      label: before,
+      before,
+      after,
+      path: 'rules.ts',
+    }));
+  await reportedRun(
+    s,
+    { 'rules.ts': rules(true) },
+    {
+      brief: {
+        title: 'Rules',
+        sections: [
+          {
+            blocks: [
+              {
+                id: 'limits',
+                kind: 'values',
+                rows: rows([
+                  ['3', '7'],
+                  ['6', '7'],
+                  ['10', '12'],
+                  ['2', '8'],
+                  ['2 ms', '8 s'],
+                  ['13', '15'],
+                  ['13, 14', '15, 20'],
+                  ['25', '26'],
+                ]),
+              },
+              {
+                id: 'label',
+                kind: 'values',
+                rows: rows([
+                  ['31', '32'],
+                  ['41', '42'],
+                ]),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  const [limits, label] =
+    (await readBrief(s))?.composition?.sections[0]?.cells.map((c) => c.part) ?? [];
+  assert(limits?.kind === 'values' && label?.kind === 'values');
+  expect
+    .soft(limits.rows.map(({ source }) => source?.text))
+    .toEqual([
+      undefined,
+      'set(7);',
+      undefined,
+      undefined,
+      'wait("8 s");',
+      undefined,
+      'batch([15, 20]);',
+      'const limit = 26;',
+    ]);
+  expect(label.rows[1]?.source).toBeUndefined();
+  const match = label.rows[0]?.source;
+  expect(match).toMatchObject({
+    line: 95,
+    side: 'head',
+    text: expect.stringMatching(/^….*", 32\);$/u),
+  });
+  expect(match?.text.length).toBeLessThanOrEqual(240);
+  expect(match?.text).not.toMatch(/\p{Cs}/u);
+});
+
 it('skips a missing screen and unconfirmed values when picking a chapter example', async () => {
   enableScreenProposals();
   const s = await setup({ 'index.html': 'before', 'limit.ts': 'const limit = 6;\n' });

@@ -35,7 +35,7 @@ This change has no screen, so the order of events carries it.
 
 - `grid` is a map of block ids. Repeat an id to widen or heighten its block, use `.` for an empty cell and keep each id one rectangle of up to 12 columns. Omit it for a simple sequence. Narrow windows stack blocks in reading order, so the page must also make sense from top to bottom.
 - `screen` counts from 1 in `screens`. Captures arrive after your reply. Name a `fallback` block in the same section when the point must survive a failed capture. Corral shows it only then.
-- In `values`, copy the exact text from changed lines and give the `path`. Corral marks a value as confirmed only when it finds that replacement in the diff.
+- In `values`, copy the exact text from changed lines and give the `path`. If several parts of a line changed, quote one span that covers them all, including units. Corral marks a value as confirmed only when it finds that replacement in the diff.
 - Point `code` and diagram bindings at changed lines. Corral reads the code itself, so never paste it into `text`.
 - Give the title the outcome for the person. Let screens, values and diagrams carry the explanation, and use `text` only for what they cannot show. Omit HTML, styling, approval requests and claims about checks.
 - Leave routine files out. Corral lists the changed files your brief does not cover.
