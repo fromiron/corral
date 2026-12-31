@@ -1,4 +1,4 @@
-import { ShowScreensArgs } from '@corral/contracts';
+import { ShowScreensArgs, type ToolProposal } from '@corral/contracts';
 import { redactCredentials } from './redact.ts';
 
 function containsCredentials(value: unknown): boolean {
@@ -25,4 +25,31 @@ export function parseScreenReport(value: unknown): ShowScreensArgs | string {
 export function validatedScreenReport(value: unknown): ShowScreensArgs | undefined {
   const report = parseScreenReport(value);
   return typeof report === 'string' ? undefined : report;
+}
+
+export const SCREEN_REMINDER =
+  'Optional: if your edits change what a person sees, in any language or framework, call show_screens before your final reply. Choose the screens, steps and moment that show it best. If you expect no visible change, you may send noVisibleChange with a short reason. Combine the call with other tool calls when you can.';
+
+const editTools = new Set([
+  'edit',
+  'write',
+  'edit_hashline',
+  'write_file',
+  'delete_file',
+  'move_file',
+]);
+
+export function editedFiles(
+  { name }: ToolProposal,
+  result: Record<string, unknown>,
+  commandEdited: (operationId: string) => boolean,
+) {
+  if (editTools.has(name)) return result.applied !== false;
+  return (
+    name === 'run_command' &&
+    result.state === 'completed' &&
+    result.exitCode === 0 &&
+    typeof result.operationId === 'string' &&
+    commandEdited(result.operationId)
+  );
 }

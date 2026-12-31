@@ -280,3 +280,53 @@ it('records an offered screen proposal privately without accepting its accompany
     unsubscribe();
   }
 });
+
+it('shows the reminder in the edit result the model reads, then accepts its report and plain answer', async () => {
+  const seen: Context[] = [];
+  const step = (name: string, args: Parameters<typeof fauxToolCall>[1]) => (context: Context) => {
+    seen.push(structuredClone(context));
+    return fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+  };
+  const { transport, credentialCalls } = liveRuntime(
+    [
+      step('load_tools', { names: ['write_file'] }),
+      step('write_file', { path: 'app.py', text: 'page = "new"' }),
+      step('show_screens', { noVisibleChange: 'Only an unused value changed.' }),
+      step('write_file', { path: 'app.py', text: 'page = "newer"' }),
+      (context) => {
+        seen.push(structuredClone(context));
+        return fauxAssistantMessage('Done.');
+      },
+    ],
+    {
+      screenProposals: true,
+      files: {
+        available: () => true,
+        ownedWorktree: () => 'copy_one',
+        execute: async (_input, _cancellation, dispatch) => {
+          dispatch?.();
+          return { path: 'app.py', created: false };
+        },
+      },
+    },
+  );
+  const main = agentConfig({
+    allowedWorkTools: ['read_file', 'write_file'],
+    allowedCollaborationTools: ['update_plan'],
+  });
+  const final = await waitForProjection(transport, await start(transport, 'auto', main), terminal);
+  expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
+  const result = (index: number) => {
+    const message = seen[index]?.messages.findLast((m) => m.role === 'toolResult');
+    const [part] = message?.role === 'toolResult' ? message.content : [];
+    return JSON.parse(part?.type === 'text' ? part.text : 'null');
+  };
+  expect(result(2)).toEqual({
+    path: 'app.py',
+    created: false,
+    screenReminder: expect.stringMatching(/show_screens.*noVisibleChange/s),
+  });
+  expect(result(4)).toEqual({ path: 'app.py', created: false });
+  // Five scripted replies and no request added by the reminder.
+  expect(credentialCalls).toHaveLength(5);
+});

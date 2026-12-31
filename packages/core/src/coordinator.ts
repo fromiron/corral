@@ -264,6 +264,7 @@ import {
 } from './restart-continuation.ts';
 import type { StepOutcome } from './retry-eligibility.ts';
 import * as retry from './retry-eligibility.ts';
+import { editedFiles, SCREEN_REMINDER } from './screens.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
   type ConversationGrantKey,
@@ -463,6 +464,7 @@ export interface FileTools {
     secret?: OneShotCommandEnvironment,
     authorizeDispatch?: () => void,
   ): Promise<CommandReport>;
+  commandEdited?(operationId: string): boolean;
   startExternalTerminal?(
     input: ExternalTerminalExecution,
     cancellation: ToolCancellation,
@@ -9221,7 +9223,10 @@ export class Coordinator {
         case 'write_file':
         case 'delete_file':
         case 'move_file':
-          return this.externalTool(run, input, call.proposal, tool);
+          return withScreenReminder(
+            call.proposal,
+            await this.externalTool(run, input, call.proposal, tool),
+          );
         case 'spawn_subagents':
           return this.spawnTool(run, input, call.proposal, tool, (proposal, batchId) =>
             toolRefusal(
@@ -9272,6 +9277,32 @@ export class Coordinator {
       return { ok: true, toolCallId, result };
     };
 
+    let screensOffered = false;
+    let screensReminded = false;
+    const withScreenReminder = (proposal: ToolProposal, outcome: ToolOutcome): ToolOutcome => {
+      if (
+        !outcome.ok ||
+        !screensOffered ||
+        screensReminded ||
+        proposal.parentToolCallId ||
+        input.agent.externalAgentId ||
+        input.purpose !== 'main' ||
+        input.assignment.kind !== 'main' ||
+        !this.files?.ownedWorktree?.(run.runId, input.workspaceRef) ||
+        !editedFiles(
+          proposal,
+          outcome.result,
+          (operationId) => this.files?.commandEdited?.(operationId) ?? false,
+        ) ||
+        Object.values(run.projection.toolCalls).some(
+          (call) =>
+            call.name === 'show_screens' && call.phase === 'finished' && call.reason === null,
+        )
+      )
+        return outcome;
+      screensReminded = true;
+      return { ...outcome, result: { ...outcome.result, screenReminder: SCREEN_REMINDER } };
+    };
     const trackedExecute = (toolCallId: string) => {
       const pending = run.toolOutcomes.get(executionId) ?? new Set<Promise<ToolOutcome>>();
       run.toolOutcomes.set(executionId, pending);
@@ -10045,6 +10076,7 @@ export class Coordinator {
           const claimReportOffered = canReport && preparation?.claimReportOffered;
           const screenReportOffered =
             canReport && input.screenProposals && preparation?.screenReportOffered;
+          screensOffered = !!screenReportOffered;
           const preparedEvents = this.commit(run, [
             ...(record
               ? [
