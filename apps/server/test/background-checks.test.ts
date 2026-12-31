@@ -3083,6 +3083,14 @@ it('does not serve a proposed server template through an unrelated static entry 
   const result = await captureEnded(s, next, 'skipped');
   expect(result.autoCapture?.skipCode).toBe('template_source');
   expect(result.autoCapture?.offer).toBeUndefined();
+  const { details } = await s.ws.proofBrief(s.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(details?.presentation?.excerpts.map(({ path }) => path)).toEqual([
+    'templates/cart.html',
+    'index.html',
+  ]);
 });
 
 it('reopens a saved static screen when only its script changes', async () => {
@@ -3471,6 +3479,21 @@ browserTest(
     );
     await s.reopen();
     expect((await read()).status).toBe(200);
+    const oldMiss = { route: '/index.html', focus: openCoupon.focus, reason: 'stopped' };
+    s.db
+      .prepare(
+        "UPDATE proof_auto_runs SET plan_json=json_set(plan_json,'$.missedScreens',json(?)) WHERE run_id=?",
+      )
+      .run(JSON.stringify([oldMiss]), run);
+    const saved = (await s.ws.proofBrief(s.sessionId)).autoCapture;
+    expect(saved?.missedScreens).toMatchObject([{ ...oldMiss, files: [] }]);
+    expect(saved?.lastScreen?.captureId).toBe(captureId);
+    s.db
+      .prepare(
+        "UPDATE proof_auto_runs SET plan_json=json_remove(plan_json,'$.missedScreens') WHERE run_id=?",
+      )
+      .run(run);
+    expect((await s.ws.proofBrief(s.sessionId)).autoCapture?.lastScreen?.captureId).toBe(captureId);
     await s.ws.retryProofAutoCapture!(s.sessionId, {
       operationId: 'specified',
       runId: run,
@@ -3658,6 +3681,10 @@ browserTest(
       lastScreen: { route: '/index.html' },
     });
     expect(result.autoCapture?.missedScreens?.[0]).not.toHaveProperty('viewports');
+    const stop = result.autoCapture!.lastScreen!;
+    const image = await s.read(s.ws.proofCaptureImageUrl(s.sessionId, stop.captureId));
+    expect(image.status).toBe(200);
+    expect(image.headers.get('content-type')).toContain('image/png');
     expect(JSON.stringify(publicProof(await s.ws.proofBrief(s.sessionId)))).not.toContain(
       openCoupon.focus,
     );
@@ -3713,10 +3740,14 @@ browserTest(
     expect(result.autoCapture?.missedScreens).toMatchObject([
       { focus: coupon.focus, files: ['offer.js'], reason: 'missing' },
     ]);
-    const { details } = await s.ws.proofBrief(s.sessionId, 'en', {
+    const { details, visualCompare } = await s.ws.proofBrief(s.sessionId, 'en', {
       readOnly: true,
       includeDetails: true,
     });
+    expect(visualCompare.pairs.map((pair) => pair.screen?.focus)).toEqual([
+      plain.focus,
+      plain.focus,
+    ]);
     expect(details?.presentation?.excerpts.map((item) => item.path)).toEqual([
       'offer.js',
       'index.html',
@@ -3764,6 +3795,49 @@ browserTest(
     ]);
   },
 );
+
+browserTest('keeps a missed dialog when the retry opens a different changed feature', async () => {
+  const model = captureModel();
+  const page = (price: string) =>
+    `<button onclick="document.querySelector('dialog').showModal()">Price</button><dialog>${price}</dialog><script src="coupon.js"></script>`;
+  const s = await setup(
+    { 'index.html': page('34,000'), 'coupon.js': "const discount = '3,000';" },
+    true,
+    undefined,
+    undefined,
+    model,
+  );
+  const coupon = { ...openCoupon, files: ['coupon.js'] };
+  const price = {
+    ...openCoupon,
+    focus: 'Bag price',
+    actions: [{ kind: 'click', role: 'button', name: 'Price' }],
+    ready: undefined,
+    files: ['index.html'],
+  };
+  model.setResponses([
+    () => {
+      assert(s.copy);
+      writeFileSync(join(s.copy, 'coupon.js'), "const discount = '5,000';");
+      writeFileSync(join(s.copy, 'index.html'), page('38,000'));
+      return fauxAssistantMessage([fauxToolCall('show_screens', { screens: [coupon] })], {
+        stopReason: 'toolUse',
+      });
+    },
+    fauxAssistantMessage('Changed coupon and bag price'),
+  ]);
+  const run = await s.ended(await s.start(() => {}));
+  await captureEnded(s, run, 'skipped');
+  model.replyText(JSON.stringify({ screens: [price] }));
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(result.captures[0]?.screen?.focus).toBe(price.focus);
+  expect(result.autoCapture?.screenCalls).toBe(1);
+  expect(result.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+  expect(result.autoCapture?.missedScreens).toMatchObject([
+    { focus: coupon.focus, files: coupon.files, reason: 'missing' },
+  ]);
+});
 
 browserTest('captures a proposed static page when only its script changed', async () => {
   const page =

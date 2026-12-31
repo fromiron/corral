@@ -375,7 +375,7 @@ export class ProofBriefService {
           refs?.head ?? gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], env),
       ),
       Promise.all([changes, project]).then(([files, { view }]) =>
-        briefExcerpts(files, diff, view.autoCapture),
+        briefExcerpts(this.deps.db, files, diff, view.autoCapture),
       ),
       scope
         ? changes.then((files) =>
@@ -506,7 +506,7 @@ export class ProofBriefService {
       { completion: bundle, historical: true, diff },
     );
     const [excerpts, sources] = await Promise.all([
-      briefExcerpts(listed, diff, view.autoCapture),
+      briefExcerpts(db, listed, diff, view.autoCapture),
       briefSources(view.extraBlocks, diff),
     ]);
     return {
@@ -1374,7 +1374,10 @@ export class ProofBriefService {
        UNION ALL SELECT 0,i.png_sha256 FROM proof_screen_stops i
        JOIN proof_auto_runs r ON r.run_id=i.run_id AND r.session_id=i.session_id
        JOIN projects p ON p.id=r.project_id AND p.deleted_at IS NULL
-       WHERE i.id=? AND i.session_id=? AND ?=0 AND json_extract(r.plan_json,'$.failedRoute') IS NOT NULL`,
+       WHERE i.id=? AND i.session_id=? AND ?=0 AND i.route=coalesce((
+         SELECT json_extract(m.value,'$.route') FROM json_each(r.plan_json,'$.missedScreens') m
+         WHERE json_extract(m.value,'$.reached')=1 LIMIT 1
+       ),json_extract(r.plan_json,'$.failedRoute'))`,
         )
         .get(id, sessionId, id, sessionId, id, sessionId, Number(publish));
     if (!record || (publish && record.restricted))

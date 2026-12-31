@@ -1,6 +1,8 @@
 import type { BriefExcerpt, BriefLine, BriefPresentation, FileChangeView } from '@corral/client';
 import type { ProofBriefAutoCapture, ProofBriefView, RunResultBundle } from '@corral/contracts';
 import { isSecretName, type StoredRun } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
+import { readScreenReport } from '../evidence/screens.ts';
 import { git } from '../files/git.ts';
 import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
 import type { ResultBundles } from '../files/run-result-bundle.ts';
@@ -207,11 +209,15 @@ function priority(file: FileChangeView) {
 }
 
 export async function briefExcerpts(
+  db: Db,
   files: readonly FileChangeView[],
   diff: ReturnType<typeof briefDiff>,
   capture?: ProofBriefAutoCapture,
 ) {
-  const unseen = capture?.missedScreens ?? capture?.offer?.screens ?? [];
+  const unplanned = capture?.uncapturedProposals;
+  const unseen = unplanned
+    ? readScreenReport(db, unplanned.runId).screens
+    : (capture?.missedScreens ?? capture?.offer?.screens ?? []);
   const intended = new Set(unseen.flatMap((screen) => screen.files));
   const other = ({ path }: Pick<BriefExcerpt, 'path'>) => Number(!intended.has(path));
   const selected = files

@@ -36,7 +36,12 @@ export function screenState({ route, actions, ready, focus }: ScreenProposal) {
 }
 
 export function recovers(intended: ScreenProposal, replacement: ScreenProposal) {
-  return !intended.actions?.length || !!replacement.actions?.length;
+  if (intended.actions?.length && !replacement.actions?.length) return false;
+  return (
+    !intended.files.length ||
+    !replacement.files.length ||
+    intended.files.some((file) => replacement.files.includes(file))
+  );
 }
 
 export function missedStates(

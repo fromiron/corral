@@ -106,6 +106,10 @@ type MissedScreens = NonNullable<NonNullable<ProofBriefView['autoCapture']>['mis
 function showsProposedState(pair: VisualCapturePair, missed: MissedScreens) {
   const { screen } = pair;
   if (!screen) return false;
+  const separate =
+    screen.files.length &&
+    missed.every(({ files }) => files.length && !files.some((file) => screen.files.includes(file)));
+  if (separate) return pair.routeSource !== 'agent_retry';
   return !missed.some(
     ({ route, actions }) =>
       actions?.length &&

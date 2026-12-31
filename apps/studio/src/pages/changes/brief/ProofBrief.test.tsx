@@ -382,6 +382,13 @@ it.each([
     'Pay now',
     'Review order',
   ],
+  [
+    'offer.js',
+    "document.querySelector('#amount').textContent = '3,000원 할인';",
+    "document.querySelector('#amount').textContent = '5,000원 할인';",
+    '3,000원 할인',
+    '5,000원 할인',
+  ],
 ])(
   'compares literal labels in %s and keeps the complete source on demand',
   async (path, old, next, before, after) => {
@@ -414,6 +421,9 @@ it.each([
   ['<p>Old</p>', '<p>{newLabel}</p>'],
   ['<script>start()</script>', '<script>stop()</script>'],
   ['<button disabled>Old</button>', '<button>New</button>'],
+  ['const automatic = "false";', 'const automatic = false;'],
+  ['const message = "Save now";', 'const message = "Save  now";'],
+  ['<p>Pay now</p>', '<p>Pay  now</p>'],
 ])('leaves dynamic or shifted labels as code for %s', async (old, next) => {
   const excerpt = {
     path: 'Checkout.tsx',
@@ -430,7 +440,10 @@ it.each([
   );
   const figure = container.querySelector('[data-testid="brief-comparison"] figure');
   expect(figure?.querySelector('details')).toBeNull();
-  expect(textOf(figure)).toContain(next);
+  expect([...(figure?.querySelectorAll('dd code') ?? [])].map((side) => side.textContent)).toEqual([
+    old,
+    next,
+  ]);
 });
 
 it.each([
@@ -1282,7 +1295,7 @@ it('consolidates unconfigured proof and keeps an actionable setup link', async (
   expect(container.querySelector('[data-testid="unavailable-visual"]')).toBeNull();
 });
 
-it('advertises the current application plan and only an unreverted receipt for its exact copy', async () => {
+it('describes the working copy and only confirms a matching unreverted receipt', async () => {
   const files = [{ path: 'app.ts', outcome: 'apply' }];
   const plan = {
     copyTree: HEAD,
@@ -1300,7 +1313,7 @@ it('advertises the current application plan and only an unreverted receipt for i
   });
   const { container, rerender } = await render(<ProofBriefPanel session={session} />);
   const changeLine = () => textOf(container.querySelector('[data-testid="brief-change-summary"]'));
-  expect(changeLine()).toContain('Ready to apply to original');
+  expect(changeLine()).toContain('Working copy differs from the original');
   files[0]!.outcome = 'skip';
   await rerender(<ProofBriefPanel session={session} copyChanged="applied" />);
   expect(changeLine()).toContain('Applied to original');
@@ -2055,12 +2068,15 @@ it.each([
     });
     await rerender(draw([plain, { ...confirmed, routeSource: 'agent_retry' }]));
     expect(lead?.getAttribute('data-primary')).toBe('text');
-    await rerender(
-      draw([
-        plain,
-        { ...confirmed, screen: { ...confirmed.screen!, actions: orderScreen.actions } },
-      ]),
-    );
+    const otherDialog = {
+      ...confirmed,
+      screen: { ...confirmed.screen!, actions: orderScreen.actions },
+    };
+    await rerender(draw([plain, { ...otherDialog, routeSource: 'agent_retry' }]));
+    expect(lead?.getAttribute('data-primary')).toBe('text');
+    await rerender(draw([plain, confirmed]));
+    expect(lead?.getAttribute('data-primary')).toBe('visual');
+    await rerender(draw([plain, otherDialog]));
     expect(lead?.getAttribute('data-primary')).toBe('visual');
     expect(textOf(lead)).toContain('New price');
     expect(textOf(lead)).toContain(heading);

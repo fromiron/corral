@@ -324,13 +324,7 @@ function Comparison({
   const comparison = (
     <BriefBlock
       framed={framed}
-      title={
-        pair?.provenance.kind === 'observed'
-          ? pair.screen
-            ? capture('observed')
-            : change('observed')
-          : t('title')
-      }
+      title={pair?.provenance.kind === 'observed' ? change('observed') : t('title')}
       provenance={pair?.provenance ?? status ?? block.provenance}
       testId="brief-visual"
     >

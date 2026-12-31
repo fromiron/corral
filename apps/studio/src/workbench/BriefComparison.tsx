@@ -328,13 +328,15 @@ export function BriefComparison({
     !incomplete &&
     !presentation?.provisional &&
     !(presentation && hasChanges)
-  )
+  ) {
+    if (!hasChanges && brief.autoCapture?.status === 'completed') return null;
     return (
       <>
         {captureNotice}
         {uncaptured}
       </>
     );
+  }
   const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
   const Icon = kind === 'agent' ? Bot : FileDiff;
   return (

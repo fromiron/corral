@@ -36,12 +36,20 @@ type Shot = VisualCapturePair['head'];
 type Crop = NonNullable<VisualCapturePair['changedRegions']>[number];
 
 function around({ x, y, width, height }: Crop, shot: Shot): Crop {
-  const span = (start: number, length: number, least: number, padding: number, full: number) => {
+  const span = (
+    start: number,
+    length: number,
+    least: number,
+    padding: number,
+    full: number,
+    anchor = 0.5,
+  ) => {
     const size = Math.min(full, Math.max(least, length + padding * 2));
-    return [Math.max(0, Math.min(full - size, start + (length - size) / 2)), size] as const;
+    const offset = start - Math.round((size - length) * anchor);
+    return [Math.max(0, Math.min(full - size, offset)), size] as const;
   };
-  const [left, wide] = span(x, width, 360, 48, shot.width);
-  const [top, tall] = span(y, height, 120, 32, shot.height);
+  const [left, wide] = span(x, width, 360, 120, shot.width);
+  const [top, tall] = span(y, height, 120, 36, shot.height, 2 / 3);
   return { x: left, y: top, width: wide, height: tall };
 }
 

@@ -572,7 +572,8 @@ export class VisualSnapshots {
    AND (? IS NULL OR v.run_id=?)
    AND (?=0 OR (a.session_base_tree=b.tree AND n.status='succeeded'))
    AND coalesce(hs.stopped_before_action,0)=0 AND coalesce(hs.ready_missing,0)=0
- ORDER BY h.tree=? DESC,n.run_number DESC, r.rowid, v.ordinal`)
+ ORDER BY h.tree=? DESC,n.run_number DESC, CASE WHEN ? AND r.screen_json IS NOT NULL THEN 0 ELSE 1 END,
+   r.rowid, v.ordinal`)
       .all(
         sessionId,
         headTree,
@@ -586,6 +587,7 @@ export class VisualSnapshots {
         runId ?? null,
         history ? 1 : 0,
         headTree,
+        history ? 1 : 0,
       );
     const seen = new Set<string>();
     const side = (s: Snapshot) => ({

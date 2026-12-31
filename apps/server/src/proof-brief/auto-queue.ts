@@ -240,13 +240,15 @@ export function captureStatus(
       'SELECT guided,call_count FROM proof_screen_retries WHERE run_id=?',
     )
     .get(row.run_id);
+  const stoppedAt =
+    plan?.missedScreens?.find((screen) => screen.reached)?.route ?? plan?.failedRoute;
   const lastScreen =
-    plan?.missedScreens?.some(({ reached }) => reached) &&
+    stoppedAt &&
     db
-      .prepare<[string], NonNullable<ProofBriefAutoCapture['lastScreen']>>(
-        'SELECT id AS captureId,width,height,route FROM proof_screen_stops WHERE run_id=?',
+      .prepare<[string, string], NonNullable<ProofBriefAutoCapture['lastScreen']>>(
+        'SELECT id AS captureId,width,height,route FROM proof_screen_stops WHERE run_id=? AND route=?',
       )
-      .get(row.run_id);
+      .get(row.run_id, stoppedAt);
   const status =
     row.state === 'pending_discovery' || row.state === 'waiting'
       ? 'queued'
@@ -258,7 +260,7 @@ export function captureStatus(
             ? 'failed'
             : 'skipped';
   const missedScreens =
-    plan?.missedScreens ??
+    plan?.missedScreens?.map((screen) => ({ ...screen, files: screen.files ?? [] })) ??
     (status === 'failed'
       ? plan?.screens?.map((screen) => ({
           ...screenState(screen),
@@ -293,7 +295,9 @@ export function captureStatus(
           ...(missedScreens?.length ? { missedScreens } : {}),
           ...(plan.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
           ...(retry ? { screenRetried: true } : {}),
-          ...(plan.failedRoute || retry?.guided ? { screenCalls: retry?.call_count ?? 0 } : {}),
+          ...(plan.failedRoute || retry?.guided || (retry && missedScreens?.length)
+            ? { screenCalls: retry?.call_count ?? 0 }
+            : {}),
           ...(lastScreen ? { lastScreen } : {}),
           routeSource: row.route_override ? ('saved_route' as const) : plan.routeSource,
           ...(plan.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
