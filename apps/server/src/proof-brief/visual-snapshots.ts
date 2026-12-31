@@ -444,7 +444,7 @@ export class VisualSnapshots {
   ) {
     const { sessionId, bindingId, copyGeneration, baseTree, headTree, runId, history } = scope;
     const pairs: VisualCapturePair[] = [];
-    if (baseTree === headTree && !history) return pairs;
+    if (baseTree === headTree) return pairs;
     const rows = this.db
       .prepare<
         unknown[],

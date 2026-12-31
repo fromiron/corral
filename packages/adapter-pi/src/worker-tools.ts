@@ -423,7 +423,7 @@ export function promptSections(start: PromptStart): PromptSection[] {
   const tools = ['Use only the tools provided in this run; host permissions remain authoritative.'];
   if (start.tools.includes('show_screens') && start.assignment.kind === 'main')
     tools.push(
-      'After a visible UI edit, call show_screens once before the final reply. Include the steps needed to reveal the change, such as opening a dialog or switching tabs. Use a readiness signal that works on both versions. Skip this when there is no UI change or the tool is unavailable.',
+      'After a visible UI edit, call show_screens once before the final reply. Include the steps needed to reveal the change, such as opening a dialog or switching tabs. If needed, choose a readiness signal visible in the resulting state on both versions, such as a heading inside the opened dialog. Skip this when there is no UI change or the tool is unavailable.',
     );
   const deferred = deferredPiTools(start);
   if (deferred.length) {

@@ -12,7 +12,7 @@ import {
   ShowScreensArgs,
   type VisualScenarioConfig,
 } from '@corral/contracts';
-import type { BrowserServer, Page, Request } from 'playwright';
+import type { BrowserServer, CDPSession, Locator, Page, Request } from 'playwright';
 import { PNG } from 'pngjs';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
 import {
@@ -25,25 +25,52 @@ import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
 import { matchesLogin } from './auth-state.ts';
-import { runScreen, ScreenSession, sameScreenPath } from './browser-screen.ts';
+import { prepareProofFrame, runScreen, ScreenSession, sameScreenPath } from './browser-screen.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
-import { ProofRequests, settleProofFrame } from './stability.ts';
+import { bounded, ProofRequests, settleProofFrame } from './stability.ts';
 import { staticTree } from './static-tree.ts';
+
+type Send = CDPSession['send'];
+
+async function waitForVisible(
+  locator: Locator,
+  timeout: number,
+  send?: Send,
+  signal?: AbortSignal,
+) {
+  if (!send) return locator.waitFor({ state: 'visible', timeout });
+  const deadline = performance.now() + timeout;
+  const visible = async () => {
+    await prepareProofFrame(send);
+    return locator.isVisible();
+  };
+  while (performance.now() < deadline) {
+    signal?.throwIfAborted();
+    if (await bounded(visible(), deadline - performance.now(), signal)) return;
+    await delay(Math.min(50, deadline - performance.now()), undefined, { signal });
+  }
+  throw new Error('Capture not ready');
+}
 
 async function screenshot(
   page: Page,
   { component, readiness }: VisualScenarioConfig,
-  animations: 'allow' | 'disabled' = 'disabled',
+  send?: Send,
+  signal?: AbortSignal,
 ) {
   const timeout = { timeout: readiness.timeoutMs };
-  const options = { type: 'png', animations, ...timeout } as const;
-  if (!component) return page.screenshot(options);
+  const options = { type: 'png', animations: 'disabled', ...timeout } as const;
+  if (!component) {
+    if (send) await prepareProofFrame(send);
+    return page.screenshot(options);
+  }
 
   const locator = page.locator('css=' + component.selector);
-  await locator.waitFor({ ...timeout, state: 'visible' });
+  await waitForVisible(locator, readiness.timeoutMs, send, signal);
   if (component.state === 'hover') await locator.hover(timeout);
   if (component.state === 'focus') await locator.focus(timeout);
+  if (send) await prepareProofFrame(send);
   const bounds = await locator.boundingBox(timeout);
   if (!bounds || bounds.width > 3840 || bounds.height > 2160)
     throw new CaptureFailure('fixture_mismatch');
@@ -125,11 +152,12 @@ async function stabilized(
   scenario: VisualScenarioConfig,
   automatic: AutomaticBrowser,
   requests: ProofRequests<Request>,
+  send: Send,
   signal?: AbortSignal,
 ) {
   return settleProofFrame(
     async () => {
-      const image = await screenshot(page, scenario, 'allow');
+      const image = await screenshot(page, scenario, send, signal);
       const { width, height, data } = PNG.sync.read(image);
       return { image, width, height, pixels: data };
     },
@@ -582,19 +610,20 @@ export function browserCapture(
             ready.kind === 'text'
               ? page.getByText(ready.value, { exact: true })
               : page.locator(ready.value);
-          await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
+          const cdp = automatic && (await context.newCDPSession(page));
+          const send = cdp?.send.bind(cdp);
+          const matches =
+            automatic && ready.kind === 'text' ? locator.filter({ visible: true }) : locator;
+          await waitForVisible(matches.first(), ready.timeoutMs, send, signal);
           await authenticated();
-          if (automatic && requests) {
-            const settle = () => stabilized(page, scenario, automatic, requests, signal);
+          if (automatic && requests && send) {
+            const settle = () => stabilized(page, scenario, automatic, requests, send, signal);
             if (screen && session) {
-              const cdp = await context.newCDPSession(page);
-              const { frame, observation } = await runScreen(
-                session,
-                screen,
-                cdp.send.bind(cdp),
-                settle,
-                { timeoutMs: ready.timeoutMs, previous: automatic.previous, signal },
-              );
+              const { frame, observation } = await runScreen(session, screen, send, settle, {
+                timeoutMs: ready.timeoutMs,
+                previous: automatic.previous,
+                signal,
+              });
               automatic.observations?.push(observation);
               automatic.stability.push(frame?.stability ?? 'unstable');
               screenshots.push(frame?.image ?? Buffer.alloc(0));

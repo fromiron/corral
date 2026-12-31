@@ -20,6 +20,23 @@ function documentation(path: string) {
   );
 }
 
+async function pathsSinceBase(
+  { directory, baseTree }: ProofComparisonTrees,
+  tree: string,
+  runGit: typeof git,
+) {
+  const diff = await runGit(
+    directory,
+    [...REVIEW_DIFF_OPTIONS, '--name-only', '-z', baseTree, tree, '--'],
+    { env: proofGitEnvironment, maxBuffer: 1024 * 1024 },
+  ).catch(() => null);
+  if (!diff || diff.truncated) return null;
+  const paths = diff.stdout.toString().split('\0');
+  if (paths.pop() !== '' || !paths.length || paths.some((path) => !path || path.includes('\uFFFD')))
+    return null;
+  return paths;
+}
+
 async function changesSinceCapture(
   { directory, headTree }: ProofComparisonTrees,
   captured: string,
@@ -74,7 +91,17 @@ export function visualHistory(
     "SELECT * FROM result_run_targets WHERE session_id=? AND run_id=? AND source='worktree'",
   );
   const retained = new Map<string, boolean>();
-  const changes = new Map<string, Changes>();
+  const changes = new Map<string, Promise<Changes | null>>();
+  let current = trees.changedPaths;
+  async function compare(captured: string): Promise<Changes | null> {
+    current ??= pathsSinceBase(trees, trees.headTree, runGit).then(
+      (paths) => paths && new Set(paths),
+    );
+    const [now, before] = await Promise.all([current, pathsSinceBase(trees, captured, runGit)]);
+    if (!now || !before) return { kind: 'unknown' };
+    if (!before.some((path) => now.has(path))) return null;
+    return changesSinceCapture(trees, captured, runGit);
+  }
   return async (
     runId: string,
     runNumber: number,
@@ -93,8 +120,9 @@ export function visualHistory(
       );
     }
     if (!retained.get(runId)) return;
-    if (!changes.has(captured))
-      changes.set(captured, await changesSinceCapture(trees, captured, runGit));
-    return { runId, runNumber, forTree: trees.headTree, changes: changes.get(captured) };
+    if (!changes.has(captured)) changes.set(captured, compare(captured));
+    const later = await changes.get(captured);
+    if (!later) return;
+    return { runId, runNumber, forTree: trees.headTree, changes: later };
   };
 }

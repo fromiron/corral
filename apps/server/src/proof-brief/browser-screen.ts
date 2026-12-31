@@ -48,6 +48,28 @@ export class ScreenSession {
   }
 }
 
+export async function finishProofAnimations() {
+  const roots: (Document | ShadowRoot)[] = [document];
+  const animations: Animation[] = [];
+  for (const root of roots) {
+    root.querySelectorAll('*').forEach((element) => {
+      if (element.shadowRoot) roots.push(element.shadowRoot);
+    });
+    for (const animation of root.getAnimations())
+      if (animation.playState !== 'finished') animations.push(animation);
+  }
+  if (!animations.length) return;
+  await Promise.allSettled(animations.map((animation) => animation.ready));
+  for (const animation of animations) {
+    if (animation.playState === 'idle' || animation.playState === 'finished') continue;
+    if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) {
+      if (!animation.playbackRate) animation.playbackRate = 1;
+      animation.finish();
+    } else animation.cancel();
+  }
+  await new Promise<number>(requestAnimationFrame);
+}
+
 function visibleText(text: string) {
   const normalize = (value: string) =>
     value
@@ -66,10 +88,7 @@ function visibleText(text: string) {
     const { width, height } = range.getBoundingClientRect();
     if (width > 0 && height > 0) visible.push(node.nodeValue ?? '');
   }
-  const rendered = normalize(visible.join(' '));
-  const first = rendered.indexOf(expected);
-  if (first < 0) return 'missing';
-  return rendered.includes(expected, first + expected.length) ? 'ambiguous' : 'ok';
+  return normalize(visible.join(' ')).includes(expected) ? 'ok' : 'missing';
 }
 
 type Step = Failure | 'ok' | { x: number; y: number };
@@ -125,15 +144,27 @@ function inspectTarget(this: HTMLElement, action?: ScreenAction): Step {
   return 'ok';
 }
 
-async function locate(
-  send: Send,
-  target: ScreenAction | NonNullable<ScreenProposal['ready']>,
-): Promise<Step> {
+export async function prepareProofFrame(send: Send) {
   const { frameTree } = await send('Page.getFrameTree');
   const { executionContextId } = await send('Page.createIsolatedWorld', {
     frameId: frameTree.frame.id,
     worldName: 'corral-proof-screen',
   });
+  const { exceptionDetails } = await send('Runtime.callFunctionOn', {
+    executionContextId,
+    functionDeclaration: finishProofAnimations.toString(),
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (exceptionDetails) throw new Error();
+  return executionContextId;
+}
+
+async function locate(
+  send: Send,
+  target: ScreenAction | NonNullable<ScreenProposal['ready']>,
+): Promise<Step> {
+  const executionContextId = await prepareProofFrame(send);
   if ('text' in target) {
     const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
       executionContextId,
@@ -141,8 +172,7 @@ async function locate(
       arguments: [{ value: target.text }],
       returnByValue: true,
     });
-    if (exceptionDetails || !['ok', 'missing', 'ambiguous'].includes(result.value))
-      throw new Error();
+    if (exceptionDetails || !['ok', 'missing'].includes(result.value)) throw new Error();
     return result.value;
   }
   const { root } = await send('DOM.getDocument', { depth: 0 });

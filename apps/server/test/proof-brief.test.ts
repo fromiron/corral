@@ -1022,6 +1022,11 @@ async function captureStaticScreens(
   html: string,
   states: Pick<ScreenProposal, 'actions' | 'ready'>[],
   previous: boolean,
+  readiness: VisualScenarioConfig['readiness'] = {
+    kind: 'selector',
+    value: 'body',
+    timeoutMs: 1000,
+  },
 ) {
   assert(process.env.CORRAL_BROWSER_EXECUTABLE);
   await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-screen-'));
@@ -1056,7 +1061,7 @@ async function captureStaticScreens(
     port: 0,
     blockedExternalRequests: blocked,
     side: previous ? 'base' : 'head',
-    scenario: { ...scenario, readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 } },
+    scenario: { ...scenario, readiness },
   });
   return { observations, frames, stability, blocked };
 }
@@ -1183,7 +1188,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'matches visible text inside a longer dialog, excluding hidden text and partial role names',
   async () => {
     const { observations } = await captureStaticScreens(
-      `<body>Ready<dialog open>Discount <h1>Before</h1><span hidden>Hidden</span>
+      `<body>Ready<span hidden>Before</span><dialog open>Discount <h1>Before</h1><span hidden>Hidden</span>
        <span style="opacity:0">Hidden</span></dialog>`,
       [
         { ready: { text: 'Discount' } },
@@ -1191,6 +1196,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         { ready: { role: 'heading', name: 'Bef' } },
       ],
       false,
+      { kind: 'text', value: 'Before', timeoutMs: 1000 },
     );
     expect(observations).toEqual([{}, { failure: 'ready' }, { failure: 'ready' }]);
   },

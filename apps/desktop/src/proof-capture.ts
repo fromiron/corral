@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { DesktopProofCapture } from '@corral/server';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import {
+  finishProofAnimations,
   runScreen,
   ScreenSession,
   sameScreenPath,
@@ -295,11 +296,6 @@ async function evaluate<T, R>(wc: WebContents, fn: (arg: T) => R, arg: T): Promi
 }
 
 function pageReady(ready: Capture['ready']) {
-  for (const animation of document.getAnimations()) {
-    const timing = animation.effect?.getComputedTiming();
-    if (timing && Number.isFinite(timing.endTime) && animation.playbackRate) animation.finish();
-    else animation.cancel();
-  }
   const nodes = document.querySelectorAll(ready.kind === 'selector' ? ready.value : 'body, body *');
   const normalize = (text: string) =>
     text
@@ -343,10 +339,16 @@ async function preparePage(wc: WebContents, capture: Capture, signal: AbortSigna
   if (status < 200 || status >= 300 || new URL(wc.getURL()).origin !== capture.allowedOrigin)
     throw new ReadinessFailure();
   await wc.insertCSS(
-    '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; caret-color: transparent !important; }',
+    capture.stabilize
+      ? '*, *::before, *::after { caret-color: transparent !important; }'
+      : '*, *::before, *::after { animation-play-state: paused !important; transition: none !important; caret-color: transparent !important; }',
     { cssOrigin: 'user' },
   );
-  while (!(await evaluate(wc, pageReady, capture.ready))) await delay(50, undefined, { signal });
+  for (;;) {
+    await evaluate(wc, finishProofAnimations, null);
+    if (await evaluate(wc, pageReady, capture.ready)) break;
+    await delay(50, undefined, { signal });
+  }
   await evaluate(
     wc,
     async () => {
@@ -357,6 +359,7 @@ async function preparePage(wc: WebContents, capture: Capture, signal: AbortSigna
   const { component } = capture;
   if (component) {
     for (;;) {
+      if (capture.stabilize) await evaluate(wc, finishProofAnimations, null);
       const box = await evaluate(wc, componentBox, { ...component, prepare: true });
       if (box) {
         if (component.state === 'hover')
@@ -364,6 +367,7 @@ async function preparePage(wc: WebContents, capture: Capture, signal: AbortSigna
             type: 'mouseMoved',
             ...box.mouse,
           });
+        if (capture.stabilize) await evaluate(wc, finishProofAnimations, null);
         if (await evaluate(wc, componentBox, { ...component, prepare: false })) break;
       }
       await delay(50, undefined, { signal });
@@ -392,6 +396,7 @@ async function snapshot(
 ): Promise<Frame> {
   const { nativeImage } = await import('electron');
   const read = async () => {
+    if (requests) await evaluate(wc, finishProofAnimations, null);
     const pngBase64 = await screenshot(wc, capture.component);
     const frame = nativeImage.createFromBuffer(Buffer.from(pngBase64, 'base64'));
     if (frame.isEmpty()) throw new ReadinessFailure();

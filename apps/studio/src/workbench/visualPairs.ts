@@ -108,7 +108,8 @@ export function visualFocus(brief: ProofBriefView) {
     currentVisualPair(pair, brief.baseTree, brief.headTree),
   );
   const current = verified.filter((pair) => !pair.reusedFrom);
-  const preferred = preferredVisualPair(verified);
+  const changed = verified.filter((pair) => classifyVisualPair(pair) === 'changed');
+  const preferred = preferredVisualPair(changed.length ? changed : verified);
   const difference = preferred && classifyVisualPair(preferred);
   const secondary = difference === 'unchanged' || difference === 'uncertain';
   return {
