@@ -9279,6 +9279,20 @@ export class Coordinator {
 
     let screensOffered = false;
     let screensReminded = false;
+    const editNeedsReminder = (proposal: ToolProposal, result: Record<string, unknown>) => {
+      try {
+        return (
+          editedFiles(proposal, result, (id) => this.files?.commandEdited?.(id) ?? false) &&
+          !Object.values(run.projection.toolCalls).some(
+            (call) =>
+              call.name === 'show_screens' && call.phase === 'finished' && call.reason === null,
+          ) &&
+          !!this.files?.ownedWorktree?.(run.runId, input.workspaceRef)
+        );
+      } catch {
+        return false;
+      }
+    };
     const withScreenReminder = (proposal: ToolProposal, outcome: ToolOutcome): ToolOutcome => {
       if (
         !outcome.ok ||
@@ -9288,16 +9302,7 @@ export class Coordinator {
         input.agent.externalAgentId ||
         input.purpose !== 'main' ||
         input.assignment.kind !== 'main' ||
-        !this.files?.ownedWorktree?.(run.runId, input.workspaceRef) ||
-        !editedFiles(
-          proposal,
-          outcome.result,
-          (operationId) => this.files?.commandEdited?.(operationId) ?? false,
-        ) ||
-        Object.values(run.projection.toolCalls).some(
-          (call) =>
-            call.name === 'show_screens' && call.phase === 'finished' && call.reason === null,
-        )
+        !editNeedsReminder(proposal, outcome.result)
       )
         return outcome;
       screensReminded = true;

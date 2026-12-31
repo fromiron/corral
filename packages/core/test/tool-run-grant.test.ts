@@ -929,6 +929,25 @@ describe('allow for this conversation on a command', () => {
       s.writer.settle({ outcome: 'cancelled' });
     });
 
+    it('looks up the copy only after an edit and never fails a finished tool over the lookup', async () => {
+      const broken = () => {
+        throw new Error('database is locked');
+      };
+      const ownedWorktree = vi.fn(broken);
+      const edited = [broken, () => false];
+      const s = await begin({
+        files: { ownedWorktree, commandEdited: () => edited.shift()?.() ?? true },
+      });
+      ownedWorktree.mockClear();
+      for (const changed of [false, false, true]) {
+        const outcome = await s.use(command());
+        expect(outcome).toMatchObject({ ok: true, result: { exitCode: 0 } });
+        expect(outcome.ok && outcome.result).not.toHaveProperty('screenReminder');
+        expect(ownedWorktree).toHaveBeenCalledTimes(changed ? 1 : 0);
+      }
+      s.writer.settle({ outcome: 'cancelled' });
+    });
+
     it.each([
       { noVisibleChange: 'Only a log level changed.' },
       { screens: [{ route: '/', focus: 'Title', reason: 'New text', files: ['app.py'] }] },
