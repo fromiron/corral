@@ -18,6 +18,8 @@ type Request = {
   component?: VisualScenarioConfig['component'];
   clock?: SessionClock;
   stabilize?: boolean;
+  longWait?: boolean;
+  shortWait?: boolean;
 };
 type Result = Identity & {
   images: {

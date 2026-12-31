@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   canonicalJson,
+  PROOF_ORIGIN,
   type RouteDiscoverySource,
   type VisualCapturePair,
   type VisualScenarioConfig,
@@ -12,6 +13,7 @@ import { PNG } from 'pngjs';
 import { digest } from '../repo-config/content.ts';
 import type { BrowserIdentity, SessionClock, Stability } from './browser.ts';
 import { CaptureFailure } from './pair-capture.ts';
+import { PROOF_STABILITY_VERSION } from './stability.ts';
 
 export type SnapshotScope = { sessionId: string; bindingId: string; copyGeneration: number };
 type Recipe = {
@@ -42,6 +44,8 @@ export function captureRecipes(
     scenario.themes.map((theme) =>
       canonicalJson({
         scopeHash,
+        origin: PROOF_ORIGIN,
+        stabilityVersion: PROOF_STABILITY_VERSION,
         route,
         readiness,
         component: component ?? null,
@@ -50,6 +54,22 @@ export function captureRecipes(
         ...clock,
       }),
     ),
+  );
+}
+export function relatedScreen(source?: RouteDiscoverySource | null) {
+  return source === 'direct_file' || source === 'component_import';
+}
+export function identicalScreens(before: Frame[], after: Frame[]) {
+  return (
+    before.length === after.length &&
+    before.every((frame, i) => {
+      const other = after[i]!;
+      return (
+        frame.stability === 'stable' &&
+        other.stability === 'stable' &&
+        (frame.bytes.equals(other.bytes) || pixels(frame.bytes, other.bytes).changed === 0)
+      );
+    })
   );
 }
 function pixels(base: Buffer, head: Buffer) {
@@ -378,14 +398,17 @@ export class VisualSnapshots {
           pixel_diff_ratio: number | null;
           dimension_mismatch: number | null;
           route_source: RouteDiscoverySource | null;
+          related: number | null;
           blocked: number;
         }
       >(`
  SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
+ json_extract(a.plan_json,'$.relatedScreen') related,
  max(coalesce(bs.blocked_external_requests,0),coalesce(hs.blocked_external_requests,0)) blocked
  FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND h.tree=?
  JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND (? IS NOT NULL OR b.is_baseline=1)
  JOIN proof_visual_run_variants v ON v.head_id=h.id
+ LEFT JOIN proof_auto_runs a ON a.run_id=v.run_id
  LEFT JOIN proof_visual_run_route_sources r ON r.run_id=v.run_id AND r.scenario_id=v.scenario_id
  LEFT JOIN proof_visual_snapshot_signals bs ON bs.snapshot_id=b.id
  LEFT JOIN proof_visual_snapshot_signals hs ON hs.snapshot_id=h.id
@@ -442,6 +465,7 @@ export class VisualSnapshots {
         scenarioId: head.scenario_id,
         scenarioRevision: head.scenario_revision,
         ...(head.route_source ? { routeSource: head.route_source } : {}),
+        ...(head.related || relatedScreen(head.route_source) ? { relatedScreen: true } : {}),
         ...(head.blocked ? { blockedExternalRequests: head.blocked } : {}),
         viewport: recipe.viewport,
         theme: recipe.theme,

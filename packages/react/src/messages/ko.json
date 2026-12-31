@@ -5510,6 +5510,7 @@
     "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "BriefCapture": {
+    "reused": "실행 #{number}에서 촬영, 이후 화면 파일은 바뀌지 않음",
     "comparisonReady": "변경 전후 화면 비교",
     "again": "{name} 다시 캡처",
     "expand": "화면 비교 크게 보기",
@@ -5524,7 +5525,7 @@
     "noCandidates": "실행할 미리보기를 찾지 못했습니다. 설치가 필요 없거나 의존성을 직접 준비하는 미리보기 서비스를 프로젝트 설정에 등록하세요.",
     "needsPreview": "화면을 캡처하려면 프로젝트 설정에서 미리보기 서비스를 등록하세요.",
     "packageSetup": "npm·Yarn·{manager} 프로젝트의 설치 조건",
-    "packageConditions": "임시 폴더에는 패키지가 설치되어 있지 않습니다. 변경 전후 두 버전의 루트 {manifest}에 {manager} 12의 정확한 버전을 지정하고 {lockfile}을 Git으로 관리하거나, 두 버전 모두 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리하고 호스트에 npm이 있으면 Corral이 의존성을 준비합니다. Yarn이나 Bun을 쓴다면 미리보기 서비스에서 설치를 처리해야 합니다.",
+    "packageConditions": "임시 폴더에는 패키지가 설치되어 있지 않습니다. 변경 전후 두 버전의 루트 {manifest}에 {manager} 12의 정확한 버전을 지정하고 {lockfile}을 Git으로 관리하거나, 두 버전 모두 {npmLockfile} 또는 {npmShrinkwrap}을 Git으로 관리하고 호스트에 npm이 있으면 Corral이 의존성을 준비합니다. Yarn이나 Bun을 쓴다면 미리보기 서비스에서 설치를 처리해야 합니다.",
     "wholeOnly": "새 화면 캡처는 ‘대화 전체 변경 보기’에서 시작합니다. 실행할 미리보기가 없으면 프로젝트 설정에서 추가하세요.",
     "preparationRefused": {
       "runtime_unavailable": "{manager} 12 실행 파일을 확인하지 못했습니다. 변경 전후의 {manifest}에 지정된 버전이 각각 설치되어 있는지 확인하세요.",

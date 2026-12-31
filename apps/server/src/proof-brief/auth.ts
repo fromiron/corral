@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import {
   canonicalJson,
   Identifier,
+  LEGACY_PROOF_ORIGIN,
+  PROOF_ORIGIN,
   type ProjectToolConfig,
   ProofAuthSelection,
 } from '@corral/contracts';
@@ -90,7 +92,8 @@ export class ProofAuth {
           throw new Error();
       } else if (source.kind === 'fixture') {
         if (
-          origin !== 'http://proof.test' &&
+          origin !== PROOF_ORIGIN &&
+          origin !== LEGACY_PROOF_ORIGIN &&
           !this.files.projectTools
             .latest(selection.projectId)
             ?.mcpServers?.some(

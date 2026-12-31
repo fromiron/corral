@@ -52,6 +52,7 @@ const en = {
     agent_navigation: 'Opened in preview during this run',
     component_import: 'Page importing changed component',
     saved_route: 'Saved route from earlier choice',
+    recent_capture: 'Route from a recent capture',
     home_fallback: 'Default home screen',
     configured: 'Saved scenario',
   },
@@ -108,6 +109,18 @@ const en = {
     'No difference was visible on the home screen. The change may be on another screen.',
   unchangedRoute: 'No difference was visible on {route}. The change may be on another screen.',
   unchanged: 'No difference was visible. The change may be on another screen.',
+  relatedUnchanged: 'Could not confirm a difference. You can review both images below.',
+  unselected: 'Changed screens not captured',
+  version: {
+    sessionBase: 'the version at the start of the conversation',
+    runStart: 'the version at the start of the run',
+    both: 'the versions at the start of the conversation and the start of the run',
+  },
+  omitted: {
+    scope_changed:
+      'The start command changed, so Corral skipped {version}. You can compare the next edit with the current version.',
+    unavailable: 'Corral couldn’t capture {version}.',
+  },
   uncertain: 'Screen kept moving, so the difference could not be confirmed',
   failure: {
     install: 'Could not install dependencies',
@@ -120,6 +133,8 @@ const en = {
   skipped: {
     unsupported_manager_yarn: 'Corral cannot prepare Yarn projects automatically yet',
     unsupported_manager_bun: 'Corral cannot prepare Bun projects automatically yet',
+    unsupported_manager_pnpm:
+      'Automatic capture can’t install dependencies with pnpm 9–11. Use pnpm 12 or register a preview service that installs its own dependencies.',
     unsupported_manager_npm:
       'Corral couldn’t prepare dependencies automatically. Check for npm on this computer. Both versions must track package-lock.json or npm-shrinkwrap.json at the project root.',
     no_preview_candidate: 'No compatible preview was found',
@@ -162,6 +177,7 @@ const ko: typeof en = {
     agent_navigation: '실행 중 연 미리보기 경로',
     component_import: '바뀐 컴포넌트를 쓰는 화면',
     saved_route: '이전에 지정한 경로',
+    recent_capture: '최근에 촬영한 경로',
     home_fallback: '기본 홈 화면',
     configured: '저장된 시나리오',
   },
@@ -218,6 +234,18 @@ const ko: typeof en = {
   unchangedHome: '홈 화면에서는 차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
   unchangedRoute: '{route}에서는 차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
   unchanged: '차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
+  relatedUnchanged: '차이를 확인하지 못했습니다. 아래에서 변경 전후 사진을 볼 수 있습니다.',
+  unselected: '바뀌었지만 촬영하지 않은 화면',
+  version: {
+    sessionBase: '대화 시작 시점의 버전',
+    runStart: '실행 시작 시점의 버전',
+    both: '대화 시작 시점과 실행 시작 시점의 버전',
+  },
+  omitted: {
+    scope_changed:
+      '시작 명령이 바뀌어 {version}은 건너뛰었습니다. 다음 수정부터는 지금 버전과 비교할 수 있습니다.',
+    unavailable: '{version}의 화면을 촬영하지 못했습니다.',
+  },
   uncertain: '움직이는 화면이라 차이를 확정할 수 없음',
   failure: {
     install: '의존성을 설치하지 못했습니다',
@@ -230,6 +258,8 @@ const ko: typeof en = {
   skipped: {
     unsupported_manager_yarn: 'Yarn 프로젝트는 아직 자동으로 준비하지 못합니다',
     unsupported_manager_bun: 'Bun 프로젝트는 아직 자동으로 준비하지 못합니다',
+    unsupported_manager_pnpm:
+      'pnpm 9~11에서는 의존성을 자동으로 설치할 수 없습니다. pnpm 12를 쓰거나 의존성을 직접 설치하는 미리보기 서비스를 등록하세요.',
     unsupported_manager_npm:
       '의존성을 자동으로 준비하지 못했습니다. 이 컴퓨터의 npm 설치 여부를 확인하세요. 변경 전후 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
     no_preview_candidate: '실행할 수 있는 미리보기를 찾지 못했습니다',

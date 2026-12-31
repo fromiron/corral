@@ -25,7 +25,7 @@ import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
-const MODES = ['curtain', 'side', 'before', 'after', 'diff'] as const;
+const MODES = ['side', 'curtain', 'before', 'after', 'diff'] as const;
 const SIDES = ['base', 'head'] as const;
 
 type Shot = VisualCapturePair['head'];
@@ -147,13 +147,11 @@ export function CaptureImages({
   description,
   imageUrl,
   expandable = false,
-  showBoth = false,
 }: {
   pair: VisualCapturePair;
   description: string;
   imageUrl: (captureId: string) => string;
   expandable?: boolean;
-  showBoth?: boolean;
 }) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useTranslations('BriefCapture');
@@ -162,7 +160,7 @@ export function CaptureImages({
   const format = useFormatter();
   const aligned = pair.head.width === pair.base.width && pair.head.height === pair.base.height;
   const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
-  const [mode, setMode] = useState(aligned && !showBoth ? 'curtain' : 'side');
+  const [mode, setMode] = useState('side');
   const [zoom, setZoom] = useState(100);
   const [split, setSplit] = useState(50);
   const [open, setOpen] = useState(false);
@@ -262,6 +260,11 @@ export function CaptureImages({
   };
   const render = (expanded: boolean): ReactNode => (
     <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
+      {pair.reusedFrom ? (
+        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
+          {capture('reused', { number: pair.reusedFrom.runNumber })}
+        </p>
+      ) : null}
       {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
       {pair.blockedExternalRequests && pair.blockedExternalRequests > 0 ? (
         <p className="m-0 text-caption text-warning">

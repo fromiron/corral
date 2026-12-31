@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { ResourcePath, TreeHash } from '@corral/contracts';
+import { PROOF_ORIGIN, ResourcePath, TreeHash, type VisualScenarioConfig } from '@corral/contracts';
 import { isSecretName, redactCredentials } from '@corral/core';
 import { type DefaultTreeAdapterMap, parse } from 'parse5';
 import { git, readBlobBatch } from '../files/git.ts';
@@ -58,15 +58,22 @@ export function safeTreePath(path: string) {
   );
 }
 
+function staticPath(rawPath: string) {
+  if (!rawPath.startsWith('/')) return;
+  const [raw = ''] = rawPath.slice(1).split(/[?#]/, 1);
+  if (/%2f/i.test(raw)) return;
+  try {
+    const path = decodeURIComponent(raw) + (raw === '' || raw.endsWith('/') ? 'index.html' : '');
+    if (safeTreePath(path)) return path;
+  } catch {}
+}
+
 export async function staticTree(directory: string, tree: string, signal?: AbortSignal) {
   const files = await regularFiles(directory, TreeHash.parse(tree), git);
   return async (rawPath: string) => {
-    if (!rawPath.startsWith('/')) return null;
+    const path = staticPath(rawPath);
+    if (!path) return null;
     try {
-      const [raw = ''] = rawPath.slice(1).split(/[?#]/, 1);
-      if (/%2f/i.test(raw)) return null;
-      const path = decodeURIComponent(raw) + (raw === '' || raw.endsWith('/') ? 'index.html' : '');
-      if (!safeTreePath(path)) return null;
       const type = types.get(posix.extname(path).toLowerCase());
       const oid = files.get(path);
       if (!type || !oid) return null;
@@ -114,10 +121,7 @@ export async function treeSources(
 }
 
 function resolveFrom(path: string) {
-  const base = new URL(
-    '/' + path.split('/').map(encodeURIComponent).join('/'),
-    'http://proof.test',
-  );
+  const base = new URL('/' + path.split('/').map(encodeURIComponent).join('/'), PROOF_ORIGIN);
   return (ref: string) => {
     if (!ref || /^(?:[a-z]+:|\/\/)|\\/i.test(ref.trim())) return;
     try {
@@ -151,19 +155,22 @@ function references(
     if ('attrs' in node) {
       for (const { name, value } of node.attrs) {
         if (name === 'style' && cssReferences(value, resolve, assets)) return true;
-        if (name !== 'src' && name !== 'href') continue;
+        if (name !== 'src' && !(name === 'href' && ['link', 'image', 'use'].includes(node.tagName)))
+          continue;
         const file = resolve(value);
         if (!file) continue;
-        if (assets.has(file)) return true;
-        if (
-          node.tagName === 'link' &&
-          name === 'href' &&
-          /\.css$/i.test(file) &&
-          node.attrs.some(
-            (attr) => attr.name === 'rel' && /(?:^|\s)stylesheet(?:\s|$)/i.test(attr.value),
+        if (/\.css$/i.test(file)) {
+          if (
+            node.tagName !== 'link' ||
+            name !== 'href' ||
+            !node.attrs.some(
+              (attr) => attr.name === 'rel' && /(?:^|\s)stylesheet(?:\s|$)/i.test(attr.value),
+            )
           )
-        )
-          stylesheet(file);
+            continue;
+          if (!assets.has(file)) stylesheet(file);
+        }
+        if (assets.has(file)) return true;
       }
     }
     if (
@@ -184,11 +191,13 @@ export async function staticTargets(
   files: Files,
   changed: string[],
   runGit: typeof git,
+  recent: Pick<VisualScenarioConfig, 'route' | 'readiness'>[] = [],
 ) {
   const readable = (path: string) =>
     safeTreePath(path) && ResourcePath.safeParse(path).success && redactCredentials(path) === path;
   const html = (path: string) => /\.html?$/i.test(path) && readable(path);
   const found = changed.filter(html);
+  const preferred = new Map<string, VisualScenarioConfig['readiness']>();
   if (!found.length) {
     const assets = new Set(
       changed.filter(
@@ -197,11 +206,18 @@ export async function staticTargets(
       ),
     );
     if (!assets.size) return [];
-    const paths: string[] = [];
-    for (const path of files.keys()) {
-      if (html(path)) paths.push(path);
-      if (paths.length === 64) break;
+    for (const { route, readiness } of recent) {
+      const path = staticPath(route);
+      if (path && html(path) && files.has(path) && !preferred.has(path))
+        preferred.set(path, readiness);
     }
+    const pages = new Set(preferred.keys());
+    if (files.has('index.html')) pages.add('index.html');
+    for (const path of files.keys()) {
+      if (pages.size >= 64) break;
+      if (html(path)) pages.add(path);
+    }
+    const paths = [...pages].slice(0, 64);
     const linked = new Map<string, Set<string>>();
     const matches = new Set<string>();
     for (const [path, body] of await treeSources(directory, files, paths, runGit)) {
@@ -223,14 +239,21 @@ export async function staticTargets(
       if (cssReferences(css, resolveFrom(file), assets))
         for (const page of linked.get(file) ?? []) matches.add(page);
     }
-    found.push(...paths.filter((path) => matches.has(path)));
+    const rank = (path: string) =>
+      preferred.has(path) ? 0 : posix.basename(path) === 'index.html' ? 1 : 2;
+    found.push(...paths.filter((path) => matches.has(path)).sort((a, b) => rank(a) - rank(b)));
   }
-  return found
-    .flatMap((relatedPath) => {
-      const route = '/' + relatedPath.split('/').map(encodeURIComponent).join('/');
-      return route.length <= 2048
-        ? [{ route, relatedPath, routeSource: 'direct_file' as const }]
-        : [];
-    })
-    .slice(0, 4);
+  return found.flatMap((relatedPath) => {
+    const route = '/' + relatedPath.split('/').map(encodeURIComponent).join('/');
+    return route.length <= 2048
+      ? [
+          {
+            route,
+            relatedPath,
+            routeSource: 'direct_file' as const,
+            readiness: preferred.get(relatedPath),
+          },
+        ]
+      : [];
+  });
 }

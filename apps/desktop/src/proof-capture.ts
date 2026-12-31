@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DesktopProofCapture } from '@corral/server';
 import type { BrowserWindow, Session, WebContents } from 'electron';
+import {
+  bounded,
+  ProofRequests,
+  settleProofFrame,
+} from '../../server/src/proof-brief/stability.ts';
 
 type Capture = Parameters<DesktopProofCapture['capture']>[0];
 type Result = Awaited<ReturnType<DesktopProofCapture['capture']>>;
@@ -57,7 +62,12 @@ export function proofHeadersAllowed(headers: Record<string, string>) {
   });
 }
 
-function restrictSession(ephemeral: Session, origin: string, requestId: string) {
+function restrictSession(
+  ephemeral: Session,
+  origin: string,
+  requestId: string,
+  requests?: ProofRequests<number>,
+) {
   const counts = { blockedExternalRequests: 0 };
   ephemeral.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ephemeral.setPermissionCheckHandler(() => false);
@@ -67,42 +77,40 @@ function restrictSession(ephemeral: Session, origin: string, requestId: string) 
     if (policy === 'block-external') counts.blockedExternalRequests++;
     callback({ cancel: policy !== 'allow' });
   });
-  ephemeral.webRequest.onBeforeSendHeaders(({ url, resourceType, requestHeaders }, callback) => {
-    if (!proofRequestAllowed(origin, url, resourceType) || !proofHeadersAllowed(requestHeaders))
-      return callback({ cancel: true });
-    if (url !== 'about:blank') {
-      for (const name of Object.keys(requestHeaders))
-        if (name.toLowerCase() === 'x-corral-preview') delete requestHeaders[name];
-      requestHeaders['x-corral-preview'] = requestId;
-    }
-    callback({ requestHeaders });
-  });
+  if (requests) {
+    const finish = ({ id }: { id: number }) => requests.finish(id);
+    ephemeral.webRequest.onCompleted(finish);
+    ephemeral.webRequest.onErrorOccurred(finish);
+    ephemeral.webRequest.onBeforeRedirect(finish);
+    ephemeral.webRequest.onResponseStarted(({ id, responseHeaders }) => {
+      if (
+        Object.entries(responseHeaders ?? {}).some(
+          ([name, values]) =>
+            name.toLowerCase() === 'content-type' &&
+            values.some((value) => value.includes('text/event-stream')),
+        )
+      )
+        requests.finish(id);
+    });
+  }
+  ephemeral.webRequest.onBeforeSendHeaders(
+    ({ id, url, resourceType, requestHeaders }, callback) => {
+      if (!proofRequestAllowed(origin, url, resourceType) || !proofHeadersAllowed(requestHeaders))
+        return callback({ cancel: true });
+      if (url !== 'about:blank') {
+        for (const name of Object.keys(requestHeaders))
+          if (name.toLowerCase() === 'x-corral-preview') delete requestHeaders[name];
+        requestHeaders['x-corral-preview'] = requestId;
+        requests?.start(id, resourceType, requestHeaders.Accept ?? requestHeaders.accept);
+      }
+      callback({ requestHeaders });
+    },
+  );
   return counts;
 }
 
-class Deadline extends Error {}
 class ReadinessFailure extends Error {}
 class CleanupFailure extends Error {}
-
-async function bounded<T>(work: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  let abort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Deadline()), timeoutMs);
-        if (!signal) return;
-        abort = () => reject(signal.reason);
-        if (signal.aborted) abort();
-        else signal.addEventListener('abort', abort, { once: true });
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    if (abort) signal?.removeEventListener('abort', abort);
-  }
-}
 
 async function teardown(ephemeral: Session, window?: BrowserWindow) {
   const steps = [
@@ -143,7 +151,8 @@ async function openCapture(
   let window: BrowserWindow | undefined;
   try {
     const origin = run?.capture.allowedOrigin ?? '';
-    const counts = restrictSession(ephemeral, origin, requestId);
+    const requests = run?.capture.stabilize ? new ProofRequests<number>() : undefined;
+    const counts = restrictSession(ephemeral, origin, requestId, requests);
     if (run)
       await bounded(
         ephemeral.setProxy({ proxyRules: run.capture.proxyUrl, proxyBypassRules: '<-loopback>' }),
@@ -183,7 +192,7 @@ async function openCapture(
     await bounded(configure(wc, run.variant, run.capture.clock), 5000, signal);
     try {
       await bounded(preparePage(wc, run.capture, signal), run.capture.ready.timeoutMs, signal);
-      const frame = await snapshot(wc, run.capture, signal);
+      const frame = await snapshot(wc, run.capture, signal, requests);
       return { ...frame, ...counts };
     } catch {
       throw new ReadinessFailure();
@@ -325,40 +334,40 @@ async function screenshot(wc: WebContents, component?: Component) {
   return data as string;
 }
 
-async function snapshot(wc: WebContents, capture: Capture, signal: AbortSignal): Promise<Frame> {
+async function snapshot(
+  wc: WebContents,
+  capture: Capture,
+  signal: AbortSignal,
+  requests?: ProofRequests<number>,
+): Promise<Frame> {
   const { nativeImage } = await import('electron');
-  const deadline = performance.now() + (capture.stabilize ? 2500 : capture.ready.timeoutMs);
-  let last: Frame | undefined;
-  let pixels: Buffer | undefined;
-  for (let index = 0; index < 6; index++) {
-    signal.throwIfAborted();
-    if (index) {
-      if (performance.now() + 150 >= deadline) break;
-      await delay(150, undefined, { signal });
-    }
-    const remaining = deadline - performance.now();
-    if (remaining <= 0) break;
-    let pngBase64: string;
-    try {
-      pngBase64 = await bounded(screenshot(wc, capture.component), remaining, signal);
-    } catch (error) {
-      if (last && error instanceof Deadline) break;
-      throw error;
-    }
+  const read = async () => {
+    const pngBase64 = await screenshot(wc, capture.component);
     const frame = nativeImage.createFromBuffer(Buffer.from(pngBase64, 'base64'));
     if (frame.isEmpty()) throw new ReadinessFailure();
     const { width, height } = frame.getSize(1);
-    const current = capture.stabilize ? frame.toBitmap({ scaleFactor: 1 }) : undefined;
-    if (
-      !capture.stabilize ||
-      (last?.width === width && last.height === height && current && pixels?.equals(current))
-    )
-      return { pngBase64, width, height, stability: 'stable' };
-    last = { pngBase64, width, height, stability: 'unstable' };
-    pixels = current;
+    return { image: { pngBase64, width, height }, frame };
+  };
+  signal.throwIfAborted();
+  if (!requests) {
+    const { image } = await bounded(read(), capture.ready.timeoutMs, signal);
+    return { ...image, stability: 'stable' };
   }
-  if (!last) throw new ReadinessFailure();
-  return last;
+  const { image, stability } = await settleProofFrame(
+    async () => {
+      const { image, frame } = await read();
+      return {
+        image,
+        width: image.width,
+        height: image.height,
+        pixels: frame.toBitmap({ scaleFactor: 1 }),
+      };
+    },
+    requests,
+    capture,
+    signal,
+  );
+  return { ...image, stability };
 }
 
 let available: Preflight | undefined;
@@ -413,7 +422,10 @@ async function execute(
       height > 2160
     )
       throw new Error('Invalid viewport');
-    const image = await openCapture(requestId, signal, { capture, variant });
+    const options = images.some((frame) => frame.stability === 'unstable')
+      ? { ...capture, shortWait: true }
+      : capture;
+    const image = await openCapture(requestId, signal, { capture: options, variant });
     signal.throwIfAborted();
     if (!image) throw new ReadinessFailure();
     images.push(image);

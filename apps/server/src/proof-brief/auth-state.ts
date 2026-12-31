@@ -1,7 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { canonicalJson, ProofAuthProfile, ProofOrigin } from '@corral/contracts';
+import {
+  canonicalJson,
+  LEGACY_PROOF_ORIGIN,
+  ProofAuthProfile,
+  ProofOrigin,
+} from '@corral/contracts';
 import { redactCredentials } from '@corral/core';
 import { z } from 'zod';
 
@@ -92,7 +97,7 @@ function valid(login: ProofLogin, now: number) {
         (cookie.domain === host || cookie.domain === '.' + host) &&
         (cookie.expires === -1 || cookie.expires * 1000 > now) &&
         (cookie.sameSite !== 'None' || cookie.secure) &&
-        (!cookie.secure || host !== 'proof.test') &&
+        (!cookie.secure || login.origin !== LEGACY_PROOF_ORIGIN) &&
         (!cookie.name.startsWith('__Host-') ||
           (cookie.domain === host && cookie.path === '/' && cookie.secure)) &&
         (!cookie.name.startsWith('__Secure-') || cookie.secure),

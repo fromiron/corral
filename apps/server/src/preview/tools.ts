@@ -11,6 +11,7 @@ import {
   type Clock,
   canonicalJson,
   Identifier,
+  PROOF_ORIGIN,
   PreviewControlRequest,
   PreviewControlViewer,
 } from '@corral/contracts';
@@ -221,7 +222,7 @@ export class PreviewToolsBroker {
     if (!proof) return;
     const previous = this.navigated.get(leaseId);
     this.navigated.delete(leaseId);
-    const url = URL.parse(raw, origin ? undefined : 'http://proof.test');
+    const url = URL.parse(raw, origin ? undefined : PROOF_ORIGIN);
     if (!url || !['http:', 'https:'].includes(url.protocol) || (origin && url.origin !== origin))
       return;
     const route = url.pathname;

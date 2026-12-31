@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import {
+  isStorybookCaptureRoute,
   type ProjectToolConfigRevision,
   type ProofCaptureCandidate,
   ProofCaptureOptions,
@@ -19,12 +20,13 @@ import { REVIEW_DIFF_OPTIONS } from './review-guide-diff.ts';
 import {
   inServiceScope,
   isStoryRoute,
+  matchesRoute,
   type RouteHistory,
   routeDiscovery,
   type Target,
   visualFile,
 } from './route-discovery.ts';
-import { regularFiles, staticTargets } from './static-tree.ts';
+import { regularFiles, safeTreePath, staticTargets } from './static-tree.ts';
 import { proofGitEnvironment, treeText } from './tree-file.ts';
 
 type Manifest = { packageManager?: unknown; scripts?: Record<string, unknown> };
@@ -32,6 +34,9 @@ type Service = NonNullable<ProjectToolConfigRevision['previewServices']>[number]
 type Suggestion = {
   service: Service;
   scopeRank: number;
+  recency?: number;
+  relatedScreen?: true;
+  unselectedScreens?: string[];
   candidate: ProofCaptureCandidate & { routeSource: Target['routeSource'] };
   saved?: VisualScenarioConfig;
   scriptName?: string;
@@ -204,7 +209,7 @@ async function packagePreviews(
 ) {
   const root = await read('.');
   const previews = [];
-  let unsupported: 'npm' | 'bun' | 'yarn' | undefined;
+  let unsupported: 'npm' | 'bun' | 'yarn' | 'pnpm' | undefined;
   let canServeStatic = true;
   for (const cwd of directories) {
     const [previous, head] = cwd === '.' ? root : await read(cwd);
@@ -245,7 +250,13 @@ async function packagePreviews(
       );
     if (hasPreviewScript && !frozen && !npm) {
       canServeStatic = false;
-      if (manager && manager !== 'pnpm') unsupported ??= manager;
+      const declared = head.packageManager ?? root[1]?.packageManager;
+      if (
+        manager &&
+        (manager !== 'pnpm' ||
+          (typeof declared === 'string' && /^pnpm@(?:9|10|11)\b/.test(declared)))
+      )
+        unsupported ??= manager;
     }
     if (automatic && (manager === 'yarn' || manager === 'bun')) continue;
     for (const name of scriptNames) {
@@ -329,6 +340,22 @@ export async function captureCandidateAvailable(
   );
 }
 
+function screenLabel(route: string) {
+  if (route.length > 2048 || redactCredentials(route) !== route) return;
+  if (route === '/' || isStorybookCaptureRoute(route)) return route;
+  if (!route.startsWith('/')) return;
+  try {
+    const path = decodeURIComponent(route.slice(1));
+    if (safeTreePath(path) && !/[?#]/.test(path) && redactCredentials(path) === path) return route;
+  } catch {}
+}
+
+function screenPath(route: string) {
+  if (isStorybookCaptureRoute(route))
+    return `/iframe.html?id=${new URLSearchParams(route.split('?')[1]).get('id')}`;
+  return route.split(/[?#]/, 1)[0] ?? '';
+}
+
 export async function discoverCaptures(
   trees: CaptureTrees,
   scope: ContentScope,
@@ -358,7 +385,25 @@ export async function discoverCaptures(
   const changed = changedFiles(paths, after);
   const directories = packageDirectories(changed, after);
   const visualPaths = changed.filter(visualFile);
-  const targets = routeDiscovery(directory, headTree, after, visualPaths, runGit, history);
+  const screens = new Map<string, { label: string; pattern?: RegExp }>();
+  const targets = routeDiscovery(
+    directory,
+    headTree,
+    after,
+    visualPaths,
+    runGit,
+    history,
+    (file, pattern) => {
+      if (
+        automatic &&
+        screens.size < 33 &&
+        file.length <= 2048 &&
+        safeTreePath(file) &&
+        redactCredentials(file) === file
+      )
+        screens.set(file, { label: file, pattern });
+    },
+  );
   const supported = preparationSupport(trees, before, after);
   const add = async (
     suggestions: Suggestion[],
@@ -376,11 +421,25 @@ export async function discoverCaptures(
       config?.visualScenarios?.filter(
         (s) => s.serviceCommandId === service.id && (!storybook || isStoryRoute(s.route)),
       ) ?? [];
+    const recent = history.recent?.filter(
+      (screen) =>
+        screen.cwd === cwd &&
+        screen.source === source &&
+        screen.serviceId === service.id &&
+        screen.command === service.command &&
+        screen.shellId === service.shellId,
+    );
     const routes: Target[] =
       source === 'static'
-        ? await staticTargets(directory, after, changed, runGit)
-        : await targets(cwd, storybook);
-    for (const target of routes) {
+        ? await staticTargets(directory, after, changed, runGit, recent)
+        : await targets(cwd, storybook, recent);
+    if (automatic)
+      for (const target of routes) {
+        if (screens.size >= 33) break;
+        const label = target.relatedPath && screenLabel(target.route);
+        if (label) screens.set(screenPath(label), { label });
+      }
+    for (const target of routes.slice(0, 4)) {
       const saved =
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
         (automatic ? configured[0] : undefined);
@@ -401,6 +460,7 @@ export async function discoverCaptures(
       suggestions.push({
         service,
         scopeRank: !inScope ? 0 : cwd === '.' ? 1 : 2,
+        ...(target.recency !== undefined && !saved ? { recency: target.recency } : {}),
         ...(saved ? { saved } : {}),
         ...(!saved && target.needsRoutePrompt ? { needsRoutePrompt: true } : {}),
         ...(scriptName ? { scriptName } : {}),
@@ -415,11 +475,12 @@ export async function discoverCaptures(
           ...(target.relatedPath ? { relatedPath: target.relatedPath } : {}),
           ...(prepared ? { preparation: prepared } : {}),
           route,
-          readiness: saved?.readiness ?? {
-            kind: 'selector',
-            value: storybook && target.relatedPath ? '#storybook-root > *' : 'body',
-            timeoutMs: 15000,
-          },
+          readiness: saved?.readiness ??
+            target.readiness ?? {
+              kind: 'selector',
+              value: storybook && target.relatedPath ? '#storybook-root > *' : 'body',
+              timeoutMs: 15000,
+            },
           viewports: saved?.viewports ?? [
             { width: 1440, height: 900, label: 'Desktop' },
             { width: 390, height: 844, label: 'Mobile' },
@@ -468,6 +529,7 @@ export async function discoverCaptures(
     'direct_file',
     'agent_navigation',
     'component_import',
+    'recent_capture',
     'saved_route',
     'home_fallback',
   ];
@@ -477,6 +539,7 @@ export async function discoverCaptures(
       (automatic
         ? priority.indexOf(left.candidate.routeSource) -
             priority.indexOf(right.candidate.routeSource) ||
+          (left.recency ?? 0) - (right.recency ?? 0) ||
           Number(!!right.needsRoutePrompt) - Number(!!left.needsRoutePrompt)
         : 0),
   );
@@ -484,7 +547,23 @@ export async function discoverCaptures(
     !suggestions.length ||
     (!automatic && suggestions.every((s) => s.candidate.source === 'registered'));
   const fallback = includeStatic ? await staticFallback() : [];
-  const selected = [...suggestions.slice(0, 32 - fallback.length), ...fallback];
+  const withScreens = (items: Suggestion[]) => {
+    if (screens.size)
+      for (const item of items) {
+        const chosen = screenPath(history.override ?? item.candidate.route);
+        const others: string[] = [];
+        for (const [path, { label, pattern }] of screens) {
+          const match = pattern
+            ? !item.needsRoutePrompt && matchesRoute([pattern], chosen, false)
+            : path === chosen;
+          if (match) item.relatedScreen = true;
+          else if (others.length < 32) others.push(label);
+        }
+        if (others.length) item.unselectedScreens = others;
+      }
+    return items;
+  };
+  const selected = withScreens([...suggestions.slice(0, 32 - fallback.length), ...fallback]);
   const candidates = selected.map(({ candidate }) => candidate);
   const options = ProofCaptureOptions.parse({
     baseTree,
@@ -504,7 +583,7 @@ export async function discoverCaptures(
     selected,
     async *withStaticFallback() {
       yield* selected;
-      if (!includeStatic) yield* await staticFallback();
+      if (!includeStatic) yield* withScreens(await staticFallback());
     },
     unsupported,
     visual: paths.some(visualFile),

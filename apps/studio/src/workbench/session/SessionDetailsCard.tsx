@@ -19,6 +19,7 @@ import { checkStanding, useStandingLabel } from '../briefStanding.ts';
 import { useSettingsNavigation } from '../navigation.ts';
 import { sessionPresences } from '../sessionList.ts';
 import { SessionListUpdates } from '../useConversationSignals.ts';
+import { briefVisualBlock } from '../visualPairs.ts';
 import {
   readSessionReviewAgain,
   useChecksVersion,
@@ -186,7 +187,7 @@ function BriefSummary({
           ) : null}
           {value ? (
             <span className="text-muted-foreground">
-              {t(value.visualCompare.pairs.length ? 'captured' : 'noCapture')}
+              {t(briefVisualBlock(value).pairs.length ? 'captured' : 'noCapture')}
             </span>
           ) : null}
         </span>

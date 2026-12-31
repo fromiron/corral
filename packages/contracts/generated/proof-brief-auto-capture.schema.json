@@ -58,6 +58,7 @@
             "direct_file",
             "agent_navigation",
             "component_import",
+            "recent_capture",
             "saved_route",
             "home_fallback",
             "configured"
@@ -238,6 +239,7 @@
         "unsupported_manager_yarn",
         "unsupported_manager_bun",
         "unsupported_manager_npm",
+        "unsupported_manager_pnpm",
         "no_preview_candidate",
         "external_review",
         "independent_review",
@@ -283,6 +285,7 @@
         "direct_file",
         "agent_navigation",
         "component_import",
+        "recent_capture",
         "saved_route",
         "home_fallback",
         "configured"
@@ -293,6 +296,35 @@
     },
     "needsRoutePrompt": {
       "type": "boolean"
+    },
+    "unselectedScreens": {
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2048
+      }
+    },
+    "omitted": {
+      "type": "object",
+      "properties": {
+        "sessionBase": {
+          "type": "string",
+          "enum": [
+            "scope_changed",
+            "unavailable"
+          ]
+        },
+        "runStart": {
+          "type": "string",
+          "enum": [
+            "scope_changed",
+            "unavailable"
+          ]
+        }
+      },
+      "additionalProperties": false
     }
   },
   "required": [

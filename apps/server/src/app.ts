@@ -4633,14 +4633,17 @@ async function createCorralServer(
       }
     },
   );
-  app.get<SessionParams>(
+  app.get<SessionParams & { Querystring: { runId?: string } }>(
     '/api/v1/sessions/:sessionId/proof-brief/capture-options',
     async (request, reply) => {
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
       try {
         reply.header('cache-control', 'private, no-store');
-        return await proofBriefs.captureOptions(session.sessionId, session.projectId);
+        const { runId } = request.query;
+        if (runId !== undefined && !Identifier.safeParse(runId).success)
+          return fail(reply, 'SCHEMA_INVALID', 'Invalid capture run.');
+        return await proofBriefs.captureOptions(session.sessionId, session.projectId, runId);
       } catch (error) {
         return workspaceFail(reply, error);
       }

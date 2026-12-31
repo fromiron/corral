@@ -4,6 +4,7 @@ import { useCallback, useState, useSyncExternalStore } from 'react';
 import { useLocale } from 'use-intl';
 import { type StudioServices, useServices } from '../services.tsx';
 import { observeReading, type Read } from './reading.ts';
+import { briefVisualBlock } from './visualPairs.ts';
 import {
   useChecksVersion,
   useSessionReviewVersion,
@@ -15,11 +16,12 @@ type Client = NonNullable<StudioServices['workspaces']>;
 type Locale = 'en' | 'ko';
 
 export function needsPreviewService(brief: BriefRead) {
-  const details = brief?.details;
+  if (!brief || brief.autoCapture?.omitted) return false;
+  const { details } = brief;
   return (
     details?.captureCandidateAvailable === false &&
     !details.scenarios.length &&
-    !brief?.visualCompare.pairs.length &&
+    !briefVisualBlock(brief).pairs.length &&
     hasVisualChanges(details.files ?? details.presentation?.excerpts ?? [])
   );
 }

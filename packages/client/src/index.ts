@@ -3507,8 +3507,10 @@ export class WorkspacesApi {
   proofCaptureOptions(
     sessionId: string,
     signal?: AbortSignal,
+    runId?: string,
   ): Promise<import('@corral/contracts').ProofCaptureOptions> {
-    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-options`, { signal });
+    const query = runId ? '?runId=' + encodeURIComponent(runId) : '';
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-options${query}`, { signal });
   }
   captureProofBriefOnce(
     sessionId: string,

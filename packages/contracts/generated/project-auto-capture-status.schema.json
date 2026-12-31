@@ -146,6 +146,7 @@
                 "direct_file",
                 "agent_navigation",
                 "component_import",
+                "recent_capture",
                 "saved_route",
                 "home_fallback",
                 "configured"

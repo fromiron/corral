@@ -204,7 +204,7 @@ export function ProofBrief({
     <VisualCompare
       preferred={focus.screens.preferred}
       expandable
-      block={brief.visualCompare}
+      block={focus.screens.block}
       imageUrl={imageUrl}
       autoRetry={autoRetry}
       onCapture={onCapture}

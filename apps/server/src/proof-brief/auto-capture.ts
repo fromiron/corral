@@ -22,7 +22,8 @@ import {
   captureContent,
   captureScope,
 } from '../repo-config/auto-capture.ts';
-import { hashValue } from '../repo-config/content.ts';
+import { digest, hashValue } from '../repo-config/content.ts';
+import { reviewTreeBytes } from '../repo-config/review-tree.ts';
 import {
   type AutoRun,
   approval,
@@ -47,6 +48,8 @@ import {
   captureRecipes,
   checkedFrames,
   type Frame,
+  identicalScreens,
+  relatedScreen,
   SnapshotCapacityExceeded,
   type VisualSnapshots,
 } from './visual-snapshots.ts';
@@ -68,6 +71,18 @@ function conflict(): never {
 const anchors = (r: AutoRun) => [
   ...new Set([r.session_base_tree, r.run_start_tree, r.run_end_tree]),
 ];
+function scriptChanged(directory: string, tree: string, plan: Plan) {
+  try {
+    return plan.recipe.selectedScriptHashes.some(([path, name, hash]) => {
+      const bytes = reviewTreeBytes(directory, tree, path);
+      if (!bytes) return false;
+      const script = JSON.parse(bytes.toString()).scripts?.[name];
+      return typeof script !== 'string' || digest(script) !== hash;
+    });
+  } catch {
+    return false;
+  }
+}
 export class AutomaticCapture {
   private readonly db: Db;
   private readonly desktopProofCapture?: DesktopProofCapture;
@@ -168,6 +183,25 @@ export class AutomaticCapture {
     const { status } = await this.reviewedStatus(projectId, latestCandidate(this.db, projectId));
     return status;
   }
+  offeredRunBase(
+    projectId: string,
+    sessionId: string,
+    runId: string,
+    head: string,
+    candidateId?: string,
+  ) {
+    const row = latestCandidate(this.db, projectId);
+    if (
+      !row?.plan_json ||
+      row.run_id !== runId ||
+      row.session_id !== sessionId ||
+      row.run_end_tree !== head ||
+      (candidateId && (JSON.parse(row.plan_json) as Plan).candidateId !== candidateId)
+    )
+      conflict();
+    this.verify(row);
+    return row.run_start_tree;
+  }
   async briefAutoCapture(
     projectId: string,
     sessionId: string,
@@ -214,6 +248,7 @@ export class AutomaticCapture {
       candidateId: offer.candidateId,
       route: offer.route,
       routeSource: offer.routeSource,
+      ...(plan?.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
       ...(plan?.storybook ? { storybook: true } : {}),
       ...(plan?.needsRoutePrompt ? { needsRoutePrompt: true } : {}),
       offer,
@@ -267,6 +302,8 @@ export class AutomaticCapture {
       saved,
       scriptName,
       needsRoutePrompt,
+      unselectedScreens,
+      relatedScreen: related,
     } of withStaticFallback()) {
       if (
         row.route_override &&
@@ -319,6 +356,8 @@ export class AutomaticCapture {
             definition,
             recipe,
             candidateId: candidate.id,
+            ...(unselectedScreens?.length ? { unselectedScreens } : {}),
+            ...(related ? { relatedScreen: true } : {}),
             ...(candidate.framework === 'Storybook' ? { storybook: true } : {}),
             routeSource: row.route_override ? 'saved_route' : candidate.routeSource,
             ...(needsRoutePrompt && !row.route_override ? { needsRoutePrompt: true } : {}),
@@ -624,17 +663,27 @@ export class AutomaticCapture {
         return;
       }
     }
-    const trees = anchors(row);
-    for (const tree of trees) {
+    const omitted: NonNullable<Plan['omitted']> = {};
+    const omit = (tree: string, reason: 'scope_changed' | 'unavailable') => {
+      if (tree === base && tree !== end) omitted.sessionBase = reason;
+      if (tree === start && tree !== end) omitted.runStart = reason;
+    };
+    const trees: string[] = [];
+    plan.digests = {};
+    for (const tree of anchors(row)) {
       try {
         const content = captureContent(directory, definition, tree);
-        if (captureScope({ ...scope, originalId: row.original_id }, content.recipe) !== scopeHash)
+        if (captureScope({ ...scope, originalId: row.original_id }, content.recipe) !== scopeHash) {
+          omit(tree, 'scope_changed');
           continue;
+        }
         plan.digests[tree] = content.digest;
+        trees.push(tree);
       } catch {
-        delete plan.digests[tree];
+        omit(tree, scriptChanged(directory, tree, plan) ? 'scope_changed' : 'unavailable');
       }
     }
+    if (!plan.digests[end]) throw new CaptureFailure('source_drift');
     live();
     const backend = await selectProofBrowser(this.desktopProofCapture, signal);
     const executableHash = hashValue('identity' in backend ? backend.identity : backend);
@@ -656,15 +705,16 @@ export class AutomaticCapture {
     const clock = this.snapshots.clock(sessionId);
     const recipes = captureRecipes(scenario, scopeHash, clock);
     const conditions = { sessionId, bindingId, copyGeneration, recipes };
-    const conditionsHash = hashValue({ ...conditions, executableHash });
     const existing =
       browser && !plan.manual
         ? await this.snapshots.existing({ ...conditions, browser }, trees)
         : new Map<string, Frame[]>();
-    if ('path' in backend && existing.size < trees.length) {
+    const preflight = async () => {
+      if (!('path' in backend)) return;
       live();
       await checkExternalBrowser(join(this.copies, 'browser'), backend);
-    }
+    };
+    if (existing.size < trees.length) await preflight();
     const images = new Map<string, Frame[]>(existing);
     const savePlan = () =>
       db
@@ -674,8 +724,10 @@ export class AutomaticCapture {
     savePlan();
     const checks: (() => void)[] = [];
     let failure: CaptureFailure | undefined;
-    for (const tree of trees) {
-      if (existing.has(tree)) continue;
+    let moving = [...images.values()].some((frames) =>
+      frames.some((frame) => frame.stability === 'unstable'),
+    );
+    const photograph = async (tree: string, recheck = false) => {
       live();
       const operationId = 'capture_' + randomUUID();
       const claimed = db
@@ -688,7 +740,7 @@ export class AutomaticCapture {
           bindingId,
           copyGeneration,
           tree,
-          conditionsHash,
+          hashValue({ ...conditions, executableHash, recheck }),
           Number(!!plan.manual),
           this.now(),
         );
@@ -768,6 +820,8 @@ export class AutomaticCapture {
                 {
                   clock,
                   stability,
+                  longWait: !!plan.longWait,
+                  shortWait: moving,
                   launched: (identity) => {
                     if (
                       browser &&
@@ -787,6 +841,7 @@ export class AutomaticCapture {
         );
         authorize();
         images.set(tree, checkedFrames(scenario, bytes, stability, blocked));
+        moving ||= stability.includes('unstable');
         checks.push(() => authorize());
       } catch (error) {
         if (
@@ -796,10 +851,52 @@ export class AutomaticCapture {
           throw error;
         failure =
           error instanceof CaptureFailure ? error : new CaptureFailure('build_failed', stage);
+        omit(tree, 'unavailable');
         db.prepare(
           "UPDATE proof_auto_attempts SET state='failed',failure_stage=?,reason=?,finished_at=? WHERE operation_id=? AND state='running'",
         ).run(failure.stage, failure.detail ?? failure.reason, this.now(), operationId);
       }
+    };
+    if (
+      existing.has(start) &&
+      db
+        .prepare(`
+      SELECT 1 FROM proof_auto_runs WHERE session_id=? AND binding_id=? AND copy_generation=?
+      AND run_end_tree=? AND state='completed' AND json_extract(plan_json,'$.longWait')=1
+      AND json_extract(plan_json,'$.scopeHash')=? AND json_extract(plan_json,'$.definition.scenario.route')=? LIMIT 1
+    `)
+        .get(sessionId, bindingId, copyGeneration, start, scopeHash, scenario.route)
+    )
+      plan.longWait = true;
+    for (const tree of trees) {
+      if (!existing.has(tree)) await photograph(tree);
+    }
+    const after = images.get(end);
+    const identical =
+      after && (plan.relatedScreen || relatedScreen(plan.routeSource))
+        ? trees.filter((tree) => {
+            const before = images.get(tree);
+            return tree !== end && before && identicalScreens(before, after);
+          })
+        : [];
+    if (identical.length) {
+      if (existing.size === trees.length) await preflight();
+      plan.longWait = true;
+      moving = false;
+      for (const tree of [...identical, end]) {
+        images.delete(tree);
+        await photograph(tree, true);
+      }
+    }
+    if (Object.keys(omitted).length) plan.omitted = omitted;
+    savePlan();
+    if (images.has(end) && [base, start].some((tree) => tree !== end && images.has(tree))) {
+      failure = undefined;
+    } else if (
+      images.has(end) &&
+      (omitted.sessionBase === 'unavailable' || omitted.runStart === 'unavailable')
+    ) {
+      failure ??= new CaptureFailure('source_drift');
     }
     if (!browser || !images.size) throw failure ?? new CaptureFailure('browser_unavailable');
     const publish = () => {
