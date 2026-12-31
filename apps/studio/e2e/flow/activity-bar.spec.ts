@@ -268,6 +268,8 @@ function investigationResponses(children: Promise<void>) {
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
+      if (all.includes('Keep this draft') && !all.includes('delegatedTasks'))
+        return fauxAssistantMessage('I will keep the draft while the checks finish.');
       return fauxAssistantMessage('The checks are done.');
     }
     await children;
@@ -320,20 +322,41 @@ for (const [locale, labels] of [
       await expect(send).toBeEnabled();
       await expect(change).toHaveCount(0);
       await send.click();
-      await expect
-        .poll(() => {
-          const run = corral.server.coordinator.listRuns()[0];
-          return run
-            ? Object.keys(corral.server.coordinator.getSnapshot(run.runId).projection.executions)
-                .length
-            : 0;
-        })
-        .toBeGreaterThanOrEqual(3);
+      const projection = () => {
+        const run = corral.server.coordinator.listRuns()[0];
+        return run && corral.server.coordinator.getSnapshot(run.runId).projection;
+      };
+      const lead = () =>
+        Object.values(projection()?.executions ?? {}).find((e) => e.purpose === 'main');
+      await expect.poll(() => lead()?.status).toBe('waiting_children');
+      expect(Object.keys(projection()?.executions ?? {})).toHaveLength(3);
       await input.fill('Keep this draft');
       await expect(target).toHaveCount(0);
       await expect(change).toHaveCount(0);
       await expect(send).toHaveAccessibleDescription(labels.activeMessage);
       await expect(input).toHaveValue('Keep this draft');
+      if (locale === 'ko') await input.press('Enter');
+      else await send.click();
+      await expect(input).toHaveValue('');
+      await expect
+        .poll(() => Object.values(projection()?.directives ?? {}))
+        .toEqual([
+          expect.objectContaining({
+            targetExecutionId: lead()?.executionId,
+            delivery: 'interrupt',
+            status: 'delivered',
+          }),
+        ]);
+      await expect.poll(() => lead()?.status).toBe('waiting_children');
+      await expect(page.getByText('The checks are done.', { exact: true })).toHaveCount(0);
+      children.open();
+      await expect(page.getByText('The checks are done.', { exact: true })).toBeVisible();
+      await expect.poll(() => projection()?.status).toBe('succeeded');
+      expect(Object.values(projection()?.executions ?? {}).map((e) => e.status)).toEqual([
+        'succeeded',
+        'succeeded',
+        'succeeded',
+      ]);
       expect(corral.errors).toEqual([]);
     } finally {
       children.open();

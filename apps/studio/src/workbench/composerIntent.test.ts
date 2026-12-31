@@ -59,6 +59,15 @@ function projection(): RunProjection {
 }
 
 describe('targets read from the run projection', () => {
+  it('sends an ordinary message to the main agent while it waits for investigations', () => {
+    const value = projection();
+    const main = value.executions.exec_writer;
+    if (!main) throw new Error('Missing main agent');
+    main.status = 'waiting_children';
+    expect(send(value)).toEqual({ intent: 'steer', delivery: 'interrupt', unavailable: false });
+    expect(send(value, true).intent).toBe('queue');
+  });
+
   it('a question to the person makes its execution wait on the person', () => {
     const value = projection();
     value.executions.exec_writer = {
