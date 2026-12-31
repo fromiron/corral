@@ -1711,7 +1711,12 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           return decision ?? undefined;
         if (delegationWaitCallId && isPlainStop(turn.message)) {
           finalReplyModelCallId = undefined;
-          await ack({ type: 'await_delegations', modelCallId: delegationWaitCallId });
+          try {
+            await ack({ type: 'await_delegations', modelCallId: delegationWaitCallId });
+          } catch (error) {
+            endUnfinished();
+            throw error;
+          }
           return cancelled || pendingCompaction ? { action: 'end' } : { action: 'continue' };
         }
       };

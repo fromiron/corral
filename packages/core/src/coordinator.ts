@@ -853,7 +853,6 @@ interface LiveRun {
   questions: Map<string, OpenQuestion>;
   itemBatches: Map<string, ItemBatch>;
   priorInvestigations: number;
-  pendingDelegations: Map<string, Set<string>>;
   /** Executions whose cancel the Coordinator asked for: they settle as cancelled. */
   cancelRequested: Set<string>;
   closingExecutions: Set<string>;
@@ -932,10 +931,12 @@ interface OpenQuestion {
   deadline: LogicalDeadline;
 }
 
-interface DelegationWake {
-  taskIds: Set<string>;
+interface DelegationTool {
+  pending: Set<string>;
+  collected: Set<string>;
   stopped: StoppedChild[];
-  questions: Set<string>;
+  deliveredQuestions: Set<string>;
+  recheck(proposal: ToolProposal, batchId: string): Refusal | null;
 }
 
 interface ItemBatch {
@@ -3289,7 +3290,6 @@ export class Coordinator {
       questions: new Map(),
       itemBatches: new Map(),
       priorInvestigations,
-      pendingDelegations: new Map(),
       cancelRequested: new Set(),
       closingExecutions: new Set(),
       approvals: new Map(),
@@ -8344,7 +8344,12 @@ export class Coordinator {
       };
     };
     let lastCall: CallBoundary | null = null;
-    const wakeResults: DelegationWake = { taskIds: new Set(), stopped: [], questions: new Set() };
+    const delegations: Omit<DelegationTool, 'recheck'> = {
+      pending: new Set<string>(),
+      collected: new Set<string>(),
+      stopped: [],
+      deliveredQuestions: new Set<string>(),
+    };
     let waitDeclined = false;
     const turn = new retry.ModelTurn(this.store, input);
     let claimReplyCall: CallBoundary | null = null;
@@ -8473,11 +8478,11 @@ export class Coordinator {
         criteria: read(input.criteriaVersionId),
         plans,
         interactions,
-        ...(wakeResults.taskIds.size
-          ? { delegatedTasks: this.childResults(run, [...wakeResults.taskIds]) }
+        ...(delegations.collected.size
+          ? { delegatedTasks: this.childResults(run, [...delegations.collected]) }
           : {}),
-        ...(wakeResults.stopped.length
-          ? { background_stopped: backgroundStopped('adapter_worker_lost', wakeResults.stopped) }
+        ...(delegations.stopped.length
+          ? { background_stopped: backgroundStopped('adapter_worker_lost', delegations.stopped) }
           : {}),
         questions: Object.values(run.projection.questions).filter(
           (question) =>
@@ -8560,6 +8565,7 @@ export class Coordinator {
           }
         : {}),
       ...(hostAnswer ? { hostAnswer: true } : {}),
+      pendingChildContinuation: delegations.pending.size > 0,
       ...(proposal.name === 'spawn_subagents' && proposal.args.mode !== 'items'
         ? { waitPermission: waitPermission() }
         : {}),
@@ -9268,34 +9274,30 @@ export class Coordinator {
           );
         case 'spawn_subagents':
         case 'await_tasks': {
-          const recheck = (proposal: ToolProposal, batchId?: string) =>
-            toolRefusal(
-              runGates(this.gates['tool.execute'], {
-                ...toolView(proposal),
-                currentEffectId: effectId,
-                reservedSpawns: this.reservedItemSpawns(run, batchId),
-              }),
-            );
+          const delegation: DelegationTool = {
+            ...delegations,
+            recheck: (proposal, batchId) =>
+              toolRefusal(
+                runGates(this.gates['tool.execute'], {
+                  ...toolView(proposal),
+                  currentEffectId: effectId,
+                  reservedSpawns: this.reservedItemSpawns(run, batchId),
+                }),
+              ),
+          };
           if (lastCall) lastCall.delegationWait = 'consumed';
           if (call.proposal.name === 'await_tasks')
-            return this.awaitTool(
-              run,
-              input,
-              call.proposal,
-              tool,
-              recheck,
-              call.origin === 'delegation' ? wakeResults : undefined,
-            );
+            return this.awaitTool(run, input, call.proposal, tool, delegation);
           if (call.proposal.args.mode === 'items')
             return this.spawnItems(
               run,
               input,
               call.proposal,
               tool,
-              recheck,
+              delegation,
               waitPermission() !== 'deny',
             );
-          return this.spawnTool(run, input, call.proposal, tool, recheck);
+          return this.spawnTool(run, input, call.proposal, tool, delegation);
         }
         case 'update_plan':
           return this.updateWorkPlan(run, input, call.proposal, tool);
@@ -10208,7 +10210,7 @@ export class Coordinator {
             modelCallId,
             contextSnapshotId,
             effectId,
-            ...(run.pendingDelegations.has(executionId) ? { delegationWait: 'pending' } : {}),
+            ...(delegations.pending.size > 0 ? { delegationWait: 'pending' } : {}),
             preparedSeq: preparedEvents.at(-1)!.runSeq,
             ...(claimReportOffered && external ? { externalClaims: true } : {}),
             ...(screenReportOffered && external ? { externalScreens: true } : {}),
@@ -10496,10 +10498,10 @@ export class Coordinator {
 
       awaitDelegations: async (modelCallId) => {
         const call = run.projection.modelCalls[modelCallId];
-        const pending = run.pendingDelegations.get(executionId);
+        const { pending } = delegations;
         if (
           !ownsExecution() ||
-          !pending?.size ||
+          !pending.size ||
           waitDeclined ||
           lastCall?.modelCallId !== modelCallId ||
           lastCall.delegationWait !== 'pending' ||
@@ -10511,7 +10513,10 @@ export class Coordinator {
           throw new Error('no current delegation wait');
         lastCall.delegationWait = 'consumed';
         const questions = this.parentQuestions(run, input);
-        if (questions.length && questions.every((q) => wakeResults.questions.has(q.questionId)))
+        if (
+          questions.length &&
+          questions.every((q) => delegations.deliveredQuestions.has(q.questionId))
+        )
           throw new Error('a delegated question still needs a reply');
         const taskIds = [...pending];
         const wait = await authorizeTool({ name: 'await_tasks', args: { taskIds } }, 'delegation');
@@ -10537,7 +10542,7 @@ export class Coordinator {
         const finalReply = input.purpose === 'main' || input.purpose === 'inspect';
         if (
           !finalReply ||
-          run.pendingDelegations.has(executionId) ||
+          delegations.pending.size > 0 ||
           lastCall?.delegationWait ||
           settlement.outcome !== 'succeeded' ||
           (settlement.terminationMode && settlement.terminationMode !== 'normal') ||
@@ -10950,7 +10955,6 @@ export class Coordinator {
       policy: this.policy,
       reservedSpawns: this.reservedItemSpawns(run),
       priorInvestigations: run.priorInvestigations,
-      pendingChildContinuation: run.pendingDelegations.has(input.executionId),
       externalTools: Boolean(this.tools),
       recall: Boolean(
         this.recall && input.sessionId && !run.snapshot.aside && !run.snapshot.meeting,
@@ -11122,18 +11126,12 @@ export class Coordinator {
     };
   }
 
-  private registerDelegations(run: LiveRun, executionId: string, taskIds: string[]) {
-    const pending = run.pendingDelegations.get(executionId) ?? new Set<string>();
-    for (const id of taskIds) pending.add(id);
-    run.pendingDelegations.set(executionId, pending);
-  }
-
   private async spawnTool(
     run: LiveRun,
     input: AgentStartInput,
     proposal: ToolProposal,
     tool: ToolFrame,
-    recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
+    delegation: DelegationTool,
   ): Promise<ToolOutcome> {
     const tasks = proposal.args.tasks as ItemBatch['tasks'];
     const children = tasks.map((task) =>
@@ -11153,10 +11151,9 @@ export class Coordinator {
       ...children.flatMap((child) => child.drafts),
       ...(wait ? [] : tool.closing(null)),
     ]);
-    this.registerDelegations(run, input.executionId, taskIds);
+    for (const id of taskIds) delegation.pending.add(id);
     for (const child of children) void this.launch(run, child);
-    if (wait)
-      return this.waitForChildren(run, input, tool, taskIds, [], recheck, { parallelSpawn: true });
+    if (wait) return this.waitForChildren(run, input, tool, taskIds, [], delegation, true);
     return { ok: true, toolCallId: tool.toolCallId, result: { taskIds } };
   }
 
@@ -11165,7 +11162,7 @@ export class Coordinator {
     input: AgentStartInput,
     proposal: ToolProposal,
     tool: ToolFrame,
-    recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
+    delegation: DelegationTool,
     resumable: boolean,
   ): Promise<ToolOutcome> {
     const batch: ItemBatch = {
@@ -11180,7 +11177,7 @@ export class Coordinator {
       waiting: false,
     };
     run.itemBatches.set(batch.batchId, batch);
-    return this.waitForChildren(run, input, tool, [], [batch], recheck);
+    return this.waitForChildren(run, input, tool, [], [batch], delegation);
   }
 
   private mustFinishBatch(run: LiveRun, executionId: string) {
@@ -11306,8 +11303,8 @@ export class Coordinator {
     tool: ToolFrame,
     requested: string[],
     batches: ItemBatch[],
-    recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
-    { parallelSpawn, wake }: { parallelSpawn?: boolean; wake?: DelegationWake } = {},
+    delegation: DelegationTool,
+    parallelSpawn = false,
   ): Promise<ToolOutcome> {
     const cancelled = () =>
       run.stop.aborted || !this.currentQuestionOwner(run, input.executionId, input.attemptNo);
@@ -11352,7 +11349,7 @@ export class Coordinator {
             name: 'spawn_subagents',
             args: { mode: 'items', tasks: [task] },
           };
-          const refusal = recheck(candidate, batch.batchId);
+          const refusal = delegation.recheck(candidate, batch.batchId);
           if (refusal) {
             error = { message: refusal.message, reason: toolReasonForCode(refusal.code) };
             batch.stopped = true;
@@ -11375,7 +11372,7 @@ export class Coordinator {
           batch.currentTaskId = child.input.taskId;
           batch.taskIds.push(child.input.taskId);
           this.commit(run, child.drafts);
-          this.registerDelegations(run, input.executionId, [child.input.taskId]);
+          delegation.pending.add(child.input.taskId);
           void this.launch(run, child);
         }
       }
@@ -11452,17 +11449,17 @@ export class Coordinator {
     if (confirmations.length) await Promise.all(confirmations);
     const parentQuestions = this.parentQuestions(run, input);
     const interrupted = this.childWaitInterrupted(run, input);
-    const pending = run.pendingDelegations.get(input.executionId);
     const tasks = this.childResults(run, taskIds);
     for (const task of tasks) {
       if (
-        !['completed', 'failed', 'cancelled'].includes(task.status) ||
-        batches.some((batch) => !batch.stopped && batch.taskIds.includes(task.taskId))
+        !delegation.pending.has(task.taskId) ||
+        !['completed', 'failed', 'cancelled'].includes(task.status)
       )
         continue;
-      if (pending?.delete(task.taskId)) wake?.taskIds.add(task.taskId);
+      delegation.collected.add(task.taskId);
+      if (!batches.some((batch) => !batch.stopped && batch.taskIds.includes(task.taskId)))
+        delegation.pending.delete(task.taskId);
     }
-    if (!pending?.size) run.pendingDelegations.delete(input.executionId);
     const stopped = !run.interruptions?.size
       ? []
       : taskIds.flatMap((taskId) => {
@@ -11472,10 +11469,9 @@ export class Coordinator {
             { taskId, executionId, attemptNo: run.projection.executions[executionId]!.attemptNo },
           ];
         });
-    if (wake) {
-      wake.stopped.push(...stopped);
-      for (const question of parentQuestions) wake.questions.add(question.questionId);
-    }
+    for (const child of stopped)
+      if (delegation.collected.has(child.taskId)) delegation.stopped.push(child);
+    for (const question of parentQuestions) delegation.deliveredQuestions.add(question.questionId);
     return {
       ok: true,
       toolCallId: tool.toolCallId,
@@ -11504,8 +11500,7 @@ export class Coordinator {
     input: AgentStartInput,
     proposal: ToolProposal,
     tool: ToolFrame,
-    recheck: (proposal: ToolProposal, batchId?: string) => Refusal | null,
-    wake?: DelegationWake,
+    delegation: DelegationTool,
   ): Promise<ToolOutcome> {
     const taskIds = [...new Set(proposal.args.taskIds as string[])];
     const batches = [...run.itemBatches.values()].filter(
@@ -11514,7 +11509,7 @@ export class Coordinator {
         batch.ownerAttemptNo === input.attemptNo &&
         batch.taskIds.some((id) => taskIds.includes(id)),
     );
-    return this.waitForChildren(run, input, tool, taskIds, batches, recheck, { wake });
+    return this.waitForChildren(run, input, tool, taskIds, batches, delegation);
   }
 
   private currentQuestionOwner(run: LiveRun, executionId: string, attemptNo: number) {

@@ -909,7 +909,9 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         if (completionAccepted) return { action: 'end' };
         if (!cancelled && !signal?.aborted && permit?.pendingDelegations && isPlainStop(message)) {
           finalTextModelCallId = undefined;
-          const reply = await call({ type: 'await_delegations', modelCallId: permit.modelCallId });
+          const { modelCallId } = permit;
+          permit = null;
+          const reply = await call({ type: 'await_delegations', modelCallId });
           if (cancelled) return { action: 'end' };
           if (reply.type !== 'ack') throw new Error('delegation wait refused');
           return { action: 'continue' };
