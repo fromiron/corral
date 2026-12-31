@@ -234,8 +234,7 @@ async function openCapture(
           run.screen,
           (method, params) => wc.debugger.sendCommand(method, params),
           settle,
-          run.capture.ready.timeoutMs,
-          signal,
+          { timeoutMs: run.capture.ready.timeoutMs, previous: run.capture.previous, signal },
         );
         return { ...(frame ?? emptyFrame), observation, ...counts };
       }

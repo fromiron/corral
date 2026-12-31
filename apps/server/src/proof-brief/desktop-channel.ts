@@ -18,6 +18,7 @@ type Request = {
   component?: VisualScenarioConfig['component'];
   screens?: ScreenProposal[];
   variantIndices?: number[];
+  previous?: boolean;
   clock?: SessionClock;
   stabilize?: boolean;
   longWait?: boolean;

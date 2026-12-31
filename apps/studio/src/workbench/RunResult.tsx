@@ -29,7 +29,7 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { useCaptureText } from './autoCaptureMessages.ts';
+import { screenSequence, useCaptureRunText, useCaptureText } from './autoCaptureMessages.ts';
 import type { BriefTarget, CriterionTarget } from './briefAnchor.ts';
 import type { ChatEdit, EditChecks } from './briefChat.ts';
 import { CheckChanges } from './CheckChanges.tsx';
@@ -59,7 +59,7 @@ import {
 import { useRunResultBundle } from './runResultData.ts';
 import { type ReviewOpening, readAnswerBrief, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
-import { currentVisualPair, runCaptures } from './visualPairs.ts';
+import { currentVisualPair, runCaptures, viewportLabel } from './visualPairs.ts';
 import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
@@ -884,7 +884,7 @@ function Changes({
 
 function Captures({ bundle }: { bundle: RunResultBundle }) {
   const visual = useTranslations('ProofBrief.visual');
-  const capture = useTranslations('BriefCapture');
+  const captureRun = useCaptureRunText();
   const auto = useCaptureText();
   const t = useTranslations('RunResult');
   const { workspaces } = useServices();
@@ -898,7 +898,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
     >
       {captures.map((pair) => (
         <li
-          key={pair.base.captureId}
+          key={`${pair.base.captureId}:${pair.head.captureId}`}
           className={cn(
             'grid min-w-0 gap-2',
             pair.previousStateUnavailable
@@ -906,9 +906,15 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
               : 'grid-cols-2',
           )}
         >
-          {pair.reusedFrom ? (
+          {pair.screen || pair.route ? (
+            <p className="col-span-2 m-0 text-caption whitespace-pre-wrap wrap-anywhere">
+              {pair.screen ? screenSequence(auto, pair.screen) : pair.route} ·{' '}
+              {viewportLabel(pair.viewport)} · {visual(`themes.${pair.theme}`)}
+            </p>
+          ) : null}
+          {pair.reusedFrom || pair.capturedRunNumber ? (
             <p className="col-span-2 m-0 text-caption text-muted-foreground wrap-anywhere">
-              {capture('reused', { number: pair.reusedFrom.runNumber })}
+              {captureRun(pair)}
             </p>
           ) : null}
           {pair.private ? (
@@ -919,9 +925,9 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
               {visual('private')}
             </p>
           ) : null}
-          {pair.previousStateUnavailable ? (
+          {pair.previousStateUnavailable || pair.readyOnlyAfter ? (
             <p className="col-span-2 m-0 text-caption wrap-anywhere">
-              {auto('previousUnavailable')}
+              {auto(pair.previousStateUnavailable ? 'previousUnavailable' : 'readyOnlyAfter')}
             </p>
           ) : null}
           {(pair.previousStateUnavailable
@@ -929,7 +935,7 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
             : (['base', 'head'] as const)
           ).map((side) => {
             const reached = side === 'base' && pair.previousStateUnavailable;
-            const name = pair.screen?.route ?? pair.scenarioId;
+            const name = pair.screen?.route ?? pair.route ?? pair.scenarioId;
             const label = t(side === 'base' ? 'before' : 'after', { name });
             const caption = pair.previousStateUnavailable
               ? reached

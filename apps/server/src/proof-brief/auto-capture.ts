@@ -158,7 +158,7 @@ export class AutomaticCapture {
   }
   async close() {
     this.closed = true;
-    this.batch?.controller.abort();
+    this.batch?.controller.abort('app_closed');
     await Promise.allSettled([this.discovering, this.batch?.done]);
   }
   async cancel(scope: Scope) {
@@ -613,7 +613,9 @@ export class AutomaticCapture {
           error instanceof SnapshotCapacityExceeded
             ? 'capacity_exceeded'
             : state === 'cancelled'
-              ? 'disabled'
+              ? controller.signal.reason === 'app_closed'
+                ? 'app_closed'
+                : 'disabled'
               : null,
         );
       })
@@ -765,7 +767,7 @@ export class AutomaticCapture {
       const failedRoutes = new Set<string>();
       const existing =
         browser && !plan.manual
-          ? await this.snapshots.existing({ ...conditions, browser }, trees)
+          ? await this.snapshots.existing({ ...conditions, browser }, trees, end)
           : new Map<string, Frame[]>();
       if (existing.size < trees.length) await preflight();
       const images = new Map<string, Frame[]>(existing);

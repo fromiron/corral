@@ -1,6 +1,10 @@
-import type { ScreenProposal, VisualCapturePreparation } from '@corral/contracts';
+import type {
+  ScreenProposal,
+  VisualCapturePair,
+  VisualCapturePreparation,
+} from '@corral/contracts';
 import { FROZEN_INSTALL_COMMAND } from '@corral/react';
-import { createTranslator, useLocale } from 'use-intl';
+import { createTranslator, useLocale, useTranslations } from 'use-intl';
 
 export const captureInstallCommands: Record<VisualCapturePreparation, string> = {
   pnpm_frozen: FROZEN_INSTALL_COMMAND,
@@ -63,12 +67,14 @@ const en = {
   },
   observed: 'Observed',
   previousUnavailable: 'The previous version could not open this state.',
+  readyOnlyAfter: 'Only the new version had the ready signal.',
   reached: 'Last state reached',
   identical: '{route} · No visible difference',
   retried: 'Corral called the model one more time to choose screens again.',
   fallback: 'Corral used its route selection rules.',
   reportMissing: 'The agent did not suggest a screen.',
   reportUnavailable: 'Corral could not read the agent’s screen suggestions.',
+  identicalCapture: 'The captured screens showed no visible difference.',
   screenFailure: {
     missing: 'Corral could not find the requested element.',
     ambiguous: 'Several elements matched the same target.',
@@ -87,6 +93,7 @@ const en = {
     failed: 'Capture failed',
   },
   claimed: 'The agent said this was included',
+  priorNavigation: 'Opened in preview during the original run',
   source: {
     agent_proposal: 'Screen chosen by the agent',
     agent_retry: 'Screen chosen again by the agent',
@@ -188,6 +195,7 @@ const en = {
     not_approved: 'Automatic capture has not been approved',
     no_visual_changes: 'No screen changes were detected',
     capacity_exceeded: 'The capture queue was full',
+    app_closed: 'Capture stopped because the app closed.',
     other: 'Automatic capture was skipped',
   },
 };
@@ -229,12 +237,14 @@ const ko: typeof en = {
   },
   observed: '관측',
   previousUnavailable: '이전 버전에서는 이 상태를 열 수 없습니다.',
+  readyOnlyAfter: '준비 신호는 변경 후 버전에만 있었습니다.',
   reached: '여기까지 열림',
   identical: '{route} · 차이를 확인하지 못했습니다',
   retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
   reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
   reportUnavailable: '에이전트가 제안한 화면을 확인하지 못했습니다.',
+  identicalCapture: '촬영한 화면에서 차이를 확인하지 못했습니다.',
   screenFailure: {
     missing: '지정한 요소를 찾지 못했습니다.',
     ambiguous: '같은 조건에 맞는 요소가 여러 개였습니다.',
@@ -253,6 +263,7 @@ const ko: typeof en = {
     failed: '촬영 실패',
   },
   claimed: '에이전트가 포함됐다고 설명함',
+  priorNavigation: '촬영 당시 연 미리보기 경로',
   source: {
     agent_proposal: '에이전트가 고른 화면',
     agent_retry: '에이전트가 다시 고른 화면',
@@ -354,6 +365,7 @@ const ko: typeof en = {
     not_approved: '자동 캡처를 허용하지 않았습니다',
     no_visual_changes: '화면 변경을 찾지 못했습니다',
     capacity_exceeded: '대기 중인 캡처가 많아 이번 캡처를 건너뛰었습니다',
+    app_closed: '앱을 종료해 촬영을 멈췄습니다.',
     other: '자동 캡처를 건너뛰었습니다',
   },
 };
@@ -361,6 +373,20 @@ const ko: typeof en = {
 export function useCaptureText() {
   const locale = useLocale();
   return createTranslator({ locale, messages: locale === 'ko' ? ko : en });
+}
+
+export function useCaptureRunText() {
+  const t = useTranslations('BriefCapture');
+  return ({ reusedFrom, capturedRunNumber }: VisualCapturePair) => {
+    if (!reusedFrom)
+      return capturedRunNumber ? t('capturedRun', { number: capturedRunNumber }) : null;
+    const { changes } = reusedFrom;
+    const number = capturedRunNumber ?? reusedFrom.runNumber;
+    if (changes?.kind === 'unknown') return t('reusedUnknown', { number });
+    if (changes?.kind === 'changed')
+      return t('reusedChanged', { number, path: changes.path, others: changes.count - 1 });
+    return t('reused', { number });
+  };
 }
 
 export function screenSequence(

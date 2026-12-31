@@ -15,9 +15,12 @@ import { digest } from '../repo-config/content.ts';
 import type { BrowserIdentity, SessionClock, Stability } from './browser.ts';
 import { CaptureFailure } from './pair-capture.ts';
 import { PROOF_STABILITY_VERSION } from './stability.ts';
+import type { visualHistory } from './visual-continuity.ts';
 
 export type SnapshotScope = { sessionId: string; bindingId: string; copyGeneration: number };
 type Recipe = {
+  route: string;
+  actions?: ScreenProposal['actions'];
   viewport: VisualCapturePair['viewport'];
   theme: VisualCapturePair['theme'];
   component?: VisualScenarioConfig['component'];
@@ -38,6 +41,7 @@ export type Frame = {
   stability: Stability;
   blockedExternalRequests?: number;
   blockedWriteRequests?: number;
+  readyOnlyAfter?: true;
   stopped?: boolean;
 };
 export type CaptureConditions = SnapshotScope & { browser: BrowserIdentity; recipes: string[] };
@@ -202,12 +206,12 @@ export class VisualSnapshots {
     const data = await readFile(this.path(sessionId, s.id)).catch(() => null);
     return data && digest(data) === s.png_sha256 ? data : null;
   }
-  async existing(scope: CaptureConditions, trees: string[]) {
+  async existing(scope: CaptureConditions, trees: string[], end: string) {
     const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
     const find = this.db.prepare<
       unknown[],
-      Snapshot
-    >(`SELECT s.* FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
+      Snapshot & { ready_missing: number }
+    >(`SELECT s.*,coalesce(b.ready_missing,0) ready_missing FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
  LEFT JOIN proof_visual_snapshot_signals b ON b.snapshot_id=s.id
  WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND c.browser_kind=? AND c.browser_version=? AND c.recipe_json=? AND s.tree=? AND coalesce(b.stopped_before_action,0)=0`);
     const images = new Map<string, (Snapshot & Frame)[]>();
@@ -223,10 +227,10 @@ export class VisualSnapshots {
           recipe,
           tree,
         );
-        if (!s) break;
+        if (!s || (tree === end && s.ready_missing)) break;
         const bytes = await this.bytes(sessionId, s);
         if (!bytes) break;
-        frames.push({ ...s, bytes });
+        frames.push({ ...s, bytes, ...(s.ready_missing ? { readyOnlyAfter: true } : {}) });
       }
       if (frames.length === recipes.length) images.set(tree, frames);
     }
@@ -268,6 +272,7 @@ export class VisualSnapshots {
             bytes,
             blockedExternalRequests: frame.blockedExternalRequests,
             blockedWriteRequests: frame.blockedWriteRequests,
+            readyOnlyAfter: frame.readyOnlyAfter,
             stopped: frame.stopped,
             id,
             tree,
@@ -358,12 +363,14 @@ export class VisualSnapshots {
               at,
             );
             db.prepare(
-              'INSERT INTO proof_visual_snapshot_signals(snapshot_id,blocked_external_requests,blocked_write_requests,stopped_before_action) VALUES(?,?,?,?)',
+              'INSERT INTO proof_visual_snapshot_signals(snapshot_id,blocked_external_requests,blocked_write_requests,stopped_before_action,ready_missing,captured_run_id) VALUES(?,?,?,?,?,?)',
             ).run(
               frame.id,
               frame.blockedExternalRequests ?? 0,
               frame.blockedWriteRequests ?? 0,
               Number(!!frame.stopped),
+              Number(!!frame.readyOnlyAfter),
+              runId,
             );
             for (const ref of refs)
               db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
@@ -428,16 +435,24 @@ export class VisualSnapshots {
   }
 
   async automaticComparisons(
-    scope: SnapshotScope & { baseTree: string; headTree: string; runId?: string },
+    scope: SnapshotScope & {
+      baseTree: string;
+      headTree: string;
+      runId?: string;
+      history?: ReturnType<typeof visualHistory>;
+    },
   ) {
-    const { sessionId, bindingId, copyGeneration, baseTree, headTree, runId } = scope;
+    const { sessionId, bindingId, copyGeneration, baseTree, headTree, runId, history } = scope;
     const pairs: VisualCapturePair[] = [];
-    if (baseTree === headTree) return pairs;
+    if (baseTree === headTree && !history) return pairs;
     const rows = this.db
       .prepare<
         unknown[],
         Snapshot & {
           base_id: string;
+          run_id: string;
+          run_number: number;
+          captured_number: number;
           scenario_id: string;
           scenario_revision: number;
           recipe_json: string;
@@ -448,27 +463,44 @@ export class VisualSnapshots {
           blocked: number;
           writes: number;
           stopped: number;
+          ready_missing: number;
           screen_json: string | null;
         }
       >(`
- SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
+ WITH numbered AS (
+   SELECT id, status, row_number() OVER (ORDER BY started_at,rowid) AS run_number
+   FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
+ )
+ SELECT h.*,b.id base_id,v.run_id,n.run_number,coalesce(origin.run_number,n.run_number) captured_number,
+ v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
  json_extract(a.plan_json,'$.relatedScreen') related, r.screen_json,
  coalesce(bs.stopped_before_action,0) stopped,
+ coalesce(bs.ready_missing,0) ready_missing,
  coalesce(bs.blocked_write_requests,0) + coalesce(hs.blocked_write_requests,0) writes,
  max(coalesce(bs.blocked_external_requests,0),coalesce(hs.blocked_external_requests,0)) blocked
- FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND h.tree=?
- JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND (? IS NOT NULL OR b.is_baseline=1)
+ FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND (h.tree=? OR ?)
+ JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND b.id<>h.id AND (? IS NOT NULL OR b.is_baseline=1)
  JOIN proof_visual_run_variants v ON v.head_id=h.id
- LEFT JOIN proof_auto_runs a ON a.run_id=v.run_id
+ JOIN numbered n ON n.id=v.run_id
+ LEFT JOIN proof_auto_runs a ON a.run_id=v.run_id AND a.session_id=c.session_id AND a.run_end_tree=h.tree
+   AND a.binding_id=c.binding_id AND a.copy_generation=c.copy_generation
  LEFT JOIN proof_visual_run_route_sources r ON r.run_id=v.run_id AND r.scenario_id=v.scenario_id
  LEFT JOIN proof_visual_snapshot_signals bs ON bs.snapshot_id=b.id
  LEFT JOIN proof_visual_snapshot_signals hs ON hs.snapshot_id=h.id
+ LEFT JOIN numbered origin ON origin.id=coalesce(hs.captured_run_id,(
+   SELECT run_id FROM proof_visual_run_variants WHERE head_id=h.id ORDER BY rowid LIMIT 1
+ ))
  LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
  JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
- WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND (? IS NULL OR v.run_id=?) AND coalesce(hs.stopped_before_action,0)=0
- ORDER BY a.rowid DESC, r.rowid, v.ordinal`)
+ WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=?
+   AND (? IS NULL OR v.run_id=?)
+   AND (?=0 OR (a.session_base_tree=b.tree AND n.status='succeeded'))
+   AND coalesce(hs.stopped_before_action,0)=0 AND coalesce(hs.ready_missing,0)=0
+ ORDER BY h.tree=? DESC,n.run_number DESC, r.rowid, v.ordinal`)
       .all(
+        sessionId,
         headTree,
+        history ? 1 : 0,
         baseTree,
         runId ?? null,
         sessionId,
@@ -476,6 +508,8 @@ export class VisualSnapshots {
         copyGeneration,
         runId ?? null,
         runId ?? null,
+        history ? 1 : 0,
+        headTree,
       );
     const seen = new Set<string>();
     const side = (s: Snapshot) => ({
@@ -491,8 +525,17 @@ export class VisualSnapshots {
       },
     });
     for (const head of rows) {
-      if (seen.has(head.id)) continue;
-      seen.add(head.id);
+      const recipe: Recipe = JSON.parse(head.recipe_json);
+      const { route, actions = [], viewport, theme } = recipe;
+      const key = history
+        ? canonicalJson([route, actions, viewport.width, viewport.height, theme])
+        : head.id;
+      if (seen.has(key)) continue;
+      const reusedFrom =
+        head.tree === headTree
+          ? undefined
+          : await history?.(head.run_id, head.run_number, head.tree);
+      if (head.tree !== headTree && !reusedFrom) continue;
       const base = this.db
         .prepare<[string], Snapshot>('SELECT * FROM proof_visual_snapshots WHERE id=?')
         .get(head.base_id);
@@ -502,6 +545,7 @@ export class VisualSnapshots {
         this.bytes(sessionId, head),
       ]);
       if (!left || !right) continue;
+      seen.add(key);
       let ratio = head.pixel_diff_ratio;
       if (!head.stopped && head.dimension_mismatch === null) {
         const diff = pixels(left, right);
@@ -509,12 +553,15 @@ export class VisualSnapshots {
         cache(this.db, head.condition_id, base.id, head.id, diff, this.now());
         trimDiffs(this.db, sessionId);
       }
-      const recipe: Recipe = JSON.parse(head.recipe_json);
       pairs.push({
         baseTree,
-        headTree,
+        headTree: head.tree,
         scenarioId: head.scenario_id,
         scenarioRevision: head.scenario_revision,
+        route,
+        capturedRunNumber: head.captured_number,
+        ...(reusedFrom ? { reusedFrom } : {}),
+        ...(head.ready_missing ? { readyOnlyAfter: true } : {}),
         ...(head.route_source ? { routeSource: head.route_source } : {}),
         ...(head.screen_json ? { screen: JSON.parse(head.screen_json) as ScreenProposal } : {}),
         ...(head.writes ? { blockedWriteRequests: head.writes } : {}),

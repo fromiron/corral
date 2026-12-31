@@ -465,12 +465,11 @@ export function useProofBrief({
       auto.runId
         ? {
             matches: (pair: VisualCapturePair) =>
-              pair.screen
-                ? !pair.reusedFrom &&
-                  !!auto.routeSource &&
-                  pair.routeSource === auto.routeSource &&
-                  currentVisualPair(pair, current.baseTree, current.headTree)
-                : pair.scenarioId === `auto_${auto.candidateId}`,
+              !pair.reusedFrom &&
+              currentVisualPair(pair, current.baseTree, current.headTree) &&
+              (pair.screen
+                ? !!auto.routeSource && pair.routeSource === auto.routeSource
+                : pair.scenarioId === `auto_${auto.candidateId}`),
             retry: async () => {
               try {
                 await workspaces.retryProofAutoCapture?.(session.sessionId, {

@@ -1623,6 +1623,11 @@ DROP TABLE proof_visual_run_route_sources;
 ALTER TABLE proof_visual_run_route_sources_v7 RENAME TO proof_visual_run_route_sources;
 `;
 
+export const V8_ADDITIONS = `
+ALTER TABLE proof_visual_snapshot_signals ADD COLUMN ready_missing INTEGER NOT NULL DEFAULT 0 CHECK(ready_missing IN (0,1));
+ALTER TABLE proof_visual_snapshot_signals ADD COLUMN captured_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL;
+`;
+
 export const SCHEMA =
   V1_SCHEMA +
   V2_ADDITIONS +
@@ -1630,4 +1635,5 @@ export const SCHEMA =
   V4_ADDITIONS +
   V5_ADDITIONS +
   V6_ADDITIONS +
-  V7_ADDITIONS;
+  V7_ADDITIONS +
+  V8_ADDITIONS;

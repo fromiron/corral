@@ -228,6 +228,7 @@ export const ProofBriefAutoCaptureSchema = z
         'direct_mode',
         'superseded',
         'disabled',
+        'app_closed',
         'not_approved',
         'no_visual_changes',
         'capacity_exceeded',
@@ -357,10 +358,28 @@ export const VisualCapturePair = z.strictObject({
   stability: z.enum(['stable', 'unstable']).optional(),
   relatedScreen: z.literal(true).optional(),
   screen: ScreenProposal.optional(),
+  route: CaptureSettings.shape.route.optional(),
+  capturedRunNumber: z.int().positive().optional(),
+  readyOnlyAfter: z.literal(true).optional(),
   previousStateUnavailable: z.literal(true).optional(),
   blockedWriteRequests: z.int().nonnegative().optional(),
   reusedFrom: z
-    .strictObject({ runId: Identifier, runNumber: z.int().positive(), forTree: TreeHash })
+    .strictObject({
+      runId: Identifier,
+      runNumber: z.int().positive(),
+      forTree: TreeHash,
+      changes: z
+        .discriminatedUnion('kind', [
+          z.strictObject({ kind: z.literal('documentation') }),
+          z.strictObject({
+            kind: z.literal('changed'),
+            path: ResourcePath,
+            count: z.int().positive(),
+          }),
+          z.strictObject({ kind: z.literal('unknown') }),
+        ])
+        .optional(),
+    })
     .optional(),
   routeSource: RouteDiscoverySourceSchema.optional(),
   blockedExternalRequests: z.int().nonnegative().optional(),
@@ -742,6 +761,8 @@ export const PublicProofBriefView = ProofBriefView.omit({
 }).refine(
   ({ visualCompare }) =>
     !visualCompare.private &&
-    !visualCompare.pairs.some((pair) => pair.private || pair.screen) &&
+    !visualCompare.pairs.some(
+      (pair) => pair.private || pair.screen || pair.route || pair.reusedFrom?.changes,
+    ) &&
     !visualCompare.scenarioStatuses?.some((status) => status.private),
 );

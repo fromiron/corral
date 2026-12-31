@@ -502,6 +502,7 @@
         "direct_mode",
         "superseded",
         "disabled",
+        "app_closed",
         "not_approved",
         "no_visual_changes",
         "capacity_exceeded",

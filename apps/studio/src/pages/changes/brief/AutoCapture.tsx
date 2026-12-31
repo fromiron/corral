@@ -215,7 +215,7 @@ export function AutoCaptureNotice({
   const showRouteSource =
     (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
     (!prompt || auto.status !== 'skipped') &&
-    (!screens.featured || screens.preferred?.routeSource !== routeSource);
+    ((!screens.featured && !reused) || screens.preferred?.routeSource !== routeSource);
   return (
     <>
       {showOffer && offer ? (
@@ -393,7 +393,9 @@ function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
     !auto.needsRoutePrompt &&
     (auto.status === 'completed' || auto.status === 'failed');
   const reason = screenFailure
-    ? t(`screenFailure.${screenFailure}`)
+    ? screenFailure === 'identical' && screenReport !== 'present' && !agentSelected
+      ? t('identicalCapture')
+      : t(`screenFailure.${screenFailure}`)
     : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
       ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
       : null;
@@ -449,7 +451,7 @@ function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
 
 export function SecondaryScreens({ screens, children }: { screens: Screens; children: ReactNode }) {
   const t = useTranslations('ProofBrief.visual');
-  return screens.unchanged || screens.uncertain ? (
+  return screens.secondary ? (
     <details className="min-w-0">
       <summary className="cursor-pointer py-2 text-body">{t('title')}</summary>
       {children}

@@ -33,26 +33,31 @@ export function unselected(
   failed: string[] = [],
 ) {
   const claimed = new Set(proposals.flatMap((screen) => screen.files));
-  const paths = observed.map((route) =>
-    plan.definition.source === 'static' && route === '/' ? '/index.html' : screenPath(route),
+  const pathFor = (route: string) =>
+    plan.definition.source === 'static' && route === '/'
+      ? '/index.html'
+      : screenPath(route).replace(/\/$/, '') || '/';
+  const paths = observed.map(pathFor);
+  const missing = new Set(failed.filter((route) => !paths.includes(pathFor(route))));
+  const literalRoutes = new Set(
+    plan.inventory?.flatMap(({ route }) => (route ? [pathFor(route)] : [])),
   );
-  const literalRoutes = new Set(plan.inventory?.map((entry) => entry.route));
   const dynamicPaths = paths.filter((path) => !literalRoutes.has(path));
   const details: NonNullable<Plan['unselectedDetails']> = [];
   for (const { name, file, route, pattern } of plan.inventory ?? []) {
     if (
       route
-        ? paths.includes(route)
+        ? paths.includes(pathFor(route))
         : pattern && dynamicPaths.some((path) => matchesRoute([new RegExp(pattern)], path, false))
     )
       continue;
     details.push({
       name,
-      reason: failed.includes(name) ? 'failed' : route || pattern ? 'not_captured' : 'not_verified',
+      reason: missing.has(name) ? 'failed' : route || pattern ? 'not_captured' : 'not_verified',
       ...(claimed.has(file) ? { claimed: true } : {}),
     });
   }
-  for (const name of new Set(failed))
+  for (const name of missing)
     if (!details.some((item) => item.name === name)) details.push({ name, reason: 'failed' });
   plan.unselectedDetails = details.slice(0, 256);
   plan.unselectedScreens = details.slice(0, 32).map((item) => item.name);
@@ -75,7 +80,7 @@ export function observedFrames(
     scenario.themes.map((theme) => ({ viewport, theme })),
   );
   for (const [i, index] of indices.entries()) {
-    const { failure, blockedWriteRequests } = observations[i]!;
+    const { failure, blockedWriteRequests, readyOnlyAfter } = observations[i]!;
     if (
       failure &&
       !(previous && failure === 'missing' && stability[i] === 'stable' && bytes[i]?.length)
@@ -90,7 +95,14 @@ export function observedFrames(
       [stability[i]!],
       [blocked[i]!],
     );
-    frames.push({ ...frame!, blockedWriteRequests, stopped: failure === 'missing' });
+    frames.push({
+      ...frame!,
+      blockedWriteRequests,
+      stopped: failure === 'missing',
+      ...(previous && !failure && stability[i] === 'stable' && readyOnlyAfter
+        ? { readyOnlyAfter: true }
+        : {}),
+    });
   }
   return { frames, failed };
 }

@@ -7,16 +7,36 @@ import type {
 
 export type VisualPairDifference = 'changed' | 'unchanged' | 'uncertain' | 'unknown';
 
-type Scenario = { scenarioId: string; private?: boolean | undefined };
+type Scenario = Pick<VisualCapturePair, 'scenarioId' | 'private' | 'route' | 'screen'>;
 
-export function visualScenarioKey(scenario: Scenario) {
-  return JSON.stringify([scenario.scenarioId, Boolean(scenario.private)]);
+export function visualScenarioKey({ scenarioId, screen, route, private: signedIn }: Scenario) {
+  return JSON.stringify([
+    scenarioId,
+    Boolean(signedIn),
+    screen?.route ?? route,
+    screen?.actions ?? [],
+  ]);
+}
+
+export function viewportLabel(view: VisualCapturePair['viewport']) {
+  return `${view.label} · ${view.width}×${view.height}`;
 }
 
 export function visualScenarios(block: VisualCompareBlock, configured: readonly Scenario[]) {
-  const captured = [...block.pairs, ...(block.scenarioStatuses ?? [])];
+  const groups = Map.groupBy(block.pairs, visualScenarioKey);
   const slots = new Map<string, Scenario>();
-  for (const item of captured) slots.set(visualScenarioKey(item), item);
+  for (const [key, [first]] of groups) {
+    if (first) slots.set(key, first);
+  }
+  for (const item of block.scenarioStatuses ?? []) {
+    if (
+      !block.pairs.some(
+        (pair) => pair.scenarioId === item.scenarioId && pair.private === item.private,
+      )
+    )
+      slots.set(visualScenarioKey(item), item);
+  }
+  const captured = [...block.pairs, ...(block.scenarioStatuses ?? [])];
   for (const item of configured) {
     if (!captured.some((other) => other.scenarioId === item.scenarioId))
       slots.set(visualScenarioKey(item), item);
@@ -25,7 +45,10 @@ export function visualScenarios(block: VisualCompareBlock, configured: readonly 
     key,
     scenarioId: item.scenarioId,
     private: Boolean(item.private),
-    mixed: slots.has(visualScenarioKey({ scenarioId: item.scenarioId, private: !item.private })),
+    mixed: captured.some(
+      (other) => other.scenarioId === item.scenarioId && other.private !== item.private,
+    ),
+    pairs: groups.get(key) ?? [],
   }));
 }
 
@@ -40,10 +63,12 @@ export function classifyVisualPair(pair: VisualCapturePair): VisualPairDifferenc
 
 export function preferredVisualPair(pairs: VisualCapturePair[]) {
   const observed = pairs.filter((item) => item.provenance.kind === 'observed');
+  const current = observed.filter((item) => !item.reusedFrom);
+  const candidates = current.length ? current : observed;
   return (
-    observed.find((item) => classifyVisualPair(item) === 'changed') ??
-    observed.find((item) => classifyVisualPair(item) === 'unknown') ??
-    observed[0] ??
+    candidates.find((item) => classifyVisualPair(item) === 'changed') ??
+    candidates.find((item) => classifyVisualPair(item) === 'unknown') ??
+    candidates[0] ??
     pairs[0]
   );
 }
@@ -79,16 +104,18 @@ export function runCaptures({ captures, changes }: RunResultBundle) {
 export function visualFocus(brief: ProofBriefView) {
   const block = briefVisualBlock(brief);
   const source = brief.autoCapture?.routeSource;
-  const current = block.pairs.filter((pair) =>
+  const verified = block.pairs.filter((pair) =>
     currentVisualPair(pair, brief.baseTree, brief.headTree),
   );
-  const preferred = preferredVisualPair(current);
+  const current = verified.filter((pair) => !pair.reusedFrom);
+  const preferred = preferredVisualPair(verified);
   const difference = preferred && classifyVisualPair(preferred);
   const secondary = difference === 'unchanged' || difference === 'uncertain';
   return {
     block,
     preferred,
     featured: difference === 'changed' || difference === 'unknown',
+    secondary,
     unchanged: secondary && current.some((pair) => classifyVisualPair(pair) === 'unchanged'),
     related:
       secondary &&

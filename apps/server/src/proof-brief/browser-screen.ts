@@ -55,7 +55,7 @@ function visibleText(text: string) {
       .replace(/\s+/g, ' ')
       .trim();
   const expected = normalize(text);
-  if (!expected || !document.body) return false;
+  if (!expected || !document.body) return 'missing';
   const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   const visible: string[] = [];
@@ -66,7 +66,10 @@ function visibleText(text: string) {
     const { width, height } = range.getBoundingClientRect();
     if (width > 0 && height > 0) visible.push(node.nodeValue ?? '');
   }
-  return normalize(visible.join(' ')).includes(expected);
+  const rendered = normalize(visible.join(' '));
+  const first = rendered.indexOf(expected);
+  if (first < 0) return 'missing';
+  return rendered.includes(expected, first + expected.length) ? 'ambiguous' : 'ok';
 }
 
 type Step = Failure | 'ok' | { x: number; y: number };
@@ -138,8 +141,9 @@ async function locate(
       arguments: [{ value: target.text }],
       returnByValue: true,
     });
-    if (exceptionDetails) throw new Error();
-    return result.value === true ? 'ok' : 'missing';
+    if (exceptionDetails || !['ok', 'missing', 'ambiguous'].includes(result.value))
+      throw new Error();
+    return result.value;
   }
   const { root } = await send('DOM.getDocument', { depth: 0 });
   const { nodes } = await send('Accessibility.queryAXTree', {
@@ -203,8 +207,7 @@ export async function runScreen<T extends { stability: Stability }>(
   screen: ScreenProposal,
   send: Send,
   settle: () => Promise<T>,
-  timeoutMs: number,
-  signal?: AbortSignal,
+  { timeoutMs, previous, signal }: { timeoutMs: number; previous?: boolean; signal?: AbortSignal },
 ): Promise<{ frame?: T; observation: ScreenObservation }> {
   let stage: Failure = 'ready';
   const stopped = (reason: Failure) => ({ observation: session.observation(reason) });
@@ -224,22 +227,30 @@ export async function runScreen<T extends { stability: Stability }>(
       if (frame.stability !== 'stable' || session.navigationFailed) return stopped('unstable');
     }
     if (screen.ready) {
-      const deadline = performance.now() + timeoutMs;
+      const waitMs = previous ? 3000 : timeoutMs;
+      const pollMs = 50;
+      const deadline = performance.now() + waitMs;
       for (;;) {
         signal?.throwIfAborted();
-        if (session.navigationFailed || performance.now() >= deadline) return stopped('ready');
-        const match = await bounded(
-          locate(send, screen.ready),
-          deadline - performance.now(),
-          signal,
-        );
+        if (session.navigationFailed) return stopped('navigation');
+        const remaining = deadline - performance.now();
+        if (previous && remaining <= pollMs) {
+          if (remaining > 0) await delay(remaining, undefined, { signal });
+          break;
+        }
+        if (remaining <= 0) return stopped('ready');
+        const match = await bounded(locate(send, screen.ready), remaining, signal);
         if (match === 'ambiguous') return stopped(match);
         if (match === 'ok') break;
-        await delay(50, undefined, { signal });
+        if (match !== 'missing') return stopped('ready');
+        await delay(pollMs, undefined, { signal });
       }
       frame = await settle();
       if (frame.stability !== 'stable' || session.navigationFailed) return stopped('unstable');
-      const match = await bounded(locate(send, screen.ready), timeoutMs, signal);
+      const match = await bounded(locate(send, screen.ready), waitMs, signal);
+      if (session.navigationFailed) return stopped('navigation');
+      if (previous && match === 'missing')
+        return { frame, observation: { ...session.observation(), readyOnlyAfter: true } };
       if (match !== 'ok') return stopped(match === 'ambiguous' ? match : 'ready');
     }
     return { frame, observation: session.observation() };

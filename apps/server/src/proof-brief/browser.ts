@@ -76,6 +76,7 @@ const screenFailures = [
 ] as const;
 export type ScreenObservation = {
   blockedWriteRequests?: number;
+  readyOnlyAfter?: true;
   failure?: (typeof screenFailures)[number];
 };
 export function browserKind(path: string): BrowserIdentity['kind'] {
@@ -209,7 +210,11 @@ async function captureDesktop(
         variants,
         ready: scenario.readiness,
         ...(automatic?.screens
-          ? { screens: automatic.screens, variantIndices: automatic.variantIndices }
+          ? {
+              screens: automatic.screens,
+              variantIndices: automatic.variantIndices,
+              previous: automatic.previous,
+            }
           : {}),
         ...(scenario.component ? { component: scenario.component } : {}),
         ...(automatic ? { clock: automatic.clock, stabilize: true } : {}),
@@ -240,7 +245,7 @@ async function captureDesktop(
   )
     throw new CaptureFailure('fixture_mismatch');
   automatic?.launched(backend.identity);
-  return result.images.map((image) => {
+  return result.images.map((image, i) => {
     if (image.stability !== 'stable' && image.stability !== 'unstable')
       throw new CaptureFailure('fixture_mismatch');
     const blocked = image.blockedExternalRequests ?? 0;
@@ -248,12 +253,20 @@ async function captureDesktop(
     if (automatic?.screens) {
       const observation = image.observation;
       const writes = observation?.blockedWriteRequests ?? 0;
+      const index = automatic.variantIndices?.[i] ?? i;
+      const screen = automatic.screens[Math.floor(index / variants.length)];
       if (
         !observation ||
         typeof observation !== 'object' ||
         Array.isArray(observation) ||
         !Number.isSafeInteger(writes) ||
         writes < 0 ||
+        (observation.readyOnlyAfter !== undefined &&
+          (observation.readyOnlyAfter !== true ||
+            !automatic.previous ||
+            !screen?.ready ||
+            observation.failure ||
+            image.stability !== 'stable')) ||
         (observation.failure !== undefined && !screenFailures.includes(observation.failure))
       )
         throw new CaptureFailure('fixture_mismatch');
@@ -580,8 +593,7 @@ export function browserCapture(
                 screen,
                 cdp.send.bind(cdp),
                 settle,
-                ready.timeoutMs,
-                signal,
+                { timeoutMs: ready.timeoutMs, previous: automatic.previous, signal },
               );
               automatic.observations?.push(observation);
               automatic.stability.push(frame?.stability ?? 'unstable');

@@ -11,6 +11,7 @@ import {
 import {
   classifyVisualPair,
   preferredVisualPair,
+  viewportLabel,
   visualScenarioKey,
   visualScenarios,
 } from '../../../workbench/visualPairs.ts';
@@ -18,11 +19,9 @@ import { BriefBlock, UnavailableNotice } from './BriefBlock.tsx';
 import { CaptureImages } from './CaptureImages.tsx';
 
 type CaptureAction = 'anonymous' | 'signed' | 'forget';
-type ScenarioChoice = ReturnType<typeof visualScenarios>[number] & { pairs: VisualCapturePair[] };
+type ScenarioChoice = ReturnType<typeof visualScenarios>[number];
 
 const unique = <T,>(values: T[]) => [...new Set(values)];
-const viewportLabel = (view: VisualCapturePair['viewport']) =>
-  `${view.label} · ${view.width}×${view.height}`;
 
 type VisualCompareProps = {
   block: VisualCompareBlock;
@@ -44,10 +43,7 @@ export function VisualCompare(props: VisualCompareProps) {
   const t = useCaptureText();
   const { block, preferred = preferredVisualPair(block.pairs) } = props;
   const preferredKey = preferred && visualScenarioKey(preferred);
-  const groups = Map.groupBy(block.pairs, visualScenarioKey);
-  const choices = visualScenarios(block, props.onCapture ? (props.scenarios ?? []) : []).map(
-    (choice) => ({ ...choice, pairs: groups.get(choice.key) ?? [] }),
-  );
+  const choices = visualScenarios(block, props.onCapture ? (props.scenarios ?? []) : []);
   const identical = choices.flatMap((choice) => {
     const { pairs } = choice;
     const first = pairs[0];
@@ -60,17 +56,16 @@ export function VisualCompare(props: VisualCompareProps) {
       return [];
     return [{ choice, first, route: screenSequence(t, first.screen) }];
   });
-  const main = choices.filter((choice) => !identical.some((item) => item.choice === choice));
   return (
     <>
-      <Comparison {...props} choices={main} preferred={preferred} />
+      <Comparison {...props} choices={choices} preferred={preferred} />
       {identical.map(({ choice, first, route }) => (
         <details key={choice.key} className="min-w-0">
           <summary className="cursor-pointer py-2 text-body wrap-anywhere">
             {t('identical', { route })}
           </summary>
           <div className="flex min-w-0 flex-col gap-3">
-            <Comparison {...props} choices={[choice]} preferred={first} />
+            <Comparison {...props} choices={choices} preferred={first} pinned />
           </div>
         </details>
       ))}
@@ -91,7 +86,8 @@ function Comparison({
   setupAction,
   framed = true,
   expandable = false,
-}: VisualCompareProps & { choices: ScenarioChoice[] }) {
+  pinned = false,
+}: VisualCompareProps & { choices: ScenarioChoice[]; pinned?: boolean }) {
   const t = useTranslations('ProofBrief.visual');
   const tc = useTranslations('BriefCapture');
   const capture = useCaptureText();
@@ -112,51 +108,61 @@ function Comparison({
   const scenario = scenarios.find((item) => item.scenarioId === scenarioId);
   const pairs = selected?.pairs ?? [];
   const suggested = preferredKey === selected?.key ? preferred : preferredVisualPair(pairs);
-  const viewports = unique(pairs.map((pair) => pair.viewport.label));
+  const viewports = unique(pairs.map((pair) => viewportLabel(pair.viewport)));
+  const suggestedViewport = suggested && viewportLabel(suggested.viewport);
   const viewport =
-    chosen.viewport && viewports.includes(chosen.viewport)
-      ? chosen.viewport
-      : suggested?.viewport.label;
-  const variants = pairs.filter((pair) => pair.viewport.label === viewport);
+    chosen.viewport && viewports.includes(chosen.viewport) ? chosen.viewport : suggestedViewport;
+  const variants = pairs.filter((pair) => viewportLabel(pair.viewport) === viewport);
   const themes = unique(variants.map((pair) => pair.theme));
-  const viewportPair =
-    suggested?.viewport.label === viewport ? suggested : preferredVisualPair(variants);
+  const viewportPair = suggestedViewport === viewport ? suggested : preferredVisualPair(variants);
   const theme = themes.find((value) => value === chosen.theme) ?? viewportPair?.theme;
   const pair =
     viewportPair?.theme === theme
       ? viewportPair
       : preferredVisualPair(variants.filter((item) => item.theme === theme));
-  const record = block.scenarioStatuses?.find((item) => visualScenarioKey(item) === selected?.key);
+  const record = block.scenarioStatuses?.find(
+    (item) => item.scenarioId === scenarioId && Boolean(item.private) === selected?.private,
+  );
   const privateCapture = selected?.private || (!pair && !block.scenarioStatuses && block.private);
-  const routeSource = pair?.routeSource ? capture(`source.${pair.routeSource}`) : null;
+  const routeSource = pair?.routeSource
+    ? capture(
+        pair.reusedFrom && pair.routeSource === 'agent_navigation'
+          ? 'priorNavigation'
+          : `source.${pair.routeSource}`,
+      )
+    : null;
   const component = pair?.componentState
     ? tc('componentTitle', { state: tc(pair.componentState) })
     : null;
+  const multipleScreens =
+    choices.length > 1 &&
+    choices.every(
+      ({ pairs: [item] }) => item?.capturedRunNumber && item.routeSource !== 'configured',
+    );
   const scenarioOptions = choices.map((choice, index) => {
-    const screen = choice.pairs[0]?.screen;
+    const first = choice.pairs[0];
+    const screen = first?.screen;
     const number = tc('captureNumber', { number: index + 1 });
-    if (screen)
-      return {
-        value: choice.key,
-        label: number,
-        hint: (
-          <span className="whitespace-pre-wrap wrap-anywhere">
-            {screenSequence(capture, screen, true)}
-          </span>
-        ),
-      };
-    const name = scenarios.find((item) => item.scenarioId === choice.scenarioId)?.name ?? number;
+    const name = multipleScreens
+      ? tc('screenPosition', { number: index + 1, count: choices.length })
+      : screen
+        ? number
+        : (scenarios.find((item) => item.scenarioId === choice.scenarioId)?.name ?? number);
+    const route = screen ? screenSequence(capture, screen, true) : first?.route;
     return {
       value: choice.key,
+      captured: choice.pairs.length > 0,
       label: choice.mixed
         ? `${name} · ${capture(choice.private ? 'signedIn' : 'anonymous')}`
         : name,
+      hint: route ? <span className="whitespace-pre-wrap wrap-anywhere">{route}</span> : null,
     };
   });
   const status = block.scenarioStatuses ? record?.provenance : block.provenance;
   const revision = pair?.scenarioRevision ?? record?.scenarioRevision;
   const synthetic = !!pair?.screen || scenarioId?.startsWith('auto_option_');
-  const retry = synthetic && pair && autoRetry?.matches(pair) ? autoRetry.retry : undefined;
+  const retry =
+    synthetic && pair && !pair.reusedFrom && autoRetry?.matches(pair) ? autoRetry.retry : undefined;
   const configured =
     scenario &&
     !synthetic &&
@@ -251,7 +257,7 @@ function Comparison({
         disabled={busy !== null}
         onValueChange={(next) => {
           setFailure(undefined);
-          setChosen((was) => ({ ...was, [key]: next }));
+          setChosen((was) => (key === 'scenario' ? { scenario: next } : { ...was, [key]: next }));
         }}
         options={options}
         className="max-w-full @max-[24rem]/block:w-full"
@@ -278,33 +284,20 @@ function Comparison({
             : t('capture')}
       </Button>
     ) : null;
-  const comparison = (
-    <BriefBlock
-      framed={framed}
-      title={
-        pair?.provenance.kind === 'observed'
-          ? pair.screen
-            ? capture('observed')
-            : change('observed')
-          : t('title')
-      }
-      provenance={pair?.provenance ?? status ?? block.provenance}
-      testId="brief-visual"
-    >
-      {choices.length || pair ? (
+  const controls = (expanded: boolean) => {
+    const options = expanded
+      ? scenarioOptions.filter((option) => option.captured)
+      : pinned
+        ? []
+        : scenarioOptions;
+    const showScenario = options.length > 1 || (!pair?.screen && (expanded || scenario));
+    return (
+      <>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {(scenario && !pair?.screen) || choices.length > 1
-            ? choice('scenario', scenarioOptions, selected?.key)
-            : null}
+          {showScenario ? choice('scenario', options, selected?.key) : null}
           {choice(
             'viewport',
-            viewports.map((label) => {
-              const sized = pairs.find((item) => item.viewport.label === label)?.viewport;
-              return {
-                value: label,
-                label: sized ? viewportLabel(sized) : label,
-              };
-            }),
+            viewports.map((label) => ({ value: label, label })),
             viewport,
           )}
           {choice(
@@ -319,16 +312,33 @@ function Comparison({
             <span className="text-caption text-muted-foreground">{routeSource}</span>
           ) : null}
         </div>
-      ) : null}
-      {privateCapture ? (
-        <p className="m-0 text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('private')}
-        </p>
-      ) : null}
+        {privateCapture ? (
+          <p className="m-0 text-caption" style={{ fontVariationSettings: fontWeights.semibold }}>
+            {t('private')}
+          </p>
+        ) : null}
+      </>
+    );
+  };
+  const comparison = (
+    <BriefBlock
+      framed={framed}
+      title={
+        pair?.provenance.kind === 'observed'
+          ? pair.screen
+            ? capture('observed')
+            : change('observed')
+          : t('title')
+      }
+      provenance={pair?.provenance ?? status ?? block.provenance}
+      testId="brief-visual"
+    >
+      {choices.length || pair ? controls(false) : null}
       {pair ? (
         <CaptureImages
-          key={`${pair.base.captureId}:${pair.head.captureId}`}
           pair={pair}
+          controls={controls(true)}
+          onCollapse={pinned && selected?.key !== preferredKey ? () => setChosen({}) : undefined}
           description={[
             pair.screen
               ? null

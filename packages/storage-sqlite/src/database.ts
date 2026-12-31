@@ -8,6 +8,7 @@ import {
   V5_ADDITIONS,
   V6_ADDITIONS,
   V7_ADDITIONS,
+  V8_ADDITIONS,
 } from './schema.ts';
 import { CURRENT_VERSION, MIN_MIGRATABLE_VERSION } from './schema-version.ts';
 
@@ -61,6 +62,9 @@ const migrations: Migrations = {
   },
   7(db) {
     db.exec(V7_ADDITIONS);
+  },
+  8(db) {
+    db.exec(V8_ADDITIONS);
   },
 };
 

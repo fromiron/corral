@@ -21,7 +21,11 @@ import {
 import { Maximize2, Minus, Plus } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { screenSequence, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import {
+  screenSequence,
+  useCaptureRunText,
+  useCaptureText,
+} from '../../../workbench/autoCaptureMessages.ts';
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
@@ -148,17 +152,23 @@ function ImageFrame({
 export function CaptureImages({
   pair,
   description,
+  controls,
+  onCollapse,
   imageUrl,
   expandable = false,
 }: {
   pair: VisualCapturePair;
   description: string;
+  controls: ReactNode;
+  onCollapse?: (() => void) | undefined;
   imageUrl: (captureId: string) => string;
   expandable?: boolean;
 }) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useTranslations('BriefCapture');
   const auto = useCaptureText();
+  const captureRun = useCaptureRunText();
+  const run = captureRun(pair);
   const moving = classifyVisualPair(pair) === 'uncertain';
   const format = useFormatter();
   const { previousStateUnavailable } = pair;
@@ -174,6 +184,19 @@ export function CaptureImages({
   const imageTrigger = useRef<HTMLButtonElement | null>(null);
   const center = useRef({ x: 0.5, y: 0.5 });
   const [broken, setBroken] = useState(false);
+  const id = `${pair.base.captureId}:${pair.head.captureId}`;
+  const [shown, setShown] = useState(id);
+  if (shown !== id) {
+    setShown(id);
+    setMode('side');
+    setZoom(100);
+    setSplit(50);
+    setBroken(false);
+  }
+  const toggle = (next: boolean) => {
+    setOpen(next);
+    if (!next) onCollapse?.();
+  };
   if (broken) {
     return (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-destructive">
@@ -201,6 +224,7 @@ export function CaptureImages({
     const shot = pair[side];
     return (
       <img
+        key={shot.captureId}
         src={imageUrl(shot.captureId)}
         alt={t('alt', {
           side: sideLabel(side),
@@ -216,7 +240,7 @@ export function CaptureImages({
           overlay === 'diff' && 'mix-blend-difference',
         )}
         onError={() => {
-          setOpen(false);
+          toggle(false);
           setBroken(true);
         }}
       />
@@ -280,20 +304,18 @@ export function CaptureImages({
   };
   const render = (expanded: boolean): ReactNode => (
     <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
-      {pair.screen ? (
+      {pair.screen || pair.route ? (
         <p className="m-0 text-caption whitespace-pre-wrap wrap-anywhere">
           {previousStateUnavailable ? `${t('head')} · ` : null}
-          {screenSequence(auto, pair.screen)}
+          {pair.screen ? screenSequence(auto, pair.screen) : pair.route}
         </p>
       ) : null}
-      {pair.reusedFrom ? (
-        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
-          {capture('reused', { number: pair.reusedFrom.runNumber })}
-        </p>
-      ) : null}
+      {run ? <p className="m-0 text-caption text-muted-foreground wrap-anywhere">{run}</p> : null}
       {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
       {previousStateUnavailable ? (
         <p className="m-0 text-body">{auto('previousUnavailable')}</p>
+      ) : pair.readyOnlyAfter ? (
+        <p className="m-0 text-caption wrap-anywhere">{auto('readyOnlyAfter')}</p>
       ) : null}
       {pair.blockedWriteRequests ? (
         <p className="m-0 text-caption text-warning">
@@ -354,7 +376,7 @@ export function CaptureImages({
             <Plus aria-hidden />
           </Button>
           {expandable && !expanded ? (
-            <Dialog open={open} onOpenChange={setOpen}>
+            <Dialog open={open} onOpenChange={toggle}>
               <DialogTrigger asChild>
                 <Button
                   size="icon"
@@ -370,17 +392,19 @@ export function CaptureImages({
               </DialogTrigger>
               <DialogContent
                 size="xl"
+                position="top"
                 finalFocus={() => {
                   const origin = imageTrigger.current;
                   return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
                 }}
-                className="@container/block flex min-w-0 flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
+                className="@container/block top-4 flex min-w-0 origin-top flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
                   <DialogTitle>{t('title')}</DialogTitle>
                   <Provenance provenance={pair.provenance} />
                 </div>
-                <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
+                <DialogDescription className="sr-only">{description}</DialogDescription>
+                {controls}
                 {render(true)}
               </DialogContent>
             </Dialog>
@@ -425,6 +449,7 @@ export function CaptureImages({
       ) : null}
       <TabPanel value="side" hidden={mode !== 'side'}>
         <div
+          key={id}
           data-testid="side-by-side"
           className={cn(
             'grid min-w-0 gap-3',
