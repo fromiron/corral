@@ -1062,10 +1062,82 @@ async function captureStaticScreens(
 }
 
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'captures the same final pixels for late animated dialogs by role and repeated visible text in Chrome',
+  async () => {
+    const open = { kind: 'click', role: 'button', name: 'Go' } as const;
+    const { observations, frames, stability } = await captureStaticScreens(
+      `<!doctype html><style>
+        dialog { inset: 0; margin: 0; padding: 0; border: 0; background: green }
+        .fade { opacity: 0; animation: show 30s 1.5s step-end forwards }
+        @keyframes show { to { opacity: 1 } }
+        .fade span { animation: blink 0.4s infinite alternate }
+        @keyframes blink { from { color: red } to { color: blue } }
+      </style>
+      <button onclick="show(false)">Ref</button><button onclick="setTimeout(() => show(true), 1500)">Go</button>
+      <script>
+        function show(animated) {
+          const dialog = document.createElement('dialog');
+          dialog.setAttribute('aria-label', 'Details');
+          dialog.innerHTML = '<span>OKOK</span>';
+          document.body.replaceChildren(dialog);
+          dialog.show();
+          if (!animated) return;
+          dialog.className = 'fade';
+          dialog.firstChild.animate([{opacity:0}, {opacity:1}], {duration:30000, fill:'forwards'});
+        }
+      </script>`,
+      [
+        { actions: [{ ...open, name: 'Ref' }] },
+        { actions: [open], ready: { role: 'dialog', name: 'Details' } },
+        { actions: [open], ready: { text: 'OK' } },
+      ],
+      false,
+    );
+    expect(observations).toEqual([{}, {}, {}]);
+    expect(stability).toEqual(['stable', 'stable', 'stable']);
+    const [reference, ...animated] = frames;
+    assert(reference?.length);
+    for (const frame of animated) expect(frame.equals(reference)).toBe(true);
+  },
+  20_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'finishes shadow animations before actions and delivers closing events before capture in Chrome',
+  async () => {
+    const { observations, frames } = await captureStaticScreens(
+      `<style>
+        body { background: red; transition: background-color 30s 1.5s }
+        @keyframes close { to { opacity: 0 } }
+      </style>
+      <div></div><script>
+        const host = document.querySelector('div');
+        const shadow = host.attachShadow({mode:'open'});
+        shadow.innerHTML = '<button>Exit</button>';
+        shadow.firstChild.animate([{opacity:0}, {opacity:1}], {duration:30000, easing:'step-end', fill:'forwards'});
+        shadow.firstChild.onclick = () => {
+          host.onanimationend = () => {
+            host.remove();
+            document.body.style.backgroundColor = 'lime';
+          };
+          host.style.animation = 'close 30s';
+        };
+      </script>`,
+      [{ actions: [{ kind: 'click', role: 'button', name: 'Exit' }] }],
+      false,
+    );
+    expect(observations).toEqual([{}]);
+    const [frame] = frames;
+    assert(frame);
+    expect([...PNG.sync.read(frame).data.subarray(0, 3)]).toEqual([0, 255, 0]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'compares the settled previous screen when only the new ready text is absent after an action',
   async () => {
     const { observations, frames, stability, blocked } = await captureStaticScreens(
-      `<button onclick="openDetails()">Open</button><p>Ready</p><p>Ready</p>
+      `<button onclick="openDetails()">Open</button><button>Ready</button><button>Ready</button>
       <script>
         function openDetails() {
           fetch('/write', {method:'POST'}).catch(() => {});
@@ -1078,17 +1150,28 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
           ready: { text: 'New details' },
         },
         { ready: { text: 'Ready' } },
+        { ready: { role: 'button', name: 'Ready' } },
       ],
       true,
     );
     expect(observations).toEqual([
       { blockedWriteRequests: 1, readyOnlyAfter: true },
+      {},
       { failure: 'ambiguous' },
     ]);
-    const result = observedFrames(scenario, frames, stability, blocked, observations, [0, 1], true);
-    expect(result.failed).toEqual(new Map([[1, 'ambiguous']]));
+    const result = observedFrames(
+      scenario,
+      frames,
+      stability,
+      blocked,
+      observations,
+      [0, 1, 2],
+      true,
+    );
+    expect(result.failed).toEqual(new Map([[2, 'ambiguous']]));
     expect(result.frames).toMatchObject([
       { stability: 'stable', stopped: false, blockedWriteRequests: 1, readyOnlyAfter: true },
+      { stability: 'stable', stopped: false },
     ]);
     const [prior] = result.frames;
     assert(prior);

@@ -59,6 +59,39 @@ async function check() {
     }
     if (req.headers['x-corral-preview'] !== expectedSecret) badHeaders++;
     if (!['GET', 'HEAD'].includes(req.method)) writes++;
+    if (path === '/motion') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+        <style>
+          .opening { opacity: 0; animation: show 30s 1.5s step-end forwards }
+          @keyframes show { to { opacity: 1 } }
+          .opening span { animation: blink 0.4s infinite alternate }
+          @keyframes blink { from { color: red } to { color: blue } }
+          @keyframes close { to { opacity: 0 } }
+          body { transition: background-color 30s 1.5s; background-color: white }
+        </style>
+        <button onclick="show(false)">Reference</button>
+        <button onclick="setTimeout(() => show(true), 1500)">Open</button>
+        <script>
+          function show(animated) {
+            const dialog = document.createElement('dialog');
+            dialog.setAttribute('aria-label', 'Details');
+            dialog.innerHTML = '<span>SavedSaved</span>';
+            document.body.append(dialog);
+            dialog.show();
+            document.body.style.backgroundColor = 'lime';
+            for (const button of document.querySelectorAll('button')) {
+              if (!animated) button.remove();
+              else {
+                button.onanimationend = () => button.remove();
+                button.style.animation = 'close 30s';
+              }
+            }
+            if (!animated) return;
+            dialog.className = 'opening';
+            dialog.firstChild.animate([{opacity:0}, {opacity:1}], {duration:30000, fill:'forwards'});
+          }
+        </script>`);
+    }
     if (path === '/screens') {
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
         <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -236,8 +269,9 @@ async function check() {
     );
     assert.deepEqual(ambiguous.observation, { failure: 'ambiguous' });
     assert.equal(ambiguous.pngBase64, '');
-    assert.deepEqual(duplicateText.observation, { failure: 'ambiguous' });
-    assert.equal(duplicateText.pngBase64, '');
+    assert.deepEqual(duplicateText.observation, {});
+    assert.equal(duplicateText.stability, 'stable');
+    assert.ok(duplicateText.pngBase64);
     const failures = await run(
       [
         { ...screen, actions: [click('Repeat')] },
@@ -331,6 +365,31 @@ async function check() {
     verify(reply.result.images[0], 90, 41, 255);
   }
   const automatic = { ...base, allowedOrigin: anonymous, stabilize: true };
+  const motion = { route: '/motion', focus: 'Dialog', reason: 'Changed', files: ['app.html'] };
+  const click = (name) => ({ kind: 'click', role: 'button', name });
+  const moving = await request({
+    ...automatic,
+    url: `${anonymous}/motion`,
+    ready: { kind: 'selector', value: 'body', timeoutMs: 1500 },
+    screens: [
+      { ...motion, actions: [click('Reference')] },
+      { ...motion, actions: [click('Open')], ready: { role: 'dialog', name: 'Details' } },
+      { ...motion, actions: [click('Open')], ready: { text: 'Saved' } },
+    ],
+  });
+  assert.equal(moving.ok, true, JSON.stringify(moving.error));
+  assert.deepEqual(
+    moving.result.images.map((image) => image.observation),
+    [{}, {}, {}],
+  );
+  const [reference, ...animatedDialogs] = moving.result.images;
+  assert.ok(reference.pngBase64);
+  for (const image of animatedDialogs) {
+    assert.equal(image.stability, 'stable');
+    assert.ok(
+      Buffer.from(image.pngBase64, 'base64').equals(Buffer.from(reference.pngBase64, 'base64')),
+    );
+  }
   const delayed = await request({ ...automatic, url: `${anonymous}/delayed` });
   assert.equal(delayed.ok, true, JSON.stringify(delayed.error));
   verify(delayed.result.images[0], 820, 600, 0);
@@ -406,7 +465,7 @@ async function check() {
     });
     assert.equal(matched.ok, true, JSON.stringify({ text, expected, error: matched.error }));
   }
-  assert.equal(contents.length, 15 + textCases.length);
+  assert.equal(contents.length, 18 + textCases.length);
   assert.deepEqual(await closeProofCaptures(), { cleanupConfirmed: false });
   assert.equal(badHeaders, 0);
   assert.equal(blockedHeaders, 0);

@@ -3178,6 +3178,57 @@ it('keeps the most recent comparison per route and action across runs, independe
   ]);
 });
 
+it('drops the reverted dialog but keeps the home comparison after a partial undo', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    { 'index.html': 'home', 'checkout.html': 'checkout' },
+    true,
+    undefined,
+    channel,
+  );
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  state.colors.push(255, 0);
+  const first = await declaredRun(s, { 'checkout.html': 'dialog' }, [
+    { ...openCoupon, route: '/checkout.html' },
+  ]);
+  await approveCapture(s, first);
+  const dialog = await captureEnded(s, first);
+  expect(dialog.captures[0]?.screen?.actions).toEqual(openCoupon.actions);
+  state.colors.push(0, 0, 128);
+  const second = await s.finishRun({ 'index.html': 'new home' });
+  await captureEnded(s, second);
+  const home = (await read()).visualCompare.pairs.filter((pair) => pair.route === '/index.html');
+  expect(home).toHaveLength(2);
+  state.colors.push(0, 255, 0);
+  const third = await s.finishRun({ 'checkout.html': 'checkout' });
+  const undo = await captureEnded(s, third);
+  const whole = await read();
+  expect(whole.visualCompare.pairs.map((pair) => [pair.route, pair.pixelDiffRatio])).toEqual([
+    ['/checkout.html', 0],
+    ['/checkout.html', 0],
+    ['/index.html', 1],
+    ['/index.html', 1],
+  ]);
+  expect(whole.visualCompare.pairs.slice(2)).toEqual(
+    home.map((pair) => ({
+      ...pair,
+      reusedFrom: {
+        runId: second,
+        runNumber: 2,
+        forTree: whole.headTree,
+        changes: { kind: 'changed', path: 'checkout.html', count: 1 },
+      },
+    })),
+  );
+  expect(publicProof(whole).visualCompare.pairs.map((pair) => pair.headTree)).toEqual([
+    whole.headTree,
+    whole.headTree,
+  ]);
+  expect((await read(first)).visualCompare.pairs).toEqual(dialog.captures);
+  expect((await read(third)).visualCompare.pairs).toEqual(undo.captures);
+});
+
 it('keeps a dynamic page unverified when a proposed literal sibling matches its pattern', async () => {
   enableScreenProposals();
   const { state, channel } = proofDesktop();

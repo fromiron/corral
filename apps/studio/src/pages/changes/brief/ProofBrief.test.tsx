@@ -2419,6 +2419,39 @@ it('uses only captures verified for the current version and labels the real tree
   }
 });
 
+it.each([
+  ['unchanged', 0],
+  ['unknown', undefined],
+] as const)('features a previous change when the current comparison is %s', async (_, ratio) => {
+  const current = pair({ route: '/cart', capturedRunNumber: 3, pixelDiffRatio: ratio });
+  const previous = pair({
+    route: '/orders',
+    capturedRunNumber: 1,
+    headTree: OLDER,
+    head: { ...current.head, captureId: 'orders', provenance: observed(OLDER) },
+    provenance: observed(OLDER),
+    reusedFrom: {
+      runId: 'run_2',
+      runNumber: 2,
+      forTree: HEAD,
+      changes: { kind: 'changed', path: 'cart.html', count: 1 },
+    },
+  });
+  const brief = withScreens({
+    visualCompare: visualBlock({ pairs: [current, previous], provenance: observed() }),
+    autoCapture: { ...auto, runId: 'run_3', status: 'completed' },
+  });
+  const { container } = await render(
+    <ProofBrief brief={brief} presentation={brief.details.presentation} imageUrl={imageUrl} />,
+  );
+  const primary = container.querySelector('[data-primary="visual"]');
+  expect(textOf(primary)).toContain('/orders');
+  expect(textOf(primary)).toContain(
+    'Captured in Run #1. cart.html changed since then. Its effect on the screen was not checked.',
+  );
+  expect(primary?.querySelector('img[src="/captures/orders.png"]')).not.toBeNull();
+});
+
 it.each(['whole', 'embedded'])(
   'keeps retry and capture provenance with the selected screen in the %s Brief',
   async (surface) => {

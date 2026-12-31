@@ -33,6 +33,7 @@ import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@cor
 import { PNG } from 'pngjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { skippedRunChecks } from '../src/background-checks/queue-read.ts';
+import * as repositoryGit from '../src/files/git.ts';
 import { ResultBundles } from '../src/files/run-result-bundle.ts';
 import { WorkspaceService } from '../src/files/service.ts';
 import { startCorralServer } from '../src/index.ts';
@@ -919,6 +920,63 @@ async function capturedPage() {
   await waitForCapture(s.first);
   return { ...s, waitForCapture };
 }
+
+it('drops automatic comparisons after a full undo without changing the recorded run', async () => {
+  const s = await capturedPage();
+  const original = (await s.read(s.first)).visualCompare.pairs;
+  expect(original).toHaveLength(1);
+  rmSync(join(s.copy, 'Page.tsx'));
+  const whole = await s.read();
+  expect(whole.headTree).toBe(whole.baseTree);
+  expect(whole.visualCompare.pairs).toEqual([]);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual([]);
+  expect((await s.read(s.first)).visualCompare.pairs).toEqual(original);
+});
+
+it('keeps a comparison while only its deletion remains and drops it after an unrelated edit', async () => {
+  const s = await capturedPage();
+  const removed = join(s.copy, 'base.txt');
+  const page = join(s.copy, 'Page.tsx');
+  const second = await s.finishRun(() => {
+    rmSync(removed);
+    writeFileSync(page, 'second');
+  });
+  await s.waitForCapture(second);
+  rmSync(page);
+  writeFileSync(join(s.copy, 'README.md'), 'instructions');
+  const whole = await s.read();
+  expect(whole.visualCompare.pairs).toHaveLength(1);
+  expect(whole.visualCompare.pairs[0]?.reusedFrom).toMatchObject({
+    runId: second,
+    changes: { kind: 'changed', path: 'Page.tsx', count: 2 },
+  });
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(
+    whole.visualCompare.pairs,
+  );
+  writeFileSync(removed, 'initial\n');
+  expect((await s.read()).visualCompare.pairs).toEqual([]);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual([]);
+});
+
+it('keeps photos with unknown later changes when the path comparison is incomplete', async () => {
+  const s = await capturedPage();
+  const [original] = (await s.read()).visualCompare.pairs;
+  assert(original);
+  writeFileSync(join(s.copy, 'README.md'), 'instructions');
+  const readGit = repositoryGit.git;
+  const diff = vi.spyOn(repositoryGit, 'git').mockImplementation(async (cwd, args, options) => {
+    if (args.at(-3) === original.baseTree && args.at(-2) === original.headTree)
+      return { stdout: Buffer.from('other\0'), stderr: '', truncated: true };
+    return readGit(cwd, args, options);
+  });
+  try {
+    expect((await s.read()).visualCompare.pairs[0]?.reusedFrom?.changes).toEqual({
+      kind: 'unknown',
+    });
+  } finally {
+    diff.mockRestore();
+  }
+});
 
 it('reuses the latest automatic session comparison across documentation edits only in the conversation Brief', async () => {
   const s = await capturedPage();
