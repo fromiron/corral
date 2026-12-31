@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   ProofOrigin,
   type ScreenProposal,
@@ -22,6 +23,7 @@ import { expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
 import {
+  type AutomaticBrowser,
   browserCapture,
   type ScreenObservation,
   type Stability,
@@ -30,6 +32,7 @@ import {
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
+import type { GuideDecision, GuideView, ScreenGuide } from '../src/proof-brief/screen-guide.ts';
 import { observedFrames } from '../src/proof-brief/screen-plan.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
 import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
@@ -1027,6 +1030,13 @@ async function captureStaticScreens(
     value: 'body',
     timeoutMs: 1000,
   },
+  {
+    guide,
+    guidedReplay,
+    signal,
+  }: Pick<AutomaticBrowser, 'guide' | 'guidedReplay'> & {
+    signal?: AbortSignal;
+  } = {},
 ) {
   assert(process.env.CORRAL_BROWSER_EXECUTABLE);
   await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-screen-'));
@@ -1049,10 +1059,20 @@ async function captureStaticScreens(
     process.env.CORRAL_BROWSER_EXECUTABLE,
     systemTimers,
     () => {},
+    signal,
     undefined,
     undefined,
-    undefined,
-    { clock, launched() {}, stability, observations, screens, previous, shortWait: true },
+    {
+      clock,
+      launched() {},
+      stability,
+      observations,
+      screens,
+      previous,
+      shortWait: true,
+      ...(guide && { guide, variantIndices: [0] }),
+      guidedReplay,
+    },
   )({
     staticTree: true,
     directory: root.path,
@@ -1061,10 +1081,384 @@ async function captureStaticScreens(
     port: 0,
     blockedExternalRequests: blocked,
     side: previous ? 'base' : 'head',
-    scenario: { ...scenario, readiness },
+    scenario: {
+      ...scenario,
+      readiness,
+      ...((guide || guidedReplay) && {
+        viewports: [{ label: 'test', width: 480, height: 320 }],
+      }),
+    },
   });
   return { observations, frames, stability, blocked };
 }
+
+const chooseScreen = { kind: 'capture', focus: 'Discount', reason: 'New total' } as const;
+function elementId(view: GuideView, name: string) {
+  const element = view.elements.find((element) => element.name === name);
+  assert(element, `Expected a visible ${name}`);
+  return element.id;
+}
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'guides one live Chrome page by visible IDs and replays the resolved disclosure from scratch',
+  async () => {
+    const html = `<!doctype html>
+      <h1>Store</h1>
+      <details><summary>Orders</summary>
+        <button onclick="document.querySelector('dialog').showModal()">Apply</button>
+      </details>
+      <button hidden>Hidden</button><button style="opacity:0">Invisible</button>
+      <label>Password<input type=password value="never-in-view"></label>
+      <dialog aria-label="Details"><h2>Discount applied</h2></dialog>
+      <p>${'x'.repeat(5000)}</p>`;
+    const views: GuideView[] = [];
+    const guide: ScreenGuide = async (view) => {
+      views.push(view);
+      if (views.length === 1) return { kind: 'click', id: elementId(view, 'Orders') };
+      if (views.length === 2) return { kind: 'click', id: elementId(view, 'Apply') };
+      if (views.length === 3) return { kind: 'wait' };
+      return { ...chooseScreen, id: elementId(view, 'Details') };
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    expect(views).toHaveLength(4);
+    const [initial, opened, modal, waited] = views;
+    assert(initial && opened && modal && waited);
+    expect(initial.text).toContain('Store');
+    expect(initial.text.length).toBeLessThanOrEqual(4096);
+    expect(initial.elements).toContainEqual({
+      id: expect.any(Number),
+      role: 'DisclosureTriangle',
+      name: 'Orders',
+    });
+    expect(initial.elements.map(({ name }) => name)).not.toContain('Apply');
+    expect(JSON.stringify([initial.elements, initial.text])).not.toMatch(
+      /Hidden|Invisible|never-in-view/,
+    );
+    expect(opened.text).toContain('Apply');
+    expect(modal.elements).toContainEqual({
+      id: expect.any(Number),
+      role: 'heading',
+      name: 'Discount applied',
+    });
+    const actions = [
+      { kind: 'click', role: 'DisclosureTriangle', name: 'Orders' },
+      { kind: 'click', role: 'button', name: 'Apply' },
+    ];
+    expect(views.map((view) => view.actions)).toEqual([[], actions.slice(0, 1), actions, actions]);
+    expect(new Set(views.map((view) => view.pngBase64)).size).toBe(3);
+    assert(live.frames[0]);
+    expect(live.frames[0].toString('base64') === waited.pngBase64).toBe(true);
+    const guided = live.observations[0]?.guided;
+    expect(guided).toEqual({
+      route: '/index.html',
+      files: ['index.html'],
+      focus: chooseScreen.focus,
+      reason: chooseScreen.reason,
+      actions,
+      ready: { role: 'dialog', name: 'Details' },
+    });
+    assert(guided);
+    const replay = await captureStaticScreens(html, [guided], false, undefined, {
+      guidedReplay: true,
+    });
+    expect(replay.observations).toEqual([{}]);
+    expect(replay.frames[0]?.equals(live.frames[0])).toBe(true);
+    const previous = await captureStaticScreens(
+      html.replace('>Apply<', '>Other<'),
+      [guided],
+      true,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(previous.observations).toEqual([{ failure: 'missing' }]);
+    expect(previous.stability).toEqual(['stable']);
+    expect(previous.frames[0]?.length).toBeGreaterThan(0);
+  },
+  35_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
+  ['duplicate', 'Repeat', 'ambiguous'],
+  ['password', 'Password', 'unsafe'],
+  ['credential field', 'API key', 'unsafe'],
+  ['file', 'Upload', 'unsafe'],
+  ['file label', 'Attach', 'unsafe'],
+  ['duplicate revealed by hover', 'Open', 'ambiguous'],
+  ['external navigation', 'Leave', 'navigation'],
+  ['blocked write', 'Save', 'unsafe'],
+  ['invalid ID', '', 'action'],
+  ['explicit stop', '', 'action'],
+  ['forged role and selector', 'Safe', 'unsafe'],
+  ['ambiguous ready anchor', 'Repeat', 'ambiguous'],
+  ['invalid ready ID', '', 'action'],
+] as const)('rejects a guided %s in Chrome', async (kind, name, failure) => {
+  const html = `<button>Repeat</button><button>Repeat</button>
+    <label>Password<input type=password></label><label>Upload<input type=file></label>
+    <label>API key<input></label><input hidden id="upload" type=file><label for="upload" role="button">Attach</label>
+    <button onmouseenter="this.nextElementSibling.hidden=false">Open</button><button hidden>Open</button>
+    <a href="https://outside.invalid/">Leave</a><button>Safe</button>
+    <button onclick="fetch('/save',{method:'POST'}).catch(()=>{});this.innerText='Saved'">Save</button>`;
+  const views: GuideView[] = [];
+  const guide: ScreenGuide = async (view) => {
+    views.push(view);
+    if (views.length > 1) return chooseScreen;
+    const id = name ? elementId(view, name) : 9999;
+    if (kind === 'explicit stop') return { kind: 'stop' };
+    if (kind === 'credential field') return { kind: 'fill', id, value: 'sample' };
+    if (kind === 'forged role and selector')
+      return { kind: 'click', id, role: 'button', selector: 'button' } as GuideDecision;
+    if (kind.includes('ready')) return { ...chooseScreen, id };
+    return { kind: 'click', id };
+  };
+  const result = await captureStaticScreens(html, [{}], false, undefined, { guide });
+  expect(views).toHaveLength(1);
+  expect(result.observations[0]?.failure).toBe(failure);
+  expect(result.observations[0]?.guided).toBeUndefined();
+  expect(result.frames[0]?.length).toBe(0);
+  if (kind === 'blocked write') expect(result.observations[0]?.blockedWriteRequests).toBe(1);
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'replays typed, selected, hovered and keyboard choices using only host-observed names',
+  async () => {
+    const html = `<label>Query<input id="query"></label>
+      <label>City<select id="city"><option>Any</option><option value="ny">New York</option></select></label>
+      <label>Show password<input type="checkbox"></label>
+      <button id="menu">Menu</button><button id="go" hidden>Open</button>
+      <dialog aria-label="Details">Changed</dialog>
+      <script>
+        menu.onmouseenter = () => {
+          if (query.value === 'book' && city.value === 'ny') go.hidden = false;
+        };
+        go.onkeydown = (event) => {
+          if (event.key === 'Enter') document.querySelector('dialog').showModal();
+        };
+      </script>`;
+    const guide: ScreenGuide = async (view) => {
+      switch (view.actions.length) {
+        case 0:
+          return { kind: 'fill', id: elementId(view, 'Query'), value: 'book' };
+        case 1:
+          return { kind: 'select', id: elementId(view, 'City'), value: 'New York' };
+        case 2:
+          return { kind: 'hover', id: elementId(view, 'Menu') };
+        case 3:
+          return { kind: 'press', id: elementId(view, 'Open'), key: 'Enter' };
+        default:
+          return { ...chooseScreen, id: elementId(view, 'Details') };
+      }
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    const guided = live.observations[0]?.guided;
+    assert(guided && live.frames[0]);
+    expect(guided.actions).toEqual([
+      { kind: 'fill', role: 'textbox', name: 'Query', value: 'book' },
+      { kind: 'select', role: 'combobox', name: 'City', value: 'New York' },
+      { kind: 'hover', role: 'button', name: 'Menu' },
+      { kind: 'press', role: 'button', name: 'Open', key: 'Enter' },
+    ]);
+    const replay = await captureStaticScreens(html, [guided], false, undefined, {
+      guidedReplay: true,
+    });
+    expect(replay.observations).toEqual([{}]);
+    expect(replay.frames[0]?.equals(live.frames[0])).toBe(true);
+  },
+  25_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'rejects the previous view’s ID when a different button takes its place',
+  async () => {
+    let oldId = 0;
+    const guide: ScreenGuide = async (view) => {
+      if (!oldId) oldId = elementId(view, 'First');
+      return view.actions.length > 1 ? chooseScreen : { kind: 'click', id: oldId };
+    };
+    const page = await captureStaticScreens(
+      '<button onclick="this.innerText=\'Second\'">First</button>',
+      [{}],
+      false,
+      undefined,
+      { guide },
+    );
+    expect(page.observations).toEqual([{ failure: 'action' }]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'refuses blocked writes while a guide decides and keeps only the last safe replay image',
+  async () => {
+    const html = `<button onclick="save()">Save</button>
+      <script>
+        function save() {
+          setTimeout(() => {
+            navigator.sendBeacon('/save', 'data');
+            document.body.style.background = 'red';
+          }, 1500);
+        }
+      </script>`;
+    const views: GuideView[] = [];
+    const guide: ScreenGuide = async (view) => {
+      views.push(view);
+      if (!view.actions.length) return { kind: 'click', id: elementId(view, 'Save') };
+      await delay(1200);
+      return chooseScreen;
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    expect(live.observations).toMatchObject([{ failure: 'unsafe', blockedWriteRequests: 1 }]);
+    expect(live.observations[0]?.guided).toBeUndefined();
+    expect(live.frames[0]?.length).toBe(0);
+    const replay = await captureStaticScreens(
+      html.replace('1500', '50'),
+      [{ actions: [{ kind: 'click', role: 'button', name: 'Save' }] }],
+      false,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(replay.frames[0]?.length).toBe(0);
+    assert(views[0]?.pngBase64);
+    expect(replay.observations).toEqual([
+      { failure: 'unsafe', blockedWriteRequests: 1, lastStablePng: views[0].pngBase64 },
+    ]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'replays a delayed guided state without a ready anchor on the final frame',
+  async () => {
+    const html = `<button onclick="setTimeout(() => document.body.style.background='lime', 1800)">Show</button>`;
+    const replay = await captureStaticScreens(
+      html,
+      [{ actions: [{ kind: 'click', role: 'button', name: 'Show' }] }],
+      false,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(replay.observations).toEqual([{}]);
+    assert(replay.frames[0]);
+    expect([...PNG.sync.read(replay.frames[0]).data.subarray(0, 3)]).toEqual([0, 255, 0]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'drops a guide decision after abort even when the model callback does not resolve',
+  async () => {
+    const controller = new AbortController();
+    const guide: ScreenGuide = async () => {
+      controller.abort();
+      return new Promise(() => {});
+    };
+    await expect(
+      captureStaticScreens('<button>Open</button>', [{}], false, undefined, {
+        guide,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ reason: 'not_run' });
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'stops before sending credential-bearing text to the guide or putting its secret into a trace',
+  async () => {
+    const secret = 'sk-untrusted-placeholder';
+    const guide = vi.fn<ScreenGuide>(async (view) => ({
+      kind: 'fill',
+      id: elementId(view, 'Code'),
+      value: secret,
+    }));
+    const form = '<label>Code<input></label>';
+    const exposed = await captureStaticScreens(form + secret, [{}], false, undefined, { guide });
+    expect(exposed.observations[0]?.failure).toBeTruthy();
+    expect(guide).not.toHaveBeenCalled();
+    const sensitivePage = `${'<button>X</button>'.repeat(65)}<div></div>
+      <script>
+        document.querySelector('div').attachShadow({mode:'open'}).innerHTML =
+          '<span id="hint">API key</span><input aria-labelledby="hint" value="${secret}">';
+      </script>`;
+    const filled = await captureStaticScreens(sensitivePage, [{}], false, undefined, { guide });
+    expect(filled.observations[0]?.failure).toBe('unsafe');
+    expect(guide).not.toHaveBeenCalled();
+    const replay = await captureStaticScreens(
+      sensitivePage,
+      [{ ready: { text: 'X' } }],
+      false,
+      undefined,
+      {
+        guidedReplay: true,
+      },
+    );
+    expect(replay.observations).toEqual([{ failure: 'unsafe' }]);
+    expect(replay.frames[0]?.length).toBe(0);
+    const input = await captureStaticScreens(form, [{}], false, undefined, { guide });
+    expect(input.observations[0]?.failure).toBeTruthy();
+    expect(guide).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(input.observations)).not.toContain(secret);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'enforces the eight-action limit even if a guide keeps clicking',
+  async () => {
+    const steps: number[] = [];
+    const guide: ScreenGuide = async (view) => {
+      steps.push(view.actions.length);
+      if (view.actions.length > 8) return chooseScreen;
+      return { kind: 'click', id: elementId(view, 'More') };
+    };
+    const result = await captureStaticScreens('<button>More</button>', [{}], false, undefined, {
+      guide,
+    });
+    expect(steps).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(result.observations[0]?.failure).toBe('action');
+    expect(result.observations[0]?.guided).toBeUndefined();
+  },
+  24_000,
+);
+
+it('discards duplicate desktop views and late guide decisions after disconnect', async () => {
+  const messages: object[] = [];
+  const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+  let resolve!: (choice: GuideDecision) => void;
+  const guide = vi.fn<ScreenGuide>(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const requestId = 'private-guide';
+  const running = channel.capture(
+    {
+      url: 'http://proof.localhost/',
+      proxyUrl: 'http://127.0.0.1:4567',
+      allowedOrigin: 'http://proof.localhost',
+      variants: [{ viewport: { label: 'desktop', width: 800, height: 600 }, theme: 'light' }],
+      ready: scenario.readiness,
+      screens: [{ route: '/', files: [], focus: 'Test', reason: 'Changed' }],
+      variantIndices: [0],
+      stabilize: true,
+    },
+    undefined,
+    requestId,
+    guide,
+  );
+  const event = {
+    type: 'proof-capture-view',
+    requestId,
+    stepId: 1,
+    view: { elements: [], text: 'Ready', actions: [], pngBase64: 'AA==' },
+  };
+  channel.receive({ ...event, requestId: 'other' });
+  channel.receive({ ...event, stepId: 2 });
+  channel.receive(event);
+  channel.receive(event);
+  await Promise.resolve();
+  channel.disconnect();
+  resolve(chooseScreen);
+  await expect(running).rejects.toMatchObject({ cleanupConfirmed: false });
+  expect(guide).toHaveBeenCalledExactlyOnceWith(event.view);
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toMatchObject({ type: 'proof-capture-run', requestId, guided: true });
+});
 
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'captures the same final pixels for late animated dialogs by role and repeated visible text in Chrome',
@@ -1198,7 +1592,8 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
       false,
       { kind: 'text', value: 'Before', timeoutMs: 1000 },
     );
-    expect(observations).toEqual([{}, { failure: 'ready' }, { failure: 'ready' }]);
+    const failed = { failure: 'ready', lastStablePng: expect.stringMatching(/^iVBOR/) };
+    expect(observations).toEqual([{}, failed, failed]);
   },
   15_000,
 );

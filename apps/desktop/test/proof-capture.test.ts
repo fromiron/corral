@@ -236,6 +236,7 @@ it
       'capture',
     ],
     ['handles proposed screens, unique accessible names and write restrictions', 'screens'],
+    ['guides a disposable page through private IPC and replays safe actions', 'guide'],
   ])(
   '%s in Electron',
   async (_, mode) => {
@@ -261,6 +262,11 @@ it
         );
       }
       await writeFile(join(folder, 'proof-capture.mjs'), compile(localProofImports(source)));
+      const channel = new URL('../../server/src/proof-brief/desktop-channel.ts', import.meta.url);
+      await writeFile(
+        join(folder, 'desktop-channel.mjs'),
+        compile(await readFile(channel, 'utf8')),
+      );
       const runner = join(folder, 'check.mjs');
       await copyFile(new URL('./proof-capture-check.mjs', import.meta.url), runner);
       const binary = createRequire(import.meta.url)('electron') as string;
