@@ -92,6 +92,69 @@ async function fill(name: string, value: string) {
   });
 }
 
+it.each([
+  [
+    'en',
+    'Capture screens',
+    'Serve static files directly',
+    'No install',
+    'isolated browser',
+    'Run only if you trust the command',
+  ],
+  [
+    'ko',
+    '캡처하기',
+    '정적 파일 직접 제공',
+    '설치 없음',
+    '격리된 브라우저',
+    '명령과 변경 전후의 프로젝트 코드',
+  ],
+] as const)(
+  'explains static file serving in capture setup in %s',
+  async (locale, open, method, install, scripts, trust) => {
+    const api = setup({
+      candidates: [{ ...candidate, source: 'static', route: '/index.html' }],
+      canSave: false,
+    });
+    await render(api.view(), undefined, locale);
+    await click(button(open));
+    expect(textOf(dialog())).toContain(method);
+    expect(textOf(dialog())).toContain(install);
+    expect(textOf(dialog())).toContain(scripts);
+    expect(textOf(dialog())).not.toContain(trust);
+    expect(textOf(dialog())).not.toMatch(/npm|pnpm/);
+    expect(dialog()?.querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe(
+      '/index.html',
+    );
+  },
+);
+
+it('clears scenario saving when switching from a registered preview to static files', async () => {
+  const api = setup({
+    candidates: [
+      { ...candidate, source: 'registered' },
+      { ...candidate, id: 'static', source: 'static', route: '/index.html' },
+    ],
+  });
+  await render(api.view());
+  await click(button('Capture screens'));
+  await click(checkbox('Save as a project scenario'));
+  await fill('saveAs', 'Shop');
+  await click(dialog()?.querySelector('[role="combobox"][aria-label="Preview method"]'));
+  await click(
+    [...document.querySelectorAll('[role="option"]')].find((item) =>
+      textOf(item).includes('/index.html'),
+    ),
+  );
+  expect(checkbox('Save as a project scenario')).toBeUndefined();
+  expect(dialog()?.querySelector('input[name="saveAs"]')).toBeNull();
+  const actions = dialog()?.querySelectorAll('button') ?? [];
+  await click([...actions].find((item) => textOf(item) === 'Capture screens'));
+  const request = api.captureProofBriefOnce.mock.calls[0]?.[1];
+  expect(request).toMatchObject({ candidateId: 'static', route: '/index.html' });
+  expect(request).not.toHaveProperty('saveAs');
+});
+
 it('defers discovery and runs only the selected anonymous suggestion on explicit launch', async () => {
   const api = setup();
   await render(api.view());

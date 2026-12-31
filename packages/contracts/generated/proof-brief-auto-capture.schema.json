@@ -52,6 +52,17 @@
           "maxLength": 2048,
           "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
         },
+        "routeSource": {
+          "type": "string",
+          "enum": [
+            "direct_file",
+            "agent_navigation",
+            "component_import",
+            "saved_route",
+            "home_fallback",
+            "configured"
+          ]
+        },
         "viewports": {
           "minItems": 1,
           "maxItems": 4,
@@ -65,6 +76,14 @@
         "recipe": {
           "type": "object",
           "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "registered",
+                "package",
+                "static"
+              ]
+            },
             "command": {
               "type": "string",
               "minLength": 1,
@@ -137,6 +156,14 @@
         "previousRecipe": {
           "type": "object",
           "properties": {
+            "source": {
+              "type": "string",
+              "enum": [
+                "registered",
+                "package",
+                "static"
+              ]
+            },
             "command": {
               "type": "string",
               "minLength": 1,
@@ -249,6 +276,23 @@
       "type": "string",
       "maxLength": 2048,
       "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+    },
+    "routeSource": {
+      "type": "string",
+      "enum": [
+        "direct_file",
+        "agent_navigation",
+        "component_import",
+        "saved_route",
+        "home_fallback",
+        "configured"
+      ]
+    },
+    "storybook": {
+      "type": "boolean"
+    },
+    "needsRoutePrompt": {
+      "type": "boolean"
     }
   },
   "required": [

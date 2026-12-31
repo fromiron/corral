@@ -41,6 +41,51 @@ const tab = (name: string) =>
     textOf(item).includes(name),
   );
 
+it.each([
+  [
+    'en',
+    'Blocked 3 external requests. External CDN assets may be missing.',
+    'Default home screen',
+    'Saved scenario',
+    'Expand comparison',
+  ],
+  [
+    'ko',
+    '외부 요청 3건을 차단했습니다. 외부 CDN 자원이 빠졌을 수 있습니다.',
+    '기본 홈 화면',
+    '저장된 시나리오',
+    '화면 비교 크게 보기',
+  ],
+] as const)(
+  'tracks the displayed pair’s route and blocked requests in %s',
+  async (locale, warning, home, saved, expand) => {
+    const block = visualBlock({
+      pairs: [
+        pair({ routeSource: 'home_fallback', blockedExternalRequests: 3 }),
+        pair({ theme: 'dark', routeSource: 'configured', blockedExternalRequests: 0 }),
+      ],
+      provenance: observed(),
+    });
+    const { container } = await render(
+      <VisualCompare block={block} imageUrl={imageUrl} expandable />,
+      undefined,
+      locale,
+    );
+    expect(textOf(container)).toContain(home);
+    expect(textOf(container)).toContain(warning);
+    await click(container.querySelector(`button[aria-label="${expand}"]`));
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(textOf(dialog)).toContain(home);
+    expect(textOf(dialog)).toContain(warning);
+    await press(dialog ?? document.body, 'Escape');
+    await click(container.querySelector('[role="combobox"]'));
+    await click(document.querySelectorAll('[role="option"]')[1]);
+    expect(textOf(container)).toContain(saved);
+    expect(textOf(container)).not.toContain(home);
+    expect(textOf(container)).not.toMatch(/외부 요청|external requests/);
+  },
+);
+
 it('moves the curtain by 1% per arrow, 10% with Shift, and to either end with Home and End', async () => {
   const { container } = await render(
     <VisualCompare

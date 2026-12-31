@@ -10,11 +10,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { request as httpRequest } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contracts';
+import { publicProof } from '@corral/core';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { PNG } from 'pngjs';
@@ -28,6 +29,9 @@ import {
   prepareDesktopCommandPath,
   startCorralServer,
 } from '../src/index.ts';
+import { PreviewService } from '../src/preview/service.ts';
+import { SessionControl } from '../src/preview/session-control.ts';
+import { PreviewToolsBroker } from '../src/preview/tools.ts';
 import { CommandRuntime } from '../src/processes/runtime.ts';
 import { hashValue } from '../src/repo-config/content.ts';
 import { readWorkspaceStatus } from '../src/workspace-status.ts';
@@ -59,7 +63,7 @@ interface QueueRow {
   attempts: number;
 }
 
-function repository(directory: string, files: Record<string, string>) {
+function repository(directory: string, files: Record<string, string | Buffer>) {
   const git = (...args: string[]) =>
     execFileSync(
       'git',
@@ -85,7 +89,7 @@ const check = (id: string, script: string): RegisteredCheck => ({
 });
 
 async function setup(
-  files: Record<string, string> | ((root: string) => Record<string, string>) = {},
+  files: Record<string, string | Buffer> | ((root: string) => Record<string, string>) = {},
   worktree = true,
   code?: ConstructorParameters<typeof WorkspaceService>[0]['code'],
   desktopProofCapture?: DesktopProofCapture,
@@ -203,7 +207,7 @@ async function setup(
     return runId;
   };
   const finishRun = async (
-    edits: Record<string, string> = {},
+    edits: Record<string, string | Buffer> = {},
     target: { sessionId: string; copy: string | null } = first,
   ) =>
     ended(
@@ -1764,6 +1768,61 @@ it('keeps an unguarded registered install manual-only even when invoked by a scr
   ]);
 });
 
+it('falls back to static HTML when the registered command fails automatic eligibility', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'unavailable', command: 'node missing.cjs' }],
+  });
+  const run = await s.finishRun({ 'index.html': 'after' });
+  const { autoCapture } = await captureEnded(s, run, 'skipped');
+  expect(autoCapture).toMatchObject({
+    runId: run,
+    offer: {
+      recipe: { source: 'static', command: 'static-tree' },
+      route: '/index.html',
+      scenarioName: 'index.html',
+    },
+  });
+  const offer = autoCapture?.offer;
+  assert(offer);
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  const candidate = options.candidates.find((item) => item.id === offer.candidateId);
+  expect(candidate).toMatchObject({ source: 'static', route: offer.route });
+  assert(candidate);
+  expect(options.canSave).toBe(true);
+  const { route, readiness, themes, viewports } = candidate;
+  const request = {
+    operationId: 'static_once',
+    candidateId: candidate.id,
+    fingerprint: options.fingerprint,
+    route,
+    readiness,
+    themes,
+    viewports,
+  };
+  await expect(
+    s.ws.captureProofBriefOnce(s.sessionId, {
+      ...request,
+      operationId: 'save_static',
+      saveAs: 'Static',
+    }),
+  ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
+  await s.ws.decideProjectAutoCapture!('default', {
+    operationId: 'once',
+    action: 'decline',
+    runId: run,
+    sessionId: s.sessionId,
+    expectedRevision: 0,
+    expectedHash: offer.scopeHash,
+    candidateId: candidate.id,
+  });
+  expect((await s.ws.captureProofBriefOnce(s.sessionId, request)).pairs).toHaveLength(2);
+  expect((await s.ws.projectAutoCapture!('default')).state).toBe('declined');
+});
+
 it('offers the same nested package script for an automatic and one-time comparison', async () => {
   const s = await setup({
     ...previewFiles,
@@ -1784,9 +1843,167 @@ it('offers the same nested package script for an automatic and one-time comparis
   );
 });
 
+it('selects a component consumer instead of a previous run’s navigation', async () => {
+  const s = await setup({
+    ...previewFiles,
+    'src/Badge.tsx': 'before',
+    'src/pages/account.tsx': 'import Badge from "../Badge";',
+  });
+  const earlier = await s.finishRun();
+  s.db
+    .prepare(
+      'INSERT INTO proof_run_navigated_routes(run_id,session_id,route,recorded_at) VALUES(?,?,?,?)',
+    )
+    .run(earlier, s.sessionId, '/unrelated', stamp);
+  const run = await s.finishRun({ 'src/Badge.tsx': 'after' });
+  expect((await captureEnded(s, run, 'skipped')).autoCapture?.offer).toMatchObject({
+    runId: run,
+    route: '/account',
+    routeSource: 'component_import',
+  });
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates[0]).toMatchObject({
+    route: '/account',
+    routeSource: 'component_import',
+  });
+});
+
+it('refreshes the route prompt when a saved scenario is removed before approval', async () => {
+  const page = 'app/orders/[id]/page.tsx';
+  const s = await setup({ 'app.cjs': previewFiles['app.cjs'], [page]: 'before' });
+  const config = {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'app', command: 'node app.cjs' }],
+  };
+  const saved = s.files.configureProjectTools('default', 0, {
+    ...config,
+    visualScenarios: [
+      {
+        scenarioId: 'order',
+        name: 'Order',
+        serviceCommandId: 'app',
+        revision: 1,
+        route: '/orders/7',
+        viewports: [{ label: 'Small', width: 320, height: 180 }],
+        themes: ['light'],
+        readiness: { kind: 'selector', value: 'body', timeoutMs: 3000 },
+      },
+    ],
+  });
+  const run = await s.finishRun({ [page]: 'after' });
+  expect((await captureEnded(s, run, 'skipped')).autoCapture?.offer).toMatchObject({
+    route: '/orders/7',
+    routeSource: 'configured',
+  });
+  s.files.configureProjectTools('default', 1, { ...config, visualScenarios: [] });
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
+  expect(brief.autoCapture).toMatchObject({
+    runId: run,
+    offer: { route: '/', routeSource: 'home_fallback' },
+    needsRoutePrompt: true,
+  });
+  s.files.configureProjectTools('default', 2, {
+    ...config,
+    previewServices: [{ id: 'app', command: 'storybook dev' }],
+    visualScenarios: saved.visualScenarios?.map((scenario) => ({ ...scenario, revision: 2 })),
+  });
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  expect(options.candidates.map((candidate) => candidate.route)).not.toContain('/orders/7');
+});
+
+it.each([
+  ['other', 'node other.cjs'],
+  ['app', 'storybook dev'],
+])(
+  'keeps a retry route bound to its service when replaced by %s (%s) in the same folder',
+  async (id, command) => {
+    const page = 'web/app/orders/[id]/page.tsx';
+    const s = await setup({ 'web/app.cjs': '', 'web/other.cjs': '', [page]: 'before' });
+    const configure = (revision: number, service: { id: string; command: string }) =>
+      s.files.configureProjectTools('default', revision, {
+        checks: [],
+        lspServers: [],
+        previewServices: [{ ...service, cwd: 'web' }],
+      });
+    configure(0, { id: 'app', command: 'node app.cjs' });
+    const runId = await s.finishRun({ [page]: 'after' });
+    await approveCapture(s, runId);
+    expect((await captureEnded(s, runId, 'skipped')).autoCapture).toMatchObject({
+      needsRoutePrompt: true,
+      canRetry: true,
+    });
+    configure(1, { id, command });
+    assert(s.ws.retryProofAutoCapture);
+    await s.ws.retryProofAutoCapture(s.sessionId, {
+      operationId: 'route',
+      runId,
+      route: '/orders/7',
+    });
+    const { autoCapture } = await captureEnded(s, runId, 'skipped');
+    expect(autoCapture).toMatchObject({ skipCode: 'no_preview_candidate' });
+    expect(autoCapture?.offer).toBeUndefined();
+  },
+);
+
+it('keeps a dynamic route prompt through nonvisual runs and approval', async () => {
+  const path = 'app/orders/[id]/page.tsx';
+  const s = await setup({ ...previewFiles, [path]: 'before' });
+  const visual = await s.finishRun({ [path]: 'after' });
+  const offer = (await captureEnded(s, visual, 'skipped')).autoCapture?.offer;
+  assert(offer);
+  const next = await s.finishRun({ 'base.txt': 'text' });
+  await captureEnded(s, next, 'skipped');
+  const brief = async () =>
+    (await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture;
+  expect.soft(await brief()).toMatchObject({
+    runId: visual,
+    state: 'ask',
+    needsRoutePrompt: true,
+    offer,
+  });
+  await approveCapture(s, visual);
+  expect(await brief()).toMatchObject({
+    runId: visual,
+    state: 'approved',
+    status: 'skipped',
+    needsRoutePrompt: true,
+    canRetry: true,
+  });
+  const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
+  cleanups.push(() => {
+    slots.mockRestore();
+  });
+  assert(s.ws.retryProofAutoCapture);
+  await s.ws.retryProofAutoCapture(s.sessionId, {
+    operationId: 'route',
+    runId: visual,
+    route: '/orders/7',
+  });
+  await vi.waitUntil(
+    () =>
+      s.db.prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='waiting'").get(visual),
+    WAIT,
+  );
+  expect(await brief()).toMatchObject({ runId: visual, status: 'queued', route: '/orders/7' });
+  expect((await s.bundle(next)).autoCapture).toMatchObject({
+    runId: next,
+    skipCode: 'no_visual_changes',
+    canRetry: false,
+  });
+});
+
 it('keeps a pending visual offer on the session brief across a later nonvisual run', async () => {
-  const s = await setup(previewFiles);
-  const visual = await s.finishRun({ 'Page.tsx': 'one' });
+  const { channel } = proofDesktop();
+  const release = new Gate();
+  const s = await setup({ ...previewFiles, 'pages/about.tsx': 'before' }, true, undefined, {
+    ...channel,
+    preflight: async (signal) => {
+      await release.wait();
+      return channel.preflight(signal);
+    },
+  });
+  cleanups.push(() => release.open());
+  const visual = await s.finishRun({ 'pages/about.tsx': 'one' });
   const offer = (await captureEnded(s, visual, 'skipped')).autoCapture?.offer;
   assert(offer);
   const next = await s.finishRun({ 'base.txt': 'nonvisual' });
@@ -1798,6 +2015,22 @@ it('keeps a pending visual offer on the session brief across a later nonvisual r
     state: 'ask',
     runId: visual,
     offer,
+  });
+  await approveCapture(s, visual);
+  await vi.waitUntil(
+    () =>
+      s.db.prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='running'").get(visual),
+    WAIT,
+  );
+  expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
+    status: 'capturing',
+    runId: visual,
+  });
+  release.open();
+  await captureEnded(s, visual);
+  expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
+    runId: next,
+    skipCode: 'no_visual_changes',
   });
 });
 
@@ -2209,10 +2442,27 @@ browserTest(
   },
 );
 
+it('does not treat a Vite entry as standalone HTML when the npm lockfile is removed', async () => {
+  const s = await setup({
+    'package.json': JSON.stringify({ scripts: { dev: 'vite' } }),
+    'package-lock.json': '{"lockfileVersion":3,"packages":{"":{}}}',
+    'index.html': '<div id="root"></div>',
+  });
+  const run = await s.start(() => {
+    rmSync(join(s.copy!, 'package-lock.json'));
+    writeFileSync(join(s.copy!, 'index.html'), '<main id="root"></main>');
+  });
+  await s.ended(run);
+  const result = await captureEnded(s, run, 'skipped');
+  expect.soft(result.autoCapture?.offer).toBeUndefined();
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
+});
+
 it.each(['npm', 'yarn', 'bun'])(
   'explains unsupported %s automatic preparation without spawning a preview',
   async (manager) => {
     const s = await setup({
+      'index.html': '<div id="root"></div><script type="module" src="/main.tsx"></script>',
       'package.json': JSON.stringify({
         packageManager: manager + '@1.0.0',
         scripts: { dev: 'vite' },
@@ -2222,6 +2472,14 @@ it.each(['npm', 'yarn', 'bun'])(
     expect((await captureEnded(s, run, 'skipped')).autoCapture?.skipCode).toBe(
       'unsupported_manager_' + manager,
     );
+    const second = await s.finishRun({
+      'index.html':
+        '<h1>Two</h1><div id="root"></div><script type="module" src="/main.tsx"></script>',
+    });
+    expect((await captureEnded(s, second, 'skipped')).autoCapture).toMatchObject({
+      skipCode: 'unsupported_manager_' + manager,
+    });
+    expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
     expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toHaveLength(0);
   },
 );
@@ -2351,6 +2609,12 @@ it.each(['replay', 'restart'])(
     const manual = join(folder, `capture_${randomUUID()}.png`);
     mkdirSync(image, { recursive: true });
     writeFileSync(manual, 'manual');
+    const remember = s.db.prepare(
+      'INSERT OR REPLACE INTO proof_route_memory(project_id,cwd,route,updated_at) VALUES(?,?,?,?)',
+    );
+    remember.run(projectId, '.', '/removed', stamp);
+    remember.run('default', '.', '/keep', stamp);
+    const routes = () => s.db.prepare('SELECT route FROM proof_route_memory').pluck().all();
     const remove = () =>
       s.read(`${s.server.url}/api/v1/projects/${projectId}/commands`, {
         method: 'POST',
@@ -2365,10 +2629,13 @@ it.each(['replay', 'restart'])(
     expect(s.db.prepare('SELECT deleted_at FROM projects WHERE id=?').pluck().get(projectId)).toBe(
       stamp,
     );
+    expect.soft(routes()).toEqual(['/keep']);
+    remember.run(projectId, '.', '/legacy', stamp);
     rmSync(image, { recursive: true });
     writeFileSync(image, 'automatic');
     if (mode === 'restart') await s.reopen();
     else expect((await remove()).status).toBe(200);
+    expect(routes()).toEqual(['/keep']);
     expect(existsSync(image)).toBe(false);
     expect(existsSync(manual)).toBe(true);
     expect(s.db.prepare('SELECT 1 FROM proof_visual_snapshots WHERE id=?').get(id)).toBeUndefined();
@@ -2534,7 +2801,9 @@ function proofDesktop() {
   const state = {
     available: true,
     cleanupFailsAt: 0,
+    readinessFailsAt: 0,
     probes: 0,
+    blocked: [] as number[],
     captures: [] as Capture[],
     responses: [] as number[],
   };
@@ -2558,6 +2827,15 @@ function proofDesktop() {
     }
     if (type !== 'proof-capture-run') return;
     state.captures.push(capture);
+    if (state.readinessFailsAt === state.captures.length) {
+      channel.receive({
+        type: 'proof-capture-reply',
+        requestId,
+        ok: false,
+        error: { code: 'readiness_failed', stage: 'readiness', cleanupConfirmed: true },
+      });
+      return;
+    }
     const probe = (secret: string) =>
       new Promise<number>((resolve, reject) => {
         httpRequest(
@@ -2583,6 +2861,7 @@ function proofDesktop() {
           images: capture.variants.map(({ viewport: { width, height } }) => ({
             width,
             height,
+            blockedExternalRequests: state.blocked.shift() ?? 0,
             pngBase64: PNG.sync.write(new PNG({ width, height })).toString('base64'),
             stability: 'stable',
           })),
@@ -3169,4 +3448,365 @@ it('reports missing npm at install and a preview requiring install scripts at st
   });
   expect(state.captures).toHaveLength(0);
   expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(0);
+});
+
+browserTest(
+  'captures pinned static HTML, CSS and images with blocked external requests in Chromium',
+  async () => {
+    function logo(color: number) {
+      const png = new PNG({ width: 8, height: 8 });
+      png.data.fill(color);
+      return PNG.sync.write(png);
+    }
+    const html =
+      '<link rel="stylesheet" href="/style.css"><img width="100" height="100" src="logo.png"><img src="https://cdn.invalid/test.png">';
+    const s = await setup({
+      'index.html': html,
+      'style.css': 'body{background:red}',
+      'logo.png': logo(0),
+    });
+    const first = await s.finishRun({ 'index.html': html + '<p>Welcome</p>' });
+    const pending = await captureEnded(s, first, 'skipped');
+    expect(pending.autoCapture?.offer).toMatchObject({
+      recipe: {
+        source: 'static',
+        command: 'static-tree',
+        cwd: '.',
+        preparation: null,
+        installCommand: null,
+      },
+      route: '/index.html',
+      routeSource: 'direct_file',
+    });
+    await approveCapture(s, first);
+    const edits: (Record<string, string | Buffer> | null)[] = [
+      null,
+      { 'style.css': 'body{background:blue}' },
+      { 'logo.png': logo(255) },
+    ];
+    for (const edit of edits) {
+      const runId = edit ? await s.finishRun(edit) : first;
+      const result = await captureEnded(s, runId);
+      expect(result.captures).toHaveLength(2);
+      for (const pair of result.captures) {
+        expect(pair.routeSource).toBe('direct_file');
+        expect(pair.pixelDiffRatio).toBeGreaterThan(0);
+        expect(pair.blockedExternalRequests).toBeGreaterThan(0);
+      }
+    }
+    expect(
+      s.db
+        .prepare('SELECT min(blocked_external_requests) FROM proof_visual_snapshot_signals')
+        .pluck()
+        .get(),
+    ).toBeGreaterThan(0);
+    const switched = await s.finishRun({ ...previewFiles, 'index.html': html });
+    expect((await captureEnded(s, switched, 'skipped')).autoCapture?.offer).toMatchObject({
+      changedReasons: ['command_changed'],
+      recipe: { command: 'node app.cjs' },
+    });
+  },
+);
+
+it('serves static desktop variants behind the proof proxy and retains the larger per-side block count', async () => {
+  const { state, channel } = proofDesktop();
+  state.blocked.push(3, 0, 2, 4);
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  const first = await s.finishRun({ 'index.html': 'after' });
+  await approveCapture(s, first);
+  const result = await captureEnded(s, first);
+  expect(result.captures.map((p) => p.blockedExternalRequests)).toEqual([3, 4]);
+  expect(state.responses).toEqual([403, 200, 403, 200]);
+  expect(state.captures[0]?.url).toBe('http://proof.test/index.html');
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  state.blocked.push(1, 2);
+  const [candidate] = options.candidates;
+  assert(candidate);
+  const capture = (operationId: string, route: string) =>
+    s.ws.captureProofBriefOnce(s.sessionId, {
+      operationId,
+      candidateId: candidate.id,
+      fingerprint: options.fingerprint,
+      route,
+      themes: ['dark'],
+      viewports: [{ label: 'Small', width: 320, height: 180 }],
+      readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 },
+    });
+  const manual = await capture('static-once', candidate.route);
+  expect(manual.pairs).toMatchObject([{ routeSource: 'direct_file', blockedExternalRequests: 2 }]);
+  expect(state.responses.slice(4)).toEqual([403, 200, 403, 200]);
+  const edited = await capture('static-edited', '/');
+  expect(edited.pairs).toHaveLength(1);
+  expect(edited.pairs[0]).not.toHaveProperty('routeSource');
+});
+
+it('keeps failed Storybook captures retryable after an invalid edit and remembers a corrected story', async () => {
+  const { state, channel } = proofDesktop();
+  state.readinessFailsAt = 1;
+  const path = 'Button.stories.tsx';
+  const s = await setup(
+    { 'storybook.cjs': previewFiles['app.cjs'], [path]: 'before' },
+    true,
+    undefined,
+    channel,
+  );
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'story', command: 'node storybook.cjs' }],
+  });
+  const runId = await s.finishRun({
+    [path]: "export default { title: 'Atoms/Button' }; export const Demo = {};",
+  });
+  await approveCapture(s, runId);
+  const failed = await captureEnded(s, runId, 'failed');
+  expect(failed.autoCapture).toMatchObject({
+    failureStage: 'readiness',
+    route: '/iframe.html?id=atoms-button--demo&viewMode=story',
+    canRetry: true,
+  });
+  const retry = (route: string) =>
+    s.ws.retryProofAutoCapture!(s.sessionId, { operationId: 'fix_story', runId, route });
+  await expect(retry('/checkout')).rejects.toMatchObject({ code: 'SCHEMA_INVALID' });
+  await expect(retry('/iframe.html?id=atoms-button--primary&extra=1')).rejects.toMatchObject({
+    code: 'SCHEMA_INVALID',
+  });
+  expect((await s.bundle(runId)).autoCapture).toMatchObject({
+    storybook: true,
+    canRetry: true,
+    status: 'failed',
+  });
+  const route = '/iframe.html?id=atoms-button--primary&viewMode=story';
+  await retry(route);
+  expect((await captureEnded(s, runId)).autoCapture).toMatchObject({ status: 'completed', route });
+  expect(s.db.prepare('SELECT route FROM proof_route_memory').pluck().all()).toEqual([route]);
+});
+
+it('keeps a failed route editable and remembers only a successful retry', async () => {
+  const { state, channel } = proofDesktop();
+  state.readinessFailsAt = 2;
+  const path = 'app/orders/[id]/page.tsx';
+  const s = await setup({ ...previewFiles, [path]: 'before' }, true, undefined, channel);
+  const runId = await s.finishRun({ [path]: 'after' });
+  await approveCapture(s, runId);
+  const { ws } = s;
+  assert(ws.retryProofAutoCapture);
+  const retry = ws.retryProofAutoCapture.bind(ws);
+
+  const remembered = () => s.db.prepare('SELECT route FROM proof_route_memory').pluck().all();
+  await retry(s.sessionId, { operationId: 'mistyped', runId, route: '/typo' });
+  expect.soft(remembered()).toEqual([]);
+  const failed = await captureEnded(s, runId, 'failed');
+  expect.soft(remembered()).toEqual([]);
+  expect(failed.autoCapture).toMatchObject({
+    runId,
+    reason: 'readiness_failed',
+    route: '/typo',
+    needsRoutePrompt: true,
+    canRetry: true,
+  });
+  await retry(s.sessionId, { operationId: 'corrected', runId, route: '/orders/17' });
+  expect((await captureEnded(s, runId)).autoCapture?.needsRoutePrompt).not.toBe(true);
+  expect(remembered()).toEqual(['/orders/17']);
+});
+
+it('prompts for unresolved dynamic pages before launch and remembers one retry per project folder', async () => {
+  const { state, channel } = proofDesktop();
+  const file = 'app/orders/[id]/page.tsx';
+  const s = await setup({ ...previewFiles, [file]: 'old' }, true, undefined, channel);
+  const dynamic = await s.finishRun({ [file]: 'new' });
+  const pending = await captureEnded(s, dynamic, 'skipped');
+  expect(pending.autoCapture).toMatchObject({ needsRoutePrompt: true });
+  await approveCapture(s, dynamic);
+  expect((await captureEnded(s, dynamic, 'skipped')).autoCapture).toMatchObject({
+    needsRoutePrompt: true,
+    canRetry: true,
+  });
+  expect(state.captures).toHaveLength(0);
+  const orphan = await s.finishRun({ 'Page.tsx': 'orphan' });
+  expect((await captureEnded(s, orphan)).autoCapture).toMatchObject({
+    routeSource: 'home_fallback',
+    needsRoutePrompt: true,
+  });
+  assert(s.ws.retryProofAutoCapture);
+  await s.ws.retryProofAutoCapture(s.sessionId, {
+    operationId: 'set-route',
+    runId: orphan,
+    route: '/orders/17',
+  });
+  const manual = await captureEnded(s, orphan);
+  expect(manual.autoCapture).toMatchObject({ route: '/orders/17', routeSource: 'saved_route' });
+  expect(manual.autoCapture?.needsRoutePrompt).not.toBe(true);
+  expect(s.db.prepare('SELECT project_id,cwd,route FROM proof_route_memory').all()).toEqual([
+    { project_id: 'default', cwd: '.', route: '/orders/17' },
+  ]);
+  const next = await s.finishRun({ 'Page.tsx': 'orphan again' });
+  expect((await captureEnded(s, next)).captures[0]).toMatchObject({ routeSource: 'saved_route' });
+  expect(state.captures.at(-1)?.url).toBe('http://proof.test/orders/17');
+});
+
+browserTest(
+  'records only public preview navigation and keeps agent images out of comparisons and exports',
+  async () => {
+    const { channel, state } = proofDesktop();
+    const file = 'app/orders/[id]/page.tsx';
+    const s = await setup(
+      { ...previewFiles, [file]: 'old', 'index.html': 'static' },
+      true,
+      undefined,
+      channel,
+    );
+    const copy = s.copy;
+    assert(copy);
+    const gate = new Gate();
+    const runId = await s.start(async () => {
+      await gate.wait();
+      writeFileSync(join(copy, file), 'new');
+    });
+    const app = createServer((_req, res) =>
+      res
+        .setHeader('content-type', 'text/html')
+        .end(
+          _req.url?.startsWith('/orders/42')
+            ? '<a href="/orders/34?token=secret#detail">Next order</a>'
+            : '<p>Detail</p>',
+        ),
+    );
+    await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', resolve));
+    const port = (app.address() as { port: number }).port;
+    const service = new PreviewService({
+      resolveRoot: async () => copy,
+      operationRun: async () => runId,
+      attestConnection: async () => true,
+    });
+    const broker = new PreviewToolsBroker(service, {
+      directory: join(s.root, 'workspace', '.corral-state', 'previews'),
+      sessionOfRun: () => s.sessionId,
+      proof: { db: s.db, clock: new FakeClock(stamp) },
+    });
+    const base = { runId, executionId: 'exec_preview', attemptNo: 1 };
+    let serial = 0;
+    const call = (
+      name: 'preview_action' | 'preview_app' | 'preview_file',
+      args: Record<string, unknown>,
+    ) => broker.execute({ ...base, name, effectId: 'step_' + serial++, args }, live);
+    try {
+      const { leaseId } = await call('preview_app', {
+        operationId: 'preview',
+        port,
+        entryPath: '/entry?private=value#test',
+      });
+      const target = await service.desktopTarget(s.sessionId, String(leaseId));
+      assert(target);
+      const url = target.origin + '/orders/42?token=secret#frag';
+      const navigate = await call('preview_action', {
+        leaseId,
+        tool: 'browser_navigate',
+        args: { url },
+      });
+      expect(navigate.result).not.toMatchObject({ isError: true });
+      const shot = await call('preview_action', {
+        leaseId,
+        tool: 'browser_take_screenshot',
+        args: {},
+      });
+      expect(shot.result).not.toMatchObject({ isError: true });
+      const snapshot = await call('preview_action', {
+        leaseId,
+        tool: 'browser_snapshot',
+        args: {},
+      });
+      const ref = /link.*?Next order.*?\[ref=([^\]]+)\]/.exec(JSON.stringify(snapshot))?.[1];
+      assert(ref);
+      const clicked = await call('preview_action', {
+        leaseId,
+        tool: 'browser_click',
+        args: { element: 'Next order', target: ref },
+      });
+      expect(clicked.result).not.toMatchObject({ isError: true });
+      await call('preview_action', { leaseId, tool: 'browser_take_screenshot', args: {} });
+      expect(
+        s.db.prepare('SELECT route FROM proof_run_reference_images ORDER BY id').pluck().all(),
+      ).toEqual(['/orders/42', '/orders/34']);
+      const control = new SessionControl(String(leaseId));
+      control.connect('viewer');
+      await control.take({ viewerId: 'viewer', expectedEpoch: 0 });
+      await control.release({ viewerId: 'viewer', expectedEpoch: 1 }, async () => 'fresh');
+      const shared = vi.spyOn(service, 'sharedControl').mockReturnValue(control);
+      const binding = { leaseId, expectedEpoch: 2, snapshotRef: 'fresh' };
+      expect(
+        await call('preview_action', {
+          ...binding,
+          tool: 'browser_navigate',
+          args: { url: '/private' },
+        }),
+      ).toMatchObject({ private: true });
+      await call('preview_action', { ...binding, tool: 'browser_take_screenshot', args: {} });
+      shared.mockRestore();
+      const other = await call('preview_file', { path: 'index.html' });
+      const otherTarget = await service.desktopTarget(s.sessionId, String(other.leaseId));
+      assert(otherTarget);
+      await call('preview_action', {
+        leaseId: other.leaseId,
+        tool: 'browser_navigate',
+        args: { url: otherTarget.url },
+      });
+      expect(
+        s.db.prepare('SELECT route FROM proof_run_navigated_routes ORDER BY id').pluck().all(),
+      ).toEqual(['/entry', '/orders/42', '/orders/34']);
+    } finally {
+      gate.open();
+      await broker.dispose();
+      await service.dispose();
+      app.closeAllConnections();
+      app.close();
+    }
+    await s.ended(runId);
+    const brief = await s.ws.proofBrief(s.sessionId);
+    expect(brief.referenceImages).toMatchObject([
+      { runId, route: '/orders/34', evidenceId: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      { runId, route: '/orders/42', evidenceId: expect.stringMatching(/^[a-f0-9]{64}$/) },
+    ]);
+    const image = brief.referenceImages?.[0];
+    assert(image);
+    expect(image.url).toBe(`/api/v1/sessions/${s.sessionId}/preview-evidence/${image.evidenceId}`);
+    const response = await s.read(s.server.url + image.url);
+    expect(response.headers.get('content-type')).toContain('image/png');
+    expect(PNG.sync.read(Buffer.from(await response.arrayBuffer())).width).toBeGreaterThan(0);
+    expect(brief.visualCompare.pairs).toEqual([]);
+    expect(publicProof(brief)).not.toHaveProperty('referenceImages');
+    await approveCapture(s, runId);
+    const result = await captureEnded(s, runId);
+    expect(result.captures[0]).toMatchObject({ routeSource: 'agent_navigation' });
+    expect(state.captures[0]?.url).toBe('http://proof.test/orders/34');
+    const historical = await s.ws.proofBrief(s.sessionId, 'en', {
+      runId,
+      readOnly: true,
+      includeDetails: true,
+    });
+    expect(historical.referenceImages).toEqual(brief.referenceImages);
+  },
+);
+
+it('limits reference images to the newest eight for the current session or requested historical run', async () => {
+  const s = await setup();
+  const first = await s.finishRun({ 'base.txt': 'one' });
+  const second = await s.finishRun({ 'base.txt': 'two' });
+  const insert = s.db.prepare(
+    'INSERT INTO proof_run_reference_images(run_id,session_id,evidence_id,route,recorded_at) VALUES(?,?,?,?,?)',
+  );
+  const ids = Array.from({ length: 10 }, (_, i) => String(i).repeat(64));
+  for (const [i, id] of ids.entries())
+    insert.run(i === 9 ? second : first, s.sessionId, id, null, stamp);
+  const session = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
+  expect(session.referenceImages?.map((image) => image.evidenceId)).toEqual(ids.slice(2).reverse());
+  const history = await s.ws.proofBrief(s.sessionId, 'en', {
+    runId: first,
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(history.referenceImages?.map((image) => image.evidenceId)).toEqual(
+    ids.slice(1, 9).reverse(),
+  );
+  expect(history.referenceImages?.[0]).not.toHaveProperty('route');
 });

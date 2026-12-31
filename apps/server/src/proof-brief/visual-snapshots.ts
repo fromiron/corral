@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   canonicalJson,
+  type RouteDiscoverySource,
   type VisualCapturePair,
   type VisualScenarioConfig,
 } from '@corral/contracts';
@@ -29,7 +30,7 @@ type Snapshot = {
   is_baseline: number;
   condition_id: number;
 };
-export type Frame = { bytes: Buffer; stability: Stability };
+export type Frame = { bytes: Buffer; stability: Stability; blockedExternalRequests?: number };
 export type CaptureConditions = SnapshotScope & { browser: BrowserIdentity; recipes: string[] };
 export function captureRecipes(
   scenario: VisualScenarioConfig,
@@ -196,7 +197,7 @@ export class VisualSnapshots {
   }
 
   async publish(
-    scope: CaptureConditions,
+    scope: CaptureConditions & { routeSource?: RouteDiscoverySource },
     runId: string,
     scenario: VisualScenarioConfig,
     base: string,
@@ -204,7 +205,7 @@ export class VisualSnapshots {
     end: string,
     images: Map<string, (Frame & Partial<Snapshot>)[]>,
     authorize: () => void,
-    finish: () => void,
+    finish: (unchanged: boolean) => void,
   ) {
     const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
     const db = this.db;
@@ -226,6 +227,7 @@ export class VisualSnapshots {
           }
           result.push({
             bytes,
+            blockedExternalRequests: frame.blockedExternalRequests,
             id,
             tree,
             stability,
@@ -308,6 +310,9 @@ export class VisualSnapshots {
               frame.png_sha256,
               at,
             );
+            db.prepare(
+              'INSERT INTO proof_visual_snapshot_signals(snapshot_id,blocked_external_requests) VALUES(?,?)',
+            ).run(frame.id, frame.blockedExternalRequests ?? 0);
             for (const ref of refs)
               db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
                 ref.run_id,
@@ -321,6 +326,11 @@ export class VisualSnapshots {
           }
         if (heads) {
           db.prepare('DELETE FROM proof_visual_run_variants WHERE run_id=?').run(runId);
+          db.prepare('DELETE FROM proof_visual_run_route_sources WHERE run_id=?').run(runId);
+          if (scope.routeSource)
+            db.prepare(
+              'INSERT INTO proof_visual_run_route_sources(run_id,scenario_id,route_source) VALUES(?,?,?)',
+            ).run(runId, scenario.scenarioId, scope.routeSource);
           for (const [i, frame] of heads.entries()) {
             const recipe: Recipe = JSON.parse(recipes[i]!);
             db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
@@ -339,7 +349,10 @@ export class VisualSnapshots {
         const removed = trim(db, sessionId);
         if (removed.some((id) => stored.includes(id))) throw new SnapshotCapacityExceeded();
         obsolete.push(...removed);
-        finish();
+        const current = diffs.filter(({ prior }) => prior.tree === start);
+        finish(
+          current.length === recipes.length && current.every(({ diff }) => diff.changed === 0),
+        );
       }).immediate();
     } catch (error) {
       await this.unlink(sessionId, stored);
@@ -364,12 +377,18 @@ export class VisualSnapshots {
           recipe_json: string;
           pixel_diff_ratio: number | null;
           dimension_mismatch: number | null;
+          route_source: RouteDiscoverySource | null;
+          blocked: number;
         }
       >(`
- SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch
+ SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
+ max(coalesce(bs.blocked_external_requests,0),coalesce(hs.blocked_external_requests,0)) blocked
  FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND h.tree=?
  JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND (? IS NOT NULL OR b.is_baseline=1)
  JOIN proof_visual_run_variants v ON v.head_id=h.id
+ LEFT JOIN proof_visual_run_route_sources r ON r.run_id=v.run_id AND r.scenario_id=v.scenario_id
+ LEFT JOIN proof_visual_snapshot_signals bs ON bs.snapshot_id=b.id
+ LEFT JOIN proof_visual_snapshot_signals hs ON hs.snapshot_id=h.id
  LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
  JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
  WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND (? IS NULL OR v.run_id=?)
@@ -422,6 +441,8 @@ export class VisualSnapshots {
         headTree,
         scenarioId: head.scenario_id,
         scenarioRevision: head.scenario_revision,
+        ...(head.route_source ? { routeSource: head.route_source } : {}),
+        ...(head.blocked ? { blockedExternalRequests: head.blocked } : {}),
         viewport: recipe.viewport,
         theme: recipe.theme,
         ...(recipe.component ? { componentState: recipe.component.state } : {}),
@@ -441,9 +462,14 @@ export function checkedFrames(
   scenario: VisualScenarioConfig,
   images: Buffer[],
   stability: Stability[],
+  blocked: number[],
 ): Frame[] {
   const viewports = scenario.viewports.flatMap((viewport) => scenario.themes.map(() => viewport));
-  if (images.length !== viewports.length || stability.length !== images.length)
+  if (
+    images.length !== viewports.length ||
+    stability.length !== images.length ||
+    blocked.length !== images.length
+  )
     throw new CaptureFailure('fixture_mismatch');
   return images.map((bytes, i) => {
     const { width, height } = PNG.sync.read(bytes);
@@ -453,6 +479,8 @@ export function checkedFrames(
         : width !== viewports[i]!.width || height !== viewports[i]!.height
     )
       throw new CaptureFailure('fixture_mismatch');
-    return { bytes, stability: stability[i]! };
+    const state = stability[i];
+    if (!state) throw new CaptureFailure('fixture_mismatch');
+    return { bytes, stability: state, blockedExternalRequests: blocked[i] };
   });
 }

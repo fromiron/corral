@@ -3,6 +3,7 @@ import { readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type Clock,
+  isStorybookCaptureRoute,
   type ProjectAutoCaptureDecisionRequest,
   type ProofAutoCaptureRetryRequest,
   type ProofBriefAutoCapture,
@@ -15,6 +16,7 @@ import { preparationInputs, readNpmPreparationInputs } from '../files/check-prep
 import { checkGitEnvironment, git } from '../files/git.ts';
 import type { WorkspaceService } from '../files/service.ts';
 import { reserveBackgroundProcessGroup } from '../processes/owned-process.ts';
+import { clearDeletedProjectRoutes } from '../project-lifecycle.ts';
 import {
   type CaptureDefinition,
   captureContent,
@@ -40,6 +42,7 @@ import { discoverCaptures } from './capture-options.ts';
 import { planPreparation, prepareCapture } from './capture-preparation.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, captureTree } from './pair-capture.ts';
+import { isStoryRoute, routeHistory } from './route-discovery.ts';
 import {
   captureRecipes,
   checkedFrames,
@@ -113,6 +116,7 @@ export class AutomaticCapture {
     const at = this.now();
     this.db
       .transaction(() => {
+        clearDeletedProjectRoutes(this.db);
         this.db
           .prepare(
             "UPDATE proof_auto_attempts SET state='cleanup_unconfirmed',failure_stage='cleanup',reason='cleanup_unconfirmed',finished_at=? WHERE state='running'",
@@ -155,13 +159,14 @@ export class AutomaticCapture {
     return projectStatus(this.db, projectId, reviewed);
   }
   private async reviewedStatus(projectId: string, row: AutoRun | undefined) {
-    if (!row) return this.status(projectId, null);
-    const next = await this.select(row).catch(() => null);
-    if (!next || !('plan' in next)) return this.status(projectId, null);
-    return this.status(projectId, { ...row, plan_json: JSON.stringify(next.plan) });
+    const next = row && (await this.select(row).catch(() => null));
+    const plan = next && 'plan' in next ? next.plan : null;
+    const reviewed = row && plan ? { ...row, plan_json: JSON.stringify(plan) } : null;
+    return { status: this.status(projectId, reviewed), plan };
   }
-  settings(projectId: string) {
-    return this.reviewedStatus(projectId, latestCandidate(this.db, projectId));
+  async settings(projectId: string) {
+    const { status } = await this.reviewedStatus(projectId, latestCandidate(this.db, projectId));
+    return status;
   }
   async briefAutoCapture(
     projectId: string,
@@ -176,15 +181,24 @@ export class AutomaticCapture {
       (current.skipCode !== 'not_approved' && !nonvisual)
     )
       return current;
-    const pending = latestCandidate(this.db, projectId);
-    if (
-      pending?.session_id !== sessionId ||
-      pending.state !== 'skipped' ||
-      pending.skip_code !== 'not_approved' ||
-      (runId && pending.run_id !== runId)
-    )
-      return current;
-    const { state, revision, currentOffer: offer } = await this.reviewedStatus(projectId, pending);
+    const pending = latestCandidate(this.db, projectId, sessionId);
+    if (!pending || (runId && pending.run_id !== runId)) return current;
+    if (nonvisual) {
+      const active = this.db
+        .prepare<[string, string, string, number], { run_id: string }>(
+          `SELECT run_id FROM proof_auto_runs WHERE project_id=? AND session_id=? AND binding_id=? AND copy_generation=?
+ AND state IN ('pending_discovery','waiting','running') AND plan_json IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
+        )
+        .get(projectId, sessionId, pending.binding_id, pending.copy_generation);
+      if (active) return captureStatus(this.db, projectId, sessionId, active.run_id);
+    }
+    const visual = nonvisual
+      ? captureStatus(this.db, projectId, sessionId, pending.run_id)
+      : current;
+    if (pending.state !== 'skipped' || pending.skip_code !== 'not_approved')
+      return visual.needsRoutePrompt && visual.canRetry ? visual : current;
+    const { status, plan } = await this.reviewedStatus(projectId, pending);
+    const { state, revision, currentOffer: offer } = status;
     if (
       !offer ||
       state === 'off' ||
@@ -199,6 +213,9 @@ export class AutomaticCapture {
       runId: offer.runId,
       candidateId: offer.candidateId,
       route: offer.route,
+      routeSource: offer.routeSource,
+      ...(plan?.storybook ? { storybook: true } : {}),
+      ...(plan?.needsRoutePrompt ? { needsRoutePrompt: true } : {}),
       offer,
       canRetry: false,
     };
@@ -234,18 +251,40 @@ export class AutomaticCapture {
       scope,
       this.files.projectTools.latest(scope.projectId),
     );
-    const { selected, unsupported, visual } = await discoverCaptures(
+    const { withStaticFallback, unsupported, visual } = await discoverCaptures(
       { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
       scope,
       config,
       undefined,
       true,
+      routeHistory(this.db, row.project_id, row.session_id, row.run_id),
     );
     if (!visual) return { skip: 'no_visual_changes' };
-    for (const { candidate, service, saved, scriptName } of selected) {
+    const prior: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
+    for await (const {
+      candidate,
+      service,
+      saved,
+      scriptName,
+      needsRoutePrompt,
+    } of withStaticFallback()) {
+      if (
+        row.route_override &&
+        (!prior ||
+          prior.definition.source !== candidate.source ||
+          prior.definition.service.id !== service.id ||
+          prior.recipe.cwd !== (service.cwd ?? '.') ||
+          (candidate.framework === 'Storybook' && !isStoryRoute(row.route_override)))
+      )
+        continue;
+      const htmlName =
+        candidate.source === 'static' ? candidate.relatedPath?.split('/').at(-1) : undefined;
       const scenario = VisualScenarioConfig.parse({
         scenarioId: saved?.scenarioId ?? 'auto_' + candidate.id,
-        name: saved?.name ?? candidate.framework ?? 'Preview',
+        name:
+          saved?.name ??
+          candidate.framework ??
+          (htmlName && htmlName.length <= 120 ? htmlName : 'Preview'),
         revision: saved?.revision ?? 1,
         serviceCommandId: service.id,
         route: row.route_override ?? candidate.route,
@@ -274,13 +313,15 @@ export class AutomaticCapture {
         }
         const { recipe, digest } = captureContent(directory, definition, row.run_end_tree);
         const scopeHash = captureScope({ ...scope, originalId: row.original_id }, recipe);
-        const manual = row.plan_json ? (JSON.parse(row.plan_json) as Plan).manual : undefined;
         return {
           plan: {
-            ...(manual ? { manual } : {}),
+            ...(prior?.manual ? { manual: prior.manual } : {}),
             definition,
             recipe,
             candidateId: candidate.id,
+            ...(candidate.framework === 'Storybook' ? { storybook: true } : {}),
+            routeSource: row.route_override ? 'saved_route' : candidate.routeSource,
+            ...(needsRoutePrompt && !row.route_override ? { needsRoutePrompt: true } : {}),
             scopeHash,
             digests: { [row.run_end_tree]: digest },
           },
@@ -363,9 +404,18 @@ export class AutomaticCapture {
         if (approved && ['skipped', 'cancelled', 'superseded', 'failed'].includes(row.state)) {
           const updated = this.db
             .prepare(
-              `UPDATE proof_auto_runs SET state='waiting',plan_json=?,skip_code=NULL,reason=NULL,failure_stage=NULL,approval_revision=?,approval_ref=?,finished_at=NULL,updated_at=? WHERE run_id=? AND state=?`,
+              `UPDATE proof_auto_runs SET state=?,plan_json=?,skip_code=NULL,reason=NULL,failure_stage=NULL,approval_revision=?,approval_ref=?,finished_at=?,updated_at=? WHERE run_id=? AND state=?`,
             )
-            .run(JSON.stringify(plan), revision, operationId, at, row.run_id, row.state);
+            .run(
+              plan.needsRoutePrompt ? 'skipped' : 'waiting',
+              JSON.stringify(plan),
+              revision,
+              operationId,
+              plan.needsRoutePrompt ? at : null,
+              at,
+              row.run_id,
+              row.state,
+            );
           if (!updated.changes) conflict();
         }
         return true;
@@ -382,10 +432,14 @@ export class AutomaticCapture {
         if (this.receipt(request.operationId, hashValue([sessionId, request]), sessionId))
           return current;
         if (!current.runId || !current.canRetry || this.active.has(sessionId)) conflict();
+        if (current.needsRoutePrompt && current.status === 'skipped' && !request.route) conflict();
+        if (request.route && current.storybook && !isStorybookCaptureRoute(request.route))
+          throw new ToolRefusal('SCHEMA_INVALID', 'Use a local Storybook story URL.');
+        const at = this.now();
         const result = this.db
           .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(plan_json,'$.manual',?),route_override=coalesce(?,route_override)
- WHERE run_id=? AND session_id=? AND state IN ('completed','failed','cleanup_unconfirmed','cancelled')`)
-          .run(this.now(), request.operationId, request.route ?? null, current.runId, sessionId);
+ WHERE run_id=? AND session_id=? AND state IN ('completed','failed','cleanup_unconfirmed','cancelled','skipped')`)
+          .run(at, request.operationId, request.route ?? null, current.runId, sessionId);
         if (!result.changes) conflict();
         return captureStatus(this.db, projectId, sessionId, current.runId);
       })
@@ -424,13 +478,13 @@ export class AutomaticCapture {
       db.prepare(
         `UPDATE proof_auto_runs SET state=?,skip_code=?,plan_json=?,approval_revision=?,approval_ref=?,updated_at=?,finished_at=? WHERE run_id=? AND state='pending_discovery'`,
       ).run(
-        skip ? 'skipped' : 'waiting',
+        skip || plan?.needsRoutePrompt ? 'skipped' : 'waiting',
         skip,
         plan ? JSON.stringify(plan) : null,
         permitted ? auth.revision : null,
         permitted ? auth.approval_ref : null,
         at,
-        skip ? at : null,
+        skip || plan?.needsRoutePrompt ? at : null,
         row.run_id,
       );
     }).immediate();
@@ -556,7 +610,7 @@ export class AutomaticCapture {
     };
     const scope = live();
     const directory = await files.resolvePreviewRoot(sessionId);
-    if (definition.source === 'registered') {
+    if (definition.source !== 'package') {
       const current = await this.select(row);
       live();
       if (
@@ -680,8 +734,10 @@ export class AutomaticCapture {
             )
           : undefined;
         const stability: Stability[] = [];
+        const blocked: number[] = [];
         const bytes = await captureTree(
           {
+            staticTree: definition.source === 'static',
             sourceDirectory: directory,
             copyRoot: this.copies,
             now: this.now,
@@ -691,7 +747,7 @@ export class AutomaticCapture {
               return true;
             },
             capture: async (input) => {
-              const dispatch = () => authorize(input.directory);
+              const dispatch = () => authorize(input.staticTree ? undefined : input.directory);
               if (preparation)
                 await prepareCapture(
                   input,
@@ -727,9 +783,10 @@ export class AutomaticCapture {
           },
           scenario,
           tree,
+          blocked,
         );
         authorize();
-        images.set(tree, checkedFrames(scenario, bytes, stability));
+        images.set(tree, checkedFrames(scenario, bytes, stability, blocked));
         checks.push(() => authorize());
       } catch (error) {
         if (
@@ -751,7 +808,7 @@ export class AutomaticCapture {
     };
     live();
     await this.snapshots.publish(
-      { ...conditions, browser },
+      { ...conditions, browser, routeSource: plan.routeSource },
       runId,
       scenario,
       base,
@@ -759,11 +816,23 @@ export class AutomaticCapture {
       end,
       images,
       publish,
-      () => {
+      (unchanged) => {
+        if (unchanged && plan.routeSource === 'home_fallback') {
+          plan.needsRoutePrompt = true;
+          savePlan();
+        }
         const at = this.now();
         db.prepare(
           "UPDATE proof_auto_attempts SET state='completed',finished_at=? WHERE run_id=? AND state='running'",
         ).run(at, runId);
+        if (!failure && row.route_override)
+          db.prepare(`INSERT INTO proof_route_memory(project_id,cwd,route,updated_at) VALUES(?,?,?,?)
+ ON CONFLICT(project_id,cwd) DO UPDATE SET route=excluded.route,updated_at=excluded.updated_at`).run(
+            row.project_id,
+            plan.recipe.cwd,
+            row.route_override,
+            at,
+          );
         this.finish(
           row,
           failure ? 'failed' : 'completed',

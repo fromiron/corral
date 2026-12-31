@@ -3,6 +3,7 @@ import type {
   AutoCaptureState,
   ProjectAutoCaptureStatus,
   ProofBriefAutoCapture,
+  RouteDiscoverySource,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import {
@@ -22,6 +23,9 @@ export type Plan = {
   recipe: CaptureRecipe;
   digests: Record<string, string>;
   manual?: string;
+  routeSource?: RouteDiscoverySource;
+  storybook?: true;
+  needsRoutePrompt?: boolean;
 };
 export type AutoRun = {
   run_id: string;
@@ -82,16 +86,16 @@ export function approval(db: Db, projectId: string) {
     .prepare<[string], Approval>('SELECT * FROM project_auto_capture WHERE project_id=?')
     .get(projectId);
 }
-export function latestCandidate(db: Db, projectId: string) {
+export function latestCandidate(db: Db, projectId: string, sessionId?: string) {
   return db
-    .prepare<[string], AutoRun>(`SELECT r.* FROM proof_auto_runs r
+    .prepare<[string, string | null, string | null], AutoRun>(`SELECT r.* FROM proof_auto_runs r
  JOIN work_sessions s ON s.id=r.session_id AND s.archived_at IS NULL AND s.permission_review_copy=0 AND s.review_pr_origin_json IS NULL
  JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL AND p.archived_at IS NULL
  JOIN session_worktrees w ON w.session_id=r.session_id AND w.removed_at IS NULL AND w.binding_id=r.binding_id AND w.copy_generation=r.copy_generation
- WHERE r.project_id=? AND r.plan_json IS NOT NULL
+ WHERE r.project_id=? AND (? IS NULL OR r.session_id=?) AND r.plan_json IS NOT NULL
  AND NOT EXISTS(SELECT 1 FROM conversation_branch_drafts d WHERE d.session_id=r.session_id)
  ORDER BY r.rowid DESC LIMIT 1`)
-    .get(projectId);
+    .get(projectId, sessionId ?? null, sessionId ?? null);
 }
 export function projectStatus(
   db: Db,
@@ -116,6 +120,7 @@ export function projectStatus(
     definition: { scenario },
     candidateId,
     scopeHash,
+    routeSource,
     recipe,
   } = JSON.parse(run.plan_json) as Plan;
   if (scopeHash === row?.scope_hash) return current;
@@ -126,6 +131,7 @@ export function projectStatus(
     scopeHash,
     recipe: recipeSummary(recipe),
     route: scenario.route,
+    routeSource,
     scenarioName: scenario.name,
     viewports: scenario.viewports.map((v) => v.label),
   };
@@ -194,7 +200,15 @@ export function captureStatus(
     ...(plan
       ? {
           candidateId: plan.candidateId,
+          ...(plan.storybook ? { storybook: true } : {}),
           route: row.route_override ?? plan.definition.scenario.route,
+          routeSource: row.route_override ? ('saved_route' as const) : plan.routeSource,
+          ...((row.route_override ? status === 'failed' : plan.needsRoutePrompt) &&
+          state !== 'off' &&
+          state !== 'declined' &&
+          row.state !== 'superseded'
+            ? { needsRoutePrompt: true }
+            : {}),
         }
       : {}),
     ...(row.skip_code ? { skipCode: row.skip_code } : {}),
@@ -203,6 +217,12 @@ export function captureStatus(
     canRetry:
       state === 'approved' &&
       !!plan &&
-      (status === 'failed' || status === 'completed' || row.state === 'cancelled'),
+      (status === 'failed' ||
+        status === 'completed' ||
+        row.state === 'cancelled' ||
+        (row.state === 'skipped' &&
+          !row.skip_code &&
+          !!plan.needsRoutePrompt &&
+          decision?.scope_hash === plan.scopeHash)),
   };
 }

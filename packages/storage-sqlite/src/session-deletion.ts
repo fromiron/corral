@@ -207,6 +207,8 @@ function deletionState(db: Db, sessionId: string) {
     'SELECT id FROM feedback_batches WHERE session_id=? ORDER BY id',
     'SELECT id,state FROM verifications WHERE session_id=? ORDER BY id',
     'SELECT id FROM proof_captures WHERE session_id=? ORDER BY id',
+    'SELECT id FROM proof_run_navigated_routes WHERE session_id=? ORDER BY id',
+    'SELECT id FROM proof_run_reference_images WHERE session_id=? ORDER BY id',
     `SELECT s.id FROM proof_visual_snapshots s
        JOIN proof_visual_conditions c ON c.id=s.condition_id WHERE c.session_id=? ORDER BY s.id`,
     'SELECT source, native_session_id FROM imported_cli_sessions WHERE session_id=?',

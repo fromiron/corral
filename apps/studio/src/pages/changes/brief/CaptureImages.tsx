@@ -1,4 +1,4 @@
-import type { VisualCapturePair } from '@corral/contracts';
+import type { ProofReferenceImage, VisualCapturePair } from '@corral/contracts';
 import {
   Button,
   cn,
@@ -29,6 +29,38 @@ const MODES = ['curtain', 'side', 'before', 'after', 'diff'] as const;
 const SIDES = ['base', 'head'] as const;
 
 type Shot = VisualCapturePair['head'];
+
+export function ReferenceImages({
+  images,
+  className,
+}: {
+  images: ProofReferenceImage[] | undefined;
+  className?: string;
+}) {
+  const t = useCaptureText();
+  if (!images?.length) return null;
+  return (
+    <details className={cn('min-w-0 text-caption text-muted-foreground', className)}>
+      <summary className="cursor-pointer py-2 wrap-anywhere">{t('references')}</summary>
+      <div className="grid min-w-0 gap-3">
+        {images.map(({ evidenceId, runId, recordedAt, url, route }, index) => (
+          <figure
+            key={`${runId}:${evidenceId}:${recordedAt}`}
+            className="m-0 flex min-w-0 flex-col gap-1"
+          >
+            {route ? <figcaption className="font-mono wrap-anywhere">{route}</figcaption> : null}
+            <img
+              loading="lazy"
+              src={url}
+              alt={t('referenceAlt', { number: index + 1 })}
+              className="max-h-[70dvh] max-w-full self-start rounded-lg border border-border object-contain"
+            />
+          </figure>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 function ImageFrame({
   shot,
@@ -231,6 +263,11 @@ export function CaptureImages({
   const render = (expanded: boolean): ReactNode => (
     <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
       {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
+      {pair.blockedExternalRequests && pair.blockedExternalRequests > 0 ? (
+        <p className="m-0 text-caption text-warning">
+          {auto('blocked', { count: pair.blockedExternalRequests })}
+        </p>
+      ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <TabsList
           aria-label={t('views')}

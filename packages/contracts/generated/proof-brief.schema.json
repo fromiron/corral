@@ -2687,6 +2687,22 @@
                   "unstable"
                 ]
               },
+              "routeSource": {
+                "type": "string",
+                "enum": [
+                  "direct_file",
+                  "agent_navigation",
+                  "component_import",
+                  "saved_route",
+                  "home_fallback",
+                  "configured"
+                ]
+              },
+              "blockedExternalRequests": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
               "provenance": {
                 "oneOf": [
                   {
@@ -3245,6 +3261,17 @@
               "maxLength": 2048,
               "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
             },
+            "routeSource": {
+              "type": "string",
+              "enum": [
+                "direct_file",
+                "agent_navigation",
+                "component_import",
+                "saved_route",
+                "home_fallback",
+                "configured"
+              ]
+            },
             "viewports": {
               "minItems": 1,
               "maxItems": 4,
@@ -3258,6 +3285,14 @@
             "recipe": {
               "type": "object",
               "properties": {
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "registered",
+                    "package",
+                    "static"
+                  ]
+                },
                 "command": {
                   "type": "string",
                   "minLength": 1,
@@ -3330,6 +3365,14 @@
             "previousRecipe": {
               "type": "object",
               "properties": {
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "registered",
+                    "package",
+                    "static"
+                  ]
+                },
                 "command": {
                   "type": "string",
                   "minLength": 1,
@@ -3442,6 +3485,23 @@
           "type": "string",
           "maxLength": 2048,
           "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+        },
+        "routeSource": {
+          "type": "string",
+          "enum": [
+            "direct_file",
+            "agent_navigation",
+            "component_import",
+            "saved_route",
+            "home_fallback",
+            "configured"
+          ]
+        },
+        "storybook": {
+          "type": "boolean"
+        },
+        "needsRoutePrompt": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -3475,6 +3535,53 @@
             }
           ]
         }
+      }
+    },
+    "referenceImages": {
+      "maxItems": 8,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "evidenceId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+              }
+            ]
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "route": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+          },
+          "runId": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+          }
+        },
+        "required": [
+          "evidenceId",
+          "url",
+          "runId",
+          "recordedAt"
+        ],
+        "additionalProperties": false
       }
     },
     "extraBlocks": {

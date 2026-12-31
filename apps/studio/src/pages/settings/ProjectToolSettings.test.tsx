@@ -911,6 +911,36 @@ it('updates a scenario in place without replacing its custom dimensions, fixture
 });
 
 it.each([
+  ['en', 'Serve static files directly', 'No install', 'isolated browser'],
+  ['ko', '정적 파일 직접 제공', '설치 없음', '격리된 브라우저'],
+] as const)(
+  'describes the approved static preview in %s settings',
+  async (locale, method, install, scripts) => {
+    services.locale = locale;
+    services.current = {
+      workspaces: {
+        projectAutoCapture: async () => ({
+          projectId: 'project',
+          state: 'approved',
+          revision: 2,
+          approvedRecipe: {
+            source: 'static',
+            command: 'static-preview',
+            cwd: '.',
+            preparation: null,
+          },
+        }),
+      },
+    };
+    const { container } = await show(toolConfig([]), {});
+    expect(container.textContent).toContain(method);
+    expect(container.textContent).toContain(install);
+    expect(container.textContent).toContain(scripts);
+    expect(container.textContent).not.toContain('static-preview');
+  },
+);
+
+it.each([
   ['en', 'Install command', 'Automatic capture is on'],
   ['ko', '설치 명령', '자동 캡처 켜짐'],
 ] as const)(

@@ -82,6 +82,7 @@ export function VisualCompare({
       : preferredVisualPair(variants.filter((item) => item.theme === theme));
   const record = block.scenarioStatuses?.find((item) => visualScenarioKey(item) === selected?.key);
   const privateCapture = selected?.private || (!pair && !block.scenarioStatuses && block.private);
+  const routeSource = pair?.routeSource ? capture(`source.${pair.routeSource}`) : null;
   const component = pair?.componentState
     ? tc('componentTitle', { state: tc(pair.componentState) })
     : null;
@@ -253,6 +254,9 @@ export function VisualCompare({
           {component ? (
             <span className="text-caption text-muted-foreground">{component}</span>
           ) : null}
+          {routeSource ? (
+            <span className="text-caption text-muted-foreground">{routeSource}</span>
+          ) : null}
         </div>
       ) : null}
       {privateCapture ? (
@@ -269,6 +273,7 @@ export function VisualCompare({
             viewportLabel(pair.viewport),
             t(`themes.${pair.theme}`),
             component,
+            routeSource,
             privateCapture ? t('private') : null,
           ]
             .filter(Boolean)

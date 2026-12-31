@@ -76,6 +76,7 @@ async function check() {
         button:hover,button:focus { background:white }
       </style>
       <output></output><span hidden>hidden</span><button></button>
+      ${path === '/security' ? `<script src="${proxyUrl}/cdn.js"></script><img hidden src="${proxyUrl}/cdn.png">` : ''}
       <script>
         const output = document.querySelector('output');
         if (location.pathname === '/animated') document.body.className = 'animated';
@@ -167,9 +168,9 @@ async function check() {
   const { images, ...result } = capture.result;
   assert.deepEqual(result, { ...identity, cleanupConfirmed: true });
   assert.equal(images.length, 2);
-  const verify = (image, width, height, color) => {
+  const verify = (image, width, height, color, blockedExternalRequests = 0) => {
     const { pngBase64, ...details } = image;
-    assert.deepEqual(details, { width, height, stability: 'stable' });
+    assert.deepEqual(details, { width, height, stability: 'stable', blockedExternalRequests });
     const bytes = Buffer.from(pngBase64, 'base64');
     assert.equal(bytes.toString('ascii', 1, 4), 'PNG');
     const decoded = nativeImage.createFromBuffer(bytes);
@@ -179,8 +180,8 @@ async function check() {
       color,
     );
   };
-  verify(images[0], 820, 600, 255);
-  verify(images[1], 390, 844, 0);
+  verify(images[0], 820, 600, 255, 3);
+  verify(images[1], 390, 844, 0, 3);
   assert.deepEqual(
     { swScripts, upgrades, external, reports, badHeaders, blockedHeaders },
     {
@@ -199,6 +200,7 @@ async function check() {
   }
   const dynamic = await request({ ...base, url: `${allowedOrigin}/changing`, stabilize: true });
   assert.equal(dynamic.result?.images[0].stability, 'unstable');
+  assert.equal(dynamic.result.images[0].blockedExternalRequests, 0);
   const invisible = await request({
     ...base,
     ready: { kind: 'text', value: 'hidden', timeoutMs: 300 },

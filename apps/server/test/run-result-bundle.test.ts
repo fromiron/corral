@@ -4615,7 +4615,7 @@ it('uses the reviewed copy scenarios for both the Brief capture offer and captur
 
 it('discovers Brief capture commands and changed routes without executing or registering them', async () => {
   const s = await setup(true, {
-    'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
     'package.json': JSON.stringify({
       packageManager: 'pnpm@12.0.0',
       scripts: {
@@ -4648,12 +4648,14 @@ it('discovers Brief capture commands and changed routes without executing or reg
         preparation: 'pnpm_frozen',
         port: 3000,
         route: '/login',
+        routeSource: 'direct_file',
         relatedPath: page,
         readiness: expect.objectContaining({ kind: 'selector' }),
       }),
       expect.objectContaining({
         framework: 'Storybook',
         route: '/iframe.html?id=forms-button--primary&viewMode=story',
+        routeSource: 'direct_file',
         port: 6006,
       }),
     ]),
@@ -4695,28 +4697,47 @@ it('discovers Brief capture commands and changed routes without executing or reg
 it('explains unsupported preview preparation before offering a trust retry', async () => {
   const s = await setup(true, {
     'package.json': JSON.stringify({ packageManager: 'pnpm@12.0.0', scripts: { dev: 'vite' } }),
-    'pnpm-lock.yaml': "lockfileVersion: '5.0'\n",
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
   });
   writeFileSync(join(s.copy, 'preview.tsx'), 'export const label = "Checkout";');
-  const { candidates, fingerprint } = await s.ws.proofCaptureOptions(s.sessionId);
+  const { candidates } = await s.ws.proofCaptureOptions(s.sessionId);
   const [candidate] = candidates;
   assert(candidate?.preparation === 'pnpm_frozen');
+  await s.harness.saveProjectTools(
+    'default',
+    (await s.harness.projectTools('default'))?.revision ?? 0,
+    {
+      checks: [],
+      lspServers: [],
+      previewServices: [{ id: 'app', command: candidate.command }],
+      visualScenarios: [
+        {
+          scenarioId: 'preview',
+          serviceCommandId: 'app',
+          revision: 1,
+          name: 'Preview',
+          preparation: candidate.preparation,
+          route: candidate.route,
+          readiness: candidate.readiness,
+          viewports: candidate.viewports,
+          themes: candidate.themes,
+        },
+      ],
+    },
+  );
+  writeFileSync(join(s.copy, 'pnpm-lock.yaml'), "lockfileVersion: '5.0'\n");
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
   await expect(
-    s.ws.captureProofBriefOnce(s.sessionId, {
-      operationId: 'capture_invalid_inputs',
-      fingerprint,
-      candidateId: candidate.id,
-      route: candidate.route,
-      readiness: candidate.readiness,
-      viewports: candidate.viewports,
-      themes: candidate.themes,
-    }),
+    s.ws.captureProofBrief(s.sessionId, 'preview', 'capture_invalid_inputs'),
   ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED', reason: 'preparation_inputs_unsupported' });
   expect(s.count('proof_captures')).toBe(0);
 });
 
 it('reuses the registered Brief settings for the changed route and keeps service preparation', async () => {
-  const s = await setup(true);
+  const s = await setup(true, {
+    'package.json': JSON.stringify({ packageManager: 'pnpm@12.0.0' }),
+    'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+  });
   const defaults = {
     serviceCommandId: 'app',
     revision: 1,
@@ -4751,6 +4772,7 @@ it('reuses the registered Brief settings for the changed route and keeps service
   expect(candidates).toMatchObject([
     {
       route: '/billing',
+      routeSource: 'configured',
       framework: 'Vite',
       port: 5173,
       readiness: defaults.readiness,
@@ -4760,6 +4782,7 @@ it('reuses the registered Brief settings for the changed route and keeps service
     },
     {
       route: '/orders',
+      routeSource: 'direct_file',
       readiness: { kind: 'selector', value: 'body' },
       preparation: 'pnpm_frozen',
     },

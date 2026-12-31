@@ -65,7 +65,12 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
               {t(`state.${status.state}`)}
             </p>
             {status.state === 'approved' && status.approvedRecipe ? (
-              <CaptureRecipe recipe={status.approvedRecipe} />
+              <>
+                {status.approvedRecipe.source === 'static' ? (
+                  <p className="m-0">{t('staticFiles')}</p>
+                ) : null}
+                <CaptureRecipe recipe={status.approvedRecipe} />
+              </>
             ) : null}
             {status.state !== 'off' ? (
               <div className="flex min-w-0 flex-wrap items-center gap-2">

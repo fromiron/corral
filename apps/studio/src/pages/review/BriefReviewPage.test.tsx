@@ -426,6 +426,35 @@ it('refreshes the standalone reader after capture and preserves open details, fo
   expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
 });
 
+it.each(['ko', 'en'] as const)(
+  'never asks for a missing path on /review/$sessionId in %s',
+  async (locale) => {
+    const workspaces = services();
+    Object.assign(workspaces, { retryProofAutoCapture: vi.fn() });
+    workspaces.proofBrief.mockResolvedValue({
+      ...checkedBrief(true),
+      autoCapture: {
+        state: 'approved',
+        revision: 4,
+        status: 'skipped',
+        canRetry: true,
+        needsRoutePrompt: true,
+        runId: 'run_2',
+      },
+    });
+    const { container } = await render(
+      <BriefReview session={session} worktree />,
+      undefined,
+      locale,
+    );
+    expect(container.querySelector('[data-testid="proof-brief"]')).not.toBeNull();
+    expect(container.querySelector('input[name="route"]')).toBeNull();
+    expect(textOf(container)).not.toMatch(
+      /바뀐 화면의 경로|Couldn’t find the changed screen|화면 찍기|Capture screen/,
+    );
+  },
+);
+
 it.each(['idle', 'failed', 'completed'] as const)(
   'shows no approval, retry or route controls for %s in the reader',
   async (status) => {

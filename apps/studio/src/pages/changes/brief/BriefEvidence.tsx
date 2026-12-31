@@ -29,6 +29,7 @@ import {
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
 import { AutoCaptureNotice } from './AutoCapture.tsx';
+import { ReferenceImages } from './CaptureImages.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import {
@@ -460,6 +461,7 @@ function BriefRows({
           {visual}
         </EvidenceRow>
       )}
+      <ReferenceImages images={brief.referenceImages} className="px-3" />
       {guided && !guideInSettings && focus.supporting !== 'guide' ? (
         <EvidenceRow
           name="guide"

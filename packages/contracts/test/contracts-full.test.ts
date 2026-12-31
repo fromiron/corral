@@ -21,6 +21,7 @@ import {
   ProjectAutoCaptureDecisionRequestSchema,
   ProofAutoCaptureRetryRequestSchema,
   ProofBriefView,
+  ProofCaptureCandidate,
   PublicProofBriefView,
   ReviewSubmission,
   RUN_EVENT_TYPES,
@@ -80,40 +81,106 @@ describe('automatic visual capture', () => {
     scopeHash,
   };
 
-  it('reads saved captures unchanged and keeps approval details out of public briefs', () => {
-    const baseTree = 'a'.repeat(40);
-    const headTree = 'b'.repeat(40);
-    const provenance = { kind: 'unavailable', reason: 'not_run' };
-    const viewport = { label: 'Desktop', width: 1440, height: 900 };
-    const image = { width: 1440, height: 900, provenance };
-    const pair = {
-      baseTree,
-      headTree,
-      scenarioId: 'login',
-      scenarioRevision: 1,
-      viewport,
-      theme: 'light',
-      base: { ...image, captureId: 'before' },
-      head: { ...image, captureId: 'after' },
-      provenance,
-    };
-    const saved = {
-      sessionId: 's1',
-      baseTree,
-      headTree,
+  const baseTree = 'a'.repeat(40);
+  const headTree = 'b'.repeat(40);
+  const provenance = { kind: 'unavailable', reason: 'not_run' };
+  const viewport = { label: 'Desktop', width: 1440, height: 900 };
+  const image = { width: 1440, height: 900, provenance };
+  const pair = {
+    baseTree,
+    headTree,
+    scenarioId: 'login',
+    scenarioRevision: 1,
+    viewport,
+    theme: 'light',
+    base: { ...image, captureId: 'before' },
+    head: { ...image, captureId: 'after' },
+    provenance,
+  };
+  const saved = {
+    sessionId: 's1',
+    baseTree,
+    headTree,
+    latestVerdict: null,
+    overallProvenance: provenance,
+    criteriaMatrix: {
+      kind: 'criteria_matrix',
+      rows: [],
+      unlinkedChecks: [],
       latestVerdict: null,
-      overallProvenance: provenance,
-      criteriaMatrix: {
-        kind: 'criteria_matrix',
-        rows: [],
-        unlinkedChecks: [],
-        latestVerdict: null,
-        provenance,
-      },
-      checksCompare: { kind: 'checks_compare', rows: [], provenance },
-      visualCompare: { kind: 'visual_compare', pairs: [pair], provenance },
-      extraBlocks: [],
+      provenance,
+    },
+    checksCompare: { kind: 'checks_compare', rows: [], provenance },
+    visualCompare: { kind: 'visual_compare', pairs: [pair], provenance },
+    extraBlocks: [],
+  };
+
+  it('accepts a static HTML candidate with a nonempty command marker', () => {
+    const candidate = {
+      id: 'static_1',
+      source: 'static',
+      command: 'static',
+      route: '/index.html',
+      routeSource: 'direct_file',
+      viewports: [viewport],
+      themes: ['light'],
+      readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 },
     };
+    expect(ProofCaptureCandidate.parse(candidate)).toEqual(candidate);
+    expect(ProofCaptureCandidate.safeParse({ ...candidate, command: '' }).success).toBe(false);
+  });
+
+  it('validates route discovery and blocked request counts in captured briefs', () => {
+    const withPair = (routeSource: string, blockedExternalRequests: number) => ({
+      ...saved,
+      visualCompare: {
+        ...saved.visualCompare,
+        pairs: [{ ...pair, routeSource, blockedExternalRequests }],
+      },
+    });
+    const staticOffer = {
+      ...offer,
+      route: '/index.html',
+      routeSource: 'direct_file',
+      recipe: { source: 'static', command: 'static', cwd: '.', preparation: null },
+    };
+    const idle = { state: 'ask', revision: 0, status: 'idle' };
+    expectParity(generatedProof, ProofBriefView, [
+      ['static offer', { ...saved, autoCapture: { ...idle, offer: staticOffer } }, true],
+      [
+        'request a route',
+        {
+          ...saved,
+          autoCapture: { ...idle, routeSource: 'home_fallback', needsRoutePrompt: true },
+        },
+        true,
+      ],
+      ['blocked requests', withPair('agent_navigation', 2), true],
+      ['no blocked requests', withPair('component_import', 0), true],
+      ['unknown route source', withPair('unknown', 0), false],
+      ['negative count', withPair('configured', -1), false],
+      ['fractional count', withPair('saved_route', 1.5), false],
+    ]);
+  });
+
+  it('limits reference images to eight and excludes them from public briefs', () => {
+    const reference = {
+      evidenceId: 'evidence_1',
+      url: 'http://proof.test/login',
+      route: '/login',
+      runId: 'run_1',
+      recordedAt: '2026-01-01T00:00:00Z',
+    };
+    const brief = { ...saved, referenceImages: [reference] };
+    expectParity(generatedProof, ProofBriefView, [
+      ['reference image', brief, true],
+      ['too many images', { ...saved, referenceImages: Array(9).fill(reference) }, false],
+      ['external route', { ...saved, referenceImages: [{ ...reference, route: '//host' }] }, false],
+    ]);
+    expect(PublicProofBriefView.safeParse(brief).success).toBe(false);
+  });
+
+  it('reads saved captures unchanged and keeps approval details out of public briefs', () => {
     const pending = { ...saved, autoCapture: { state: 'ask', revision: 0, status: 'idle', offer } };
     const changed = {
       ...pending,
