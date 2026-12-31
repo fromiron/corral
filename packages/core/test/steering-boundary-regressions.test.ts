@@ -11,7 +11,7 @@ import {
   waitForProjection,
 } from '../src/index.ts';
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
-import { investigationRequest } from './request-fixtures.ts';
+import { finishReply, investigationRequest } from './request-fixtures.ts';
 
 function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('Missing test fixture');
@@ -40,6 +40,7 @@ function controlled(definition = runRequest(), admission?: AdmissionConfig) {
           exits.set(input.executionId, resolve);
         });
         return {
+          interrupt: () => {},
           cancel: async () => required(exits.get(input.executionId))({ outcome: 'cancelled' }),
           waitForSettlement: () => settled,
         };
@@ -69,7 +70,99 @@ async function completeRequest(host: AgentHost) {
     text: 'Still working',
     usage: { inputTokens: 1, outputTokens: 1 },
   });
+  return permit;
 }
+
+it.each(['parallel', 'items', 'wait'])(
+  'an interrupt releases only the targeted parent and resumes the same %s work',
+  async (mode) => {
+    const s = controlled(investigationRequest());
+    await drain();
+    const parentId = required(s.projection().executionOrder[0]);
+    const parent = required(s.hosts.get(parentId));
+    const spawned = parent.invokeTool({
+      name: 'spawn_subagents',
+      args: {
+        ...(mode === 'parallel' ? {} : { mode }),
+        tasks: mode === 'items' ? [{ brief: 'First' }, { brief: 'Second' }] : [{ brief: 'First' }],
+      },
+    });
+    await drain();
+    expect(s.projection().executionOrder).toHaveLength(2);
+    const child = required(s.projection().executions[required(s.projection().executionOrder[1])]);
+    const waiting =
+      mode === 'parallel'
+        ? parent.invokeTool({ name: 'await_tasks', args: { taskIds: [child.taskId] } })
+        : spawned;
+    await drain();
+    const status = () => s.projection().executions[parentId]?.status;
+    expect(status()).toBe('waiting_children');
+    s.send(
+      'steer',
+      { targetExecutionId: parentId, delivery: 'next_request', text: 'First note' },
+      'note',
+    );
+    s.send(
+      'steer',
+      { targetExecutionId: child.executionId, delivery: 'interrupt', text: 'Child only' },
+      'child',
+    );
+    await drain();
+    expect(status()).toBe('waiting_children');
+    const steer = { targetExecutionId: parentId, delivery: 'interrupt', text: 'Change course now' };
+    expect(s.send('steer', steer).requestedBoundary).toBe('immediate');
+    await drain();
+    expect(status()).toBe('active');
+    expect(await waiting).toMatchObject({
+      ok: true,
+      result: {
+        interrupted: true,
+        tasks: [{ taskId: child.taskId, artifactVersionIds: [] }],
+        ...(mode === 'items' ? { remaining: 1 } : {}),
+      },
+    });
+    expect(s.hosts.size).toBe(2);
+    const next = await completeRequest(parent);
+    expect(next.directives.map((d) => d.text)).toEqual(['First note', 'Change course now']);
+    const resumed = parent.invokeTool({ name: 'await_tasks', args: { taskIds: [child.taskId] } });
+    await drain();
+    expect(status()).toBe('waiting_children');
+    const finish = async (id: string) => {
+      required(s.exits.get(id))(await finishReply(required(s.hosts.get(id)), 'Finished.'));
+      await drain();
+    };
+    await finish(child.executionId);
+    if (mode === 'items') await finish(required(s.projection().executionOrder[2]));
+    expect(await resumed).toMatchObject({
+      ok: true,
+      result: {
+        tasks: Array.from({ length: mode === 'items' ? 2 : 1 }, () => ({ status: 'completed' })),
+      },
+    });
+    await finish(parentId);
+    expect(s.projection().status).toBe('succeeded');
+    expect(s.hosts.size).toBe(mode === 'items' ? 3 : 2);
+  },
+);
+
+it('does not publish an adapter settlement that skipped a delegated result', async () => {
+  const s = controlled(investigationRequest());
+  await drain();
+  const parentId = required(s.projection().executionOrder[0]);
+  const parent = required(s.hosts.get(parentId));
+  await parent.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ brief: 'Count entries' }] },
+  });
+  await drain();
+  required(s.exits.get(parentId))(await finishReply(parent, 'Premature result.'));
+  await drain();
+  expect(s.projection().status).toBe('failed');
+  expect(Object.values(s.projection().artifacts)).toEqual([]);
+  expect(Object.values(s.projection().executions).find((e) => e.depth === 1)?.status).toBe(
+    'cancelled',
+  );
+});
 
 it('a confirmed cancelled child stays terminal across pause and resume', async () => {
   const s = controlled(investigationRequest());

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { AgentStartInput, EffectiveHarnessSnapshot } from '@corral/contracts';
 import { Coordinator, InProcessTransport, waitForProjection } from '@corral/core';
-import { agentConfig, FakeClock, SequentialIdFactory } from '@corral/testkit';
+import { agentConfig, FakeClock, Gate, SequentialIdFactory } from '@corral/testkit';
 import {
   createFauxCore,
   type FauxResponseStep,
@@ -38,7 +38,7 @@ const harness: EffectiveHarnessSnapshot = {
   policyRevision: 1,
   policy: 'trusted-native',
   resources: [],
-  allowedTools: ['ask', 'reply', 'spawn_subagents', 'await_tasks'],
+  allowedTools: ['ask', 'reply', 'spawn_subagents', 'await_tasks', 'read_artifact'],
   tools: [],
   diagnostics: [],
 };
@@ -107,6 +107,155 @@ const sdkHost = {
   beginNativeTool: async () => {},
   finishNativeTool: async () => {},
 };
+
+async function investigation(sdk: boolean, respond: FauxResponseStep) {
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    models: liveModels,
+    agents: adapter(Array.from({ length: 40 }, () => respond)),
+    ...(sdk ? { harnesses: { resolve: () => harness } } : {}),
+  });
+  const transport = new InProcessTransport(coordinator);
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'cmd_parent_question',
+    brief: 'Investigate the two table questions.',
+    choice: { modelProfile: 'model-a' },
+    ...(sdk ? { harness: harness.binding } : {}),
+    mode: 'live',
+  });
+  if (!runId) throw new Error(JSON.stringify(receipt.error));
+  return { transport, runId };
+}
+
+it.each([false, true])(
+  'starts both investigators and returns their results in one tool call (SDK=%s)',
+  async (sdk) => {
+    const release = new Gate();
+    let parentCalls = 0;
+    const { transport, runId } = await investigation(sdk, async (context) => {
+      if (JSON.stringify(context.messages).includes('Another agent delegated a task')) {
+        await release.wait();
+        return fauxAssistantMessage('Checked.');
+      }
+      if (!getCurrentTools(context.messages).some((entry) => entry.name === 'spawn_subagents'))
+        return tool('load_tools', { names: ['spawn_subagents'] });
+      if (++parentCalls === 1)
+        return tool('spawn_subagents', {
+          mode: 'wait',
+          tasks: [{ brief: 'Count rows.' }, { brief: 'Count columns.' }],
+        });
+      const result = context.messages.find(
+        (m) => m.role === 'toolResult' && m.toolName === 'spawn_subagents',
+      );
+      if (result?.role !== 'toolResult' || result.content[0]?.type !== 'text')
+        throw new Error('Missing results');
+      const { tasks, taskIds } = JSON.parse(result.content[0].text);
+      expect(taskIds).toHaveLength(2);
+      expect(tasks).toEqual(
+        taskIds.map((taskId: string) => ({
+          taskId,
+          status: 'completed',
+          artifactVersionIds: [expect.any(String)],
+        })),
+      );
+      return fauxAssistantMessage('Both counts checked.');
+    });
+    const waiting = await waitForProjection(
+      transport,
+      runId,
+      (p) =>
+        Object.values(p.executions).some((e) => e.status === 'waiting_children') ||
+        ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    release.open();
+    const final = await waitForProjection(transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(
+      Object.values(waiting.executions).filter(
+        (e) => e.purpose === 'inspect' && e.status === 'active',
+      ),
+    ).toHaveLength(2);
+    expect(final.status).toBe('succeeded');
+    expect(parentCalls).toBe(2);
+    expect(Object.values(final.toolCalls).filter((call) => call.name === 'await_tasks')).toEqual(
+      [],
+    );
+  },
+);
+
+it.each([false, true])(
+  'waits for an uncollected investigation before publishing the main answer (SDK=%s)',
+  async (sdk) => {
+    const release = new Gate();
+    let answers = 0;
+    const { transport, runId } = await investigation(sdk, async (context) => {
+      const messages = JSON.stringify(context.messages);
+      if (messages.includes('Another agent delegated a task')) {
+        await release.wait();
+        return fauxAssistantMessage('The table has 27 entries.');
+      }
+      const tools = getCurrentTools(context.messages);
+      if (!tools.some((entry) => entry.name === 'spawn_subagents'))
+        return tool('load_tools', { names: ['spawn_subagents', 'read_artifact'] });
+      if (
+        !context.messages.some((m) => m.role === 'toolResult' && m.toolName === 'spawn_subagents')
+      )
+        return tool('spawn_subagents', { tasks: [{ brief: 'Count entries.' }] });
+      if (++answers === 1) return fauxAssistantMessage('Still counting.');
+      if (messages.includes('The table has 27 entries.'))
+        return fauxAssistantMessage('I verified the count of 27.');
+      const state = context.messages.find(
+        (m) =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.startsWith('[Corral current state]\n'),
+      );
+      if (state?.role !== 'user' || typeof state.content !== 'string')
+        throw new Error('Missing Coordinator state');
+      const receipt = JSON.parse(
+        state.content.slice(state.content.indexOf('\n') + 1),
+      ).delegatedTasks;
+      expect(receipt).toEqual([
+        {
+          taskId: expect.any(String),
+          status: 'completed',
+          artifactVersionIds: [expect.any(String)],
+        },
+      ]);
+      return tool('read_artifact', { artifactVersionId: receipt[0].artifactVersionIds[0] });
+    });
+    const waiting = await waitForProjection(
+      transport,
+      runId,
+      (p) =>
+        Object.values(p.executions).some(
+          (e) =>
+            e.purpose === 'main' &&
+            (e.status === 'waiting_children' || p.tasks[e.taskId]?.status === 'completed'),
+        ) || ['failed', 'cancelled'].includes(p.status),
+    );
+    release.open();
+    const final = await waitForProjection(transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(Object.values(waiting.executions).find((e) => e.purpose === 'main')?.status).toBe(
+      'waiting_children',
+    );
+    expect(final.status).toBe('succeeded');
+    expect(Object.values(final.executions).map((e) => e.status)).toEqual([
+      'succeeded',
+      'succeeded',
+    ]);
+    expect(answers).toBe(3);
+    const output = final.output?.artifactVersionIds[0];
+    if (!output) throw new Error('Missing final answer');
+    expect(await transport.getArtifactText(runId, output)).toBe('I verified the count of 27.');
+    expect(Object.values(final.artifactReads).flat()).toHaveLength(1);
+  },
+);
 
 it('binds a direct responder to its assigned question', () => {
   const schema = parametersOf('reply', {
@@ -337,23 +486,7 @@ it.each([
       }
       return fauxAssistantMessage(isChild ? '| Result |\n| Done |' : 'Child complete.');
     };
-    const coordinator = new Coordinator({
-      clock: new FakeClock(),
-      ids: new SequentialIdFactory(),
-      models: liveModels,
-      agents: adapter(Array.from({ length: 40 }, () => respond)),
-      ...(sdk ? { harnesses: { resolve: () => harness } } : {}),
-    });
-    const transport = new InProcessTransport(coordinator);
-    const { runId, receipt } = await transport.startRun({
-      schemaVersion: '0.1',
-      commandId: 'cmd_parent_question',
-      brief: 'Investigate the two table questions.',
-      choice: { modelProfile: 'model-a' },
-      ...(sdk ? { harness: harness.binding } : {}),
-      mode: 'live',
-    });
-    if (!runId) throw new Error(JSON.stringify(receipt.error));
+    const { transport, runId } = await investigation(sdk, respond);
     const final = await waitForProjection(transport, runId, (projection) =>
       ['succeeded', 'failed', 'cancelled'].includes(projection.status),
     );
