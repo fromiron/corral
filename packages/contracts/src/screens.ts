@@ -100,11 +100,22 @@ const proposed = ScreenProposal.extend({
   ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(proposalTarget)]).optional(),
 });
 export const NoVisibleChange = text(160);
-
+const command = text(2000).refine(
+  (line) => line === line.trim() && !/[\p{Cf}\p{Zl}\p{Zp}]/u.test(line),
+);
+export const CaptureLaunch = z.strictObject({
+  command,
+  cwd: z.union([z.literal('.'), ResourcePath]).optional(),
+  installCommand: command.optional(),
+  dependencyFiles: z.array(ResourcePath).min(1).max(32).optional(),
+});
+export type CaptureLaunch = z.infer<typeof CaptureLaunch>;
 export const ShowScreensArgs = z
   .strictObject({
     screens: z.array(proposed).min(1).max(3).optional(),
+    launch: CaptureLaunch.optional(),
     noVisibleChange: NoVisibleChange.optional(),
   })
-  .refine((report) => (report.screens === undefined) !== (report.noVisibleChange === undefined));
+  .refine((report) => (report.screens === undefined) !== (report.noVisibleChange === undefined))
+  .refine((report) => !report.launch || !!report.screens);
 export type ShowScreensArgs = z.infer<typeof ShowScreensArgs>;

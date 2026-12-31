@@ -58,7 +58,7 @@ export function safeTreePath(path: string) {
   );
 }
 
-function staticPath(rawPath: string) {
+export function staticPath(rawPath: string) {
   if (!rawPath.startsWith('/')) return;
   const [raw = ''] = rawPath.slice(1).split(/[?#]/, 1);
   if (/%2f/i.test(raw)) return;
@@ -66,6 +66,14 @@ function staticPath(rawPath: string) {
     const path = decodeURIComponent(raw) + (raw === '' || raw.endsWith('/') ? 'index.html' : '');
     if (safeTreePath(path)) return path;
   } catch {}
+}
+
+export function serverTemplate(path: string, body: string) {
+  return (
+    /<%[=-]?[\s\S]*?%>|<\?php\b|\{%[-\s]*[a-z]+[^%]*%\}/i.test(body) ||
+    (/\{\{[^{}\n]{1,256}\}\}/.test(body) &&
+      (/(?:^|\/)templates?\//i.test(path) || !/<script\b/i.test(body)))
+  );
 }
 
 export async function staticTree(directory: string, tree: string, signal?: AbortSignal) {

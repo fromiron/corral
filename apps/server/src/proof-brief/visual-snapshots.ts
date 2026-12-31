@@ -306,7 +306,7 @@ export class VisualSnapshots {
     end: string,
     images: Map<string, (Frame & Partial<Snapshot>)[]>,
     authorize: () => void,
-    finish: (unchanged: boolean) => void,
+    finish: (unchanged: boolean, confirmed: ReadonlySet<ScreenProposal>) => void,
   ) {
     const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
     const db = this.db;
@@ -481,8 +481,26 @@ export class VisualSnapshots {
         if (removed.some((id) => stored.includes(id))) throw new SnapshotCapacityExceeded();
         obsolete.push(...removed);
         const current = diffs.filter(({ prior }) => prior.tree === start);
+        const confirmed = new Set<ScreenProposal>();
+        const changed = new Set(current.filter(({ diff }) => diff.changed).map(({ head }) => head));
+        const initial = byTree.get(start);
+        for (const [i, head] of heads?.entries() ?? []) {
+          const { screen } = scope.groups[i]!;
+          const prior = initial?.[i];
+          if (
+            screen &&
+            prior &&
+            (prior.stopped || changed.has(head)) &&
+            prior.stability === 'stable' &&
+            head.stability === 'stable' &&
+            !prior.blockedWriteRequests &&
+            !head.blockedWriteRequests
+          )
+            confirmed.add(screen);
+        }
         finish(
           current.length === recipes.length && current.every(({ diff }) => diff.changed === 0),
+          confirmed,
         );
       }).immediate();
     } catch (error) {

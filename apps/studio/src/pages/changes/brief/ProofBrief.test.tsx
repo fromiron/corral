@@ -1709,6 +1709,118 @@ it('discloses the proposed steps and keeps a one-time comparison on the manual r
   expect(request).not.toHaveProperty('actions');
 });
 
+it('reviews an agent launch and its install before an explicit automatic capture decision', async () => {
+  const offer: AutoCaptureOffer = {
+    ...captureOffer,
+    screens: [orderScreen],
+    routeSource: 'agent_navigation',
+    recipe: {
+      source: 'suggested',
+      command: 'node server.mjs  --host 127.0.0.1 --port 3100',
+      cwd: 'packages/store/web',
+      preparation: null,
+      installCommand: 'node install.cjs --no-cache',
+      installCwd: 'packages/store',
+      installMayRunCode: true,
+      installMayUseNetwork: true,
+      dependencyFiles: ['packages/store/package.json', 'packages/store/package-lock.json'],
+    },
+    mayRetryScreens: true,
+    guidedScreens: true,
+  };
+  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'approved', revision: 5 }));
+  const captureProofBriefOnce = vi.fn();
+  services({ decideProjectAutoCapture, captureProofBriefOnce });
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({ autoCapture: { ...auto, state: 'ask', status: 'idle', offer } })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />,
+  );
+  const card = container.querySelector('section[aria-label="Automatic screen capture"]');
+  expect(captureButton(container, 'Compare this time only')).toBeUndefined();
+  expect(textOf(card)).not.toMatch(/Compare this time only|Screen chosen by the agent/);
+  expect(textOf(card)).toContain('Opened in preview during this run');
+  expect(textOf(card)).toMatch(/suggested by the agent/i);
+  for (const value of [
+    offer.recipe.command,
+    offer.recipe.cwd,
+    offer.recipe.installCommand,
+    offer.recipe.installCwd,
+  ]) {
+    const field = [...(card?.querySelectorAll('dd') ?? [])].find(
+      (item) => item.textContent === value,
+    );
+    expect(field?.closest('details:not([open])')).toBeNull();
+  }
+  expect(textOf(card)).toMatch(/may run package code.*may use the network/i);
+  expect(textOf(card)).toMatch(/automatically run.*app.*agent/i);
+  const choice = card?.querySelector('[role="checkbox"]');
+  if (!choice) throw new Error('Missing guided screen search choice');
+  expect(choice.getAttribute('aria-checked')).toBe('true');
+  expect(textOf(card?.querySelector('[role="status"]'))).toContain('6 extra');
+  await press(choice, ' ');
+  expect(textOf(card?.querySelector('[role="status"]'))).toMatch(/1 extra.*text-only/i);
+  expect(decideProjectAutoCapture).not.toHaveBeenCalled();
+  await click(captureButton(container, 'Allow and compare · auto next time'));
+  expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    expect.objectContaining({
+      action: 'approve',
+      expectedHash: offer.scopeHash,
+      guidedScreens: false,
+    }),
+  );
+  expect(captureProofBriefOnce).not.toHaveBeenCalled();
+});
+
+it('keeps replayed actions distinct from agent suggestions and external capture explicit', async () => {
+  const offer: AutoCaptureOffer = {
+    ...captureOffer,
+    screens: [orderScreen],
+    routeSource: 'saved_method',
+    recipe: { source: 'suggested', command: 'python app.py', cwd: 'app', preparation: null },
+  };
+  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'declined', revision: 5 }));
+  services({ decideProjectAutoCapture });
+  const { container, rerender } = await render(
+    <ProofBrief
+      brief={withScreens({ autoCapture: { ...auto, state: 'ask', status: 'idle', offer } })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />,
+    undefined,
+    'ko',
+  );
+  const card = container.querySelector('section[aria-label="자동 화면 캡처"]');
+  expect(textOf(card)).toContain('이전 촬영의 동작을 다시 사용');
+  expect(textOf(card)).toMatch(/에이전트가 제안한.*python app.py.*설치 단계 없음/);
+  expect(textOf(card)).toContain('모델 추가 호출 0회');
+  expect(textOf(card)).not.toMatch(/이번만 비교|에이전트가 고른 화면|모델로 화면 다시 찾기/);
+  expect(decideProjectAutoCapture).not.toHaveBeenCalled();
+  await click(captureButton(container, '자동 캡처 제안 닫기'));
+  expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    expect.objectContaining({ action: 'decline', expectedHash: offer.scopeHash }),
+  );
+  await rerender(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: { ...auto, status: 'completed', routeSource: 'saved_method' },
+        visualCompare: visualBlock({
+          pairs: [pair({ screen: orderScreen, routeSource: 'saved_method' })],
+          provenance: observed(),
+        }),
+      })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(textOf(container.querySelector('[data-testid="brief-visual"]'))).toContain(
+    '이전 촬영의 동작을 다시 사용',
+  );
+});
+
 it('only opts in to guided search for the offer the user checked', async () => {
   const decideProjectAutoCapture = vi.fn(async () => ({ state: 'approved', revision: 6 }));
   services({ decideProjectAutoCapture });
@@ -2049,8 +2161,8 @@ it('labels the agent’s judgment when only file changes head the brief', async 
 });
 
 it.each([
-  ['en', /did not recognize a screen file.*agent suggested but Corral did not capture.*\/orders/],
-  ['ko', /화면 파일을 찾지 못했습니다.*에이전트가 제안했지만 촬영하지 않은 화면.*\/orders/],
+  ['en', /identified as screen files.*agent suggested but Corral did not capture.*\/orders/],
+  ['ko', /화면 파일로 확인된 변경이 없습니다.*에이전트가 제안했지만 촬영하지 않은 화면.*\/orders/],
 ] as const)(
   'names a suggested screen which was not captured instead of claiming that no screen changed in %s',
   async (locale, notice) => {
@@ -2503,13 +2615,18 @@ it.each([
         withScreens({ autoCapture: { ...auto, state: 'ask', status: 'idle', offer } }),
     });
     const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
-    const details = container.querySelector('[data-testid="brief-comparison"] details');
-    await click(details?.querySelector('summary'));
-    expect(textOf(details)).toContain(install);
-    expect(textOf(details)).toContain(previous);
-    const [current, approved] = details?.querySelectorAll('dl') ?? [];
+    const card = container.querySelector('[data-testid="brief-comparison"] section[aria-label]');
+    expect(textOf(card)).toContain(install);
+    expect(textOf(card)).toContain(previous);
+    const [current, approved] = card?.querySelectorAll('dl') ?? [];
+    expect(current?.closest('details:not([open])')).toBeNull();
+    expect(approved?.closest('details:not([open])')).toBeNull();
     expect(textOf(current)).toContain('npm ci --ignore-scripts');
     expect(textOf(approved)).toContain(captureOffer.recipe.installCommand);
+    for (const recipe of [current, approved])
+      expect(textOf(recipe)).toContain(
+        locale === 'ko' ? '패키지 코드를 실행하지 않습니다' : 'won’t run package code',
+      );
   },
 );
 
@@ -2567,7 +2684,7 @@ it.each([
   expect(captureButton(container, 'Compare this time only')?.disabled).toBe(false);
 });
 
-it.each(['agent_proposal', 'agent_retry'] as const)(
+it.each(['agent_proposal', 'agent_retry', 'saved_method', 'agent_navigation'] as const)(
   'retries the completed %s capture for the same run',
   async (routeSource) => {
     const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
@@ -2580,6 +2697,7 @@ it.each(['agent_proposal', 'agent_retry'] as const)(
             status: 'completed',
             candidateId: 'option_orders',
             routeSource,
+            screenReport: routeSource === 'agent_proposal' ? 'present' : 'missing',
             route: orderScreen.route,
             canRetry: true,
           },
@@ -2596,6 +2714,9 @@ it.each(['agent_proposal', 'agent_retry'] as const)(
         }),
     });
     const { container } = await render(<ProofBriefPanel session={session} />);
+    expect(textOf(container)).not.toContain('route selection rules');
+    if (routeSource === 'agent_navigation' || routeSource === 'saved_method')
+      expect(textOf(container)).not.toContain(orderScreen.reason);
     const retry = captureButton(container, 'Retry capture');
     expect(retry?.disabled).toBe(false);
     await click(retry);
@@ -3439,6 +3560,32 @@ it('shows historical code before an unchanged capture without offering to run it
   );
   expect(captureButton(container, 'Specify route')).toBeUndefined();
 });
+
+it.each([
+  [
+    'en',
+    'suggested start command',
+    'server template',
+    'No changed files were identified as screen files',
+  ],
+  ['ko', '제안한 시작 명령', '서버 템플릿', '화면 파일로 확인된 변경이 없습니다'],
+] as const)(
+  'explains skipped launches and limits the screen file claim in %s',
+  async (locale, launch, template, files) => {
+    const view = (skipCode: 'unsupported_launch' | 'template_source' | 'no_visual_changes') => (
+      <ProofBrief
+        brief={withScreens({ autoCapture: { ...auto, status: 'skipped', skipCode } })}
+        imageUrl={imageUrl}
+      />
+    );
+    const { container, rerender } = await render(view('unsupported_launch'), undefined, locale);
+    expect(textOf(container)).toContain(launch);
+    await rerender(view('template_source'));
+    expect(textOf(container)).toContain(template);
+    await rerender(view('no_visual_changes'));
+    expect(textOf(container)).toContain(files);
+  },
+);
 
 it('shows npm runtime guidance when compare-this-time-only fails with missing_npm', async () => {
   const npmOffer = {

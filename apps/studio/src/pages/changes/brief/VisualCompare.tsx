@@ -416,7 +416,9 @@ function Comparison({
   );
   return (
     <>
-      {pair?.screen ? (
+      {pair?.screen &&
+      pair.routeSource !== 'saved_method' &&
+      pair.routeSource !== 'agent_navigation' ? (
         <section aria-label={change('agent')} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
           <h3 className="m-0 text-caption text-muted-foreground">{change('agent')}</h3>
           <p className="m-0 text-body" style={{ fontVariationSettings: fontWeights.semibold }}>

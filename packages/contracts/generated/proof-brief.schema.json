@@ -2986,6 +2986,7 @@
                   "component_import",
                   "recent_capture",
                   "saved_route",
+                  "saved_method",
                   "home_fallback",
                   "configured"
                 ]
@@ -3563,6 +3564,7 @@
                 "component_import",
                 "recent_capture",
                 "saved_route",
+                "saved_method",
                 "home_fallback",
                 "configured"
               ]
@@ -3581,11 +3583,19 @@
               "type": "object",
               "properties": {
                 "source": {
-                  "type": "string",
-                  "enum": [
-                    "registered",
-                    "package",
-                    "static"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
                   ]
                 },
                 "command": {
@@ -3618,6 +3628,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
                 },
                 "preparation": {
                   "anyOf": [
@@ -3653,6 +3693,7 @@
                   "command_changed",
                   "cwd_changed",
                   "install_changed",
+                  "dependencies_changed",
                   "project_folder_changed"
                 ]
               }
@@ -3661,11 +3702,19 @@
               "type": "object",
               "properties": {
                 "source": {
-                  "type": "string",
-                  "enum": [
-                    "registered",
-                    "package",
-                    "static"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
                   ]
                 },
                 "command": {
@@ -3698,6 +3747,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
                 },
                 "preparation": {
                   "anyOf": [
@@ -3937,6 +4016,8 @@
             "unsupported_manager_npm",
             "unsupported_manager_pnpm",
             "no_preview_candidate",
+            "unsupported_launch",
+            "template_source",
             "external_review",
             "independent_review",
             "direct_mode",
@@ -3986,6 +4067,7 @@
             "component_import",
             "recent_capture",
             "saved_route",
+            "saved_method",
             "home_fallback",
             "configured"
           ]

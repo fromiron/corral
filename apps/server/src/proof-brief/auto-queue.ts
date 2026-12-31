@@ -31,9 +31,12 @@ export type Plan = {
   unselectedScreens?: string[];
   relatedScreen?: true;
   inventory?: { file: string; name: string; route?: string; pattern?: string }[];
+  relatedFile?: string;
   screenReport?: ProofBriefAutoCapture['screenReport'];
   noVisibleChange?: string;
   screens?: ScreenProposal[];
+  replayMethod?: 'saved_method' | 'agent_navigation';
+  savedLaunch?: true;
   screenFailure?: ProofBriefAutoCapture['screenFailure'];
   missedScreens?: ProofBriefAutoCapture['missedScreens'];
   failedRoute?: string;
@@ -141,6 +144,7 @@ export function projectStatus(
     scopeHash,
     routeSource,
     screens,
+    replayMethod,
     mayRetryScreens,
     recipe,
   } = JSON.parse(run.plan_json) as Plan;
@@ -154,7 +158,7 @@ export function projectStatus(
     route: scenario.route,
     screens,
     mayRetryScreens,
-    routeSource: screens ? 'agent_proposal' : routeSource,
+    routeSource: replayMethod ?? (screens ? 'agent_proposal' : routeSource),
     ...(mayRetryScreens ? { guidedScreens: false } : {}),
     scenarioName: scenario.name,
     viewports: scenario.viewports.map((v) => v.label),

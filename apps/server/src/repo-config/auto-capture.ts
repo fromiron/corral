@@ -1,6 +1,7 @@
 import type {
   AutoCaptureChangeReason,
   AutoCaptureRecipeSummary,
+  CaptureLaunch,
   ProjectToolConfigRevision,
   VisualScenarioConfig,
 } from '@corral/contracts';
@@ -9,12 +10,16 @@ import { frozenRecipe, npmRecipe } from '../files/check-preparation.ts';
 import { executionContent, hashValue } from './content.ts';
 import { ContentReviewRequired, type ContentScope } from './decisions.ts';
 import { reviewTreeBytes } from './review-tree.ts';
+import { suggestedInputs } from './suggested-inputs.ts';
+
+export { suggestedPreparation, suggestedStart } from './suggested-command.ts';
 
 export type CaptureDefinition = {
   scenario: VisualScenarioConfig;
   service: NonNullable<ProjectToolConfigRevision['previewServices']>[number];
   scriptName?: string;
-  source: 'registered' | 'package' | 'static';
+  source: 'registered' | 'package' | 'static' | 'suggested';
+  launch?: CaptureLaunch;
 };
 export type AutoCaptureExecution = {
   runId: string;
@@ -27,6 +32,7 @@ export type CaptureBinding = { projectId: string; bindingId: string; originalId:
 export type CaptureRecipe = AutoCaptureRecipeSummary & {
   shellId: string | null;
   selectedScriptHashes: [string, string, string][];
+  dependencyDigest?: string;
   install: null | {
     method: 'pnpm_frozen' | 'npm_ci';
     manager: 'pnpm' | 'npm';
@@ -41,22 +47,48 @@ export function recipeSummary({
   command,
   cwd,
   installCommand,
+  installCwd,
+  installMayRunCode,
+  installMayUseNetwork,
+  dependencyFiles,
   preparation,
-}: CaptureRecipe) {
-  return { ...(source ? { source } : {}), command, cwd, installCommand, preparation };
+}: CaptureRecipe): AutoCaptureRecipeSummary {
+  return {
+    ...(source ? { source } : {}),
+    command,
+    cwd,
+    installCommand,
+    preparation,
+    ...(installCwd ? { installCwd, installMayRunCode, installMayUseNetwork } : {}),
+    ...(dependencyFiles ? { dependencyFiles } : {}),
+  };
+}
+function approvalSource({ source }: CaptureRecipe) {
+  return source === 'static' || source === 'suggested' ? source : null;
+}
+function installPolicy(recipe: CaptureRecipe) {
+  if (recipe.source !== 'suggested' || !recipe.installCommand) return recipe.install;
+  return {
+    install: recipe.install,
+    command: recipe.installCommand,
+    cwd: recipe.installCwd,
+    mayRunCode: recipe.installMayRunCode,
+    mayUseNetwork: recipe.installMayUseNetwork,
+  };
 }
 export function captureScope(binding: CaptureBinding, recipe: CaptureRecipe) {
   const { projectId, bindingId, originalId } = binding;
   const { shellId, command, cwd, selectedScriptHashes: scripts, install } = recipe;
   return hashValue({
     purpose: 'proof.auto-capture',
-    ...(recipe.source === 'static' ? { source: 'static' } : {}),
+    ...(approvalSource(recipe) ? { source: recipe.source } : {}),
     version: 1,
     projectId,
     bindingId,
     originalId,
     start: { shellId, command, cwd, scripts },
-    install,
+    install: installPolicy(recipe),
+    ...(recipe.dependencyDigest ? { dependencyDigest: recipe.dependencyDigest } : {}),
     ...(install?.method === 'npm_ci' ? { installCommand: recipe.installCommand } : {}),
   });
 }
@@ -67,19 +99,23 @@ export function changedReasons(
 ) {
   const reasons: AutoCaptureChangeReason[] = [];
   if (
-    (previous.source === 'static') !== (current.source === 'static') ||
+    approvalSource(previous) !== approvalSource(current) ||
     previous.command !== current.command ||
     previous.shellId !== current.shellId ||
     hashValue(previous.selectedScriptHashes) !== hashValue(current.selectedScriptHashes)
   )
     reasons.push('command_changed');
   if (previous.cwd !== current.cwd) reasons.push('cwd_changed');
-  if (hashValue(previous.install) !== hashValue(current.install)) reasons.push('install_changed');
+  if (hashValue(installPolicy(previous)) !== hashValue(installPolicy(current)))
+    reasons.push('install_changed');
+  else if (previous.dependencyDigest !== current.dependencyDigest)
+    reasons.push('dependencies_changed');
   if (folderChanged) reasons.push('project_folder_changed');
   return reasons;
 }
 export function captureContent(root: string, definition: CaptureDefinition, tree?: string) {
   const { scenario, service } = definition;
+  if (definition.launch && definition.source !== 'suggested') throw new ContentReviewRequired();
   if (definition.source === 'static') {
     if (
       !tree ||
@@ -102,12 +138,14 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
     };
     return { recipe, digest: hashValue({ tree, definition }) };
   }
+  const suggestion =
+    definition.source === 'suggested' ? suggestedInputs(root, definition, tree) : undefined;
   const entry = executionContent(
     root,
     'scenario',
     scenario.scenarioId,
     definition,
-    service.command,
+    suggestion?.argv ?? service.command,
     service.cwd,
     tree ? (path) => reviewTreeBytes(root, tree, path) : undefined,
     tree,
@@ -118,7 +156,7 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
     preparation === 'npm_ci' ? npmRecipe : preparation === 'pnpm_frozen' ? frozenRecipe : null;
   if (
     !entry.valid ||
-    entry.dynamic ||
+    (entry.dynamic && !suggestion?.direct) ||
     (preparation && (!install || !install.args.includes('--ignore-scripts')))
   )
     throw new ContentReviewRequired();
@@ -146,8 +184,12 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
           ignoreScripts: true,
         }
       : null,
+    ...(suggestion ? { source: 'suggested', ...suggestion.policy } : {}),
   };
-  return { recipe, digest: entry.digest };
+  return {
+    recipe,
+    digest: suggestion ? hashValue([entry.digest, suggestion.digest]) : entry.digest,
+  };
 }
 export function automaticCaptureExecution(
   db: Db,
@@ -220,9 +262,15 @@ export function automaticCaptureExecution(
     throw new ContentReviewRequired();
   const plan = JSON.parse(row.plan_json) as {
     definition: CaptureDefinition;
+    recipe: CaptureRecipe;
     digests: Record<string, string>;
   };
   const { scenario, service, source } = plan.definition;
+  if (source === 'suggested' && !readTree) {
+    const target = folderIdentity(root);
+    if (target === row.original_id || target === row.copy_identity)
+      throw new ContentReviewRequired();
+  }
   if (
     plan.digests[tree] !== context.digest ||
     hashValue(definition) !== hashValue(plan.definition) ||
@@ -248,6 +296,7 @@ export function automaticCaptureExecution(
   if (
     digest !== context.digest ||
     captureScope({ ...scope, originalId: row.original_id }, recipe) !== row.scope_hash ||
+    (source === 'suggested' && hashValue(recipe) !== hashValue(plan.recipe)) ||
     hashValue(recipe) !== hashValue(JSON.parse(row.approved_recipe_json))
   )
     throw new ContentReviewRequired();

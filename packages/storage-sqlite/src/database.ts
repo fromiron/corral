@@ -10,6 +10,7 @@ import {
   V7_ADDITIONS,
   V8_ADDITIONS,
   V9_ADDITIONS,
+  V10_ADDITIONS,
 } from './schema.ts';
 import { CURRENT_VERSION, MIN_MIGRATABLE_VERSION } from './schema-version.ts';
 
@@ -69,6 +70,9 @@ const migrations: Migrations = {
   },
   9(db) {
     db.exec(V9_ADDITIONS);
+  },
+  10(db) {
+    db.exec(V10_ADDITIONS);
   },
 };
 

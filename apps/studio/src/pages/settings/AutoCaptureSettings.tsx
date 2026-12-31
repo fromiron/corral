@@ -75,9 +75,9 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
         {status ? (
           <div className="flex w-full min-w-0 flex-col gap-2">
             <p role="status" className="m-0">
-              {t(`state.${status.state}`)}
+              {t(review && status.state === 'approved' ? 'reapproval' : `state.${status.state}`)}
             </p>
-            {status.state === 'approved' && status.approvedRecipe ? (
+            {status.state === 'approved' && status.approvedRecipe && !(review && sessionId) ? (
               <>
                 {status.approvedRecipe.source === 'static' ? (
                   <p className="m-0">{t('staticFiles')}</p>
@@ -125,7 +125,14 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
             ) : null}
             {offer && review && sessionId ? (
               <div className="flex min-w-0 flex-col gap-3">
-                <OfferSummary offer={{ ...offer, changedReasons }} expanded />
+                <OfferSummary
+                  offer={{
+                    ...offer,
+                    changedReasons,
+                    previousRecipe: offer.previousRecipe ?? status.approvedRecipe ?? undefined,
+                  }}
+                  expanded
+                />
                 <OfferApproval
                   key={offerKey(offer, status.revision)}
                   offer={offer}

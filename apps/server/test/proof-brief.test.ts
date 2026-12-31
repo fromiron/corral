@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
+  type CaptureLaunch,
   ProofOrigin,
   type ScreenProposal,
   VerificationReport,
@@ -600,6 +601,377 @@ it('binds only selected nested scripts and hooks to approval, and checks the sea
     await root.remove();
   }
 });
+
+function suggested(launch: CaptureLaunch) {
+  const { command, cwd } = launch;
+  const service = { id: 'serve', command, ...(cwd ? { cwd } : {}) };
+  return { scenario, service, source: 'suggested' as const, launch };
+}
+
+it('binds suggested installs to their dependency inputs while allowing new app code on approved trees', async () => {
+  const { captureContent, captureScope, changedReasons, recipeSummary } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-suggested-'));
+  const write = (path: string, body: string) => writeFile(join(root.path, 'shop', path), body);
+  const tree = async () => {
+    await gitText(root.path, ['add', '.']);
+    return gitText(root.path, ['write-tree']);
+  };
+  await gitText(root.path, ['init', '-q']);
+  await mkdir(join(root.path, 'shop/deps'), { recursive: true });
+  await write('app.py', 'print("before")');
+  await write('requirements.txt', '-r deps/base.txt');
+  await write('deps/base.txt', 'flask==3.0.0');
+  await write('extra.in', 'v1');
+  const definition = suggested({
+    command: 'python3 app.py',
+    cwd: 'shop',
+    installCommand: 'pip install -r requirements.txt',
+    dependencyFiles: ['shop/extra.in'],
+  });
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  const before = await tree();
+  const initial = captureContent(root.path, definition, before);
+  expect(recipeSummary(initial.recipe)).toEqual({
+    source: 'suggested',
+    command: 'python3 app.py',
+    cwd: 'shop',
+    installCommand: 'pip install -r requirements.txt',
+    preparation: null,
+    installCwd: 'shop',
+    installMayUseNetwork: true,
+    installMayRunCode: true,
+    dependencyFiles: ['shop/deps/base.txt', 'shop/extra.in', 'shop/requirements.txt'],
+  });
+  expect(captureContent(root.path, definition)).toEqual(initial);
+  const scope = captureScope(binding, initial.recipe);
+  await write('app.py', 'print("after")');
+  const updated = captureContent(root.path, definition, await tree());
+  expect(updated.digest).not.toBe(initial.digest);
+  expect(captureScope(binding, updated.recipe)).toBe(scope);
+  await write('deps/base.txt', 'flask==3.0.1');
+  const changed = captureContent(root.path, definition, await tree());
+  expect(captureScope(binding, changed.recipe)).not.toBe(scope);
+  expect(changedReasons(initial.recipe, changed.recipe, false)).toEqual(['dependencies_changed']);
+  expect(captureContent(root.path, definition, before)).toEqual(initial);
+  await write('extra.in', 'v2');
+  const dirty = captureContent(root.path, definition);
+  expect(dirty.digest).not.toBe(changed.digest);
+  expect(captureScope(binding, dirty.recipe)).not.toBe(captureScope(binding, changed.recipe));
+});
+
+it('accepts direct suggested starts across languages and keeps them distinct from registered commands', async () => {
+  const { captureContent, captureScope, changedReasons, suggestedStart } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-start-'));
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  for (const name of ['app.py', 'app.js', 'server.pl', 'App.java', 'index.web'])
+    await writeFile(join(root.path, name), 'before');
+  const bind = `other-tool serve index.web --bind \${HOST}:\${PORT}`;
+  for (const command of [
+    'python3 app.py',
+    'perl server.pl',
+    'java --add-modules jdk.httpserver App.java',
+    'node app.js --port=$PORT',
+    bind,
+  ]) {
+    const definition = suggested({ command });
+    const { recipe } = captureContent(root.path, definition);
+    expect(recipe).toMatchObject({ source: 'suggested', command, cwd: '.', installCommand: null });
+  }
+  expect(suggestedStart(bind, 3456)).toEqual({
+    executable: 'other-tool',
+    args: ['serve', 'index.web', '--bind', '127.0.0.1:3456'],
+  });
+  const { service, launch } = suggested({ command: 'node app.js' });
+  const direct = captureContent(root.path, suggested(launch)).recipe;
+  const registered = captureContent(root.path, { scenario, service, source: 'registered' }).recipe;
+  expect(captureScope(binding, direct)).not.toBe(captureScope(binding, registered));
+  expect(changedReasons(registered, direct, false)).toEqual(['command_changed']);
+});
+
+it('rejects mismatched, chained, out-of-tree and system install suggestions before offering them', async () => {
+  const { captureContent } = await import('../src/repo-config/auto-capture.ts');
+  const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-refuse-'));
+  const command = 'node app.js';
+  await writeFile(join(root.path, 'app.js'), '');
+  await writeFile(join(root.path, 'dependencies.txt'), '');
+  const direct = suggested({ command });
+  for (const definition of [
+    { ...direct, launch: { command: 'python3 app.py' } },
+    { ...direct, launch: { command, cwd: 'other' } },
+    { ...direct, service: { ...direct.service, shellId: 'bash' as const } },
+    { ...direct, scenario: { ...scenario, preparation: 'npm_ci' as const } },
+    ...[
+      'node app.js && node other.js',
+      'npm i',
+      'bash -c true',
+      'other-tool --port=$TOKEN',
+      'tool ../app',
+      'tool --path=/tmp',
+      'node app.js;exit',
+      'node app.js | other',
+    ].map((start) => suggested({ command: start })),
+    ...[
+      'npm i other',
+      'pnpm install --ignore-scripts=false',
+      'pip install --user flask',
+      'apt install app',
+      'sudo make install',
+      'other-tool --global',
+      'node app.js && echo done',
+      'other-tool --target=../outside',
+    ].map((installCommand) =>
+      suggested({ command, installCommand, dependencyFiles: ['dependencies.txt'] }),
+    ),
+    suggested({ command, installCommand: 'other-tool sync' }),
+    suggested({ command, installCommand: 'other-tool sync', dependencyFiles: ['missing'] }),
+    suggested({ command, installCommand: 'other-tool sync', dependencyFiles: ['../other'] }),
+  ])
+    expect(() => captureContent(root.path, definition), JSON.stringify(definition.launch)).toThrow(
+      ContentReviewRequired,
+    );
+});
+
+it('accepts runtime options with quoted port arguments and a local Python requirements file', async () => {
+  const { captureContent, suggestedStart } = await import('../src/repo-config/auto-capture.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-options-'));
+  await writeFile(join(root.path, 'app.py'), '');
+  await writeFile(join(root.path, 'requirements.txt'), 'flask==3.0.0');
+  const command = 'python3 -u app.py -p "$PORT"';
+  expect(suggestedStart(command, 3210)).toEqual({
+    executable: 'python3',
+    args: ['-u', 'app.py', '-p', '3210'],
+  });
+  const installCommand = 'python3 -m pip install -r ./requirements.txt';
+  expect(captureContent(root.path, suggested({ command, installCommand })).recipe).toMatchObject({
+    installCommand,
+    dependencyFiles: ['requirements.txt'],
+  });
+});
+
+it('binds nested installer arguments in addition to the declared dependency files', async () => {
+  const { captureContent, changedReasons } = await import('../src/repo-config/auto-capture.ts');
+  const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-inputs-'));
+  await gitText(root.path, ['init', '-q']);
+  await mkdir(join(root.path, 'tools'));
+  const path = join(root.path, 'tools/manifest.data');
+  await writeFile(path, 'before');
+  await writeFile(join(root.path, 'lockfile'), 'v1');
+  await gitText(root.path, ['add', '.']);
+  const tree = await gitText(root.path, ['write-tree']);
+  const definition = suggested({
+    command: 'my-preview --port=$PORT',
+    installCommand: 'my-tool sync --file=tools/manifest.data',
+    dependencyFiles: ['lockfile'],
+  });
+  const planned = captureContent(root.path, definition, tree);
+  expect(planned.recipe.dependencyFiles).toEqual(['lockfile', 'tools/manifest.data']);
+  await writeFile(path, 'after');
+  const updated = captureContent(root.path, definition);
+  expect(changedReasons(planned.recipe, updated.recipe, false)).toEqual(['dependencies_changed']);
+  if (process.platform !== 'win32') {
+    await rm(path);
+    await symlink('../lockfile', path);
+    expect(() => captureContent(root.path, definition)).toThrow(ContentReviewRequired);
+    await gitText(root.path, ['add', '.']);
+    const linkTree = await gitText(root.path, ['write-tree']);
+    expect(() => captureContent(root.path, definition, linkTree)).toThrow(ContentReviewRequired);
+  }
+});
+
+it('keeps suggested npm and pnpm installs on the existing private, script-free recipes', async () => {
+  const { captureContent, suggestedPreparation, captureScope, changedReasons } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-planned-'));
+  await gitText(root.path, ['init', '-q']);
+  await writeFile(join(root.path, 'app.js'), '');
+  await writeFile(join(root.path, 'package.json'), '{}');
+  const lock = join(root.path, 'package-lock.json');
+  await writeFile(lock, '{"lockfileVersion":3}');
+  await gitText(root.path, ['add', '.']);
+  const definition = suggested({ command: 'node app.js', installCommand: 'npm install' });
+  expect(() => captureContent(root.path, definition)).toThrow();
+  expect(suggestedPreparation(definition.launch)).toBe('npm_ci');
+  const npm = { ...definition, scenario: { ...scenario, preparation: 'npm_ci' as const } };
+  const initial = captureContent(root.path, npm);
+  expect(initial.recipe).toMatchObject({
+    source: 'suggested',
+    installCommand: 'npm ci --ignore-scripts',
+    installCwd: '.',
+    installMayRunCode: false,
+    installMayUseNetwork: true,
+    preparation: 'npm_ci',
+  });
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  await writeFile(lock, '{"lockfileVersion":3,"requires":true}');
+  const updated = captureContent(root.path, npm);
+  expect(updated.digest).not.toBe(initial.digest);
+  expect(captureScope(binding, updated.recipe)).toBe(captureScope(binding, initial.recipe));
+  const declared = captureContent(root.path, {
+    ...npm,
+    launch: { ...npm.launch, dependencyFiles: ['package-lock.json'] },
+  });
+  expect(captureScope(binding, declared.recipe)).not.toBe(captureScope(binding, updated.recipe));
+  expect(changedReasons(updated.recipe, declared.recipe, false)).toEqual(['dependencies_changed']);
+  await writeFile(join(root.path, 'package.json'), '{"packageManager":"pnpm@12.0.0"}');
+  await writeFile(
+    join(root.path, 'pnpm-lock.yaml'),
+    "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+  );
+  await gitText(root.path, ['add', '.']);
+  const pnpm = suggested({ command: 'node app.js', installCommand: 'pnpm install' });
+  expect(suggestedPreparation(pnpm.launch)).toBe('pnpm_frozen');
+  expect(
+    captureContent(root.path, {
+      ...pnpm,
+      scenario: { ...scenario, preparation: 'pnpm_frozen' },
+    }).recipe.installCommand,
+  ).toBe('pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-runtime');
+});
+
+it.each([
+  ['yarn', 'yarn.lock', '.yarnrc.yml', '--frozen-lockfile --ignore-scripts'],
+  ['bun', 'bun.lock', 'bunfig.toml', '--frozen-lockfile --ignore-scripts'],
+  ['composer', 'composer.lock', 'composer.json', '--no-plugins --no-scripts --no-interaction'],
+])(
+  'disables %s install scripts and requires another approval for changed installer settings',
+  async (tool, lock, settings, flags) => {
+    const { captureContent, changedReasons } = await import('../src/repo-config/auto-capture.ts');
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-other-install-'));
+    const write = (name: string, body: string) => writeFile(join(root.path, name), body);
+    await write(lock, 'locked');
+    await write(settings, 'first');
+    const definition = suggested({ command: 'my-preview', installCommand: `${tool} install` });
+    const approved = captureContent(root.path, definition).recipe;
+    expect(approved).toMatchObject({
+      installCommand: `${tool} install ${flags}`,
+      installCwd: '.',
+      dependencyFiles: [lock, settings].sort(),
+      installMayRunCode: true,
+      installMayUseNetwork: true,
+    });
+    await write(settings, 'second');
+    const changed = captureContent(root.path, definition).recipe;
+    expect(changedReasons(approved, changed, false)).toEqual(['dependencies_changed']);
+  },
+);
+
+it.each(['install', 'revoke', 'stale', 'changed', 'cancel'] as const)(
+  'runs an approved custom installer only in the disposable copy and private environment (%s)',
+  async (mode) => {
+    const { captureContent } = await import('../src/repo-config/auto-capture.ts');
+    const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+    const { prepareSuggestedCapture } = await import('../src/proof-brief/capture-preparation.ts');
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-custom-'));
+    const repo = join(root.path, 'project');
+    const shop = join(repo, 'shop');
+    let disposableHome = '';
+    await mkdir(shop, { recursive: true });
+    await gitText(repo, ['init', '-q']);
+    await writeFile(join(shop, 'app.js'), '');
+    await writeFile(join(shop, 'deps.lock'), 'original');
+    await writeFile(
+      join(shop, 'install.cjs'),
+      `const fs = require('node:fs');
+      const {HOME, USERPROFILE, CORRAL_CAPTURE_TEST_SECRET} = process.env;
+      fs.writeFileSync(HOME + '/receipt', JSON.stringify({
+        home: HOME, profile: USERPROFILE, secret: CORRAL_CAPTURE_TEST_SECRET,
+        npm: process.env.NPM_CONFIG_IGNORE_SCRIPTS, pnpm: process.env.PNPM_CONFIG_IGNORE_SCRIPTS,
+        cwd: process.cwd(), dependency: fs.readFileSync('deps.lock', 'utf8'), pid: process.pid
+      }));
+      if (process.argv[2] === 'changed') fs.writeFileSync('deps.lock', 'changed');
+      if (process.argv[2] === 'cancel') setInterval(() => {}, 100);`,
+    );
+    await gitText(repo, ['add', '.']);
+    let tree = await gitText(repo, ['write-tree']);
+    const definition = suggested({
+      command: 'node app.js',
+      cwd: 'shop',
+      installCommand: `node install.cjs ${mode}`,
+      dependencyFiles: ['shop/deps.lock'],
+    });
+    const { recipe } = captureContent(repo, definition, tree);
+    expect(recipe.installCommand).toBe(definition.launch.installCommand);
+    if (mode === 'stale') {
+      await writeFile(join(shop, 'deps.lock'), 'unapproved');
+      await gitText(repo, ['add', '.']);
+      tree = await gitText(repo, ['write-tree']);
+      await writeFile(join(shop, 'deps.lock'), 'original');
+    }
+    const controller = new AbortController();
+    vi.stubEnv('CORRAL_CAPTURE_TEST_SECRET', 'private');
+    try {
+      await captureTree(
+        {
+          sourceDirectory: repo,
+          copyRoot: join(root.path, 'copies'),
+          current: async () => true,
+          signal: controller.signal,
+          now: () => source.recordedAt,
+          capture: async (input) => {
+            disposableHome = input.home;
+            const receipt = join(input.home, 'receipt');
+            const read = async () => JSON.parse(await readFile(receipt, 'utf8'));
+            let authorized = false;
+            const result = prepareSuggestedCapture(
+              input,
+              recipe,
+              { sessionId: 'session', operationId: 'operation' },
+              () => {
+                if (mode === 'revoke' && authorized) throw new ContentReviewRequired();
+                authorized = true;
+              },
+              controller.signal,
+            );
+            if (mode === 'revoke') {
+              await expect(result).rejects.toThrow(ContentReviewRequired);
+              await expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
+            } else if (mode === 'stale') {
+              await expect(result).rejects.toMatchObject({ reason: 'source_drift' });
+              await expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
+            } else if (mode === 'cancel') {
+              try {
+                await vi.waitFor(read, { timeout: 3000 });
+              } finally {
+                controller.abort();
+              }
+              await expect(result).rejects.toMatchObject({ reason: 'not_run' });
+              const { pid } = await read();
+              expect(() => process.kill(pid, 0)).toThrow();
+            } else if (mode === 'changed') {
+              await expect(result).rejects.toMatchObject({ reason: 'source_drift' });
+            } else {
+              await result;
+              expect(await read()).toEqual({
+                home: input.home,
+                profile: input.home,
+                npm: 'true',
+                pnpm: 'true',
+                cwd: join(input.directory, 'shop'),
+                dependency: 'original',
+                pid: expect.any(Number),
+              });
+            }
+            return [];
+          },
+        },
+        scenario,
+        tree,
+      );
+      expect(await readFile(join(shop, 'deps.lock'), 'utf8')).toBe('original');
+      await expect(readFile(disposableHome)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      controller.abort();
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest group under retention', async () => {
   const { VisualSnapshots, captureRecipes } = await import(

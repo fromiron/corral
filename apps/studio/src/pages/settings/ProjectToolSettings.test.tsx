@@ -1202,6 +1202,65 @@ it('shows the approved recipe and cancellation notice, then reviews the next off
   expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
 });
 
+it('shows dependency changes and both installation policies before project reapproval', async () => {
+  const previousRecipe = {
+    source: 'suggested',
+    command: 'python server.py',
+    cwd: 'src',
+    preparation: null,
+    installCwd: 'env',
+    installCommand: 'pip install -r requirements.txt',
+    dependencyFiles: ['env/requirements.txt'],
+  };
+  const currentOffer = {
+    sessionId: 'session',
+    candidateId: 'option',
+    scenarioName: 'Store',
+    route: '/store',
+    viewports: ['Desktop'],
+    scopeHash: 'b'.repeat(64),
+    recipe: {
+      ...previousRecipe,
+      installCwd: 'app',
+      installCommand: 'npm ci --ignore-scripts --offline',
+      installMayRunCode: false,
+      installMayUseNetwork: false,
+      dependencyFiles: ['app/package.json', 'app/package-lock.json'],
+    },
+    previousRecipe,
+    changedReasons: ['dependencies_changed', 'install_changed'],
+  };
+  const decideProjectAutoCapture = vi.fn();
+  services.current = {
+    workspaces: {
+      projectAutoCapture: async () => ({
+        projectId: 'project',
+        state: 'approved',
+        revision: 2,
+        approvedRecipe: previousRecipe,
+        currentOffer,
+      }),
+      decideProjectAutoCapture,
+    },
+  };
+  const { container } = await show(toolConfig([]), {});
+  expect(container.textContent).toMatch(/dependency files.*install method/);
+  expect(container.textContent).toContain('Previously approved');
+  const installation = (command: string) =>
+    [...container.querySelectorAll('dl')].filter((item) => item.textContent.includes(command));
+  const current = installation(currentOffer.recipe.installCommand);
+  const previous = installation(previousRecipe.installCommand);
+  expect(current).toHaveLength(1);
+  expect(previous).toHaveLength(1);
+  expect(current[0]?.textContent).toMatch(/won’t run package code.*won’t use the network/i);
+  expect(current[0]?.textContent).toContain('app/package-lock.json');
+  expect(previous[0]?.textContent).toMatch(/may run package code.*may use the network/i);
+  expect(previous[0]?.textContent).toContain('env/requirements.txt');
+  expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
+  expect(buttonNamed(container, 'Allow and compare · auto next time')).toBeDefined();
+  expect(decideProjectAutoCapture).not.toHaveBeenCalled();
+});
+
 it('changes guided search without disabling approved capture and reads back the project revision', async () => {
   const scopeHash = 'a'.repeat(64);
   let status = {

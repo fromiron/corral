@@ -11,9 +11,16 @@ import { DEFAULT_PROJECT_ID } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 
 export function clearDeletedProjectRoutes(db: Db, projectId?: string) {
-  db.prepare(
-    'DELETE FROM proof_route_memory WHERE project_id IN (SELECT id FROM projects WHERE deleted_at IS NOT NULL AND (? IS NULL OR id=?))',
-  ).run(projectId ?? null, projectId ?? null);
+  for (const table of ['proof_route_memory', 'proof_launch_methods', 'proof_screen_methods'])
+    db.prepare(
+      `DELETE FROM ${table} WHERE project_id IN (SELECT id FROM projects WHERE deleted_at IS NOT NULL AND (? IS NULL OR id=?))`,
+    ).run(projectId ?? null, projectId ?? null);
+  db.prepare(`DELETE FROM proof_run_preview_methods WHERE session_id IN (
+    SELECT s.id FROM work_sessions s JOIN projects p ON p.id=s.project_id
+    WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?))`).run(
+    projectId ?? null,
+    projectId ?? null,
+  );
 }
 
 export function changeProject(

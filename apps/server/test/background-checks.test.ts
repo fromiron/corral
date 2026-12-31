@@ -120,6 +120,7 @@ async function setup(
       },
     });
   const bind = vi.spyOn(WorkspaceService.prototype, 'bind');
+  const ids = new SequentialIdFactory();
   const open = () =>
     startCorralServer({
       workspace,
@@ -130,7 +131,7 @@ async function setup(
       bootstrapToken: token,
       port: 0,
       clock: new FakeClock(stamp),
-      ids: new SequentialIdFactory(),
+      ids,
       agents: agents(),
       ...(model ? { live: { ...model.live, defaultProfiles: async () => FAKE_PROFILES } } : {}),
     });
@@ -2042,7 +2043,8 @@ it('keeps a pending visual offer on the session brief across a later nonvisual r
   const visual = await reportedRun(s, { 'pages/about.tsx': 'one' }, { noVisibleChange });
   const offer = (await captureEnded(s, visual, 'skipped')).autoCapture?.offer;
   assert(offer);
-  const next = await declaredRun(s, { 'base.txt': 'nonvisual' }, [
+  await captureEnded(s, await s.finishRun({ 'base.txt': 'nonvisual' }), 'skipped');
+  const next = await declaredRun(s, {}, [
     { route: '/orders', focus: 'Team', reason: 'New label', files: ['base.txt'] },
   ]);
   const uncapturedProposals = { runId: next, routes: ['/orders'] };
@@ -2967,8 +2969,12 @@ async function reportedRun(
   });
   return s.ended(run);
 }
-const declaredRun = (s: AutoFixture, edits: Record<string, string>, screens: unknown[]) =>
-  reportedRun(s, edits, { screens });
+const declaredRun = (
+  s: AutoFixture,
+  edits: Record<string, string>,
+  screens: unknown[],
+  launch?: Record<string, unknown>,
+) => reportedRun(s, edits, { screens, ...(launch && { launch }) });
 
 it('keeps a no visible change report as a private judgment without hiding pages the host detected', async () => {
   enableScreenProposals();
@@ -2985,17 +2991,18 @@ it('keeps a no visible change report as a private judgment without hiding pages 
   expect(omitted).not.toHaveProperty('noVisibleChange');
   expect(omitted).not.toHaveProperty('uncapturedProposals');
 
-  // A server file is no screen file to the host, so the suggested path stays visible as unchecked.
+  // A server file is no screen file to the host, but the suggested path makes the run a candidate.
   const server = await reportedRun(
     s,
     { 'worker.py': 'served' },
     { screens: [{ route: '/orders', focus: 'Team', reason: 'New label', files: ['worker.py'] }] },
   );
-  expect((await captureEnded(s, server, 'skipped')).autoCapture).toMatchObject({
-    skipCode: 'no_visual_changes',
+  const suggested = (await captureEnded(s, server, 'skipped')).autoCapture;
+  expect(suggested).toMatchObject({
     screenReport: 'present',
-    uncapturedProposals: { runId: server, routes: ['/orders'] },
+    offer: { runId: server, screens: [{ route: '/orders', files: ['worker.py'] }] },
   });
+  expect(suggested).not.toHaveProperty('uncapturedProposals');
   expect(JSON.stringify(await s.recordedProof(server))).not.toContain('/orders');
 
   // The host found a changed page, so the agent's word changes neither the offer nor its coverage.
@@ -3017,6 +3024,212 @@ it('keeps a no visible change report as a private judgment without hiding pages 
   await s.reopen();
   for (const run of [backend, page])
     expect((await s.bundle(run)).autoCapture).toMatchObject({ noVisibleChange });
+});
+
+it('does not photograph unrendered server templates or start an invalid suggestion', async () => {
+  const s = await setup({ 'templates/orders.html': '<h1>{{ title }}</h1>', 'app.py': 'pass' });
+  const run = await s.finishRun({ 'templates/orders.html': '<h2>{{ title }}</h2>' });
+  const raw = await captureEnded(s, run, 'skipped');
+  expect(raw.autoCapture?.skipCode).toBe('template_source');
+  expect(raw.autoCapture?.offer).toBeUndefined();
+  const replaced = await s.finishRun({ 'templates/orders.html': '<h2>Orders</h2>' });
+  const prior = await captureEnded(s, replaced, 'skipped');
+  expect(prior.autoCapture?.skipCode).toBe('template_source');
+  const invalid = await declaredRun(s, { 'app.py': 'print(1)' }, [openCoupon], {
+    command: 'python3 app.py && echo extra',
+  });
+  const result = await captureEnded(s, invalid, 'skipped');
+  expect(result.autoCapture?.skipCode).toBe('unsupported_launch');
+  expect(result.autoCapture?.offer).toBeUndefined();
+  expect(result.autoCapture?.uncapturedProposals).toEqual({
+    runId: invalid,
+    routes: ['/index.html'],
+  });
+  expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toEqual([]);
+});
+
+it('keeps the approved package preview when a screen report suggests the same start command', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(previewFiles, true, undefined, channel);
+  state.colors.push(255, 0, 64, 0, 255);
+  const first = await s.finishRun({ 'Page.tsx': 'first' });
+  await approveCapture(s, first);
+  await captureEnded(s, first);
+  const next = await declaredRun(
+    s,
+    { 'Page.tsx': 'next' },
+    [{ ...openCoupon, route: '/orders', files: ['Page.tsx'] }],
+    { command: 'node app.cjs' },
+  );
+  const result = await captureEnded(s, next);
+  expect(result.captures[0]?.route).toBe('/orders');
+  expect(result.autoCapture?.offer).toBeUndefined();
+});
+
+it('does not serve a proposed server template through an unrelated static entry point', async () => {
+  const s = await setup({ 'index.html': 'Home', 'templates/cart.html': '<h1>{{title}}</h1>' });
+  const next = await declaredRun(
+    s,
+    { 'index.html': 'New home', 'templates/cart.html': '<h1>{{cart}}</h1>' },
+    [{ ...openCoupon, route: '/templates/cart.html', files: ['templates/cart.html'] }],
+  );
+  const result = await captureEnded(s, next, 'skipped');
+  expect(result.autoCapture?.skipCode).toBe('template_source');
+  expect(result.autoCapture?.offer).toBeUndefined();
+});
+
+it('reopens a saved static screen when only its script changes', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    { 'index.html': '<script src="copy.js"></script>', 'copy.js': 'const label="First"' },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(0, 255, 64, 0, 255);
+  const first = await declaredRun(s, { 'copy.js': 'const label="Second"' }, [
+    { ...openCoupon, files: ['copy.js'] },
+  ]);
+  await approveCapture(s, first);
+  await captureEnded(s, first);
+  const again = await s.finishRun({ 'copy.js': 'const label="Third"' });
+  const result = await captureEnded(s, again);
+  expect(result.autoCapture?.routeSource).toBe('saved_method');
+  expect(result.captures[0]?.screen?.actions).toEqual(openCoupon.actions);
+  expect(result.captures[0]?.route).toBe('/index.html');
+});
+
+it('shows the path of a server template excluded from an otherwise usable static proposal', async () => {
+  const s = await setup({ 'index.html': 'Home', 'templates/cart.html': '<h1>{{title}}</h1>' });
+  const next = await declaredRun(s, { 'index.html': 'New home' }, [
+    openCoupon,
+    { ...openCoupon, route: '/templates/cart.html', files: [] },
+  ]);
+  const result = await captureEnded(s, next, 'skipped');
+  expect(result.autoCapture?.offer?.screens?.map(({ route }) => route)).toEqual(['/index.html']);
+  expect(result.autoCapture?.unselectedScreens).toContain('/templates/cart.html');
+});
+
+browserTest(
+  'approves a suggested installer only on disposable trees and rechecks dependency changes',
+  async () => {
+    const launch = {
+      command: 'node app.js',
+      cwd: 'web',
+      installCommand: 'node install.cjs',
+      dependencyFiles: ['web/deps.lock', 'web/install.cjs'],
+    };
+    const page = (text: string) => `
+    const fs=require('fs');
+    if(!fs.existsSync(require('path').join(require('os').homedir(), 'installed'))) process.exit(2);
+    require('http').createServer((request,response)=>{
+      response.setHeader('content-type','text/html');
+      response.end(request.url==='/orders'?'<h1>Orders</h1><p>${text}</p>':'Home');
+    }).listen(+process.env.PORT,process.env.HOST)`;
+    const s = await setup({
+      'web/app.js': page('Old code'),
+      'web/deps.lock': 'one',
+      'web/install.cjs': `const fs=require('fs');
+      fs.writeFileSync(require('path').join(require('os').homedir(), 'installed'),fs.readFileSync('deps.lock'))`,
+    });
+    const screen = {
+      route: '/orders',
+      focus: 'Discount',
+      reason: 'Updated orders',
+      ready: { text: 'Orders' },
+      files: ['web/app.js'],
+    };
+    const first = await declaredRun(s, { 'web/app.js': page('New code') }, [screen], launch);
+    const pending = await captureEnded(s, first, 'skipped');
+    const offer = pending.autoCapture?.offer;
+    expect(offer?.recipe).toMatchObject({
+      source: 'suggested',
+      command: launch.command,
+      cwd: 'web',
+      installCommand: launch.installCommand,
+      installCwd: 'web',
+      installMayRunCode: true,
+      installMayUseNetwork: true,
+    });
+    expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toEqual([]);
+    await approveCapture(s, first, 0, true);
+    const observed = await captureEnded(s, first);
+    expect(observed.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    expect(observed.captures[0]?.route).toBe('/orders');
+    expect(JSON.stringify(publicProof(await s.ws.proofBrief(s.sessionId)))).not.toContain(
+      'install.cjs',
+    );
+    expect(readFileSync(join(s.original, 'web/app.js'), 'utf8')).toBe(page('Old code'));
+    expect(readFileSync(join(s.copy!, 'web/app.js'), 'utf8')).toBe(page('New code'));
+    await s.reopen();
+    const next = await declaredRun(s, { 'web/app.js': page('More details') }, [screen]);
+    expect((await captureEnded(s, next)).captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    const changed = await declaredRun(s, { 'web/deps.lock': 'two', 'web/app.js': page('Bonus') }, [
+      screen,
+    ]);
+    const review = await captureEnded(s, changed, 'skipped');
+    expect(review.autoCapture?.offer?.scopeHash).not.toBe(offer?.scopeHash);
+    expect(review.autoCapture?.offer?.changedReasons).toContain('dependencies_changed');
+    expect(s.db.prepare('SELECT * FROM proof_auto_attempts WHERE run_id=?').all(changed)).toEqual(
+      [],
+    );
+  },
+);
+
+it('stops using a broken saved launch and asks before starting a different service', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    { ...previewFiles, 'orders.cjs': previewFiles['app.cjs'] },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(16, 240);
+  const first = await declaredRun(
+    s,
+    { 'Page.tsx': 'first' },
+    [{ ...openCoupon, route: '/orders', files: ['Page.tsx'] }],
+    { command: 'node orders.cjs' },
+  );
+  await approveCapture(s, first);
+  await captureEnded(s, first);
+  const next = await s.finishRun({ 'Page.tsx': 'second', 'orders.cjs': 'process.exit(1)' });
+  const offer = (await captureEnded(s, next, 'skipped')).autoCapture?.offer;
+  expect(offer?.previousRecipe?.command).toBe('node orders.cjs');
+  expect(offer?.recipe.command).toBe('node app.cjs');
+  expect(offer?.changedReasons).toContain('command_changed');
+  expect(
+    s.db.prepare('SELECT state,failure_stage FROM proof_auto_attempts WHERE run_id=?').all(next),
+  ).toEqual([{ state: 'failed', failure_stage: 'start' }]);
+  expect(state.captures).toHaveLength(2);
+});
+
+it('turns a service preview into an approval candidate for a server-only edit', async () => {
+  const s = await setup({ 'app.py': 'print("first")' });
+  const screen = {
+    route: '/orders',
+    actions: [{ kind: 'click', role: 'DisclosureTriangle', name: 'Orders menu' }],
+    focus: 'Order information',
+    reason: 'Observed during the edit',
+    files: [],
+  };
+  const run = await s.ended(
+    await s.start(() => {
+      writeFileSync(join(s.copy!, 'app.py'), 'print("next")');
+      s.db
+        .prepare(`INSERT INTO proof_run_preview_methods(run_id,session_id,method_json,recorded_at)
+      SELECT id,session_id,?,? FROM runs WHERE session_id=?`)
+        .run(JSON.stringify({ screen, launch: { command: 'python3 app.py' } }), stamp, s.sessionId);
+    }),
+  );
+  const proposed = (await captureEnded(s, run, 'skipped')).autoCapture?.offer;
+  expect(proposed).toMatchObject({
+    routeSource: 'agent_navigation',
+    route: '/orders',
+    recipe: { source: 'suggested', command: 'python3 app.py', cwd: '.', installCommand: null },
+    screens: [{ actions: screen.actions }],
+  });
+  expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toEqual([]);
 });
 
 function captureModel() {
@@ -3079,6 +3292,83 @@ it('binds a screen sharing decision to the approved scope without granting a new
   expect(state.captures).toHaveLength(2);
 });
 
+function chooseDialogSteps(
+  ...names: string[]
+): Parameters<ReturnType<typeof fakeOpenAI>['setResponses']>[0] {
+  return names.map((name, index) => (context) => {
+    const content = context.messages.find((message) => message.role === 'user')?.content;
+    if (typeof content !== 'string') throw new Error('expected a text-only observation');
+    const elements: { id: number; name: string }[] = JSON.parse(content).view.elements;
+    const id = elements.find((item) => item.name === name)?.id;
+    return fauxAssistantMessage(
+      JSON.stringify(
+        index === names.length - 1
+          ? { kind: 'capture', id, focus: 'Updated code', reason: 'Dialog' }
+          : { kind: 'click', id },
+      ),
+    );
+  });
+}
+
+browserTest('reuses a dialog discovered after a rule-based capture showed no change', async () => {
+  const model = captureModel();
+  const page = (text: string) =>
+    `<button onclick="document.querySelector('dialog').showModal()">Promo</button><dialog aria-label="Discount"><p>${text}</p></dialog>`;
+  const s = await setup({ 'index.html': page('Before') }, true, undefined, undefined, model);
+  const edit = (text: string) => () => {
+    writeFileSync(join(s.copy!, 'index.html'), page(text));
+    return fauxAssistantMessage('Changed the discount inside the dialog.');
+  };
+  model.setResponses([edit('First'), ...chooseDialogSteps('Promo', 'Discount')]);
+  const first = await s.ended(await s.start(() => {}));
+  await approveCapture(s, first, 0, true);
+  const result = await captureEnded(s, first);
+  expect(result.autoCapture).toMatchObject({ routeSource: 'agent_retry', screenCalls: 2 });
+  expect(result.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+  model.setResponses([edit('Second')]);
+  const next = await captureEnded(s, await s.ended(await s.start(() => {})));
+  expect(next.autoCapture?.routeSource).toBe('saved_method');
+  expect(next.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+  expect(model.seen.hostRequests).toHaveLength(2);
+});
+
+browserTest(
+  'replaces a failed saved action and replays the correction after restart without more calls',
+  async () => {
+    const model = captureModel();
+    const page = (text: string, old = false) => {
+      const button = (name: string) =>
+        `<button onclick="document.querySelector('dialog').showModal()">${name}</button>`;
+      return `${old ? button('Coupon') : ''}${button('Promo')}<dialog aria-label="Discount"><h1>Discount</h1><p>${text}</p></dialog>`;
+    };
+    const s = await setup(
+      { 'index.html': page('Before', true) },
+      true,
+      undefined,
+      undefined,
+      model,
+    );
+    const first = await changedCoupon(s, model, page('First', true));
+    await approveCapture(s, first, 0, true);
+    expect((await captureEnded(s, first)).captures[0]?.screen?.actions).toEqual(openCoupon.actions);
+    const edit = (text: string) => () => {
+      writeFileSync(join(s.copy!, 'index.html'), page(text));
+      return fauxAssistantMessage('Updated the code inside the discount dialog.');
+    };
+    model.setResponses([edit('Second'), ...chooseDialogSteps('Promo', 'Discount')]);
+    const next = await captureEnded(s, await s.ended(await s.start(() => {})));
+    expect(next.autoCapture).toMatchObject({ routeSource: 'agent_retry', screenCalls: 2 });
+    expect(next.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    await s.reopen();
+    model.setResponses([edit('Third')]);
+    const last = await captureEnded(s, await s.ended(await s.start(() => {})));
+    expect(last.autoCapture?.routeSource).toBe('saved_method');
+    expect(last.captures[0]?.screen?.actions?.map((action) => action.name)).toEqual(['Promo']);
+    expect(last.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    expect(model.seen.hostRequests).toHaveLength(2);
+  },
+);
+
 browserTest(
   'uses a single guided search to replay a menu and dialog from scratch on both trees and sizes',
   async () => {
@@ -3087,21 +3377,7 @@ browserTest(
       `<details><summary>Orders</summary><button onclick="document.querySelector('dialog').showModal()">Apply discount</button></details><dialog aria-label="Coupon details"><h1>${label}</h1></dialog>`;
     const s = await setup({ 'index.html': page('Old code') }, true, undefined, undefined, model);
     const run = await changedCoupon(s, model, page('New code'));
-    model.setResponses(
-      ['Orders', 'Apply discount', 'Coupon details'].map((name) => (context) => {
-        const content = context.messages.find((message) => message.role === 'user')?.content;
-        if (typeof content !== 'string') throw new Error('expected a text-only observation');
-        const elements: { id: number; name: string }[] = JSON.parse(content).view.elements;
-        const id = elements.find((e) => e.name === name)?.id;
-        return fauxAssistantMessage(
-          JSON.stringify(
-            name === 'Coupon details'
-              ? { kind: 'capture', id, focus: 'New code', reason: 'Coupon details' }
-              : { kind: 'click', id },
-          ),
-        );
-      }),
-    );
+    model.setResponses(chooseDialogSteps('Orders', 'Apply discount', 'Coupon details'));
     await approveCapture(s, run, 0, true);
     const result = await captureEnded(s, run);
     expect(result.autoCapture).toMatchObject({ routeSource: 'agent_retry', screenCalls: 3 });
@@ -3289,6 +3565,17 @@ browserTest(
     expect(
       s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE run_id=?').pluck().get(run),
     ).toBe(2);
+    const revised = await s.finishRun({
+      'index.html': '<button onclick="this.textContent=&#39;Discount code&#39;">Coupon</button>',
+    });
+    const replay = await captureEnded(s, revised);
+    expect(replay.captures).toContainEqual(
+      expect.objectContaining({
+        routeSource: 'saved_method',
+        screen: expect.objectContaining({ actions: openCoupon.actions }),
+        pixelDiffRatio: expect.any(Number),
+      }),
+    );
   },
 );
 

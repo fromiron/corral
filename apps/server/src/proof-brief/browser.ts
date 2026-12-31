@@ -24,6 +24,7 @@ import { ownedConnection, proxyHttp } from '../preview/proxy.ts';
 import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
+import { suggestedStart } from '../repo-config/auto-capture.ts';
 import { matchesLogin } from './auth-state.ts';
 import {
   canGuide,
@@ -32,6 +33,7 @@ import {
   ScreenSession,
   sameScreenPath,
 } from './browser-screen.ts';
+import { suggestedEnvironment } from './capture-preparation.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
 import type { ScreenGuide } from './screen-guide.ts';
@@ -121,6 +123,7 @@ export function browserKind(path: string): BrowserIdentity['kind'] {
   return /chromium/i.test(path) ? 'chromium' : 'chrome';
 }
 export type AutomaticBrowser = {
+  suggested?: boolean;
   screens?: ScreenProposal[];
   guide?: ScreenGuide;
   guidedReplay?: boolean;
@@ -411,14 +414,20 @@ export function browserCapture(
       const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
       if (cwd !== directory && !cwd.startsWith(directory + sep))
         throw new CaptureFailure('fixture_mismatch');
-      const shell = await resolveShellCommand(service.command, service.shellId);
-      const serviceEnv: NodeJS.ProcessEnv = { ...env, HOST: '127.0.0.1', PORT: String(port) };
+      const shell = automatic?.suggested
+        ? suggestedStart(service.command, port)
+        : await resolveShellCommand(service.command, service.shellId);
+      const serviceEnv: NodeJS.ProcessEnv = {
+        ...(automatic?.suggested ? suggestedEnvironment(home) : env),
+        HOST: '127.0.0.1',
+        PORT: String(port),
+      };
       if (scenario.preparation)
         serviceEnv.PATH = [
           dirname(process.execPath),
           join(cwd, 'node_modules', '.bin'),
           join(directory, 'node_modules', '.bin'),
-          env.PATH,
+          serviceEnv.PATH,
         ]
           .filter(Boolean)
           .join(delimiter);

@@ -123,6 +123,7 @@ export const RouteDiscoverySourceSchema = z.enum([
   'component_import',
   'recent_capture',
   'saved_route',
+  'saved_method',
   'home_fallback',
   'configured',
 ]);
@@ -164,14 +165,19 @@ export const AutoCaptureChangeReasonSchema = z.enum([
   'command_changed',
   'cwd_changed',
   'install_changed',
+  'dependencies_changed',
   'project_folder_changed',
 ]);
 export type AutoCaptureChangeReason = z.infer<typeof AutoCaptureChangeReasonSchema>;
 export const AutoCaptureRecipeSummarySchema = z.strictObject({
-  source: ProofCaptureCandidate.shape.source.optional(),
+  source: z.union([ProofCaptureCandidate.shape.source, z.literal('suggested')]).optional(),
   command: ProofCaptureCandidate.shape.command,
   cwd: ProofCaptureCandidate.shape.cwd.unwrap(),
   installCommand: ProofCaptureCandidate.shape.command.nullish(),
+  installCwd: ProofCaptureCandidate.shape.cwd,
+  installMayRunCode: z.boolean().optional(),
+  installMayUseNetwork: z.boolean().optional(),
+  dependencyFiles: z.array(ResourcePath).max(256).optional(),
   preparation: ProofCaptureCandidate.shape.preparation.nullable(),
 });
 export type AutoCaptureRecipeSummary = z.infer<typeof AutoCaptureRecipeSummarySchema>;
@@ -240,6 +246,8 @@ export const ProofBriefAutoCaptureSchema = z
         'unsupported_manager_npm',
         'unsupported_manager_pnpm',
         'no_preview_candidate',
+        'unsupported_launch',
+        'template_source',
         'external_review',
         'independent_review',
         'direct_mode',

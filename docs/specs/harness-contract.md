@@ -97,13 +97,15 @@
 
 [자동 화면 캡처](features/proof-brief.md#자동-캡처)를 시작할 권한은 [프로젝트별 승인](workbench.md#누가-실행을-시작했는가)으로 확인한다. 실제 명령과 입력이 계획과 일치하는지는 각 tree의 전체 실행 `digest`로 따로 확인한다.
 
-[캡처용 의존성 준비](../../apps/server/src/proof-brief/capture-preparation.ts)는 tree마다 별도 임시 사본과 전용 HOME을 쓴다. 두 방식 모두 `--ignore-scripts`를 적용하고 쓰기 가능한 캐시를 공유하지 않는다.
+[캡처용 의존성 준비](../../apps/server/src/proof-brief/capture-preparation.ts)는 tree마다 별도 임시 사본과 전용 HOME을 쓴다. 쓰기 가능한 캐시를 공유하지 않는다. 다음 두 고정 설치 방식에는 `--ignore-scripts`를 적용한다.
 
 - `pnpm_frozen`은 [등록 검사](#등록-검사와-회귀-근거)와 같은 네이티브 pnpm 12와 고정 설치 명령을 쓰며 사본마다 전용 pnpm 저장소를 만든다.
 - `npm_ci`는 호스트의 `npm` 실행 파일이 저장소 밖에 있는지 확인하고 사본 루트에서 `npm ci --ignore-scripts`를 실행한다. `.npmrc`는 주석·빈 줄과 허용된 안전 불리언 키(`legacy-peer-deps`, `strict-peer-deps`, `install-links`와 공통 불리언 키)만 통과시키며, 인증 정보·레지스트리·실행 셸·캐시 경로 등 그 밖의 설정은 모두 거절한다. 패키지 선언과 잠금 파일에서도 저장소 밖을 가리키는 경로, Git 의존성, 인증 정보나 쿼리가 있는 URL을 거절한다.
   `NPM_CONFIG_CACHE`는 전용 캐시를, `NPM_CONFIG_USERCONFIG`와 `NPM_CONFIG_GLOBALCONFIG`는 빈 설정 파일을 가리킨다. 호스트의 사용자·전역 설정과 캐시를 읽거나 갱신하지 않는다.
 
-호스트는 설치와 서비스 프로세스 및 자식 그룹의 종료를 확인하고 임시 사본, 전용 HOME과 pnpm 저장소 또는 npm 캐시를 지운다. 정리까지 확인해야 브리프에 결과를 공개한다. 확인하지 못하면 `cleanup_unconfirmed`로 기록한다.
+[따로 승인한 설치 명령](features/proof-brief.md#캡처용-의존성-준비)은 일회용 사본의 지정 폴더에서 셸을 거치지 않고 실행한다. 호스트는 설치 전후에 고정한 tree, 추적 파일과 의존성 입력을 대조한다. 별도로 지정한 의존성 파일, 설치 명령이 가리키는 파일, 실행 폴더에서 인식한 선언·잠금 파일과 패키지 설정을 확인한다. pip는 참조하는 로컬 requirements와 constraints 파일도 확인하며 설치 위치를 전용 HOME 아래로 지정한다. 임의의 설치 코드가 읽는 모든 파일이나 외부 자원을 추적할 수는 없다.
+
+호스트는 설치와 서비스 프로세스 및 자식 그룹의 종료를 확인하고 임시 사본과 전용 HOME, 캐시를 지운다. 정리까지 확인해야 브리프에 결과를 공개한다. 확인하지 못하면 `cleanup_unconfirmed`로 기록한다.
 
 ## Invariants & Rejected Alternatives
 

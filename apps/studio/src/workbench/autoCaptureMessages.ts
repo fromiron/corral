@@ -36,9 +36,12 @@ const en = {
   anonymous: 'Anonymous',
   signedIn: 'Signed in',
   explain:
-    'Corral installs both versions in temporary folders and runs them on this computer. If you allow automatic capture, code an agent changes in this project will also run automatically.',
+    'If you approve, Corral will install dependencies and run both versions of the app in temporary folders on this computer.',
   runOnly:
-    'Corral runs both versions from temporary folders on this computer. If you allow automatic capture, code an agent changes in this project will also run automatically.',
+    'If you approve, Corral will run both versions of the app in temporary folders on this computer.',
+  automatic:
+    'For future captures in this project, Corral will automatically run the app with the agent’s changes.',
+  suggested: 'Launch method suggested by the agent',
   staticFiles:
     'Corral serves the pinned static HTML files directly without running repository commands. Page scripts still run in an isolated browser.',
   staticAutomatic:
@@ -56,11 +59,14 @@ const en = {
   proposed: 'Screens and actions for automatic capture',
   guidedSearch: 'Guided screen search',
   guidanceData:
-    'If an action fails or the captures are identical, Corral can ask the same model used for this run to find the screen. Only then may it send the page’s visible text and element names, plus a screenshot if the model accepts images.',
+    'If an action fails or the captures are identical, guided search can send the same model the page’s visible text and element names, plus a screenshot if the model accepts images.',
   guidanceLimits:
-    'Pi can make up to 6 extra calls in total per run. The search lasts up to 90 seconds, with up to 8 actions per screen. Extra charges may apply.',
-  mayRetry: 'With this off, Pi can still make one extra text-only request to choose screens.',
-  external: 'Corral won’t call a substitute model for external agents.',
+    'With guided search on, Pi can make up to 6 extra calls in total per run. The search lasts up to 90 seconds, with up to 8 actions per screen. Extra charges may apply.',
+  mayRetry:
+    'With guided search off, Pi can make up to 1 extra call per run for a text-only retry to choose screens.',
+  external: 'Automatic capture uses 0 extra model calls for external agents.',
+  noRetry:
+    '0 extra model calls for this capture. Corral won’t call a substitute model for external agents.',
   guidanceNotice: 'New option for automatic capture',
   guidanceOff:
     'Guided screen search is off for this project. You can change it later in project settings.',
@@ -119,6 +125,7 @@ const en = {
     agent_retry: 'Screen chosen again by the agent',
     direct_file: 'Found from changed file',
     agent_navigation: 'Opened in preview during this run',
+    saved_method: 'Reusing actions from a previous capture',
     component_import: 'Page importing changed component',
     saved_route: 'Saved route from earlier choice',
     recent_capture: 'Route from a recent capture',
@@ -131,12 +138,24 @@ const en = {
   command_changed: 'start command',
   cwd_changed: 'working directory',
   install_changed: 'install method',
+  dependencies_changed: 'dependency files',
   project_folder_changed: 'project folder',
   details: 'Commands and working directory',
+  current: 'New settings',
   previous: 'Previously approved',
   command: 'Start command',
   cwd: 'Working directory',
   install: 'Install command',
+  installCwd: 'Install directory',
+  installEffects: 'During installation',
+  mayRunCode: 'The installer may run package code.',
+  noCode: 'The installer won’t run package code.',
+  mayUseNetwork: 'It may use the network.',
+  noNetwork: 'It won’t use the network.',
+  dependencyFiles: 'Dependency file paths (some files may be missing)',
+  morePaths: '{count, plural, one {# more path} other {# more paths}}',
+  unspecified: 'Not specified',
+  reapproval: 'The new preview needs your approval',
   none: 'No install step',
   npmRefused: {
     runtime_unavailable:
@@ -209,6 +228,9 @@ const en = {
     unsupported_manager_npm:
       'Corral couldn’t prepare dependencies automatically. Check for npm on this computer. Both versions must track package-lock.json or npm-shrinkwrap.json at the project root.',
     no_preview_candidate: 'No compatible preview was found',
+    unsupported_launch: 'Corral couldn’t use the suggested start command for automatic capture.',
+    template_source:
+      'Corral couldn’t find a way to start the app that renders this server template.',
     external_review: 'Automatic capture is unavailable for external reviews',
     independent_review: 'Automatic capture is unavailable for independent reviews',
     direct_mode: 'Automatic capture requires a worktree',
@@ -216,7 +238,7 @@ const en = {
     disabled: 'Automatic capture is off',
     not_approved: 'Automatic capture has not been approved',
     no_visual_changes:
-      'No screens were captured for this change. Corral did not recognize a screen file among the changes.',
+      'No screens were captured for this change. No changed files were identified as screen files.',
     capacity_exceeded: 'The capture queue was full',
     app_closed: 'Capture stopped because the app closed.',
     other: 'Automatic capture was skipped',
@@ -231,10 +253,10 @@ const ko: typeof en = {
   mobile: '모바일',
   anonymous: '익명',
   signedIn: '로그인 상태',
-  explain:
-    '두 버전을 임시 폴더에 설치하고 이 컴퓨터에서 실행합니다. 허용하면 이후 이 프로젝트에서 에이전트가 바꾼 코드도 자동으로 실행됩니다.',
-  runOnly:
-    '두 버전을 이 컴퓨터의 임시 폴더에서 실행합니다. 허용하면 이후 이 프로젝트에서 에이전트가 바꾼 코드도 자동으로 실행됩니다.',
+  explain: '허용하면 이 컴퓨터의 임시 폴더에 두 버전의 의존성을 설치하고 앱을 실행합니다.',
+  runOnly: '허용하면 이 컴퓨터의 임시 폴더에서 두 버전의 앱을 실행합니다.',
+  automatic: '이후 이 프로젝트를 캡처할 때도 에이전트가 수정한 앱을 자동으로 실행합니다.',
+  suggested: '에이전트가 제안한 실행 방법',
   staticFiles:
     '저장소 명령을 실행하지 않고 고정된 정적 HTML 파일을 직접 제공합니다. 페이지 안의 스크립트는 격리된 브라우저에서 실행됩니다.',
   staticAutomatic: '자동 캡처를 허용하면 이후 에이전트가 수정한 스크립트도 자동으로 실행됩니다.',
@@ -249,11 +271,13 @@ const ko: typeof en = {
   proposed: '자동 캡처할 화면과 동작',
   guidedSearch: '모델로 화면 다시 찾기',
   guidanceData:
-    '동작에 실패하거나 두 캡처가 같을 때만 화면에 보이는 글과 요소 이름을 이번 실행에 쓴 모델에 보낼 수 있습니다. 이미지 입력을 지원하는 모델에는 스크린샷도 보낼 수 있습니다.',
+    '이 기능을 켜면 동작에 실패하거나 두 캡처가 같을 때만 이번 실행에 쓴 모델에 화면에 보이는 글과 요소 이름을 보낼 수 있습니다. 이미지 입력을 지원하면 스크린샷도 보낼 수 있습니다.',
   guidanceLimits:
-    'Pi는 실행당 모델을 총 6번까지 더 호출할 수 있습니다. 최대 90초 동안 화면을 찾고 화면마다 최대 8번 조작합니다. 추가 비용이 들 수 있습니다.',
-  mayRetry: '꺼 두어도 Pi는 화면을 다시 고르려고 텍스트만 보내 모델을 1번 더 부를 수 있습니다.',
-  external: '외부 에이전트를 쓸 때는 다른 모델을 대신 호출하지 않습니다.',
+    '켜면 Pi는 실행당 모델을 총 6번까지 더 호출할 수 있습니다. 최대 90초 동안 화면을 찾고 화면마다 최대 8번 조작합니다. 추가 비용이 들 수 있습니다.',
+  mayRetry:
+    '꺼 두어도 Pi는 화면을 다시 고르려고 텍스트만 보내 실행당 모델을 1번 더 부를 수 있습니다.',
+  external: '외부 에이전트 사용 시 모델 추가 호출은 0회입니다.',
+  noRetry: '이번 캡처의 모델 추가 호출 0회. 외부 에이전트 대신 다른 모델을 호출하지 않습니다.',
   guidanceNotice: '자동 캡처에 새 옵션이 생겼습니다',
   guidanceOff:
     '이 프로젝트에서는 ‘모델로 화면 다시 찾기’가 꺼져 있습니다. 나중에 프로젝트 설정에서 바꿀 수 있습니다.',
@@ -311,7 +335,8 @@ const ko: typeof en = {
     agent_proposal: '에이전트가 고른 화면',
     agent_retry: '에이전트가 다시 고른 화면',
     direct_file: '바뀐 파일에서 찾음',
-    agent_navigation: '실행 중 연 미리보기 경로',
+    agent_navigation: '이번 실행 중 연 미리보기 경로',
+    saved_method: '이전 촬영의 동작을 다시 사용',
     component_import: '바뀐 컴포넌트를 쓰는 화면',
     saved_route: '이전에 지정한 경로',
     recent_capture: '최근에 촬영한 경로',
@@ -324,12 +349,24 @@ const ko: typeof en = {
   command_changed: '시작 명령',
   cwd_changed: '작업 폴더',
   install_changed: '설치 방법',
+  dependencies_changed: '의존성 파일',
   project_folder_changed: '프로젝트 폴더',
   details: '명령과 작업 폴더 확인',
+  current: '새 설정',
   previous: '이전에 허용한 설정',
   command: '시작 명령',
   cwd: '작업 폴더',
   install: '설치 명령',
+  installCwd: '설치 폴더',
+  installEffects: '설치 중 동작',
+  mayRunCode: '패키지 코드를 실행할 수 있습니다.',
+  noCode: '패키지 코드를 실행하지 않습니다.',
+  mayUseNetwork: '네트워크를 사용할 수 있습니다.',
+  noNetwork: '네트워크를 사용하지 않습니다.',
+  dependencyFiles: '의존성 파일 경로(일부 파일은 없을 수 있음)',
+  morePaths: '경로 {count, number}개 더 보기',
+  unspecified: '지정되지 않음',
+  reapproval: '새 미리보기를 다시 허용해야 합니다',
   none: '설치 단계 없음',
   npmRefused: {
     runtime_unavailable:
@@ -402,14 +439,15 @@ const ko: typeof en = {
     unsupported_manager_npm:
       '의존성을 자동으로 준비하지 못했습니다. 이 컴퓨터의 npm 설치 여부를 확인하세요. 변경 전후 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
     no_preview_candidate: '실행할 수 있는 미리보기를 찾지 못했습니다',
+    unsupported_launch: '에이전트가 제안한 시작 명령을 자동 캡처에 사용할 수 없습니다.',
+    template_source: '이 서버 템플릿을 화면에 표시할 앱의 실행 방법을 찾지 못했습니다.',
     external_review: '외부 검토에서는 자동으로 캡처하지 않습니다',
     independent_review: '독립 검토에서는 자동으로 캡처하지 않습니다',
     direct_mode: '자동 캡처에는 워크트리가 필요합니다',
     superseded: '더 최근의 변경이 있어 이번 캡처를 건너뛰었습니다',
     disabled: '자동 캡처가 꺼져 있습니다',
     not_approved: '자동 캡처를 허용하지 않았습니다',
-    no_visual_changes:
-      '이번 변경에서 촬영한 화면이 없습니다. 바뀐 파일 중에서 화면 파일을 찾지 못했습니다.',
+    no_visual_changes: '이번 변경에서 촬영한 화면이 없습니다. 화면 파일로 확인된 변경이 없습니다.',
     capacity_exceeded: '대기 중인 캡처가 많아 이번 캡처를 건너뛰었습니다',
     app_closed: '앱을 종료해 촬영을 멈췄습니다.',
     other: '자동 캡처를 건너뛰었습니다',

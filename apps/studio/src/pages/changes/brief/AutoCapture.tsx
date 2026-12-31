@@ -29,13 +29,17 @@ type Screens = ReturnType<typeof visualFocus>;
 type Action = 'approve' | 'decline' | 'once' | 'retry' | 'guidance';
 const storyExample = '/iframe.html?id=button--primary';
 
+function canCompareOnce(offer: AutoCaptureOffer, needsRoutePrompt?: boolean) {
+  return !needsRoutePrompt && offer.recipe.source !== 'suggested';
+}
+
 async function prepareCaptureOnce(
   client: Client,
   brief: ProofBriefView,
   offer: AutoCaptureOffer,
   runId?: string,
 ) {
-  if (brief.autoCapture?.needsRoutePrompt) return;
+  if (!canCompareOnce(offer, brief.autoCapture?.needsRoutePrompt)) return;
   const options = await client.proofCaptureOptions(brief.sessionId, undefined, runId);
   const candidate = options.candidates.find((candidate) => candidate.id === offer.candidateId);
   if (
@@ -109,6 +113,7 @@ export function AutoCaptureNotice({
   const { workspaces } = useServices();
   const { autoCapture: auto, sessionId } = brief;
   const offer = auto?.offer;
+  const manual = offer && canCompareOnce(offer, auto.needsRoutePrompt);
   const [busy, setBusy] = useState<Action>();
   const [error, setError] = useState('');
   const [route, setRoute] = useState<string>();
@@ -309,7 +314,7 @@ export function AutoCaptureNotice({
           >
             <X aria-hidden />
           </Button>
-          {offer.screens?.length && !auto.needsRoutePrompt ? (
+          {offer.screens?.length && manual ? (
             <p id={manualHint} className="m-0 text-caption text-muted-foreground wrap-anywhere">
               {t('manualOnce', { route: offer.route })}
             </p>
@@ -322,7 +327,7 @@ export function AutoCaptureNotice({
             needsRoutePrompt={!!auto.needsRoutePrompt}
             onApprove={(guidedScreens) => void submit('approve', guidedScreens)}
           >
-            {auto.needsRoutePrompt ? null : (
+            {manual ? (
               <Button
                 variant="secondary"
                 size="row"
@@ -334,7 +339,7 @@ export function AutoCaptureNotice({
               >
                 {t('once')}
               </Button>
-            )}
+            ) : null}
           </OfferApproval>
         </section>
       ) : running ? (
@@ -352,7 +357,7 @@ export function AutoCaptureNotice({
           {specifyRoute ? null : retry}
         </div>
       ) : null}
-      {auto && !failedSearch ? <SelectionReason auto={auto} /> : null}
+      {auto && !failedSearch ? <SelectionReason auto={auto} screens={screens} /> : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {path ? (
@@ -477,7 +482,7 @@ export function AutoCaptureNotice({
   );
 }
 
-function SelectionReason({ auto }: { auto: ProofBriefAutoCapture }) {
+function SelectionReason({ auto, screens }: { auto: ProofBriefAutoCapture; screens: Screens }) {
   const t = useCaptureText();
   const { screenCalls, screenFailure, screenReport, screenRetried } = auto;
   const calls =
@@ -485,8 +490,15 @@ function SelectionReason({ auto }: { auto: ProofBriefAutoCapture }) {
       ? t('screenCalls', { count: screenCalls })
       : screenRetried && t('retried');
   const agentSelected = auto.routeSource === 'agent_proposal' || auto.routeSource === 'agent_retry';
+  const replayed =
+    auto.routeSource === 'saved_method' ||
+    (auto.routeSource === 'agent_navigation' &&
+      screens.block.pairs.some(
+        (pair) => !pair.reusedFrom && pair.routeSource === 'agent_navigation' && pair.screen,
+      ));
   const usedRules =
     !agentSelected &&
+    !replayed &&
     !auto.needsRoutePrompt &&
     (auto.status === 'completed' || auto.status === 'failed');
   const reason = screenFailure

@@ -114,6 +114,24 @@ describe('tool authorization and execution', () => {
     };
     const target = { role: 'button', name: 'Filters' };
     const click = { ...target, kind: 'click' };
+    const launch = {
+      command: 'python3 app.py',
+      cwd: 'shop',
+      installCommand: 'pip install -r requirements.txt',
+      dependencyFiles: ['shop/requirements.txt'],
+    };
+    const suggest = (proposal: unknown) =>
+      host.invokeTool({ name: 'show_screens', args: { screens: [screen], launch: proposal } });
+    expect(await suggest(launch)).toMatchObject({ ok: true, result: { accepted: true } });
+    for (const bad of [
+      { ...launch, cwd: '../outside' },
+      { ...launch, command: 'python3 app.py\nother' },
+      { ...launch, dependencyFiles: ['/etc/demo'] },
+      { ...launch, command: 'python3 app.py --token=private' },
+      { ...launch, approved: true },
+      { ...launch, installMayRunCode: false },
+    ])
+      expect(await suggest(bad)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
     expect(
       await submit([
         { ...screen, actions: [click], ready: { text: 'All filters' } },
@@ -184,6 +202,7 @@ describe('tool authorization and execution', () => {
     await waitForProjection(transport, runId, settled);
     expect(JSON.stringify(events)).not.toContain(screen.reason);
     expect(JSON.stringify(events)).not.toContain(noVisibleChange);
+    expect(JSON.stringify(events)).not.toContain(launch.command);
     expect(JSON.stringify(events)).not.toContain('Bearer private');
   });
 
