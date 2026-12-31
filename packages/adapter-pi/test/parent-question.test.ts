@@ -10,6 +10,7 @@ import {
   fauxAssistantMessage,
   fauxToolCall,
   getCurrentTools,
+  type TranscriptContext,
 } from '@earendil-works/pi-ai';
 import { afterEach, expect, it } from 'vitest';
 import { PiAgentAdapter } from '../src/adapter.ts';
@@ -107,6 +108,21 @@ const sdkHost = {
   beginNativeTool: async () => {},
   finishNativeTool: async () => {},
 };
+
+function currentState({ messages }: TranscriptContext) {
+  const state = messages.find(
+    (m) =>
+      m.role === 'user' &&
+      typeof m.content === 'string' &&
+      m.content.startsWith('[Corral current state]\n'),
+  );
+  if (state?.role !== 'user' || typeof state.content !== 'string')
+    throw new Error('Missing Coordinator state');
+  return JSON.parse(state.content.slice(state.content.indexOf('\n') + 1)) as {
+    delegatedTasks?: { taskId: string; status: string; artifactVersionIds: string[] }[];
+    questions: { questionId: string; status: string }[];
+  };
+}
 
 async function investigation(sdk: boolean, respond: FauxResponseStep) {
   const coordinator = new Coordinator({
@@ -213,17 +229,7 @@ it.each([
       if (++answers === 1) return fauxAssistantMessage(draft);
       if (messages.includes('The table has 27 entries.'))
         return fauxAssistantMessage('I verified the count of 27.');
-      const state = context.messages.find(
-        (m) =>
-          m.role === 'user' &&
-          typeof m.content === 'string' &&
-          m.content.startsWith('[Corral current state]\n'),
-      );
-      if (state?.role !== 'user' || typeof state.content !== 'string')
-        throw new Error('Missing Coordinator state');
-      const receipt = JSON.parse(
-        state.content.slice(state.content.indexOf('\n') + 1),
-      ).delegatedTasks;
+      const receipt = currentState(context).delegatedTasks;
       expect(receipt).toEqual([
         {
           taskId: expect.any(String),
@@ -231,7 +237,7 @@ it.each([
           artifactVersionIds: [expect.any(String)],
         },
       ]);
-      return tool('read_artifact', { artifactVersionId: receipt[0].artifactVersionIds[0] });
+      return tool('read_artifact', { artifactVersionId: receipt?.[0]?.artifactVersionIds[0] });
     });
     const waiting = await waitForProjection(
       transport,
@@ -262,6 +268,48 @@ it.each([
     if (!output) throw new Error('Missing final answer');
     expect(await transport.getArtifactText(runId, output)).toBe('I verified the count of 27.');
     expect(Object.values(final.artifactReads).flat()).toHaveLength(1);
+  },
+);
+
+it.each([false, true])(
+  'cancelling a held answer stops the investigation without another model call (SDK=%s)',
+  async (sdk) => {
+    const release = new Gate();
+    const { transport, runId } = await investigation(sdk, async (context, options) => {
+      if (JSON.stringify(context.messages).includes('Another agent delegated a task')) {
+        options?.signal?.addEventListener('abort', () => release.open(), { once: true });
+        await release.wait();
+        return fauxAssistantMessage('Late finding.');
+      }
+      if (!getCurrentTools(context.messages).some((entry) => entry.name === 'spawn_subagents'))
+        return tool('load_tools', { names: ['spawn_subagents'] });
+      if (
+        !context.messages.some((m) => m.role === 'toolResult' && m.toolName === 'spawn_subagents')
+      )
+        return tool('spawn_subagents', { tasks: [{ brief: 'Check the table.' }] });
+      return fauxAssistantMessage('Waiting for the result.');
+    });
+    const waiting = await waitForProjection(transport, runId, (p) =>
+      Object.values(p.executions).some((e) => e.status === 'waiting_children'),
+    );
+    await transport.sendCommand({
+      schemaVersion: '0.1',
+      commandId: 'cancel_wait',
+      runId,
+      type: 'cancel',
+      payload: { scope: { kind: 'run' }, reason: 'Stop.' },
+    });
+    release.open();
+    const final = await waitForProjection(transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(final.status).toBe('cancelled');
+    expect(final.output).toBeNull();
+    expect(Object.values(final.executions).map((e) => e.status)).toEqual([
+      'cancelled',
+      'cancelled',
+    ]);
+    expect(Object.keys(final.modelCalls)).toEqual(Object.keys(waiting.modelCalls));
   },
 );
 
@@ -435,6 +483,10 @@ it.each([
   { sdk: true, mode: 'parallel' },
   { sdk: false, mode: 'items' },
   { sdk: true, mode: 'items' },
+  { sdk: false, mode: 'wait' },
+  { sdk: true, mode: 'wait' },
+  { sdk: false, mode: 'auto' },
+  { sdk: true, mode: 'auto' },
 ] as const)(
   'investigators ask their existing parent and resume through Coordinator (SDK=$sdk, mode=$mode)',
   async ({ sdk, mode }) => {
@@ -473,22 +525,32 @@ it.each([
         const spawned = results('spawn_subagents').at(-1);
         if (!spawned)
           return tool('spawn_subagents', {
-            ...(mode === 'items' ? { mode: 'items' } : {}),
+            ...(mode === 'items' || mode === 'wait' ? { mode } : {}),
             tasks: Array.from({ length: childCount }, (_, index) => ({
               title: `Table ${index + 1}`,
               brief: `Ask then produce table ${index + 1}.`,
             })),
           });
-        const awaited = results('await_tasks');
-        if (!awaited.length) return tool('await_tasks', { taskIds: spawned.taskIds });
+        if (mode === 'auto') {
+          const state = currentState(context);
+          const question = state.questions.find((q) => q.status === 'open');
+          if (question) {
+            parentReplies++;
+            return tool('reply', { questionId: question.questionId, body: 'Use a table.' });
+          }
+          return fauxAssistantMessage(
+            state.delegatedTasks?.length === childCount ? 'Child complete.' : 'Waiting for tables.',
+          );
+        }
+        const result = results('await_tasks').at(-1) ?? spawned;
         const answered = new Set(results('reply').map((answer) => answer.questionId));
-        const pending = awaited.at(-1)?.parentQuestions as { questionId: string }[] | undefined;
+        const pending = result.parentQuestions as { questionId: string }[] | undefined;
         const question = pending?.find((candidate) => !answered.has(candidate.questionId));
         if (question) {
           parentReplies += 1;
           return tool('reply', { questionId: question.questionId, body: 'Use a table.' });
         }
-        const tasks = awaited.at(-1)?.tasks as { status: string }[] | undefined;
+        const tasks = result.tasks as { status: string }[] | undefined;
         if (tasks?.length !== childCount || tasks.some((task) => task.status !== 'completed'))
           return tool('await_tasks', { taskIds: spawned.taskIds });
       }

@@ -22,7 +22,9 @@ export function mainReceiver(projection: RunProjection) {
     return {
       id,
       label: execution.name,
-      interruptible: execution.status === 'active' && !awaitsPerson(execution),
+      interruptible:
+        (execution.status === 'active' || execution.status === 'waiting_children') &&
+        !awaitsPerson(execution),
     };
   }
   return null;

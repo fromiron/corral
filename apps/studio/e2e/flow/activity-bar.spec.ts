@@ -268,7 +268,14 @@ function investigationResponses(children: Promise<void>) {
         return fauxAssistantMessage([fauxToolCall('await_tasks', { taskIds })], {
           stopReason: 'toolUse',
         });
-      if (all.includes('Keep this draft') && !all.includes('delegatedTasks'))
+      const collected = messages.some(
+        (message) =>
+          message.role === 'user' &&
+          typeof message.content === 'string' &&
+          message.content.startsWith('[Corral current state]\n') &&
+          message.content.includes('"delegatedTasks":'),
+      );
+      if (all.includes('Keep this draft') && !collected)
         return fauxAssistantMessage('I will keep the draft while the checks finish.');
       return fauxAssistantMessage('The checks are done.');
     }

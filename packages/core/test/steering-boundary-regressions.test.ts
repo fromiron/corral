@@ -33,6 +33,12 @@ function controlled(definition = runRequest(), admission?: AdmissionConfig) {
     clock,
     timers: clock,
     ids: new SequentialIdFactory(),
+    models: {
+      resolve: (profile) => ({
+        ok: true,
+        snapshot: { profile, provider: 'fixture', modelId: 'fixture', auth: 'mock' },
+      }),
+    },
     agents: {
       async start(input, host) {
         hosts.set(input.executionId, host);
@@ -71,6 +77,20 @@ async function completeRequest(host: AgentHost) {
     usage: { inputTokens: 1, outputTokens: 1 },
   });
   return permit;
+}
+
+async function replyWithState(host: AgentHost, text: string) {
+  const { text: state, hash } = required(host.protectedContext?.());
+  const bytes = new TextEncoder().encode(state).length;
+  const reply = await finishReply(host, text, {
+    purpose: 'turn',
+    runtime: 'pi-core',
+    contextHash: hash,
+    contextBytes: bytes,
+    directiveIds: [],
+    sections: [{ name: 'corral_state', source: 'corral', hash, bytes }],
+  });
+  return { reply, state };
 }
 
 it.each(['parallel', 'items', 'wait'])(
@@ -218,7 +238,7 @@ it('does not publish an adapter settlement that skipped a delegated result', asy
 });
 
 it('collects only the outstanding result without entering a wait for finished tasks', async () => {
-  const s = controlled(investigationRequest());
+  const s = controlled(investigationRequest({ mode: 'live' }));
   await drain();
   const parentId = required(s.projection().executionOrder[0]);
   const parent = required(s.hosts.get(parentId));
@@ -246,8 +266,7 @@ it('collects only the outstanding result without entering a wait for finished ta
   await expect(wait('wrong_call')).rejects.toThrow();
   await wait(attempt.modelCallId);
   await expect(wait(attempt.modelCallId)).rejects.toThrow();
-  const reply = await finishReply(parent, 'Both received');
-  const state = required(parent.protectedContext?.()).text;
+  const { reply, state } = await replyWithState(parent, 'Both received');
   expect(JSON.parse(state).delegatedTasks).toEqual([
     {
       taskId: second.taskId,
@@ -270,7 +289,7 @@ it('collects only the outstanding result without entering a wait for finished ta
 });
 
 it('keeps both stopped investigations in the parent context across separate wakes', async () => {
-  const s = controlled(investigationRequest());
+  const s = controlled(investigationRequest({ mode: 'live' }));
   await drain();
   const parentId = required(s.projection().executionOrder[0]);
   const parent = required(s.hosts.get(parentId));
@@ -292,16 +311,17 @@ it('keeps both stopped investigations in the parent context across separate wake
     });
     await waiting;
   }
-  const state = JSON.parse(required(parent.protectedContext?.()).text);
-  expect(state.delegatedTasks).toEqual(
+  const { reply, state } = await replyWithState(parent, 'Neither check finished.');
+  const context = JSON.parse(state);
+  expect(context.delegatedTasks).toEqual(
     stopped.map(({ taskId }) => ({
       taskId,
       status: 'failed',
       artifactVersionIds: [],
     })),
   );
-  expect(state.background_stopped.children).toEqual(stopped);
-  required(s.exits.get(parentId))(await finishReply(parent, 'Neither check finished.'));
+  expect(context.background_stopped.children).toEqual(stopped);
+  required(s.exits.get(parentId))(reply);
   await drain();
   expect(s.projection().status).toBe('succeeded');
 });

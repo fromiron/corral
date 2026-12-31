@@ -73,6 +73,7 @@ import { normalizeUsage } from './usage.ts';
 import {
   directiveText,
   isClaimReportReply,
+  isPlainStop,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -246,6 +247,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
 
     type ModelPermit = {
       modelCallId: string;
+      pendingDelegations?: true;
       apiKey: string | null;
       maxOutputTokens: number;
       reasoning?: ReasoningResolution;
@@ -641,6 +643,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
       permit = {
         modelCallId: reply.modelCallId,
+        pendingDelegations: reply.pendingDelegations,
         apiKey: reply.apiKey,
         maxOutputTokens: reply.maxOutputTokens,
         sessionId: reply.sessionId,
@@ -902,7 +905,16 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       toolExecution: 'sequential',
       prepareNextTurnWithContext: ({ context }) =>
         deferred.length ? { context: { ...context, tools } } : undefined,
-      finishTurn: () => (completionAccepted ? { action: 'end' } : undefined),
+      finishTurn: async ({ message }, signal) => {
+        if (completionAccepted) return { action: 'end' };
+        if (!cancelled && !signal?.aborted && permit?.pendingDelegations && isPlainStop(message)) {
+          finalTextModelCallId = undefined;
+          const reply = await call({ type: 'await_delegations', modelCallId: permit.modelCallId });
+          if (cancelled) return { action: 'end' };
+          if (reply.type !== 'ack') throw new Error('delegation wait refused');
+          return { action: 'continue' };
+        }
+      },
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
         const raw = (toolCall.arguments ?? {}) as Record<string, unknown>;
@@ -954,9 +966,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           invalidMeetingCall = true;
         const finalReply = start.assignment.kind !== 'question' && !invalidMeetingCall;
         finalTextModelCallId =
-          finalReply &&
-          message.stopReason === 'stop' &&
-          !message.content.some((part) => part.type === 'toolCall')
+          finalReply && isPlainStop(message)
             ? textOf(message).trim()
               ? permit.modelCallId
               : claimReplyModelCallId
