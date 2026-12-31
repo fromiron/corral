@@ -113,6 +113,7 @@ export type Assignment =
   | { kind: 'advisor' };
 
 export interface AgentStartInput {
+  screenProposals?: true;
   workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   sessionId?: string;
   /** Host-owned provenance for a conversational response, never inferred from the role. */

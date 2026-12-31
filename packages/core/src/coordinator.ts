@@ -65,6 +65,7 @@ import {
   ImageInput,
   type ImportedCliHistory,
   isHtmlDocument,
+  isReportTool,
   isWebTool,
   LspQuery,
   MCP_SEARCH_SOURCE,
@@ -620,6 +621,7 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 import { type CompletionDeps, checkFeedback, WorkCompletion } from './work-completion.ts';
 
 export interface CoordinatorDeps {
+  screenProposals?: boolean;
   compareChecks?: CompletionDeps['compareChecks'];
   failedCheckOutput?(check: WorkCheck): string | undefined;
   workChecks?(
@@ -1079,6 +1081,7 @@ export class Coordinator {
   private readonly normalizeAnswerImage: NormalizeAnswerImage | undefined;
   private readonly imageGeneration: CoordinatorDeps['imageGeneration'];
   private readonly previewTools: CoordinatorDeps['previewTools'];
+  private readonly screenProposals: boolean;
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
   private readonly continuations: RestartContinuations | undefined;
@@ -1122,6 +1125,7 @@ export class Coordinator {
   private readonly workChecks: CoordinatorDeps['workChecks'];
 
   constructor(deps: CoordinatorDeps) {
+    this.screenProposals = deps.screenProposals === true;
     this.queueSteering = deps.queueSteering;
     this.admitExternalAgents = deps.admitExternalAgents;
     this.externalContinuationTarget = deps.externalContinuationTarget;
@@ -4465,7 +4469,7 @@ export class Coordinator {
   }
 
   private countRepeatedCall(run: LiveRun, executionId: string, proposal: ToolProposal): number {
-    if (proposal.name === 'await_tasks' || proposal.name === 'report_claims') return 0;
+    if (proposal.name === 'await_tasks' || isReportTool(proposal.name)) return 0;
     const key = hashOf({ name: proposal.name, args: proposal.args });
     run.repeatedCalls ??= new Map();
     const previous = run.repeatedCalls.get(executionId);
@@ -6307,6 +6311,7 @@ export class Coordinator {
     if (handoffText !== null && this.store.getArtifactText(run.runId, PROVIDER_HANDOFF) === null)
       this.store.putArtifactText(run.runId, PROVIDER_HANDOFF, handoffText);
     const input: AgentStartInput = {
+      ...(this.screenProposals ? { screenProposals: true } : {}),
       sessionId: this.store.getRun(run.runId)?.sessionId ?? undefined,
       ...(run.snapshot.meeting ? { meeting: run.snapshot.meeting } : {}),
       ...(run.meetingAcp ? { meetingAcp: run.meetingAcp } : {}),
@@ -8313,6 +8318,7 @@ export class Coordinator {
       effectId: string;
       preparedSeq: number;
       externalClaims?: true;
+      externalScreens?: true;
       outputObservation?: {
         nextChunk: number;
         lastAtMs: number;
@@ -8529,10 +8535,13 @@ export class Coordinator {
           }
         : {}),
       ...(automatic ? { hostAnswer: true } : {}),
-      ...(lastCall?.externalClaims &&
+      ...(lastCall &&
       run.projection.effects[lastCall.effectId]?.dispatched &&
       !run.projection.modelCalls[lastCall.modelCallId]?.finished
-        ? { externalClaims: true }
+        ? {
+            ...(lastCall.externalClaims ? { externalClaims: true } : {}),
+            ...(lastCall.externalScreens ? { externalScreens: true } : {}),
+          }
         : {}),
       ...(harnessState === 'simulated' ? { simulation: true } : {}),
       ...(descriptors.has(proposal.name) ? { descriptor: descriptors.get(proposal.name)! } : {}),
@@ -8727,15 +8736,10 @@ export class Coordinator {
         run.projection.questions[questionId]?.status !== 'open';
       const withheld =
         Boolean(harness) ||
-        [
-          'ask_user',
-          'update_plan',
-          'ask_advisor',
-          'report_claims',
-          'read_batch',
-          'code_graph',
-          'recall',
-        ].includes(proposal.name);
+        isReportTool(proposal.name) ||
+        ['ask_user', 'update_plan', 'ask_advisor', 'read_batch', 'code_graph', 'recall'].includes(
+          proposal.name,
+        );
       const recordedArgs = withheld
         ? { hash: hashOf(proposal.args), bytes: utf8ToBytes(canonicalJson(proposal.args)).length }
         : summarizeArgs(proposal.args);
@@ -9241,8 +9245,9 @@ export class Coordinator {
         case 'update_plan':
           return this.updateWorkPlan(run, input, call.proposal, tool);
         case 'report_claims':
+        case 'show_screens':
           this.commit(run, [...tool.opening, ...tool.closing(null)]);
-          claimReplyCall = lastCall;
+          if (call.proposal.name === 'report_claims') claimReplyCall = lastCall;
           return { ok: true, toolCallId, result: { accepted: true } };
         case 'ask_user':
           return this.askUserTool(run, input, call.proposal, tool);
@@ -10033,11 +10038,13 @@ export class Coordinator {
             .flatMap((d) => (d ? [delivered(d)] : []));
           const directiveIds = queued.map((d) => d.directiveId);
           const external = !!input.agent.externalAgentId;
-          const claimReportOffered =
-            preparation?.claimReportOffered &&
+          const canReport =
             input.assignment.kind !== 'advisor' &&
             !input.meeting &&
             (!external || input.mode === 'live');
+          const claimReportOffered = canReport && preparation?.claimReportOffered;
+          const screenReportOffered =
+            canReport && input.screenProposals && preparation?.screenReportOffered;
           const preparedEvents = this.commit(run, [
             ...(record
               ? [
@@ -10072,6 +10079,7 @@ export class Coordinator {
                 configRevision: run.projection.executions[executionId]?.configRevision ?? 0,
                 directiveIds,
                 ...(claimReportOffered ? { claimReportOffered: true as const } : {}),
+                ...(screenReportOffered ? { screenReportOffered: true as const } : {}),
                 inputArtifactVersionIds: [
                   ...new Set([
                     ...(run.inputsByExecution.get(executionId) ?? input.inputs).flatMap((i) =>
@@ -10108,6 +10116,7 @@ export class Coordinator {
             effectId,
             preparedSeq: preparedEvents.at(-1)!.runSeq,
             ...(claimReportOffered && external ? { externalClaims: true } : {}),
+            ...(screenReportOffered && external ? { externalScreens: true } : {}),
           };
           turn.opened(record, lastCall.preparedSeq);
           this.modelTransports.set(modelCallId, {

@@ -119,30 +119,48 @@ function clean(schema: Field, value: unknown): unknown {
   if (schema.type === 'boolean' && typeof value === 'boolean') return value;
   return null;
 }
-export function shareableVisuals(block: VisualCompareBlock): VisualCompareBlock {
-  const pairs = block.private ? [] : block.pairs.filter((pair) => !pair.private);
+export function shareableVisuals(
+  block: VisualCompareBlock,
+  runHeads?: ReadonlySet<string>,
+): VisualCompareBlock {
+  const pairs = block.private
+    ? []
+    : block.pairs.filter(
+        (pair) =>
+          !pair.private &&
+          !pair.reusedFrom &&
+          (!runHeads || !pair.capturedRunNumber || runHeads.has(pair.head.captureId)),
+      );
+  const sharedPairs = pairs.some((pair) => pair.screen || pair.route)
+    ? pairs.map(({ screen, route, ...pair }) => pair)
+    : pairs;
   const statuses = block.private ? [] : block.scenarioStatuses?.filter((item) => !item.private);
   if (
     !block.private &&
     pairs.length === block.pairs.length &&
     statuses?.length === block.scenarioStatuses?.length
   )
-    return block;
+    return sharedPairs === pairs ? block : { ...block, pairs: sharedPairs };
   return {
     kind: 'visual_compare',
-    pairs,
+    pairs: sharedPairs,
     ...(statuses?.length ? { scenarioStatuses: statuses } : {}),
     provenance: statuses?.find((item) => item.provenance.kind !== 'observed')?.provenance ??
       pairs[0]?.provenance ??
       statuses?.[0]?.provenance ?? { kind: 'unavailable', reason: 'not_run' },
   };
 }
-export function publicProof(view: ProofBriefView) {
+export function publicProof(view: ProofBriefView, runHeads?: ReadonlySet<string>) {
   const schema = z.toJSONSchema(PublicProofBriefView, { io: 'input' }) as Field;
-  const visualCompare = shareableVisuals(view.visualCompare);
+  const visualCompare = shareableVisuals(view.visualCompare, runHeads);
+  const removedEvidence =
+    view.visualCompare.private ||
+    visualCompare.pairs.length !== view.visualCompare.pairs.length ||
+    (visualCompare.scenarioStatuses?.length ?? 0) !==
+      (view.visualCompare.scenarioStatuses?.length ?? 0);
   const owner = view.overallProvenance;
   const overallProvenance =
-    visualCompare !== view.visualCompare &&
+    removedEvidence &&
     (((owner.kind === 'observed' || owner.kind === 'stale') && owner.sourceKind === 'capture') ||
       (owner.kind === 'unavailable' && owner.reason.startsWith('auth_')))
       ? visualCompare.provenance

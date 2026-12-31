@@ -29,6 +29,7 @@ import { Link } from '@tanstack/react-router';
 import { Fragment, type ReactNode, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { screenSequence, useCaptureRunText, useCaptureText } from './autoCaptureMessages.ts';
 import type { BriefTarget, CriterionTarget } from './briefAnchor.ts';
 import type { ChatEdit, EditChecks } from './briefChat.ts';
 import { CheckChanges } from './CheckChanges.tsx';
@@ -58,7 +59,7 @@ import {
 import { useRunResultBundle } from './runResultData.ts';
 import { type ReviewOpening, readAnswerBrief, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
-import { currentVisualPair, runCaptures } from './visualPairs.ts';
+import { currentVisualPair, runCaptures, viewportLabel } from './visualPairs.ts';
 import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
@@ -883,7 +884,8 @@ function Changes({
 
 function Captures({ bundle }: { bundle: RunResultBundle }) {
   const visual = useTranslations('ProofBrief.visual');
-  const capture = useTranslations('BriefCapture');
+  const captureRun = useCaptureRunText();
+  const auto = useCaptureText();
   const t = useTranslations('RunResult');
   const { workspaces } = useServices();
   const captures = runCaptures(bundle);
@@ -895,10 +897,24 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
       className="m-0 flex list-none flex-col gap-2 p-0"
     >
       {captures.map((pair) => (
-        <li key={pair.base.captureId} className="grid min-w-0 grid-cols-2 gap-2">
-          {pair.reusedFrom ? (
+        <li
+          key={`${pair.base.captureId}:${pair.head.captureId}`}
+          className={cn(
+            'grid min-w-0 gap-2',
+            pair.previousStateUnavailable
+              ? 'grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+              : 'grid-cols-2',
+          )}
+        >
+          {pair.screen || pair.route ? (
+            <p className="col-span-2 m-0 text-caption whitespace-pre-wrap wrap-anywhere">
+              {pair.screen ? screenSequence(auto, pair.screen) : pair.route} ·{' '}
+              {viewportLabel(pair.viewport)} · {visual(`themes.${pair.theme}`)}
+            </p>
+          ) : null}
+          {pair.reusedFrom || pair.capturedRunNumber ? (
             <p className="col-span-2 m-0 text-caption text-muted-foreground wrap-anywhere">
-              {capture('reused', { number: pair.reusedFrom.runNumber })}
+              {captureRun(pair)}
             </p>
           ) : null}
           {pair.private ? (
@@ -909,24 +925,47 @@ function Captures({ bundle }: { bundle: RunResultBundle }) {
               {visual('private')}
             </p>
           ) : null}
-          {(['base', 'head'] as const).map((side) => (
-            <figure key={side} className="relative m-0 min-w-0">
-              <img
-                src={workspaces.proofCaptureImageUrl(bundle.sessionId, pair[side].captureId)}
-                alt={t(side === 'base' ? 'before' : 'after', { name: pair.scenarioId })}
-                width={pair[side].width}
-                height={pair[side].height}
-                loading="lazy"
-                className="h-auto max-h-48 w-full rounded-lg border border-border object-contain object-top"
-              />
-              <figcaption
-                aria-hidden
-                className="absolute top-1.5 left-1.5 rounded-sm bg-background/85 px-1 text-muted-foreground"
-              >
-                {t(side === 'base' ? 'side.before' : 'side.after')}
-              </figcaption>
-            </figure>
-          ))}
+          {pair.previousStateUnavailable || pair.readyOnlyAfter ? (
+            <p className="col-span-2 m-0 text-caption wrap-anywhere">
+              {auto(pair.previousStateUnavailable ? 'previousUnavailable' : 'readyOnlyAfter')}
+            </p>
+          ) : null}
+          {(pair.previousStateUnavailable
+            ? (['head', 'base'] as const)
+            : (['base', 'head'] as const)
+          ).map((side) => {
+            const reached = side === 'base' && pair.previousStateUnavailable;
+            const name = pair.screen?.route ?? pair.route ?? pair.scenarioId;
+            const label = t(side === 'base' ? 'before' : 'after', { name });
+            const caption = pair.previousStateUnavailable
+              ? reached
+                ? `${visual('base')} · ${auto('reached')}`
+                : visual('head')
+              : t(side === 'base' ? 'side.before' : 'side.after');
+            return (
+              <figure key={side} className="relative m-0 min-w-0">
+                <img
+                  src={workspaces.proofCaptureImageUrl(bundle.sessionId, pair[side].captureId)}
+                  alt={reached ? `${label} · ${auto('reached')}` : label}
+                  width={pair[side].width}
+                  height={pair[side].height}
+                  loading="lazy"
+                  className="h-auto max-h-48 w-full rounded-lg border border-border object-contain object-top"
+                />
+                <figcaption
+                  aria-hidden
+                  className={cn(
+                    'text-muted-foreground',
+                    pair.previousStateUnavailable
+                      ? 'mt-1 text-caption wrap-anywhere'
+                      : 'absolute top-1.5 left-1.5 rounded-sm bg-background/85 px-1',
+                  )}
+                >
+                  {caption}
+                </figcaption>
+              </figure>
+            );
+          })}
         </li>
       ))}
     </ul>

@@ -641,6 +641,7 @@ class WorkerExecution {
             {
               ...(frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {}),
               ...(frame.claimReportOffered ? { claimReportOffered: true } : {}),
+              ...(frame.screenReportOffered ? { screenReportOffered: true } : {}),
             },
           );
           let apiKey: string | null;

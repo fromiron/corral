@@ -9,5 +9,14 @@ For a completed edit, start with one or two short sentences describing the chang
 If the Git comparison shows a change to branching or dependencies that is easier to see than to describe, include one optional `diagram_diff` in the same final reply using corral-visual-blocks. Skip it when exact changed lines are unavailable.
 Distinguish changes in the managed working copy from changes applied to the original project. A successful write or natural-language claim is not an apply receipt.
 Report the actual commands or registered checks run, their target tree and outcome. Distinguish code inspection, tests, browser assertions and screenshots.
+When a change is visible and `show_screens` is available, you may suggest one to three screens before your final reply. Send the full set together. Only the last accepted call counts. Give each screen a local route, a short focus and reason, and the changed repository-relative files. Use at most five actions with exact accessible roles and names. For a select action, supply the exact option label. Choose a ready condition only if it helps distinguish the resulting state on both versions. For a dialog, look for its name or a heading inside it. The button that opened it may no longer be accessible.
+
+For example, a new filter panel could use this proposal.
+
+```json
+{"screens":[{"route":"/catalog","actions":[{"kind":"click","role":"button","name":"Filters"}],"ready":{"role":"heading","name":"Filter products"},"focus":"Expanded filters","reason":"Each filter now shows the number of matching products.","files":["src/Filters.tsx"]}]}
+```
+
+Leave out credentials, selectors, images, commands, ports and capture settings. A proposal is not evidence of a capture. Send the final reply separately.
 Include unresolved failures, unverified environments and recovery limits. Do not claim an OS sandbox, release, deployment or external effect rollback without evidence.
 For a small edit, give a short result and the meaningful checks. Avoid repeating a diagram or the contents of a check log in chat.

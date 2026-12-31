@@ -5510,7 +5510,10 @@
     "runConfirmedDetail": "The agent confirmed this setting when a Corral run asked for it."
   },
   "BriefCapture": {
+    "capturedRun": "Captured in Run #{number}",
     "reused": "Captured in Run #{number}. No screen files have changed since then.",
+    "reusedChanged": "Captured in Run #{number}. {path}{others, plural, =0 { changed since then. Its effect} one { and # other file changed since then. Their effect} other { and # other files changed since then. Their effect}} on the screen was not checked.",
+    "reusedUnknown": "Captured in Run #{number}. Corral could not verify what changed since then.",
     "comparisonReady": "Compare captured screens",
     "again": "Capture {name} again",
     "expand": "Expand comparison",
@@ -5569,6 +5572,7 @@
     "imageFailed": "The capture image couldn’t be loaded.",
     "retryImages": "Reload images",
     "captureNumber": "Capture {number}",
+    "screenPosition": "Screen {number} of {count}",
     "componentTitle": "Component · {state}",
     "state": "Component state",
     "default": "Default",
@@ -6914,6 +6918,7 @@
       "extension": "Extension",
       "meeting_judge": "Meeting speaker selection",
       "meeting_notes_judge": "Live notes decision",
+      "screen_retry": "Screen re-selection",
       "chooser": "Routing",
       "draft": "Draft",
       "image": "Image"

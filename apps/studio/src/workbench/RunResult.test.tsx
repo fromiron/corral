@@ -12,6 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import { orderScreen, pair } from '../pages/changes/brief/brief.fixture.tsx';
 import type { BriefTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
@@ -33,7 +34,8 @@ vi.mock('@tanstack/react-router', () => ({
   }) => <a href={`${to}?${new URLSearchParams(search).toString()}`}>{children}</a>,
   useNavigate: () => fixture.navigate,
 }));
-vi.mock('use-intl', () => ({
+vi.mock('use-intl', async (original) => ({
+  ...(await original<typeof import('use-intl')>()),
   useLocale: () => 'en',
   useTranslations: (namespace: string) =>
     Object.assign(
@@ -1789,6 +1791,51 @@ it('includes only verified reused images and identifies the original run', async
   const row = container.querySelector('[data-testid="run-result-captures"]');
   expect(row?.querySelectorAll('img')).toHaveLength(2);
   expect(row?.textContent).toContain('BriefCapture.reused{"number":1}');
+});
+
+it('identifies each automatic run image by path, actions, size, theme and ready signal', async () => {
+  const captures = [
+    pair({ capturedRunNumber: 2, route: '/cart' }),
+    pair({
+      capturedRunNumber: 2,
+      screen: orderScreen,
+      readyOnlyAfter: true,
+      theme: 'dark',
+      base: { ...pair().base, captureId: 'before_filters' },
+      head: { ...pair().head, captureId: 'after_filters' },
+    }),
+  ];
+  const { container } = await mount(server(async () => resultBundle({ captures })));
+  await open(container);
+  const [cart, orders] = container.querySelectorAll('[data-testid="run-result-captures"] li');
+  expect(cart?.textContent).toContain('/cart');
+  expect(cart?.querySelector('img')?.alt).toContain('/cart');
+  expect(orders?.textContent).toMatch(/\/orders.*Filters.*Pending/);
+  expect(orders?.textContent).toContain('1280×800');
+  expect(orders?.textContent).toContain('ProofBrief.visual.themes.dark');
+  expect(orders?.textContent).toContain('Only the new version had the ready signal.');
+  expect(cart?.textContent).not.toContain('ready signal');
+});
+
+it('shows the last state reached in the previous version separately from the completed screen', async () => {
+  const shot = pair({
+    scenarioId: 'screen_abcdef0123456789abcdef01',
+    screen: orderScreen,
+    routeSource: 'agent_proposal',
+    previousStateUnavailable: true,
+    pixelDiffRatio: undefined,
+  });
+  const { container } = await mount(server(async () => resultBundle({ captures: [shot] })));
+  await open(container);
+  const row = container.querySelector('[data-testid="run-result-captures"]');
+  expect(row?.textContent).toContain('The previous version could not open this state.');
+  const images = [...(row?.querySelectorAll('img') ?? [])];
+  expect(images.map((img) => img.getAttribute('src'))).toEqual([
+    '/capture/capture_head',
+    '/capture/capture_base',
+  ]);
+  expect(images[1]?.alt).toContain('Last state reached');
+  expect(images[1]?.closest('figure')?.textContent).toContain('Last state reached');
 });
 
 it('marks private comparison images in the completed run result', async () => {

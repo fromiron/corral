@@ -760,6 +760,46 @@ it('recognizes the editable Proof Brief heading outside fences in bounded time',
   expect(hasProofBriefHeading('~~~md\n## Proof Brief\n~~~\n## Proof Brief###')).toBe(false);
 });
 
+it('does not offer an incomplete previous state as an observed pair for PR upload', async () => {
+  const f = await sessionFixture();
+  f.proof.visualCompare.pairs = [
+    { ...f.pair, previousStateUnavailable: true, pixelDiffRatio: undefined },
+  ];
+  const draft = await f.draft();
+  expect(draft.proofImages?.eligiblePairs).toEqual([]);
+});
+
+it('keeps the capture but removes proposed screen details from public history and sharing', async () => {
+  const { publicProof, shareableVisuals } = await import('@corral/core');
+  const { PublicProofBriefView } = await import('@corral/contracts');
+  const { proof } = await sessionFixture();
+  const before = publicProof(proof);
+  const pair = proof.visualCompare.pairs[0];
+  if (!pair) throw new Error('Expected a captured pair');
+  pair.route = '/search';
+  expect(shareableVisuals(proof.visualCompare).pairs[0]).not.toHaveProperty('route');
+  expect(
+    PublicProofBriefView.safeParse({ ...before, visualCompare: proof.visualCompare }).success,
+  ).toBe(false);
+  pair.screen = {
+    route: '/search',
+    actions: [{ kind: 'fill', role: 'searchbox', name: 'Search', value: 'private example' }],
+    focus: 'Results',
+    reason: 'New layout',
+    files: ['src/Search.tsx'],
+  };
+  expect(publicProof(proof)).toEqual(before);
+  expect(shareableVisuals(proof.visualCompare).pairs[0]).not.toHaveProperty('screen');
+  expect(pair.screen).toBeDefined();
+  expect(
+    PublicProofBriefView.safeParse({ ...before, visualCompare: proof.visualCompare }).success,
+  ).toBe(false);
+  proof.overallProvenance = { kind: 'unavailable', reason: 'auth_failed' };
+  proof.visualCompare.provenance = pair.provenance;
+  proof.visualCompare.pairs.push({ ...pair, private: true, scenarioId: 'private_account' });
+  expect(publicProof(proof).overallProvenance).toEqual(before.visualCompare.provenance);
+});
+
 it('keeps signed-in captures out of public history, PR text, image consent and uploads, including stale consent', async () => {
   const { publicProof } = await import('@corral/core');
   const { PublicProofBriefView } = await import('@corral/contracts');

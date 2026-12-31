@@ -5,7 +5,7 @@ import type {
 } from '@corral/contracts';
 import { fontWeights } from '@corral/react/components';
 import { useLocale } from 'use-intl';
-import { captureInstallCommands, useCaptureText } from './autoCaptureMessages.ts';
+import { captureInstallCommands, screenSequence, useCaptureText } from './autoCaptureMessages.ts';
 
 export function offerDecision(
   offer: AutoCaptureOffer,
@@ -69,20 +69,44 @@ export function OfferSummary({
   const viewports = locale === 'ko' ? labels.join('과 ') : new Intl.ListFormat('en').format(labels);
   const recipe = <CaptureRecipe recipe={offer.recipe} />;
   const direct = offer.recipe.source === 'static';
+  const screens = offer.screens;
   return (
     <>
       <div className="min-w-0 wrap-anywhere">
         <p className="m-0 text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {t('compare', { name: offer.scenarioName })}
+          {screens?.length ? t('proposed') : t('compare', { name: offer.scenarioName })}
         </p>
         <p className="m-0 text-caption text-muted-foreground">
-          {t('target', {
-            route: needsRoutePrompt ? t('pathAfterApproval') : offer.route,
-            viewports,
-          })}
-          {!needsRoutePrompt && offer.routeSource ? ` · ${t(`source.${offer.routeSource}`)}` : null}
+          {screens?.length ? (
+            <>
+              {t('source.agent_proposal')} · {viewports}
+            </>
+          ) : (
+            <>
+              {t('target', {
+                route: needsRoutePrompt ? t('pathAfterApproval') : offer.route,
+                viewports,
+              })}
+              {!needsRoutePrompt && offer.routeSource
+                ? ` · ${t(`source.${offer.routeSource}`)}`
+                : null}
+            </>
+          )}
         </p>
       </div>
+      {screens?.length ? (
+        <ol className="m-0 grid min-w-0 list-decimal gap-2 ps-5 text-body wrap-anywhere">
+          {screens.map((screen) => (
+            <li
+              key={JSON.stringify([screen.route, screen.actions, screen.ready])}
+              className="min-w-0 whitespace-pre-wrap"
+            >
+              {screenSequence(t, screen, true)}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {offer.mayRetryScreens ? <p className="m-0 text-body">{t('mayRetry')}</p> : null}
       <p className="m-0 text-body">
         {direct
           ? `${t('staticFiles')} ${t('staticAutomatic')}`

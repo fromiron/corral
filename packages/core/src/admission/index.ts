@@ -39,6 +39,7 @@ import { ADVISOR_COLLABORATION_TOOLS, advisorMayUse } from '../advisor/tools.ts'
 import type { InstallationPolicy } from '../config.ts';
 import { createsWaitCycle } from '../limits.ts';
 import type { RunProjection } from '../projection.ts';
+import { parseScreenReport } from '../screens.ts';
 
 // Admission gates and observers.
 //
@@ -91,6 +92,7 @@ export interface ToolGateView extends ModelGateView {
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
   externalClaims?: boolean;
+  externalScreens?: boolean;
   harnessRead?: boolean;
   descriptor?: import('@corral/contracts').ToolDescriptor;
   proposal: ToolProposal;
@@ -305,6 +307,18 @@ const agentAllowlist: Gate<ToolGateView> = {
         args.names.every((name) => typeof name === 'string' && offered.includes(name))
         ? allow
         : denied('select only tools offered for this execution');
+    }
+    if (proposal.name === 'show_screens') {
+      if (
+        !input.screenProposals ||
+        input.meeting ||
+        isAssistant(input.agent) ||
+        (input.agent.externalAgentId && !view.externalScreens) ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('show_screens is unavailable for this execution');
+      const report = parseScreenReport(args);
+      return typeof report === 'string' ? refuse('SCHEMA_INVALID', report) : allow;
     }
     if (proposal.name === 'report_claims') {
       if (

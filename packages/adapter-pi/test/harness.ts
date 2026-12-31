@@ -34,6 +34,7 @@ export const liveModels: ModelResolver = {
 export function liveRuntime(
   responses: FauxResponseStep[],
   options: {
+    screenProposals?: boolean;
     files?: FileTools;
     tokensPerSecond?: number;
     contextPolicy?: ProfileContextPolicy;
@@ -70,6 +71,7 @@ export function liveRuntime(
   const clock = new FakeClock();
   const coordinator = new Coordinator({
     clock,
+    screenProposals: options.screenProposals ?? false,
     ...(options.maxArtifactBytes
       ? { policy: { ...SPEC_HARD_CAPS, maxArtifactBytes: options.maxArtifactBytes } }
       : {}),

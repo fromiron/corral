@@ -95,6 +95,77 @@ function collect(transport: InProcessTransport, runId: string) {
 }
 
 describe('tool authorization and execution', () => {
+  it('accepts only safe screen proposals on an enabled host and keeps their content private', async () => {
+    const agent = new ManualAgent();
+    const transport = setup(agent, { screenProposals: true });
+    const { runId } = await runOnce(transport);
+    if (!runId) throw new Error('Expected a run');
+    const { events } = collect(transport, runId);
+    await agent.started.wait();
+    const host = agent.host;
+    if (!host) throw new Error('Expected an active agent');
+    const submit = (screens: unknown[]) =>
+      host.invokeTool({ name: 'show_screens', args: { screens } });
+    const screen = {
+      route: '/café%20bar',
+      focus: 'New filters',
+      reason: 'The filter panel now shows counts.',
+      files: ['src/filters.tsx'],
+    };
+    const target = { role: 'button', name: 'Filters' };
+    const click = { ...target, kind: 'click' };
+    expect(
+      await submit([
+        { ...screen, actions: [click], ready: { text: 'All filters' } },
+        { ...screen, route: '/iframe.html?id=controls-filter--open&viewMode=story', ready: target },
+      ]),
+    ).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
+    for (const invalid of [
+      { route: 'https://example.com/path' },
+      { route: '//example.com/path' },
+      { route: '/café bar' },
+      { route: '/a?token=x' },
+      { route: '/a#b' },
+      { route: '/a%2Fb' },
+      { route: '/a%5cb' },
+      { route: '/%2e%2e/path' },
+      { route: '/bad%zz' },
+      { route: '/line%0Abreak' },
+      { route: '/iframe.html?id=controls-filter--open&viewMode=story&args=x' },
+      { route: '/%73k-abcdefghijk' },
+      { reason: 'token=private' },
+      { files: ['../private'] },
+      { actions: [{ ...click, selector: '.filters' }] },
+      { actions: [{ ...click, role: 'other' }] },
+      { actions: [{ ...click, kind: 'press', key: 'Control+L' }] },
+      { actions: [{ ...click, kind: 'fill', value: 'Bearer private' }] },
+      { actions: [{ ...click, kind: 'fill', value: 'x'.repeat(81) }] },
+      { actions: Array(6).fill(click) },
+      { ready: { ...target, text: 'Both' } },
+      { ready: { ...target, name: 'Bearer private' } },
+      { focus: 'x'.repeat(121) },
+      { reason: 'x'.repeat(161) },
+      { command: 'start' },
+      { port: 3000 },
+      { tolerance: 2 },
+      { image: 'capture' },
+    ]) {
+      expect(await submit([{ ...screen, ...invalid }]), JSON.stringify(invalid)).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('show_screens') },
+      });
+    }
+    for (const screens of [[], Array(4).fill(screen)])
+      expect(await submit(screens)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+    agent.finish('failed');
+    await waitForProjection(transport, runId, settled);
+    expect(JSON.stringify(events)).not.toContain(screen.reason);
+    expect(JSON.stringify(events)).not.toContain('Bearer private');
+  });
+
   it('a blocked tool never starts', async () => {
     const agent = new ManualAgent();
     const transport = setup(agent);
@@ -1231,6 +1302,34 @@ describe('external agent driver host', () => {
     s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
     expect((await s.ended()).status).toBe('succeeded');
   });
+
+  it.each([false, true])(
+    'scopes screen proposals to an active ACP offer with the host flag %s',
+    async (enabled) => {
+      const s = await external({ deps: { screenProposals: enabled } });
+      const call = {
+        name: 'show_screens',
+        args: {
+          screens: [{ route: '/', focus: 'Header', reason: 'Shows the new title', files: [] }],
+        },
+      };
+      const denied = { ok: false, error: { code: 'CAPABILITY_DENIED' } };
+      const permit = await s.host.prepareModelRequest(undefined, { screenReportOffered: true });
+      expect(await s.host.invokeTool(call)).toMatchObject(denied);
+      await s.host.modelRequestDispatched?.(permit.modelCallId);
+      expect(Boolean(s.projection().screenReportOffered)).toBe(enabled);
+      expect(await s.host.invokeTool(call)).toMatchObject(enabled ? { ok: true } : denied);
+      await s.host.observe({
+        kind: 'model_completed',
+        modelCallId: permit.modelCallId,
+        text: 'ACP answer',
+        usage: { inputTokens: null, outputTokens: null },
+      });
+      expect(await s.host.invokeTool(call)).toMatchObject(denied);
+      s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
+      expect((await s.ended()).status).toBe('succeeded');
+    },
+  );
 
   it('does not turn a failed ACP tool into a permission decision', async () => {
     const s = await external();

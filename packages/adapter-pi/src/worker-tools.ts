@@ -19,6 +19,7 @@ import {
   ReportClaimsArgs,
   ResourcePath,
   RunCommandArgs,
+  ShowScreensArgs,
   UserInputRequest,
   WorkspaceStatusRequest,
 } from '@corral/contracts';
@@ -104,6 +105,8 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Show your progress as a short checklist in the person’s language. Send the whole list each time with at most one in_progress item. Mark each step completed when done. A completed plan does not submit or finish the task.',
   report_claims:
     'Optionally record short claims before your final reply. Cite command operation IDs, check verification IDs or changed repository-relative paths. A report does not finish the task.',
+  show_screens:
+    'Before your final reply, optionally propose 1–3 screens that show a visible change. Give a local /path without a query or fragment, or /iframe.html?id=component--story&viewMode=story. Use up to 5 actions with exact accessible roles and names, select by exact option label, and optionally specify ready text or a role and name. Explain what to inspect and why, citing changed repository-relative files. Omit credentials, selectors, images, commands, ports and capture settings. The last accepted call replaces earlier proposals. This does not capture a screen or finish the task.',
   ask_user:
     'Ask the person 1–4 structured questions and wait for their answers. Recommendations never authorize an action. Use stable key and question/option IDs. If available, use ask for your parent. Never ask for a secret value such as an API key, token or password; run_command requiredSecretEnvVars asks for it on a private card.',
   search:
@@ -154,8 +157,9 @@ export function toolDescription(name: WorkerTool, start: PromptStart) {
 
 export function hasResourcePathParameters(
   name: string,
-): name is 'preview_file' | 'run_command' | 'edit_hashline' | 'code_graph' {
+): name is 'preview_file' | 'run_command' | 'edit_hashline' | 'code_graph' | 'show_screens' {
   return (
+    name === 'show_screens' ||
     name === 'code_graph' ||
     name === 'preview_file' ||
     name === 'run_command' ||
@@ -219,6 +223,8 @@ export function parametersOf(
       return Type.Unsafe(z.toJSONSchema(PlanReport, { target: 'draft-07', io: 'input' }));
     case 'report_claims':
       return Type.Unsafe(z.toJSONSchema(ReportClaimsArgs, { target: 'draft-07', io: 'input' }));
+    case 'show_screens':
+      return parametersWithResourcePaths(ShowScreensArgs, target);
     case 'ask_user':
       return Type.Unsafe(z.toJSONSchema(UserInputRequest, { target: 'draft-07', io: 'input' }));
     case 'search':
@@ -415,6 +421,10 @@ export function promptSections(start: PromptStart): PromptSection[] {
         'Report what was observed, inferred, and not checked. A tool request, plan completion, or artifact creation is not proof of task completion.',
       ];
   const tools = ['Use only the tools provided in this run; host permissions remain authoritative.'];
+  if (start.tools.includes('show_screens') && start.assignment.kind === 'main')
+    tools.push(
+      'After a visible UI edit, call show_screens once before the final reply. Include the steps needed to reveal the change, such as opening a dialog or switching tabs. If needed, choose a readiness signal visible in the resulting state on both versions, such as a heading inside the opened dialog. Skip this when there is no UI change or the tool is unavailable.',
+    );
   const deferred = deferredPiTools(start);
   if (deferred.length) {
     tools.push('Select additional tools by name with load_tools.');

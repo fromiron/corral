@@ -72,14 +72,16 @@ import {
 import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { routeHistory } from './route-discovery.ts';
+import type { ScreenRetry } from './screen-retry.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
-import { previousVisualComparisons } from './visual-continuity.ts';
+import { visualHistory } from './visual-continuity.ts';
 import { VisualSnapshots } from './visual-snapshots.ts';
 
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
   auth?: ProofAuth;
+  screenRetry?: ScreenRetry;
   desktopProofCapture?: DesktopProofCapture;
   privateDirectory?: string;
   db: Db;
@@ -566,7 +568,17 @@ export class ProofBriefService {
     return view;
   }
   private record(runId: string, view: ProofBriefView) {
-    const proof = JSON.stringify(publicProof(view));
+    const runHeads = view.visualCompare.pairs.some((pair) => pair.capturedRunNumber)
+      ? new Set(
+          this.deps.db
+            .prepare<[string], string>(
+              'SELECT head_id FROM proof_visual_run_variants WHERE run_id=?',
+            )
+            .pluck()
+            .all(runId),
+        )
+      : undefined;
+    const proof = JSON.stringify(publicProof(view, runHeads));
     this.deps.db
       .prepare(`INSERT INTO run_public_proofs(run_id,proof_json)
       SELECT @id,@proof WHERE @proof IS NOT (
@@ -754,7 +766,7 @@ export class ProofBriefService {
       completion?.autoCapture ??
       (await this.automatic.briefAutoCapture(projectId, sessionId, completion?.runId));
     const copy = target && 'copyGeneration' in target ? target : trees.copy;
-    let automatic =
+    const automatic =
       copy && !trees.reviewComparison && completion?.source !== 'pr_review'
         ? await this.snapshots.automaticComparisons({
             sessionId,
@@ -762,11 +774,11 @@ export class ProofBriefService {
             copyGeneration: copy.copyGeneration,
             baseTree,
             headTree,
-            ...(historical ? { runId: completion?.runId } : {}),
+            ...(completion
+              ? { runId: completion.runId }
+              : { history: visualHistory(db, files, sessionId, trees, runGit) }),
           })
         : [];
-    if (!completion && !automatic.length)
-      automatic = await previousVisualComparisons(this.snapshots, files, sessionId, trees, runGit);
     if (automatic[0]) {
       if (!completion && autoCapture.skipCode === 'no_visual_changes') {
         const source =

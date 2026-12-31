@@ -50,6 +50,7 @@ export function describeTool(
                   'read_hashline',
                   'preview_file',
                   'report_claims',
+                  'show_screens',
                   'code_graph',
                   'recall',
                   'ci_logs',

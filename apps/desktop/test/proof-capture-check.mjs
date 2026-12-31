@@ -20,6 +20,7 @@ let reports = 0;
 let expectedSecret;
 let badHeaders = 0;
 let blockedHeaders = 0;
+let writes = 0;
 let loaded;
 function recordBlocked(req) {
   if (Object.hasOwn(req.headers, 'x-corral-preview')) blockedHeaders++;
@@ -57,6 +58,68 @@ async function check() {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('');
     }
     if (req.headers['x-corral-preview'] !== expectedSecret) badHeaders++;
+    if (!['GET', 'HEAD'].includes(req.method)) writes++;
+    if (path === '/motion') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+        <style>
+          .opening { opacity: 0; animation: show 30s 1.5s step-end forwards }
+          @keyframes show { to { opacity: 1 } }
+          .opening span { animation: blink 0.4s infinite alternate }
+          @keyframes blink { from { color: red } to { color: blue } }
+          @keyframes close { to { opacity: 0 } }
+          body { transition: background-color 30s 1.5s; background-color: white }
+        </style>
+        <button onclick="show(false)">Reference</button>
+        <button onclick="setTimeout(() => show(true), 1500)">Open</button>
+        <script>
+          function show(animated) {
+            const dialog = document.createElement('dialog');
+            dialog.setAttribute('aria-label', 'Details');
+            dialog.innerHTML = '<span>SavedSaved</span>';
+            document.body.append(dialog);
+            dialog.show();
+            document.body.style.backgroundColor = 'lime';
+            for (const button of document.querySelectorAll('button')) {
+              if (!animated) button.remove();
+              else {
+                button.onanimationend = () => button.remove();
+                button.style.animation = 'close 30s';
+              }
+            }
+            if (!animated) return;
+            dialog.className = 'opening';
+            dialog.firstChild.animate([{opacity:0}, {opacity:1}], {duration:30000, fill:'forwards'});
+          }
+        </script>`);
+    }
+    if (path === '/screens') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <label>Query<input id="query"></label>
+        <label>City<select id="city"><option>Any</option><option value="ny">New York</option></select></label>
+        <button id="menu">Menu</button>
+        <button hidden id="open">Open</button>
+        <button>Repeat</button><button>Repeat</button>
+        <label>Password<input type="password"></label>
+        <a href="${allowedOrigin}/leave">Leave</a>
+        <span style="opacity:0">Saved</span>
+        <dialog aria-label="Details">Saved <h1>Details</h1></dialog>
+        <script>
+          const fresh = !localStorage.used && !document.cookie;
+          localStorage.used = 'yes';
+          document.cookie = 'used=yes';
+          const button = document.getElementById('open');
+          menu.onmouseenter = () => { if (query.value === 'hello' && city.value === 'ny') button.hidden = false; };
+          button.onkeydown = (e) => { if (e.key === 'Enter') button.innerText = 'Confirm'; };
+          button.onclick = async (event) => {
+            if (!event.detail) return;
+            navigator.sendBeacon('/beacon', 'data');
+            fetch('/write', {method:'POST'}).catch(() => {});
+            await fetch('/data');
+            if (fresh) document.querySelector('dialog').showModal();
+          };
+        </script>`);
+    }
     if (path === '/report') {
       reports++;
       return res.writeHead(200).end('ok');
@@ -171,6 +234,89 @@ async function check() {
     browserKind: 'electron-chromium',
     browserVersion: `chrome-${process.versions.chrome}/electron-${process.versions.electron}`,
   };
+  if (process.argv.includes('screens')) {
+    const screen = { route: '/screens', focus: 'Test', reason: 'Changed', files: ['app.html'] };
+    const click = (name) => ({ kind: 'click', role: 'button', name });
+    const run = async (screens, sizes = variants.slice(0, 1), previous = false) => {
+      const reply = await request({
+        ...base,
+        allowedOrigin: anonymous,
+        url: `${anonymous}/screens`,
+        ready: { kind: 'selector', value: 'body', timeoutMs: 1500 },
+        stabilize: true,
+        variants: sizes,
+        screens,
+        previous,
+      });
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      assert.equal(reply.result.cleanupConfirmed, true);
+      return reply.result.images;
+    };
+    const [prior, ambiguous, duplicateText] = await run(
+      [
+        { ...screen, actions: [click('Menu')], ready: { role: 'button', name: 'Open' } },
+        { ...screen, ready: { role: 'button', name: 'Repeat' } },
+        { ...screen, ready: { text: 'Repeat' } },
+      ],
+      undefined,
+      true,
+    );
+    assert.deepEqual(prior.observation, { readyOnlyAfter: true });
+    assert.equal(prior.stability, 'stable');
+    assert.equal(
+      nativeImage.createFromBuffer(Buffer.from(prior.pngBase64, 'base64')).isEmpty(),
+      false,
+    );
+    assert.deepEqual(ambiguous.observation, { failure: 'ambiguous' });
+    assert.equal(ambiguous.pngBase64, '');
+    assert.deepEqual(duplicateText.observation, {});
+    assert.equal(duplicateText.stability, 'stable');
+    assert.ok(duplicateText.pngBase64);
+    const failures = await run(
+      [
+        { ...screen, actions: [click('Repeat')] },
+        { ...screen, actions: [{ kind: 'fill', role: 'textbox', name: 'Password', value: 'no' }] },
+        { ...screen, actions: [{ kind: 'click', role: 'link', name: 'Leave' }] },
+      ],
+      variants,
+    );
+    assert.deepEqual(
+      failures.map((frame) => frame.observation?.failure),
+      ['ambiguous', 'ambiguous', 'unsafe', 'unsafe', 'navigation', 'navigation'],
+    );
+    const [missing, unready, modal] = await run([
+      { ...screen, actions: [click('Open')] },
+      { ...screen, ready: { text: 'Saved' } },
+      {
+        ...screen,
+        actions: [
+          { kind: 'fill', role: 'textbox', name: 'Query', value: 'hello' },
+          { kind: 'select', role: 'combobox', name: 'City', value: 'New York' },
+          { kind: 'hover', role: 'button', name: 'Menu' },
+          { kind: 'press', role: 'button', name: 'Open', key: 'Enter' },
+          click('Confirm'),
+        ],
+        ready: { text: 'Saved' },
+      },
+    ]);
+    assert.equal(missing.observation.failure, 'missing');
+    assert.equal(unready.observation.failure, 'ready');
+    assert.equal(unready.pngBase64, '');
+    assert.deepEqual(modal.observation, { blockedWriteRequests: 2 });
+    assert.equal(modal.stability, 'stable');
+    assert.equal(
+      nativeImage.createFromBuffer(Buffer.from(modal.pngBase64, 'base64')).isEmpty(),
+      false,
+    );
+    const [moving] = await run([{ ...screen, route: '/changing', actions: [click('Open')] }]);
+    assert.equal(moving.observation.failure, 'unstable');
+    assert.equal(moving.pngBase64, '');
+    assert.deepEqual({ writes, external, badHeaders }, { writes: 0, external: 0, badHeaders: 0 });
+    assert.equal(partitions.size, 13);
+    assert.ok(contents.every((wc) => wc.isDestroyed()));
+    console.log('Offscreen proof capture passed');
+    return;
+  }
   const probe = await request();
   assert.equal(probe.ok, true);
   assert.deepEqual(probe.result, { available: true, ...identity, platform: 'linux' });
@@ -219,6 +365,31 @@ async function check() {
     verify(reply.result.images[0], 90, 41, 255);
   }
   const automatic = { ...base, allowedOrigin: anonymous, stabilize: true };
+  const motion = { route: '/motion', focus: 'Dialog', reason: 'Changed', files: ['app.html'] };
+  const click = (name) => ({ kind: 'click', role: 'button', name });
+  const moving = await request({
+    ...automatic,
+    url: `${anonymous}/motion`,
+    ready: { kind: 'selector', value: 'body', timeoutMs: 1500 },
+    screens: [
+      { ...motion, actions: [click('Reference')] },
+      { ...motion, actions: [click('Open')], ready: { role: 'dialog', name: 'Details' } },
+      { ...motion, actions: [click('Open')], ready: { text: 'Saved' } },
+    ],
+  });
+  assert.equal(moving.ok, true, JSON.stringify(moving.error));
+  assert.deepEqual(
+    moving.result.images.map((image) => image.observation),
+    [{}, {}, {}],
+  );
+  const [reference, ...animatedDialogs] = moving.result.images;
+  assert.ok(reference.pngBase64);
+  for (const image of animatedDialogs) {
+    assert.equal(image.stability, 'stable');
+    assert.ok(
+      Buffer.from(image.pngBase64, 'base64').equals(Buffer.from(reference.pngBase64, 'base64')),
+    );
+  }
   const delayed = await request({ ...automatic, url: `${anonymous}/delayed` });
   assert.equal(delayed.ok, true, JSON.stringify(delayed.error));
   verify(delayed.result.images[0], 820, 600, 0);
@@ -294,7 +465,7 @@ async function check() {
     });
     assert.equal(matched.ok, true, JSON.stringify({ text, expected, error: matched.error }));
   }
-  assert.equal(contents.length, 15 + textCases.length);
+  assert.equal(contents.length, 18 + textCases.length);
   assert.deepEqual(await closeProofCaptures(), { cleanupConfirmed: false });
   assert.equal(badHeaders, 0);
   assert.equal(blockedHeaders, 0);

@@ -208,6 +208,7 @@ export const WorkerTool = z.enum([
   'ask_user',
   'update_plan',
   'report_claims',
+  'show_screens',
   'spawn_subagents',
   'await_tasks',
   'ask',

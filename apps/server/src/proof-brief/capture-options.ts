@@ -129,7 +129,7 @@ function registeredPreview(service: Service) {
   return !!service.command.trim() && redactPortableText(service.command) === service.command;
 }
 
-function changedFiles(paths: readonly string[], after: Files) {
+export function changedFiles(paths: readonly string[], after: Files) {
   return paths
     .filter(
       (path) =>
@@ -350,7 +350,7 @@ function screenLabel(route: string) {
   } catch {}
 }
 
-function screenPath(route: string) {
+export function screenPath(route: string) {
   if (isStorybookCaptureRoute(route))
     return `/iframe.html?id=${new URLSearchParams(route.split('?')[1]).get('id')}`;
   return route.split(/[?#]/, 1)[0] ?? '';
@@ -385,7 +385,7 @@ export async function discoverCaptures(
   const changed = changedFiles(paths, after);
   const directories = packageDirectories(changed, after);
   const visualPaths = changed.filter(visualFile);
-  const screens = new Map<string, { label: string; pattern?: RegExp }>();
+  const screens = new Map<string, { label: string; file: string; pattern?: RegExp }>();
   const targets = routeDiscovery(
     directory,
     headTree,
@@ -396,12 +396,12 @@ export async function discoverCaptures(
     (file, pattern) => {
       if (
         automatic &&
-        screens.size < 33 &&
+        screens.size < 256 &&
         file.length <= 2048 &&
         safeTreePath(file) &&
         redactCredentials(file) === file
       )
-        screens.set(file, { label: file, pattern });
+        screens.set(file, { label: file, file, pattern });
     },
   );
   const supported = preparationSupport(trees, before, after);
@@ -435,9 +435,10 @@ export async function discoverCaptures(
         : await targets(cwd, storybook, recent);
     if (automatic)
       for (const target of routes) {
-        if (screens.size >= 33) break;
+        if (screens.size >= 256) break;
         const label = target.relatedPath && screenLabel(target.route);
-        if (label) screens.set(screenPath(label), { label });
+        if (label && target.relatedPath)
+          screens.set(screenPath(label), { label, file: target.relatedPath });
       }
     for (const target of routes.slice(0, 4)) {
       const saved =
@@ -581,6 +582,21 @@ export async function discoverCaptures(
   return {
     options,
     selected,
+    changed,
+    screenInventory() {
+      const pages = [...screens.values()].map(({ label, file, pattern }) => ({
+        name: label,
+        file,
+        ...(pattern ? { pattern: pattern.source } : { route: screenPath(label) }),
+      }));
+      const covered = new Set(pages.map((page) => page.file));
+      return [
+        ...pages,
+        ...visualPaths
+          .filter((path) => !covered.has(path) && safeTreePath(path) && path.length <= 2048)
+          .map((file) => ({ file, name: file })),
+      ].slice(0, 256);
+    },
     async *withStaticFallback() {
       yield* selected;
       if (!includeStatic) yield* withScreens(await staticFallback());

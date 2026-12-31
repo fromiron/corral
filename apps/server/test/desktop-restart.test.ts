@@ -11,11 +11,13 @@ import {
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { HttpSseTransport, RestCorralRepository } from '@corral/client';
 import { waitForProjection } from '@corral/core';
-import { openDatabase, openReadOnlyDatabase } from '@corral/storage-sqlite';
+import { openDatabase, openReadOnlyDatabase, STORAGE_SCHEMA_VERSION } from '@corral/storage-sqlite';
 import { Gate, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterEach, expect, it } from 'vitest';
+import { V1_SCHEMA } from '../../../packages/storage-sqlite/src/schema.ts';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 
 const directories: string[] = [];
@@ -113,7 +115,7 @@ it('a pending HTTP mutation blocks restart before the route can start a Run', as
   expect(await response).toBe(201);
   expect((await call(`${server.url}/api/v1/projects`)).status).toBe(200);
   const storageVersion = server.desktopStorageVersion();
-  expect(storageVersion).toBe(5);
+  expect(storageVersion).toBe(STORAGE_SCHEMA_VERSION);
   expect(await server.closeIfIdle(true)).toBe(true);
   const backups = join(workspace, '.corral-state', 'update-backups');
   const names = readdirSync(backups);
@@ -164,9 +166,19 @@ it('restores a pre-update v1 snapshot into a separate workspace and upgrades onl
   const config = JSON.stringify({ schemaVersion: '0.1' });
   writeFileSync(join(state, 'config.json'), config);
   const db = openDatabase(join(state, 'corral.db'));
+  const legacy = new DatabaseSync(':memory:');
   try {
+    legacy.exec(V1_SCHEMA);
+    const originalObject = legacy.prepare('SELECT 1 FROM sqlite_schema WHERE name=?');
+    const additions = db
+      .prepare<[], { name: string; remove: string }>(`
+      SELECT name, printf('DROP %s IF EXISTS "%w"', type, name) AS remove FROM sqlite_schema
+      WHERE type IN ('table','index') AND sql IS NOT NULL ORDER BY rowid DESC`)
+      .all();
+    for (const { name, remove } of additions) if (!originalObject.get(name)) db.exec(remove);
     db.pragma('user_version = 1');
   } finally {
+    legacy.close();
     db.close();
   }
   expect(server.desktopStorageVersion()).toBe(1);
@@ -184,7 +196,7 @@ it('restores a pre-update v1 snapshot into a separate workspace and upgrades onl
     copyFileSync(join(snapshot, name), join(target, name));
   writeFileSync(join(target, 'workspace-id'), metadata.workspaceId);
   const restored = await start(undefined, recovery);
-  expect(restored.server.desktopStorageVersion()).toBe(5);
+  expect(restored.server.desktopStorageVersion()).toBe(STORAGE_SCHEMA_VERSION);
   const repo = new RestCorralRepository({ baseUrl: restored.server.url, fetch: restored.call });
   expect(await repo.getSession(created.session.sessionId)).toEqual(session);
   expect(() => openReadOnlyDatabase(join(snapshot, 'corral.db'))).toThrow(/writable.*upgrade/i);

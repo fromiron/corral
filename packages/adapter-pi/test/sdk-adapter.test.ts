@@ -335,6 +335,38 @@ it('offers and finishes a claim report under a harness that omits the tool', asy
   );
 });
 
+it('offers screen proposals under a harness and keeps the next plain reply as the result', async () => {
+  const disclosed: string[] = [];
+  const run = runtime([
+    (context) => {
+      disclosed.push(...getCurrentTools(context.messages).map((tool) => tool.name));
+      return fauxAssistantMessage(
+        [
+          fauxToolCall('show_screens', {
+            screens: [{ route: '/', focus: 'Layout', reason: 'New grid', files: ['grid.css'] }],
+          }),
+        ],
+        { stopReason: 'toolUse' },
+      );
+    },
+    fauxAssistantMessage('Final answer.'),
+  ]);
+  run.input.screenProposals = true;
+  run.input.agent.allowedCollaborationTools = [];
+  const handle = await run.adapter.start(run.input, run.host);
+  expect(await handle.waitForSettlement()).toMatchObject({
+    outcome: 'succeeded',
+    finalTextModelCallId: 'call_2',
+  });
+  expect(disclosed).toContain('show_screens');
+  expect(run.frames).toContainEqual(
+    expect.objectContaining({ type: 'prepare_request', screenReportOffered: true }),
+  );
+  expect(run.frames).toContainEqual(
+    expect.objectContaining({ type: 'authorize_tool', name: 'show_screens' }),
+  );
+});
+
 it('keeps deferred schemas out of fixed declarations and activates only an accepted selection', async () => {
   const seen: string[][] = [];
   const active: string[][] = [];

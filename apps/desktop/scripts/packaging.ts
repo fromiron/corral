@@ -17,6 +17,11 @@ export const NODE_VERSION = readFileSync(
   'utf8',
 ).trim();
 
+export const proofCaptureHelpers = ['stability', 'browser-screen'] as const;
+export function localProofImports(source: string) {
+  return source.replaceAll('../../server/src/proof-brief/', './proof-brief/');
+}
+
 /** Hoisted runtime packages are physical trees: junctions cannot survive installation moves. */
 export function assertRelocatableRuntime(root: string) {
   const componentBytes = {

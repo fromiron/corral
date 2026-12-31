@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const PROOF_STABILITY_VERSION = 2;
+export const PROOF_STABILITY_VERSION = 3;
 const QUIET_MS = 1000;
 const LONG_POLL_MS = 5000;
 const SAMPLE_MS = 150;

@@ -489,7 +489,7 @@ it('reuses published screens from this conversation and copy before saved routes
       { 'web/pages/cart.tsx': 'cart', 'web/pages/checkout.tsx': 'checkout' },
       routeHistory(db, 'p', 's', 'current'),
     );
-    expect(retry.selected[0]?.unselectedScreens).toEqual(['/cart']);
+    expect(retry.selected[0]?.unselectedScreens).toEqual(['web/app/orders/[id]/page.tsx', '/cart']);
   } finally {
     db.close();
   }

@@ -437,8 +437,7 @@ function BriefRows({
           opened={
             reading.onCapture &&
             loaded?.scenarios.length &&
-            !focus.screens.unchanged &&
-            !focus.screens.uncertain &&
+            !focus.screens.secondary &&
             (!visualCompare.pairs.length || staleCapture)
               ? 0
               : undefined

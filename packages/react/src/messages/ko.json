@@ -5510,7 +5510,10 @@
     "runConfirmedDetail": "Corral 실행이 요청했을 때 에이전트가 이 설정을 확인했습니다."
   },
   "BriefCapture": {
+    "capturedRun": "실행 #{number}에서 촬영",
     "reused": "실행 #{number}에서 촬영, 이후 화면 파일은 바뀌지 않음",
+    "reusedChanged": "실행 #{number}에서 촬영, 이후 {path}{others, plural, =0 { 파일이} other { 외 #개가}} 바뀜. 화면에 영향이 있는지는 확인하지 않음",
+    "reusedUnknown": "실행 #{number}에서 촬영, 이후 변경은 확인하지 못함",
     "comparisonReady": "변경 전후 화면 비교",
     "again": "{name} 다시 캡처",
     "expand": "화면 비교 크게 보기",
@@ -5569,6 +5572,7 @@
     "imageFailed": "캡처 이미지를 불러오지 못했습니다.",
     "retryImages": "이미지 다시 불러오기",
     "captureNumber": "캡처 {number}",
+    "screenPosition": "화면 {number}/{count}",
     "componentTitle": "컴포넌트 · {state}",
     "state": "컴포넌트 상태",
     "default": "기본",
@@ -6914,6 +6918,7 @@
       "extension": "확장",
       "meeting_judge": "회의 응답자 선정",
       "meeting_notes_judge": "회의 자동 정리 판정",
+      "screen_retry": "화면 다시 선택",
       "chooser": "라우팅",
       "draft": "초안",
       "image": "이미지"
