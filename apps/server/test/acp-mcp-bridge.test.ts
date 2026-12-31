@@ -84,7 +84,7 @@ const agentProgram = String.raw`
       const report = await rpc('tools/call', { name: 'report_claims', arguments: {
         claims: [{ kind: 'files', text: 'Wrote the fixture result', cites: [{ ref: 'result.txt' }] }],
       } });
-      if (names.includes('show_screens')) {
+      if (screenEdit && names.includes('show_screens')) {
         const submit = (screens) => rpc('tools/call', { name: 'show_screens', arguments: { screens } });
         const screen = {route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt', 'unknown.txt']};
         await submit([{ ...screen, route: '/older' }]);
@@ -145,7 +145,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture() {
+async function fixture(screenEdit = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-acp-mcp-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'source');
@@ -153,7 +153,7 @@ async function fixture() {
   const acpExecutable = join(root, 'fixture-acp.mjs');
   execFileSync('git', ['init', '-q', '-b', 'main', source]);
   writeFileSync(join(source, mcpExecutable), `(async () => {${stdioMcpProgram}})();\n`);
-  writeFileSync(acpExecutable, agentProgram);
+  writeFileSync(acpExecutable, `const screenEdit=${screenEdit};\n${agentProgram}`);
   execFileSync('git', ['-C', source, 'add', '--', mcpExecutable]);
   execFileSync('git', [
     '-C',
@@ -367,7 +367,9 @@ function expectClaims(
   expect(result.answer).toBe(
     JSON.stringify({
       opened,
-      names: selected ? [selected.name, 'report_claims'] : ['report_claims'],
+      names: selected
+        ? [selected.name, 'report_claims', 'show_screens']
+        : ['report_claims', 'show_screens'],
       selectedResult: selected ? 'selected tool ran' : 'not selected',
       siblingBlocked: true,
       claimAccepted: true,
@@ -382,11 +384,11 @@ function expectClaims(
 }
 
 it('bridges optional ACP screen proposals and reads only the last successful private report after restart', async () => {
-  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', '1');
+  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', undefined);
   cleanups.push(() => {
     vi.unstubAllEnvs();
   });
-  const current = await fixture();
+  const current = await fixture(true);
   const { runId, final, answer } = await current.run(false);
   expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
   expect(final.screenReportOffered).toBe(true);

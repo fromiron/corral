@@ -620,7 +620,7 @@ it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest gr
       copyGeneration: 1,
       browser: { kind: 'chromium' as const, version: '1' },
       recipes: captureRecipes(scenario, 'scope', snapshots.clock('session')),
-      groups: [{}],
+      groups: [{ ordinal: 0 }],
     };
     const frame = (width: number) => [
       { bytes: PNG.sync.write(new PNG({ width, height: 1 })), stability: 'stable' as const },
