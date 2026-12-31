@@ -264,7 +264,7 @@ import {
 } from './restart-continuation.ts';
 import type { StepOutcome } from './retry-eligibility.ts';
 import * as retry from './retry-eligibility.ts';
-import { editedFiles, SCREEN_REMINDER } from './screens.ts';
+import { briefFeedback, editedFiles, SCREEN_REMINDER } from './screens.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
   type ConversationGrantKey,
@@ -9253,7 +9253,14 @@ export class Coordinator {
         case 'show_screens':
           this.commit(run, [...tool.opening, ...tool.closing(null)]);
           if (call.proposal.name === 'report_claims') claimReplyCall = lastCall;
-          return { ok: true, toolCallId, result: { accepted: true } };
+          return {
+            ok: true,
+            toolCallId,
+            result: {
+              accepted: true,
+              ...(call.proposal.name === 'show_screens' ? briefFeedback(call.proposal.args) : {}),
+            },
+          };
         case 'ask_user':
           return this.askUserTool(run, input, call.proposal, tool);
         case 'ask':

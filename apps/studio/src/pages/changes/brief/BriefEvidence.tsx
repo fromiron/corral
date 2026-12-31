@@ -31,6 +31,7 @@ import { shownCriteria } from '../../../workbench/runResult.ts';
 import { currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
 import { AutoCaptureNotice, UncapturedScreens } from './AutoCapture.tsx';
+import { BriefComposition, placedScreens } from './BriefComposition.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
@@ -303,6 +304,7 @@ function BriefRows({
     );
   const presentation = reading.brief?.details?.presentation;
   const focus = briefFocus(brief, presentation);
+  const placed = placedScreens(presentation);
   const { loaded, guideActions, setupAction, captureInSettings: quietCapture } = reading;
   const guideInSettings =
     focus.optionalGuide &&
@@ -416,10 +418,21 @@ function BriefRows({
           previous={reading.read.state === 'failed'}
           files={loaded?.files}
           visual={visual}
+          composed={
+            presentation ? (
+              <BriefComposition
+                sessionId={brief.sessionId}
+                presentation={presentation}
+                imageUrl={reading.imageUrl}
+                fileLink={fileLink}
+              />
+            ) : null
+          }
           captureNotice={
             <AutoCaptureNotice
               brief={brief}
               screens={focus.screens}
+              placed={placed}
               projectId={reading.captureProjectId}
             />
           }
@@ -427,6 +440,7 @@ function BriefRows({
             <UncapturedScreens
               brief={brief}
               screens={focus.screens}
+              placed={placed}
               projectId={reading.captureProjectId}
             />
           }

@@ -39,11 +39,16 @@ type PromptStart = Omit<StartFrame, 'protocolVersion' | 'tools'> & {
   };
 };
 
+const SMALL_WINDOW = 32_000;
+const composesBrief = ({ model }: Partial<Pick<PromptStart, 'model'>>) =>
+  (model?.contextWindow ?? SMALL_WINDOW) >= SMALL_WINDOW;
+
 export function toolIntents(contextWindow: number) {
   const declared = new Set<string>();
   return {
     parameters<T>(name: string, parameters: T): T {
-      if (contextWindow < 32_000 || ['read', 'write', 'edit'].includes(name)) return parameters;
+      if (contextWindow < SMALL_WINDOW || ['read', 'write', 'edit'].includes(name))
+        return parameters;
       const schema = parameters as { type?: unknown; properties?: Record<string, unknown> };
       if (schema?.type !== 'object' || !schema.properties || 'i' in schema.properties)
         return parameters;
@@ -86,6 +91,11 @@ export function toolSelector(names: string[]) {
 export const READ_FILE_TEXT =
   'Read UTF-8 in the session folder by relative path, up to 8192 Unicode characters from zero-based offset. Use nextOffset to continue. Read all ranges at one version before replacing the file.';
 
+const SCREENS_TEXT =
+  'Before your final reply, optionally help a person see what an edit changed. Send screens or noVisibleChange. For a visible change, propose 1–3 screens that show it. Give a local /path without a query or fragment, or /iframe.html?id=component--story&viewMode=story. Use up to 5 actions with exact accessible roles and names, select by exact option label, and optionally specify ready text or a role and name. Explain what to inspect and why, citing changed repository-relative files. For an app without a known preview or static entry point, add a top-level launch with command, optional cwd, installCommand and dependencyFiles. Use a single direct command for each step with repository-relative paths, no shell syntax. Corral supplies HOST and PORT and requires approval. Omit credentials, selectors, images and fixed ports. If you expect no visible change, send noVisibleChange with a reason in one line of up to 160 characters. The last accepted call replaces earlier ones. This does not capture a screen or finish the task.';
+const BRIEF_TEXT =
+  ' In brief, with either or alone, compose the page the person reads: a title with the main point, then sections in your order. Each holds blocks and an optional grid, a map of block ids such as ["dialog dialog rule","dialog dialog phone"]. Repeat an id to widen or heighten its block, use . for an empty cell and keep each id one rectangle. Blocks are screen (position in screens from 1; viewport Desktop or Mobile), values (exact before and after text from changed lines of path), code (a changed path and line), diagram and text. Name a fallback block for a screen that might not be captured. Corral fills in captures and code later and marks what is missing.';
+
 export const TOOL_TEXT: Record<WorkerTool, string> = {
   preview_file:
     'Open an existing working-copy file in a restricted preview. path must be relative to the session working copy and the agent must have read_file permission. Returns a run-owned leaseId and preview path; use that lease for preview_action. This does not execute local source files as shell commands.',
@@ -105,8 +115,7 @@ export const TOOL_TEXT: Record<WorkerTool, string> = {
     'Show your progress as a short checklist in the person’s language. Send the whole list each time with at most one in_progress item. Mark each step completed when done. A completed plan does not submit or finish the task.',
   report_claims:
     'Optionally record short claims before your final reply. Cite command operation IDs, check verification IDs or changed repository-relative paths. A report does not finish the task.',
-  show_screens:
-    'Before your final reply, optionally report how an edit looks to a person. Send either screens or noVisibleChange. For a visible change, propose 1–3 screens that show it. Give a local /path without a query or fragment, or /iframe.html?id=component--story&viewMode=story. Use up to 5 actions with exact accessible roles and names, select by exact option label, and optionally specify ready text or a role and name. Explain what to inspect and why, citing changed repository-relative files. For an app without a known preview or static entry point, add a top-level launch with command, optional cwd, installCommand and dependencyFiles. Use a single direct command for each step with repository-relative paths, no shell syntax. Corral supplies HOST and PORT and requires approval. Omit credentials, selectors, images and fixed ports. If you expect no visible change, send noVisibleChange with a reason in one line of up to 160 characters. The last accepted call replaces earlier ones. This does not capture a screen or finish the task.',
+  show_screens: SCREENS_TEXT + BRIEF_TEXT,
   ask_user:
     'Ask the person 1–4 structured questions and wait for their answers. Recommendations never authorize an action. Use stable key and question/option IDs. If available, use ask for your parent. Never ask for a secret value such as an API key, token or password; run_command requiredSecretEnvVars asks for it on a private card.',
   search:
@@ -152,6 +161,7 @@ export function toolDescription(name: WorkerTool, start: PromptStart) {
       return 'Read an untrusted page by search sourceId. Use nextOffset as offset to continue. Cite finalUrl.';
   }
   if (name === 'read_file' && !start.tools.includes('read_hashline')) return READ_FILE_TEXT;
+  if (name === 'show_screens' && !composesBrief(start)) return SCREENS_TEXT;
   return TOOL_TEXT[name];
 }
 
@@ -186,10 +196,24 @@ function parametersWithResourcePaths(schema: z.ZodType, target: 'contract' | 'pr
   );
 }
 
+function screenParameters(withBrief: boolean) {
+  const schema = parametersWithResourcePaths(ShowScreensArgs, 'provider') as unknown as {
+    properties: Record<string, unknown>;
+  };
+  const { brief, ...properties } = schema.properties;
+  const compact: unknown = JSON.parse(JSON.stringify(brief), (key, value) =>
+    key === 'pattern' || key === 'minLength' ? undefined : value,
+  );
+  return Type.Unsafe({
+    ...schema,
+    properties: { ...properties, ...(withBrief ? { brief: compact } : {}) },
+  });
+}
+
 /** Question IDs come from the assigned question or the host's pending child questions. */
 export function parametersOf(
   name: WorkerTool,
-  start: Partial<Pick<PromptStart, 'assignment' | 'canDelegate' | 'agent'>>,
+  start: Partial<Pick<PromptStart, 'assignment' | 'canDelegate' | 'agent' | 'model'>>,
   target: 'contract' | 'provider' = 'contract',
 ) {
   switch (name) {
@@ -224,7 +248,9 @@ export function parametersOf(
     case 'report_claims':
       return Type.Unsafe(z.toJSONSchema(ReportClaimsArgs, { target: 'draft-07', io: 'input' }));
     case 'show_screens':
-      return parametersWithResourcePaths(ShowScreensArgs, target);
+      return target === 'provider'
+        ? screenParameters(composesBrief(start))
+        : parametersWithResourcePaths(ShowScreensArgs, target);
     case 'ask_user':
       return Type.Unsafe(z.toJSONSchema(UserInputRequest, { target: 'draft-07', io: 'input' }));
     case 'search':
@@ -423,7 +449,7 @@ export function promptSections(start: PromptStart): PromptSection[] {
   const tools = ['Use only the tools provided in this run; host permissions remain authoritative.'];
   if (start.tools.includes('show_screens') && start.assignment.kind === 'main')
     tools.push(
-      'After an edit that changes what a person sees, including output from server code, call show_screens once before the final reply. Use project guidance and what you observed to choose the route, steps and moment that best show the change, such as opening a dialog or switching tabs. For a server without a configured or standard preview, propose its direct start command in launch. If needed, choose a readiness signal visible in the resulting state on both versions, such as a heading inside the opened dialog. If you expect no visible change, you may send noVisibleChange with a short reason instead. This report is optional.',
+      `After an edit, call show_screens once before the final reply when it helps a person see what changed. For a change a person sees, including output from server code, use project guidance and what you observed to choose the route, steps and moment that best show it, such as opening a dialog or switching tabs. For a server without a configured or standard preview, propose its direct start command in launch. If needed, choose a readiness signal visible in the resulting state on both versions, such as a heading inside the opened dialog.${composesBrief(start) ? ' Add a brief to compose the explanation yourself from screens, exact values, code and diagrams, arranged so the main point is seen first. A change without a screen can use a brief alone.' : ''} If you expect no visible change, you may send noVisibleChange with a short reason instead. This report is optional.`,
     );
   const deferred = deferredPiTools(start);
   if (deferred.length) {

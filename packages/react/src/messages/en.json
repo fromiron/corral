@@ -5683,7 +5683,12 @@
     "flow": "Process flow",
     "architecture": "Architecture changes",
     "code": "View code",
-    "ago": "Showing earlier results."
+    "ago": "Showing earlier results.",
+    "screenNeedsApproval": "This screen appears here once you approve automatic capture.",
+    "valueUnverified": "Not confirmed in the code changes",
+    "uncovered": "{count, plural, one {# changed file not covered above} other {# changed files not covered above}}",
+    "changedLater": "{later, number} of {total, plural, one {# file} other {# files}} edited again later.",
+    "changeGone": "{gone, number} of {total, plural, one {# file} other {# files}} back to the original."
   },
   "ProofBrief": {
     "gitEvidence": "Git commits",

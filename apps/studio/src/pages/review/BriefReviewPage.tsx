@@ -28,7 +28,7 @@ export function BriefReview({
   );
   return (
     <main className="brief-reader flex h-full min-h-0 flex-col">
-      <Page title={t('tab')} titleRef={focusTitle} width="narrow">
+      <Page title={t('tab')} titleRef={focusTitle} width="wide">
         <TopbarCrumb>
           <span aria-hidden="true" className="text-muted-foreground">
             /
@@ -47,7 +47,9 @@ export function BriefReview({
           </Button>
         </TopbarActions>
         {worktree ? (
-          <ProofBriefPanel session={session} frame="page" prepared={prepared} />
+          <div className="mx-auto w-full max-w-[42rem] has-[[data-primary=composition]]:max-w-none">
+            <ProofBriefPanel session={session} frame="page" prepared={prepared} />
+          </div>
         ) : (
           <EmptyView
             title={t('noWorktree')}

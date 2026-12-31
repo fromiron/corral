@@ -85,7 +85,8 @@ const agentProgram = String.raw`
         claims: [{ kind: 'files', text: 'Wrote the fixture result', cites: [{ ref: 'result.txt' }] }],
       } });
       if (screenEdit && names.includes('show_screens')) {
-        const submit = (screens) => rpc('tools/call', { name: 'show_screens', arguments: { screens } });
+        const submit = (screens) => rpc('tools/call', { name: 'show_screens', arguments: { screens,
+          brief: { title: 'Updated title', sections: [{ blocks: [{ id: 'title', kind: 'screen', screen: 1 }] }] } } });
         const screen = {route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt', 'unknown.txt']};
         const declined = await rpc('tools/call', { name: 'show_screens',
           arguments: { noVisibleChange: 'Only a text file changed.' } });
@@ -420,6 +421,10 @@ it('bridges optional ACP screen proposals and reads only the last successful pri
       { route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt'] },
       { route: '/second', focus: 'Heading', reason: 'Updated title', files: [] },
     ],
+    brief: {
+      title: 'Updated title',
+      sections: [{ blocks: [{ id: 'title', kind: 'screen', screen: 1 }] }],
+    },
   });
   const last = Object.values(final.toolCalls)
     .filter((call) => call.name === 'show_screens' && call.phase === 'finished')

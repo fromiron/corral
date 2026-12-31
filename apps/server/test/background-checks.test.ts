@@ -3026,6 +3026,154 @@ it('keeps a no visible change report as a private judgment without hiding pages 
     expect((await s.bundle(run)).autoCapture).toMatchObject({ noVisibleChange });
 });
 
+const readBrief = async (s: AutoFixture, runId?: string) =>
+  (
+    await s.ws.proofBrief(s.sessionId, 'en', {
+      readOnly: true,
+      includeDetails: true,
+      ...(runId ? { runId } : {}),
+    })
+  ).details?.presentation;
+
+it('fills a composed brief with captures and values the host can confirm, and marks the rest', async () => {
+  enableScreenProposals();
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    {
+      'index.html': 'old',
+      'templates/cart.html': '<h1>{{title}}</h1>',
+      'coupon.ts': 'const max = 14;\nconst width = 30;\nconst limit = 3;\n',
+    },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(0, 255);
+  const row = (before: string | undefined, after: string | undefined) => ({
+    label: `${before} to ${after}`,
+    ...(before ? { before } : {}),
+    ...(after ? { after } : {}),
+    path: 'coupon.ts',
+  });
+  const title = 'Coupons now take up to 30% off';
+  const brief = {
+    title,
+    sections: [
+      {
+        grid: ['dialog rule', 'dialog cart'],
+        blocks: [
+          { id: 'dialog', kind: 'screen', screen: 1 },
+          {
+            id: 'rule',
+            kind: 'values',
+            rows: [
+              row('14', '30'),
+              row('3', '7'),
+              row('30', '70'),
+              row(undefined, 'late'),
+              row(undefined, 'max'),
+            ],
+          },
+          { id: 'cart', kind: 'screen', screen: 2, fallback: 'words' },
+          { id: 'words', kind: 'text', text: 'The cart shows the same discount.' },
+        ],
+      },
+    ],
+  };
+  const screens = [
+    { ...openCoupon, files: ['index.html'] },
+    { ...openCoupon, route: '/templates/cart.html', files: ['templates/cart.html'] },
+  ];
+  const first = await reportedRun(
+    s,
+    {
+      'index.html': 'new',
+      'templates/cart.html': '<h2>{{title}}</h2>',
+      'coupon.ts':
+        'const max = 30;\nconst width = 70;\nconst limit = 9;\nconst late = 7;\nconst five = 5;\n',
+    },
+    { screens, brief },
+  );
+  await captureEnded(s, first, 'skipped');
+  const parts = async (runId?: string) =>
+    (await readBrief(s, runId))?.composition?.sections[0]?.cells.map(({ part }) => part);
+  expect(await parts()).toMatchObject([
+    { id: 'dialog', pairs: [], gap: { state: 'approval' } },
+    { id: 'rule' },
+    { id: 'cart', pairs: [], fallback: { id: 'words' } },
+  ]);
+  await approveCapture(s, first);
+  await captureEnded(s, first);
+  const [dialog, rule, cart] = (await parts()) ?? [];
+  assert(dialog?.kind === 'screen' && rule?.kind === 'values' && cart?.kind === 'screen');
+  expect(dialog.pairs.length).toBeGreaterThan(0);
+  expect(dialog.pairs.every(({ screen }) => screen?.route === '/index.html')).toBe(true);
+  expect(dialog).not.toHaveProperty('gap');
+  // Digits inside 30 and 70, or in unrelated lines, confirm nothing about 3 becoming 7.
+  expect(rule.rows.map(({ source }) => source?.text)).toEqual([
+    'const max = 30;',
+    undefined,
+    'const width = 70;',
+    'const late = 7;',
+    undefined,
+  ]);
+  expect(cart).toMatchObject({
+    pairs: [],
+    gap: { state: 'missed', reason: 'incompatible' },
+    fallback: { kind: 'text' },
+  });
+  expect((await readBrief(s))?.composition?.title).toBe(title);
+  expect(JSON.stringify(await s.recordedProof(first))).not.toContain(title);
+
+  await s.finishRun({ 'coupon.ts': 'const max = 14;\nconst width = 30;\nconst limit = 3;\n' });
+  const last = await reportedRun(
+    s,
+    { 'pay.ts': 'retry();\n' },
+    {
+      brief: {
+        title: 'Payments retry',
+        sections: [{ blocks: [{ id: 'code', kind: 'code', path: 'pay.ts', line: 1 }] }],
+      },
+    },
+  );
+  const combined = await readBrief(s);
+  expect(combined).not.toHaveProperty('composition');
+  expect(combined?.chapters).toMatchObject([
+    { runId: last, title: 'Payments retry', part: { path: 'pay.ts' } },
+    { runId: first, title, files: { total: 3, later: 0, gone: 1 } },
+  ]);
+  expect(combined?.chapters?.[1]).not.toHaveProperty('part');
+});
+
+it.each(['kept', 'edited again'])(
+  'lists an earlier run in a combined brief when its files are %s',
+  async (standing) => {
+    const s = await setup({ 'pay.ts': 'charge();\n', 'log.ts': 'print();\n' });
+    const told = (title: string, path: string) => ({
+      brief: { title, sections: [{ blocks: [{ id: 'code', kind: 'code', path }] }] },
+    });
+    const kept = standing === 'kept';
+    const first = await reportedRun(s, { 'pay.ts': 'retry();\n' }, told('Retry', 'pay.ts'));
+    const second = await reportedRun(
+      s,
+      { 'log.ts': 'save();\n', ...(kept ? {} : { 'pay.ts': 'retry(3);\n' }) },
+      told('Save logs', 'log.ts'),
+    );
+    const { chapters, uncovered } = (await readBrief(s)) ?? {};
+    expect(chapters).toMatchObject([
+      { runId: second, part: { kind: 'code', path: 'log.ts' } },
+      { runId: first, files: { total: 1, later: kept ? 0 : 1, gone: 0 } },
+    ]);
+    expect(!!chapters?.[1]?.part).toBe(kept);
+    expect(uncovered).toBeUndefined();
+    expect((await readBrief(s, first))?.composition?.title).toBe('Retry');
+    // A run without a brief keeps the ordinary comparison.
+    const silent = await s.finishRun({ 'other.ts': 'one' });
+    expect(await readBrief(s, silent)).not.toHaveProperty('composition');
+    expect((await readBrief(s))?.uncovered).toEqual({ paths: ['other.ts'], count: 1 });
+  },
+);
+
 it('does not photograph unrendered server templates or start an invalid suggestion', async () => {
   const s = await setup({ 'templates/orders.html': '<h1>{{ title }}</h1>', 'app.py': 'pass' });
   const run = await s.finishRun({ 'templates/orders.html': '<h2>{{ title }}</h2>' });
@@ -3255,11 +3403,21 @@ function captureModel() {
   return fake;
 }
 
-async function changedCoupon(s: AutoFixture, model: ReturnType<typeof fakeOpenAI>, html: string) {
+const couponBrief = {
+  title: 'Bigger coupon',
+  sections: [{ blocks: [{ id: 'dialog', kind: 'screen', screen: 1 }] }],
+};
+async function changedCoupon(
+  s: AutoFixture,
+  model: ReturnType<typeof fakeOpenAI>,
+  html: string,
+  extra: Record<string, unknown> = {},
+) {
   model.setResponses([
     () => {
       writeFileSync(join(s.copy!, 'index.html'), html);
-      return fauxAssistantMessage([fauxToolCall('show_screens', { screens: [openCoupon] })], {
+      const report = { screens: [openCoupon], ...extra };
+      return fauxAssistantMessage([fauxToolCall('show_screens', report)], {
         stopReason: 'toolUse',
       });
     },
@@ -3706,9 +3864,23 @@ browserTest(
     const page = (label: string) =>
       `<style>@media(max-width:600px){button{display:none}}</style><h1>${label}</h1><button onclick="this.textContent='Discount'">Coupon</button>`;
     const s = await setup({ 'index.html': page('Before') });
-    const run = await declaredRun(s, { 'index.html': page('After') }, [openCoupon]);
+    const view = (id: string, viewport: string) => ({ id, kind: 'screen', screen: 1, viewport });
+    const brief = {
+      title: 'Discount',
+      sections: [{ blocks: [view('desk', 'desktop'), view('phone', 'Mobile')] }],
+    };
+    const run = await reportedRun(
+      s,
+      { 'index.html': page('After') },
+      { screens: [openCoupon], brief },
+    );
     await approveCapture(s, run);
     const result = await captureEnded(s, run);
+    const cells = (await readBrief(s))?.composition?.sections[0]?.cells.map(({ part }) => part);
+    expect(cells).toMatchObject([
+      { id: 'desk', pairs: [{ viewport: { label: 'Desktop' } }] },
+      { id: 'phone', pairs: [], gap: { state: 'missed', reason: 'missing' } },
+    ]);
     const states = result.captures.filter((p) => p.screen);
     expect(states.map((p) => p.viewport.label)).toEqual(['Desktop']);
     expect(states[0]?.pixelDiffRatio).toBeGreaterThan(0);
@@ -3768,7 +3940,7 @@ browserTest(
       ready: undefined,
       files: ['index.html'],
     };
-    const first = await changedCoupon(s, model, page('First'));
+    const first = await changedCoupon(s, model, page('First'), { brief: couponBrief });
     model.replyText(JSON.stringify({ screens: [corrected] }));
     await approveCapture(s, first);
     const recovered = await captureEnded(s, first);
@@ -3776,18 +3948,35 @@ browserTest(
     expect(recovered.autoCapture).not.toHaveProperty('missedScreens');
     expect(recovered.autoCapture).not.toHaveProperty('screenFailure');
     expect(recovered.autoCapture?.unselectedDetails ?? []).toEqual([]);
+    const dialog = async (run: string) =>
+      (await readBrief(s, run))?.composition?.sections[0]?.cells[0]?.part;
+    expect(await dialog(first)).toMatchObject({
+      pairs: expect.arrayContaining([
+        expect.objectContaining({
+          screen: expect.objectContaining({ actions: corrected.actions }),
+        }),
+      ]),
+    });
 
     model.setResponses([
       () => {
         writeFileSync(join(s.copy!, 'index.html'), page('Second'));
-        return fauxAssistantMessage([fauxToolCall('show_screens', { screens: [openCoupon] })], {
-          stopReason: 'toolUse',
-        });
+        return fauxAssistantMessage(
+          [fauxToolCall('show_screens', { screens: [openCoupon], brief: couponBrief })],
+          {
+            stopReason: 'toolUse',
+          },
+        );
       },
       fauxAssistantMessage('Updated coupon copy'),
       fauxAssistantMessage(JSON.stringify({ screens: [{ ...corrected, actions: undefined }] })),
     ]);
-    const replaced = await captureEnded(s, await s.ended(await s.start(() => {})));
+    const second = await s.ended(await s.start(() => {}));
+    const replaced = await captureEnded(s, second);
+    expect(await dialog(second)).toMatchObject({
+      pairs: [],
+      gap: { state: 'missed', reason: 'missing' },
+    });
     expect(replaced.captures[0]).toMatchObject({ routeSource: 'agent_retry' });
     expect(replaced.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
     expect(replaced.autoCapture?.missedScreens).toMatchObject([

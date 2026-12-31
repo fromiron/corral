@@ -1089,7 +1089,8 @@ export function ReviewContent({
       data-testid="review-evidence"
       className={cn(
         'min-w-0 pb-3 not-has-[[data-evidence]]:hidden',
-        focused && 'mx-auto w-full max-w-(--chat-content-max-width) border-b border-border',
+        focused &&
+          'mx-auto w-full max-w-(--chat-content-max-width) border-b border-border has-[[data-primary=composition]]:max-w-5xl',
         wide && 'col-start-3 row-start-1 min-h-0 scroll-py-2 overflow-auto border-l border-border',
       )}
     >

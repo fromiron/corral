@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtempDisposable, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ProofBriefDetails } from '@corral/client';
+import type { BriefChapter, FileChangeView, ProofBriefDetails } from '@corral/client';
 import { PARSER_VERSION } from '@corral/code-intelligence';
 import {
   type Clock,
@@ -32,6 +32,7 @@ import {
   ToolRefusal,
 } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { readScreenReport } from '../evidence/screens.ts';
 import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { git, gitText } from '../files/git.ts';
 import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
@@ -58,6 +59,13 @@ import {
   oneOffPrefix,
   savedCaptures,
 } from './capture-records.ts';
+import {
+  type BriefEvidence,
+  briefCoverage,
+  compositionDiagrams,
+  leadPart,
+  resolveBrief,
+} from './composition.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
@@ -176,12 +184,15 @@ export class ProofBriefService {
     latestRunId: string,
   ) {
     return this.deps.db
-      .prepare<[string, string, string, number], { runId: string; number: number }>(
+      .prepare<
+        [string, string, string, number],
+        { runId: string; number: number; from: string; to: string }
+      >(
         `WITH numbered AS (
            SELECT id, session_id, row_number() OVER (ORDER BY started_at,rowid) AS number
            FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
          )
-         SELECT r.id AS runId, r.number FROM numbered r
+         SELECT r.id AS runId, r.number, t.start_tree AS "from", t.end_tree AS "to" FROM numbered r
          JOIN result_run_targets t ON r.id=t.run_id AND r.session_id=t.session_id
          JOIN run_snapshots b ON b.run_id=t.run_id AND b.session_id=t.session_id
            AND b.phase='start' AND b.tree=t.start_tree
@@ -195,6 +206,122 @@ export class ProofBriefService {
          ORDER BY r.number DESC LIMIT 6`,
       )
       .all(sessionId, latestRunId, copy.bindingId, copy.copyGeneration);
+  }
+  private async briefEvidence(
+    sessionId: string,
+    projectId: string,
+    runId: string,
+    copy: Pick<NonNullable<ProofComparisonTrees['copy']>, 'bindingId' | 'copyGeneration'>,
+    { baseTree, headTree }: Pick<ProofComparisonTrees, 'baseTree' | 'headTree'>,
+    diff: ReturnType<typeof briefDiff>,
+  ) {
+    const { db } = this.deps;
+    const { brief, screens } = readScreenReport(db, runId);
+    if (!brief) return null;
+    const { bindingId, copyGeneration } = copy;
+    const [capture, pairs] = await Promise.all([
+      this.automatic.briefAutoCapture(projectId, sessionId, runId),
+      this.snapshots.automaticComparisons({
+        sessionId,
+        bindingId,
+        copyGeneration,
+        baseTree,
+        headTree,
+        runId,
+      }),
+    ]);
+    const saved = db
+      .prepare<[string], string | null>(
+        "SELECT json_extract(plan_json,'$.correctedScreens') FROM proof_auto_runs WHERE run_id=?",
+      )
+      .pluck()
+      .get(runId);
+    const evidence: BriefEvidence = {
+      screens,
+      capture,
+      pairs,
+      diff,
+      corrected: saved ? JSON.parse(saved) : [],
+    };
+    return { brief, evidence };
+  }
+  private async composition(
+    sessionId: string,
+    projectId: string,
+    runId: string,
+    copy: Parameters<ProofBriefService['briefEvidence']>[3],
+    trees: Pick<ProofComparisonTrees, 'baseTree' | 'headTree'>,
+    diff: ReturnType<typeof briefDiff>,
+    files: readonly FileChangeView[],
+  ) {
+    const found = await this.briefEvidence(sessionId, projectId, runId, copy, trees, diff);
+    if (!found) return null;
+    const { brief, evidence } = found;
+    const uncovered = briefCoverage([{ brief, screens: evidence.screens }], files);
+    return {
+      composition: await resolveBrief(brief, evidence),
+      ...(uncovered ? { uncovered } : {}),
+    };
+  }
+  private async chapters(
+    sessionId: string,
+    projectId: string,
+    trees: ProofComparisonTrees,
+    edits: { runId: string; number: number; from: string; to: string }[],
+    files: readonly FileChangeView[],
+    runGit: typeof git,
+    objects: Parameters<WorkspaceService['treeAsItStands']>[2],
+  ) {
+    const { copy, directory, headTree } = trees;
+    if (!copy) return null;
+    const present = new Set(files.map(({ path }) => path));
+    const changed = async (from: string, to: string) =>
+      (
+        await this.deps.files.recordedTreeChanges(null, null, directory, from, to, {
+          ...(objects ? { objects } : {}),
+        })
+      ).map(({ path }) => path);
+    const told = await Promise.all(
+      edits.map(async ({ runId, number, from, to }) => {
+        const pair = { baseTree: from, headTree: to };
+        const found = await this.briefEvidence(
+          sessionId,
+          projectId,
+          runId,
+          copy,
+          pair,
+          briefDiff({ directory, ...pair }, runGit),
+        ).catch(() => null);
+        if (!found) return null;
+        const [own, after] = await Promise.all([changed(from, to), changed(to, headTree)]).catch(
+          () => [null, null],
+        );
+        if (!own || !after) return null;
+        const later = new Set(after);
+        const count = {
+          total: own.length,
+          later: own.filter((path) => later.has(path) && present.has(path)).length,
+          gone: own.filter((path) => !present.has(path)).length,
+        };
+        const part =
+          count.later || count.gone ? undefined : await leadPart(found.brief, found.evidence);
+        const chapter: BriefChapter = {
+          runId,
+          number,
+          title: found.brief.title,
+          files: count,
+          ...(part ? { part } : {}),
+        };
+        return { chapter, brief: found.brief, screens: found.evidence.screens };
+      }),
+    );
+    const composed = told.filter((item) => item !== null);
+    if (!composed.some(({ chapter }) => chapter.part)) return null;
+    const uncovered = briefCoverage(composed, files);
+    return {
+      chapters: composed.map(({ chapter }) => chapter),
+      ...(uncovered ? { uncovered } : {}),
+    };
   }
   private async precedingEdit(sessionId: string, latest: StoredRun, trees: ProofComparisonTrees) {
     const { db, store, files } = this.deps;
@@ -407,7 +534,6 @@ export class ProofBriefService {
       );
     }
     const { view, scenarios, comparison, explanation, visualRun } = brief.value;
-    const sources = await briefSources(view.extraBlocks, diff);
     const current = this.deps.files.worktreeView(sessionId);
     if (
       !current ||
@@ -420,6 +546,31 @@ export class ProofBriefService {
       comparison === 'unconfirmed' ||
       this.deps.files.hasUnsafeWorktreeOwner(sessionId) ||
       Boolean(run && !TERMINAL_RUN_STATUSES.has(run.projection.status));
+    const listed = files.status === 'fulfilled' ? files.value : [];
+    const recentEdits =
+      run && comparison === 'combined' && !provisional && trees.baseTree !== trees.headTree
+        ? this.recentEdits(sessionId, current, run.runId)
+        : null;
+    const composed =
+      comparison === 'run' && !provisional && visualRun?.projection.status === 'succeeded'
+        ? await this.composition(
+            sessionId,
+            projectId,
+            visualRun.runId,
+            current,
+            trees,
+            diff,
+            listed,
+          )
+        : null;
+    const told =
+      recentEdits && !trees.reviewComparison
+        ? await this.chapters(sessionId, projectId, trees, recentEdits, listed, runGit, objects)
+        : null;
+    const sources = await briefSources(
+      [...compositionDiagrams(composed?.composition), ...view.extraBlocks],
+      diff,
+    );
     return {
       ...view,
       details: {
@@ -430,8 +581,10 @@ export class ProofBriefService {
           excerpts: excerpts.status === 'fulfilled' ? excerpts.value : [],
           sources,
           ...(comparison === 'combined' ? { combined: true } : {}),
-          ...(run && comparison === 'combined' && !provisional && trees.baseTree !== trees.headTree
-            ? { recentEdits: this.recentEdits(sessionId, current, run.runId) }
+          ...composed,
+          ...told,
+          ...(recentEdits
+            ? { recentEdits: recentEdits.map(({ runId, number }) => ({ runId, number })) }
             : {}),
           ...(comparison === 'unconfirmed' ? { ownerUnconfirmed: true } : {}),
           provisional,
@@ -505,9 +658,13 @@ export class ProofBriefService {
       run,
       { completion: bundle, historical: true, diff },
     );
+    const composed =
+      comparison === 'run' && run.projection.status === 'succeeded'
+        ? await this.composition(sessionId, target.projectId, runId, target, trees, diff, listed)
+        : null;
     const [excerpts, sources] = await Promise.all([
       briefExcerpts(db, listed, diff, view.autoCapture),
-      briefSources(view.extraBlocks, diff),
+      briefSources([...compositionDiagrams(composed?.composition), ...view.extraBlocks], diff),
     ]);
     return {
       ...view,
@@ -517,6 +674,7 @@ export class ProofBriefService {
         reports: briefReportDetails(db, sessionId, view.checksCompare),
         scenarios,
         presentation: {
+          ...composed,
           excerpts,
           sources,
           ...(explanation ? { explanation } : {}),

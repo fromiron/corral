@@ -110,12 +110,115 @@ export const CaptureLaunch = z.strictObject({
   dependencyFiles: z.array(ResourcePath).min(1).max(32).optional(),
 });
 export type CaptureLaunch = z.infer<typeof CaptureLaunch>;
-export const ShowScreensArgs = z
-  .strictObject({
-    screens: z.array(proposed).min(1).max(3).optional(),
-    launch: CaptureLaunch.optional(),
-    noVisibleChange: NoVisibleChange.optional(),
-  })
-  .refine((report) => (report.screens === undefined) !== (report.noVisibleChange === undefined))
-  .refine((report) => !report.launch || !!report.screens);
+const prose = text(600);
+const caption = text(160);
+const BlockId = z.string().regex(/^[a-zA-Z][\w-]{0,31}$/);
+const block = {
+  id: BlockId,
+  caption: caption.optional(),
+  emphasis: z.enum(['strong', 'quiet']).optional(),
+};
+const side = z.enum(['base', 'head']);
+const change = z.enum(['added', 'removed', 'changed', 'unchanged']);
+const nodeId = z.string().min(1).max(40);
+export const BriefPlanBlock = z.union([
+  z.strictObject({
+    ...block,
+    kind: z.literal('screen'),
+    screen: z.int().min(1).max(3),
+    view: z.enum(['change', 'compare', 'before', 'after']).optional(),
+    viewport: text(40).optional(),
+    fallback: BlockId.optional(),
+  }),
+  z.strictObject({
+    ...block,
+    kind: z.literal('values'),
+    rows: z
+      .array(
+        z.strictObject({
+          label: text(80),
+          before: caption.optional(),
+          after: caption.optional(),
+          path: ResourcePath.optional(),
+        }),
+      )
+      .min(1)
+      .max(8),
+  }),
+  z.strictObject({
+    ...block,
+    kind: z.literal('code'),
+    path: ResourcePath,
+    line: z.int().positive().optional(),
+    side: side.optional(),
+  }),
+  z.strictObject({
+    ...block,
+    kind: z.literal('diagram'),
+    view: z.enum(['flow', 'architecture']).optional(),
+    nodes: z
+      .array(
+        z.strictObject({ nodeId, label: text(120), beforeLabel: text(120).optional(), change }),
+      )
+      .min(1)
+      .max(16),
+    edges: z
+      .array(
+        z.strictObject({
+          from: nodeId,
+          to: nodeId,
+          change: change.optional(),
+          label: text(120).optional(),
+          beforeLabel: text(120).optional(),
+        }),
+      )
+      .max(24),
+    fileBindings: z
+      .array(
+        z.strictObject({
+          nodeId,
+          path: ResourcePath,
+          line: z.int().positive().optional(),
+          side: side.optional(),
+        }),
+      )
+      .max(16)
+      .optional(),
+  }),
+  z.strictObject({ ...block, kind: z.literal('text'), text: prose }),
+]);
+export type BriefPlanBlock = z.infer<typeof BriefPlanBlock>;
+export const BriefPlan = z.strictObject({
+  title: caption,
+  summary: prose.optional(),
+  sections: z
+    .array(
+      z.strictObject({
+        title: text(120).optional(),
+        text: prose.optional(),
+        grid: z
+          .array(z.string().regex(/^[\w .-]{1,400}$/))
+          .min(1)
+          .max(8)
+          .optional(),
+        blocks: z.array(BriefPlanBlock).min(1).max(8),
+      }),
+    )
+    .min(1)
+    .max(6),
+});
+export type BriefPlan = z.infer<typeof BriefPlan>;
+
+const report = z.strictObject({
+  screens: z.array(proposed).min(1).max(3).optional(),
+  launch: CaptureLaunch.optional(),
+  noVisibleChange: NoVisibleChange.optional(),
+  brief: BriefPlan.optional(),
+});
+type Report = z.infer<typeof report>;
+const complete = ({ screens, noVisibleChange, brief, launch }: Report) =>
+  !(screens && noVisibleChange !== undefined) &&
+  !!(screens || noVisibleChange !== undefined || brief) &&
+  (!launch || !!screens);
+export const ShowScreensArgs = report.refine(complete);
 export type ShowScreensArgs = z.infer<typeof ShowScreensArgs>;

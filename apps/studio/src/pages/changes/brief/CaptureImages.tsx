@@ -126,7 +126,8 @@ function ImageFrame({
   label,
   children,
   curtain = false,
-  thumbnail = false,
+  fit = 70,
+  hug = false,
 }: {
   shot: Shot;
   zoom: number;
@@ -135,10 +136,10 @@ function ImageFrame({
   label: string;
   children: ReactNode;
   curtain?: boolean;
-  thumbnail?: boolean;
+  fit?: number;
+  hug?: boolean;
 }) {
   const scale = zoom / 100;
-  const fitHeight = thumbnail ? 40 : 70;
   const restored = useRef<{ left: number; top: number } | null>(null);
   const position = useCallback(
     (frame: HTMLElement | null) => {
@@ -160,6 +161,7 @@ function ImageFrame({
     },
     [center, curtain, zoom],
   );
+  const width = `min(${zoom}%, ${shot.width * scale}px, ${(fit * scale * shot.width) / shot.height}dvh)`;
   const frame = (
     <section
       ref={position}
@@ -181,12 +183,14 @@ function ImageFrame({
       className={cn(
         '@container box-content max-h-[70dvh] min-w-0 overflow-auto bg-muted',
         !component && 'rounded-lg border border-border',
+        hug && 'box-border',
       )}
+      style={hug ? { width } : undefined}
     >
       <div
         className="relative isolate mx-auto overflow-hidden transition-none *:transition-none"
         style={{
-          width: `min(${zoom}%, ${shot.width * scale}px, ${(fitHeight * scale * shot.width) / shot.height}dvh)`,
+          width: hug ? '100%' : width,
           aspectRatio: `${shot.width} / ${shot.height}`,
         }}
       >
@@ -201,6 +205,13 @@ function ImageFrame({
   );
 }
 
+export type PlacedScreen = {
+  view: 'change' | 'compare' | 'before' | 'after';
+  maxDvh: number;
+  dense?: boolean;
+};
+const PLACED_MODE = { change: undefined, compare: 'side', before: 'before', after: 'after' };
+
 export function CaptureImages({
   pair,
   description,
@@ -208,6 +219,7 @@ export function CaptureImages({
   onCollapse,
   imageUrl,
   expandable = false,
+  placed,
 }: {
   pair: VisualCapturePair;
   description: string;
@@ -215,6 +227,7 @@ export function CaptureImages({
   onCollapse?: (() => void) | undefined;
   imageUrl: (captureId: string) => string;
   expandable?: boolean;
+  placed?: PlacedScreen | undefined;
 }) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useTranslations('BriefCapture');
@@ -232,7 +245,8 @@ export function CaptureImages({
   const modes = MODES.filter((mode) =>
     mode === 'detail' ? crops.length : aligned || (mode !== 'curtain' && mode !== 'diff'),
   );
-  const [mode, setMode] = useState<string>(modes[0] ?? 'side');
+  const opening = (placed && PLACED_MODE[placed.view]) ?? modes[0] ?? 'side';
+  const [mode, setMode] = useState<string>(opening);
   const [zoom, setZoom] = useState(100);
   const [split, setSplit] = useState(50);
   const [open, setOpen] = useState(false);
@@ -243,14 +257,19 @@ export function CaptureImages({
   const [shown, setShown] = useState(id);
   if (shown !== id) {
     setShown(id);
-    setMode(modes[0] ?? 'side');
+    setMode(opening);
     setZoom(100);
     setSplit(50);
     setBroken(false);
   }
   const toggle = (next: boolean) => {
     setOpen(next);
-    if (!next) onCollapse?.();
+    if (next) return;
+    if (placed) {
+      setMode(opening);
+      setZoom(100);
+    }
+    onCollapse?.();
   };
   if (broken) {
     return (
@@ -262,6 +281,8 @@ export function CaptureImages({
       </div>
     );
   }
+  const inFull =
+    placed && (placed.view === 'compare' || (placed.view === 'change' && !crops.length));
   const theme = t(`themes.${pair.theme}`);
   const frameProps = (expanded: boolean) => ({
     zoom,
@@ -301,13 +322,19 @@ export function CaptureImages({
       />
     );
   };
-  const label = (side: (typeof SIDES)[number]) => (
+  const label = (side: (typeof SIDES)[number], expanded: boolean) => (
     <span>
-      {sideLabel(side)} · <span className="font-mono">{tree(side)}</span>
+      {sideLabel(side)}
+      {placed && !expanded ? null : (
+        <>
+          {' '}
+          · <span className="font-mono">{tree(side)}</span>
+        </>
+      )}
     </span>
   );
   const fitted = (content: ReactNode, name: string, expanded: boolean) =>
-    expandable && !expanded && zoom === 100 ? (
+    expandable && !expanded && (placed || zoom === 100) ? (
       <button
         type="button"
         className={cn(rowClass, 'absolute inset-0 isolate cursor-zoom-in *:-z-10')}
@@ -324,20 +351,23 @@ export function CaptureImages({
       content
     );
   const figure = (side: (typeof SIDES)[number], expanded: boolean) => {
-    const thumbnail = side === 'base' && previousStateUnavailable && mode === 'side';
+    const inline = placed && !expanded;
+    const thumbnail =
+      side === 'base' && previousStateUnavailable && (inline ? inFull : mode === 'side');
     return (
       <figure
         key={side}
         className={cn('m-0 flex min-w-0 flex-col gap-1', thumbnail && '@max-[36rem]/block:w-2/3')}
       >
         <figcaption className="text-caption text-muted-foreground wrap-anywhere">
-          {label(side)}
+          {label(side, expanded)}
         </figcaption>
         <ImageFrame
           shot={pair[side]}
           {...frameProps(expanded)}
+          {...(inline ? { zoom: 100, center: null, hug: true } : {})}
           label={sideLabel(side)}
-          thumbnail={thumbnail}
+          fit={Math.min(inline ? placed.maxDvh : 70, thumbnail ? 40 : 70)}
         >
           {fitted(image(side), sideLabel(side), expanded)}
         </ImageFrame>
@@ -349,12 +379,12 @@ export function CaptureImages({
     return (
       <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
         <figcaption className="text-caption text-muted-foreground wrap-anywhere">
-          {label(side)}
+          {label(side, expanded)}
         </figcaption>
         <div
           className="relative isolate max-w-full overflow-hidden rounded-lg border border-border bg-muted"
           style={{
-            width: `min(${crop.width * 1.5}px, ${(60 * crop.width) / crop.height}dvh)`,
+            width: `min(${crop.width * 1.5}px, ${((placed && !expanded ? placed.maxDvh : 60) * crop.width) / crop.height}dvh)`,
             aspectRatio: `${crop.width} / ${crop.height}`,
           }}
         >
@@ -391,14 +421,8 @@ export function CaptureImages({
       </>
     );
   };
-  const render = (expanded: boolean): ReactNode => (
-    <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
-      {pair.screen || pair.route ? (
-        <p className="m-0 text-caption whitespace-pre-wrap wrap-anywhere">
-          {previousStateUnavailable ? `${t('head')} · ` : null}
-          {pair.screen ? screenSequence(auto, pair.screen) : pair.route}
-        </p>
-      ) : null}
+  const notes = (
+    <>
       {run ? <p className="m-0 text-caption text-muted-foreground wrap-anywhere">{run}</p> : null}
       {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
       {previousStateUnavailable ? (
@@ -416,6 +440,53 @@ export function CaptureImages({
           {auto('blocked', { count: pair.blockedExternalRequests })}
         </p>
       ) : null}
+    </>
+  );
+  const dialog = (trigger: boolean) => (
+    <Dialog open={open} onOpenChange={toggle}>
+      {trigger ? (
+        <DialogTrigger asChild>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={capture('expand')}
+            title={capture('expand')}
+            onClick={() => {
+              imageTrigger.current = null;
+            }}
+          >
+            <Maximize2 aria-hidden />
+          </Button>
+        </DialogTrigger>
+      ) : null}
+      <DialogContent
+        size="xl"
+        position="top"
+        finalFocus={() => {
+          const origin = imageTrigger.current;
+          return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
+        }}
+        className="@container/block top-4 flex min-w-0 origin-top flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
+          <DialogTitle>{t('title')}</DialogTitle>
+          <Provenance provenance={pair.provenance} />
+        </div>
+        <DialogDescription className="sr-only">{description}</DialogDescription>
+        {controls}
+        {render(true)}
+      </DialogContent>
+    </Dialog>
+  );
+  const render = (expanded: boolean): ReactNode => (
+    <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
+      {pair.screen || pair.route ? (
+        <p className="m-0 text-caption whitespace-pre-wrap wrap-anywhere">
+          {previousStateUnavailable ? `${t('head')} · ` : null}
+          {pair.screen ? screenSequence(auto, pair.screen) : pair.route}
+        </p>
+      ) : null}
+      {notes}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <TabsList
           aria-label={t('views')}
@@ -468,40 +539,7 @@ export function CaptureImages({
               </Button>
             </>
           )}
-          {expandable && !expanded ? (
-            <Dialog open={open} onOpenChange={toggle}>
-              <DialogTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={capture('expand')}
-                  title={capture('expand')}
-                  onClick={() => {
-                    imageTrigger.current = null;
-                  }}
-                >
-                  <Maximize2 aria-hidden />
-                </Button>
-              </DialogTrigger>
-              <DialogContent
-                size="xl"
-                position="top"
-                finalFocus={() => {
-                  const origin = imageTrigger.current;
-                  return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
-                }}
-                className="@container/block top-4 flex min-w-0 origin-top flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
-              >
-                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
-                  <DialogTitle>{t('title')}</DialogTitle>
-                  <Provenance provenance={pair.provenance} />
-                </div>
-                <DialogDescription className="sr-only">{description}</DialogDescription>
-                {controls}
-                {render(true)}
-              </DialogContent>
-            </Dialog>
-          ) : null}
+          {expandable && !expanded ? dialog(true) : null}
         </fieldset>
       </div>
       {crops.length ? (
@@ -547,8 +585,8 @@ export function CaptureImages({
         <TabPanel value="curtain" hidden={mode !== 'curtain'}>
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap justify-between gap-2 text-caption text-muted-foreground">
-              {label('base')}
-              {label('head')}
+              {label('base', expanded)}
+              {label('head', expanded)}
             </div>
             <ImageFrame
               shot={pair.head}
@@ -643,5 +681,53 @@ export function CaptureImages({
       )}
     </Tabs>
   );
-  return render(false);
+  if (!placed) return render(false);
+  const tall = pair.head.height > pair.head.width;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {inFull ? (
+        <div
+          data-testid="placed-screens"
+          style={
+            tall
+              ? {
+                  maxWidth: `calc(${(2 * placed.maxDvh * pair.head.width) / pair.head.height}dvh + 0.75rem)`,
+                }
+              : undefined
+          }
+          className={cn(
+            'grid min-w-0 gap-3',
+            tall
+              ? 'grid-cols-2'
+              : placed.dense
+                ? '@min-[30rem]/block:grid-cols-2'
+                : placed.view === 'compare'
+                  ? '@min-[36rem]/block:grid-cols-2'
+                  : '@min-[52rem]/block:grid-cols-2',
+          )}
+        >
+          {(previousStateUnavailable ? (['head', 'base'] as const) : SIDES).map((side) =>
+            figure(side, false),
+          )}
+        </div>
+      ) : placed.view === 'change' ? (
+        crops.map((crop) => (
+          <div
+            key={`${crop.x}:${crop.y}`}
+            data-testid="changed-detail"
+            className={cn(
+              'grid min-w-0 gap-3',
+              crop.width < crop.height * 1.6 && '@min-[26rem]/block:grid-cols-2',
+            )}
+          >
+            {SIDES.map((side) => cropped(side, crop, false))}
+          </div>
+        ))
+      ) : (
+        figure(placed.view === 'before' ? 'base' : 'head', false)
+      )}
+      {notes}
+      {expandable ? dialog(false) : null}
+    </div>
+  );
 }

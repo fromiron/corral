@@ -226,11 +226,26 @@ it('offers the no visible change report without breaking earlier screen proposal
   for (const key of ['anyOf', 'oneOf', 'allOf', 'not']) expect(schema).not.toHaveProperty(key);
   const accepts = new Ajv({ unicodeRegExp: false }).compile(schema);
   const screens = [{ route: '/', focus: 'Page', reason: 'New layout', files: ['app.py'] }];
-  for (const args of [{ screens }, { noVisibleChange: 'Only a log level changed.' }]) {
+  const brief = {
+    title: 'Main point',
+    sections: [{ grid: ['a a'], blocks: [{ id: 'a', kind: 'screen', screen: 1 }] }],
+  };
+  for (const args of [
+    { screens },
+    { noVisibleChange: 'Only a log level changed.' },
+    { screens, brief },
+  ]) {
     expect(accepts(args)).toBe(true);
     expect(ShowScreensArgs.safeParse(args).success).toBe(true);
   }
   expect(accepts({ noVisibleChange: 'x'.repeat(161) })).toBe(false);
+  expect(accepts({ screens, brief: { ...brief, css: 'color: red' } })).toBe(false);
+  const small = { ...start, model: { ...start.model, contextWindow: 16_000 } };
+  const short = new Ajv({ unicodeRegExp: false }).compile(
+    parametersOf('show_screens', small, 'provider'),
+  );
+  expect(short({ screens })).toBe(true);
+  expect(short({ screens, brief })).toBe(false);
   const prompt = systemPrompt({ ...start, tools: ['show_screens'] });
   expect(prompt).toContain('noVisibleChange');
   expect(TOOL_TEXT.show_screens).toContain('noVisibleChange');

@@ -17,6 +17,7 @@ import {
 import type { BrowserIdentity } from './browser.ts';
 import { screenState } from './screen-plan.ts';
 
+type ScreenState = ReturnType<typeof screenState>;
 export type Plan = {
   browser?: BrowserIdentity;
   executableHash?: string;
@@ -40,6 +41,7 @@ export type Plan = {
   savedLaunch?: true;
   screenFailure?: ProofBriefAutoCapture['screenFailure'];
   missedScreens?: ProofBriefAutoCapture['missedScreens'];
+  correctedScreens?: { from: ScreenState; to: ScreenState }[];
   failedRoute?: string;
   unselectedDetails?: ProofBriefAutoCapture['unselectedDetails'];
   mayRetryScreens?: true;

@@ -40,6 +40,7 @@ import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
 import { AutoCaptureNotice, SecondaryScreens, UncapturedScreens } from './AutoCapture.tsx';
+import { BriefComposition, placedScreens } from './BriefComposition.tsx';
 import { noChecks, noCriteria } from './BriefEvidence.tsx';
 import { BriefFacts } from './BriefFacts.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
@@ -56,6 +57,10 @@ import { VisualCompare } from './VisualCompare.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 const FILES_SHOWN = 8;
+const measure = (presentation: BriefPresentation | undefined) =>
+  presentation?.composition || presentation?.chapters
+    ? 'max-w-5xl'
+    : 'max-w-(--chat-content-max-width)';
 
 function ChangedFiles({
   files,
@@ -164,6 +169,7 @@ export function ProofBrief({
 }) {
   const change = useTranslations('BriefChange');
   const focus = briefFocus(brief, presentation);
+  const placed = placedScreens(presentation);
   const guideInSettings = focus.optionalGuide && !!guideActions && !(anchor && 'guide' in anchor);
   const t = useTranslations('ProofBrief');
   const te = useTranslations('ReviewEvidence');
@@ -231,7 +237,10 @@ export function ProofBrief({
     <article
       data-testid="proof-brief"
       aria-label={t('tab')}
-      className="@container/brief mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44"
+      className={cn(
+        '@container/brief mx-auto flex w-full min-w-0 flex-col gap-6 **:scroll-mt-20 **:@max-[40rem]/brief:scroll-mb-44',
+        measure(presentation),
+      )}
     >
       <header className="sticky top-0 z-10 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-(--chat-floor) py-2">
         <h2
@@ -282,16 +291,41 @@ export function ProofBrief({
         files={files}
         fileLink={fileLink}
         visual={visual}
+        composed={
+          presentation ? (
+            <BriefComposition
+              sessionId={brief.sessionId}
+              presentation={presentation}
+              imageUrl={imageUrl}
+              fileLink={fileLink}
+            />
+          ) : null
+        }
         captureNotice={
-          <AutoCaptureNotice brief={brief} screens={focus.screens} projectId={captureProjectId} />
+          <AutoCaptureNotice
+            brief={brief}
+            screens={focus.screens}
+            placed={placed}
+            projectId={captureProjectId}
+          />
         }
         uncaptured={
-          <UncapturedScreens brief={brief} screens={focus.screens} projectId={captureProjectId} />
+          <UncapturedScreens
+            brief={brief}
+            screens={focus.screens}
+            placed={placed}
+            projectId={captureProjectId}
+          />
         }
         guide={guide}
       />
-      {focus.primary !== 'visual' ? (
-        <SecondaryScreens screens={focus.screens}>{visual}</SecondaryScreens>
+      {visual && focus.primary !== 'visual' ? (
+        <SecondaryScreens
+          screens={focus.screens}
+          folded={focus.primary === 'composition' || focus.screens.secondary}
+        >
+          {visual}
+        </SecondaryScreens>
       ) : null}
       <ReferenceImages images={brief.referenceImages} />
       {needsPreview ? setupAction : quietCapture ? null : captureSetup}
@@ -519,7 +553,12 @@ export function ProofBriefPanel({
           setupAction={reading.setupAction}
         />
         {editable ? (
-          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
+          <div
+            className={cn(
+              'mx-auto flex w-full min-w-0 flex-col gap-3 empty:hidden',
+              measure(brief.details?.presentation),
+            )}
+          >
             <DecisionPanel
               key={`decision:${session.sessionId}`}
               sessionId={session.sessionId}
@@ -558,6 +597,7 @@ export function ProofBriefPanel({
           state={readOnly ? 'readOnly' : 'open'}
           padded={desk}
           slot={setBarSlot}
+          width={measure(brief.details?.presentation)}
         />
       ) : null}
     </div>
@@ -570,7 +610,9 @@ function DecisionBar({
   state,
   padded,
   slot,
+  width,
 }: {
+  width: string;
   provenance: ProofBriefView['overallProvenance'];
   remoteMoved: boolean;
   state: 'open' | 'readOnly';
@@ -590,10 +632,7 @@ function DecisionBar({
       )}
     >
       <div
-        className={cn(
-          'mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-2 py-2',
-          padded && 'px-3',
-        )}
+        className={cn('mx-auto flex w-full min-w-0 flex-col gap-2 py-2', width, padded && 'px-3')}
       >
         {state === 'open' ? (
           <>

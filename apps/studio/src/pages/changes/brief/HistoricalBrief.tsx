@@ -15,6 +15,7 @@ import { useReviewSettlement } from '../../../workbench/runResultData.ts';
 import type { ReviewOpening } from '../../../workbench/runReview.ts';
 import { useSessionReviewVersion } from '../../../workbench/workspaceEvents.ts';
 import { AutoCaptureNotice, SecondaryScreens, UncapturedScreens } from './AutoCapture.tsx';
+import { BriefComposition, placedScreens } from './BriefComposition.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
 import { PreviewSettings } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
@@ -104,13 +105,15 @@ export function HistoricalBrief({
     capturePending(auto) ||
     (captureProjectId && (auto?.offer || auto?.status === 'failed' || auto?.needsRoutePrompt));
   const focus = briefFocus(brief, presentation);
+  const imageUrl = (id: string) => workspaces?.proofCaptureImageUrl(sessionId, id) ?? '';
+  const placed = placedScreens(presentation);
   const visual = focus.screens.block.pairs.length ? (
     <VisualCompare
       preferred={focus.screens.preferred}
       expandable
       block={focus.screens.block}
       scenarios={brief.details?.scenarios ?? []}
-      imageUrl={(id) => workspaces?.proofCaptureImageUrl(sessionId, id) ?? ''}
+      imageUrl={imageUrl}
     />
   ) : null;
   return (
@@ -121,22 +124,43 @@ export function HistoricalBrief({
         presentation={presentation}
         focus={focus}
         visual={visual}
+        composed={
+          presentation ? (
+            <BriefComposition
+              sessionId={sessionId}
+              presentation={presentation}
+              imageUrl={imageUrl}
+              fileLink={fileLink}
+            />
+          ) : null
+        }
         captureNotice={
           <AutoCaptureNotice
             brief={brief}
             screens={focus.screens}
+            placed={placed}
             projectId={captureProjectId}
             historicalRunId={runId}
           />
         }
         uncaptured={
-          <UncapturedScreens brief={brief} screens={focus.screens} projectId={captureProjectId} />
+          <UncapturedScreens
+            brief={brief}
+            screens={focus.screens}
+            placed={placed}
+            projectId={captureProjectId}
+          />
         }
         files={brief.details?.files}
         fileLink={fileLink}
       />
-      {focus.primary !== 'visual' ? (
-        <SecondaryScreens screens={focus.screens}>{visual}</SecondaryScreens>
+      {visual && focus.primary !== 'visual' ? (
+        <SecondaryScreens
+          screens={focus.screens}
+          folded={focus.primary === 'composition' || focus.screens.secondary}
+        >
+          {visual}
+        </SecondaryScreens>
       ) : null}
       <ReferenceImages images={brief.referenceImages} />
       {previewProjectId &&
