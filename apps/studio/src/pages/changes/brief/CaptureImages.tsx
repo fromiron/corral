@@ -560,7 +560,7 @@ export function CaptureImages({
             <div className="flex min-w-0 items-center gap-3">
               <div
                 aria-hidden
-                className="relative w-28 shrink-0 overflow-hidden rounded-md border border-border"
+                className="relative w-28 shrink-0 overflow-hidden rounded-lg border border-border"
               >
                 <img src={imageUrl(pair.head.captureId)} alt="" className="block w-full" />
                 {crops.map((crop) => (
