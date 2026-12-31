@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process';
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import ts from '@typescript/typescript6';
 import { afterEach, expect, it, vi } from 'vitest';
+import { localProofImports, proofCaptureHelpers } from '../scripts/packaging.ts';
 import {
   forwardProofCapture,
   proofCaptureTargetAllowed,
@@ -227,9 +228,17 @@ it('classifies only cross-origin HTTP(S) blocks as external requests', () => {
   expect(proofRequestPolicy(origin, target.url, 'serviceWorker')).toBe('block');
 });
 
-it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process.env.DISPLAY))(
-  'captures isolated variants, counts blocked external requests per image, matches text across whitespace, and blocks service workers and sockets in Electron',
-  async () => {
+it
+  .runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process.env.DISPLAY))
+  .each([
+    [
+      'captures isolated variants, counts blocked external requests per image, matches text across whitespace, and blocks service workers and sockets',
+      'capture',
+    ],
+    ['handles proposed screens, unique accessible names and write restrictions', 'screens'],
+  ])(
+  '%s in Electron',
+  async (_, mode) => {
     const folder = await mkdtemp(join(tmpdir(), 'corral-proof-test-'));
     try {
       const compile = (source: string) =>
@@ -237,19 +246,21 @@ it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process
           compilerOptions: {
             target: ts.ScriptTarget.ES2023,
             module: ts.ModuleKind.ESNext,
+            rewriteRelativeImportExtensions: true,
             verbatimModuleSyntax: true,
           },
         }).outputText;
       const source = await readFile(new URL('../src/proof-capture.ts', import.meta.url), 'utf8');
-      const helper = '../../server/src/proof-brief/stability.ts';
-      await writeFile(
-        join(folder, 'proof-stability.mjs'),
-        compile(await readFile(new URL(helper, import.meta.url), 'utf8')),
-      );
-      await writeFile(
-        join(folder, 'proof-capture.mjs'),
-        compile(source.replace(helper, './proof-stability.mjs')),
-      );
+      await mkdir(join(folder, 'proof-brief'));
+      await writeFile(join(folder, 'package.json'), JSON.stringify({ type: 'module' }));
+      for (const name of proofCaptureHelpers) {
+        const helper = new URL(`../../server/src/proof-brief/${name}.ts`, import.meta.url);
+        await writeFile(
+          join(folder, 'proof-brief', `${name}.js`),
+          compile(await readFile(helper, 'utf8')),
+        );
+      }
+      await writeFile(join(folder, 'proof-capture.mjs'), compile(localProofImports(source)));
       const runner = join(folder, 'check.mjs');
       await copyFile(new URL('./proof-capture-check.mjs', import.meta.url), runner);
       const binary = createRequire(import.meta.url)('electron') as string;
@@ -257,7 +268,7 @@ it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process
       delete env.ELECTRON_RUN_AS_NODE;
       const { stdout } = await promisify(execFile)(
         binary,
-        [`--user-data-dir=${folder}/profile`, runner],
+        [`--user-data-dir=${folder}/profile`, runner, mode],
         {
           cwd: folder,
           env,

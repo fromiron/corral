@@ -10,13 +10,23 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { ProofOrigin, VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
+import {
+  ProofOrigin,
+  type ScreenProposal,
+  VerificationReport,
+  type VisualScenarioConfig,
+} from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 import { expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
-import { browserCapture, type Stability, selectProofBrowser } from '../src/proof-brief/browser.ts';
+import {
+  browserCapture,
+  type ScreenObservation,
+  type Stability,
+  selectProofBrowser,
+} from '../src/proof-brief/browser.ts';
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
@@ -610,6 +620,7 @@ it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest gr
       copyGeneration: 1,
       browser: { kind: 'chromium' as const, version: '1' },
       recipes: captureRecipes(scenario, 'scope', snapshots.clock('session')),
+      groups: [{}],
     };
     const frame = (width: number) => [
       { bytes: PNG.sync.write(new PNG({ width, height: 1 })), stability: 'stable' as const },
@@ -744,6 +755,66 @@ it('sends the anonymous origin and wait policy to the desktop capture channel', 
   }
 });
 
+it('refuses signed-in proposals and never accepts a desktop screenshot without action results', async () => {
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-screen-channel-'));
+  await gitText(root.path, ['init', '-q']);
+  const tree = await gitText(root.path, ['write-tree']);
+  const screens: ScreenProposal[] = [
+    {
+      route: '/details',
+      actions: [{ kind: 'click', role: 'button', name: 'Open' }],
+      focus: 'Dialog',
+      reason: 'Changed',
+      files: [],
+    },
+  ];
+  const messages: object[] = [];
+  const identity = { kind: 'electron-chromium' as const, version: 'test' };
+  const desktop = createDesktopProofCaptureChannel((message) => {
+    messages.push(message);
+    desktop.receive({
+      type: 'proof-capture-reply',
+      requestId: (message as { requestId: string }).requestId,
+      ok: true,
+      result: {
+        browserKind: identity.kind,
+        browserVersion: identity.version,
+        cleanupConfirmed: true,
+        images: [{ stability: 'stable', pngBase64: 'AA==' }],
+      },
+    });
+  });
+  const run = browserCapture(
+    { id: 'serve', command: 'static-tree' },
+    { desktop, identity },
+    systemTimers,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    { clock, stability: [], screens, launched() {} },
+  );
+  const input = {
+    staticTree: true,
+    directory: root.path,
+    home: root.path,
+    tree,
+    port: 0,
+    blockedExternalRequests: [],
+    side: 'head' as const,
+    scenario,
+  };
+  const authState = {
+    origin: 'http://proof.localhost',
+    storageState: { cookies: [], origins: [] },
+    signedInText: 'Sign out',
+  };
+  await expect(run({ ...input, authState })).rejects.toMatchObject({ reason: 'auth_unavailable' });
+  expect(messages).toEqual([]);
+  await expect(run(input)).rejects.toMatchObject({ reason: 'fixture_mismatch' });
+  expect(messages).toMatchObject([{ capture: { screens } }]);
+});
+
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
   { route: '/late-data', longWait: false },
   { route: '/long-poll', longWait: false },
@@ -835,6 +906,188 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
     expect(stability).toEqual(['stable']);
   },
   20_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'isolates proposed screens, blocks writes and keeps a stable stopping point after late data in Chrome',
+  async () => {
+    assert(process.env.CORRAL_BROWSER_EXECUTABLE);
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-screens-'));
+    await gitText(root.path, ['init', '-q']);
+    const log = join(root.path, 'methods');
+    await writeFile(
+      join(root.path, 'app.mjs'),
+      `import {createServer} from 'node:http';
+      import {appendFileSync} from 'node:fs';
+      createServer((req, res) => {
+        if (req.method !== 'GET') appendFileSync(${JSON.stringify(log)}, req.method + '\\n');
+        if (req.url === '/data') return setTimeout(() => res.end('Ready'), 1300);
+        if (req.url === '/leave') return res.writeHead(307, {location:'https://outside.invalid/'}).end();
+        res.writeHead(200, {'content-type':'text/html'}).end(\`
+          <body style="background:black">
+          <iframe hidden src="https://outside.invalid/widget"></iframe>
+          <button hidden>Open</button><button onclick="show()">Open</button>
+          <a href="/leave">Leave</a>
+          <dialog aria-label="Details"><h1></h1></dialog>
+          <script>
+            const fresh = !localStorage.used && !document.cookie;
+            localStorage.used = 'yes';
+            document.cookie = 'used=yes';
+            async function show() {
+              fetch('/write', {method:'POST'}).catch(() => {});
+              fetch('/change', {method:'PATCH'}).catch(() => {});
+              navigator.sendBeacon('/beacon', 'data');
+              fetch('https://outside.invalid/asset').catch(() => {});
+              await fetch('/read', {method:'HEAD'});
+              const text = await (await fetch('/data')).text();
+              if (fresh && location.pathname === '/open') {
+                document.querySelector('h1').innerText = text;
+                document.querySelector('dialog').showModal();
+                document.body.style.background = 'red';
+              }
+            }
+          </script>\`);
+      }).listen(Number(process.env.PORT), process.env.HOST);`,
+    );
+    await gitText(root.path, ['add', 'app.mjs']);
+    const tree = await gitText(root.path, ['write-tree']);
+    const stability: Stability[] = [];
+    const observations: ScreenObservation[] = [];
+    const blocked: number[] = [];
+    const base = { route: '/open', focus: 'Dialog', reason: 'Changed', files: ['app.mjs'] };
+    const open = { kind: 'click', role: 'button', name: 'Open' } as const;
+    const screens: ScreenProposal[] = [
+      { ...base, actions: [open], ready: { role: 'dialog', name: 'Details' } },
+      { ...base, actions: [open, { ...open, name: 'Unavailable' }] },
+      { ...base, route: '/navigate', actions: [{ kind: 'click', role: 'link', name: 'Leave' }] },
+    ];
+    const launched = vi.fn();
+    const frames = await captureTree(
+      {
+        sourceDirectory: root.path,
+        copyRoot: join(root.path, 'copies'),
+        now: () => source.recordedAt,
+        current: async () => true,
+        capture: browserCapture(
+          { id: 'serve', command: 'node app.mjs' },
+          process.env.CORRAL_BROWSER_EXECUTABLE,
+          systemTimers,
+          () => {},
+          undefined,
+          undefined,
+          undefined,
+          { clock, stability, observations, screens, previous: true, launched },
+        ),
+      },
+      {
+        ...scenario,
+        viewports: [{ label: 'test', width: 360, height: 240 }],
+        readiness: { kind: 'selector', value: 'body', timeoutMs: 3000 },
+      },
+      tree,
+      blocked,
+    );
+    expect(launched).toHaveBeenCalledTimes(1);
+    expect(await readFile(log, 'utf8').catch(() => '')).toEqual('HEAD\nHEAD\n');
+    expect(observations).toEqual([
+      { blockedWriteRequests: 3 },
+      { blockedWriteRequests: 3, failure: 'missing' },
+      expect.objectContaining({ failure: 'navigation' }),
+    ]);
+    expect(blocked).toEqual([2, 2, 1]);
+    expect(frames).toHaveLength(3);
+    expect(stability).toHaveLength(3);
+    for (const [index, image] of frames.slice(0, 2).entries()) {
+      expect(stability[index]).toBe('stable');
+      const [red, green, blue] = PNG.sync.read(image).data;
+      expect(red).toBeGreaterThan(150);
+      expect([green, blue]).toEqual([0, 0]);
+    }
+  },
+  30_000,
+);
+
+async function captureStaticScreens(
+  html: string,
+  states: Pick<ScreenProposal, 'actions' | 'ready'>[],
+) {
+  assert(process.env.CORRAL_BROWSER_EXECUTABLE);
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-screen-'));
+  await gitText(root.path, ['init', '-q']);
+  await writeFile(join(root.path, 'index.html'), html);
+  await gitText(root.path, ['add', 'index.html']);
+  const tree = await gitText(root.path, ['write-tree']);
+  const observations: ScreenObservation[] = [];
+  const stability: Stability[] = [];
+  const screen = {
+    route: '/index.html',
+    focus: 'Demo',
+    reason: 'Changed',
+    files: ['index.html'],
+  };
+  const screens = states.map((state) => ({ ...screen, ...state }));
+  const frames = await browserCapture(
+    { id: 'serve', command: 'static-tree' },
+    process.env.CORRAL_BROWSER_EXECUTABLE,
+    systemTimers,
+    () => {},
+    undefined,
+    undefined,
+    undefined,
+    { clock, launched() {}, stability, observations, screens, previous: true, shortWait: true },
+  )({
+    staticTree: true,
+    directory: root.path,
+    home: root.path,
+    tree,
+    port: 0,
+    blockedExternalRequests: [],
+    side: 'base',
+    scenario: { ...scenario, readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 } },
+  });
+  return { observations, frames, stability };
+}
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'matches visible text inside a longer dialog, excluding hidden text and partial role names',
+  async () => {
+    const { observations } = await captureStaticScreens(
+      `<body>Ready<dialog open>Discount <h1>Before</h1><span hidden>Hidden</span>
+       <span style="opacity:0">Hidden</span></dialog>`,
+      [
+        { ready: { text: 'Discount' } },
+        { ready: { text: 'Hidden' } },
+        { ready: { role: 'heading', name: 'Bef' } },
+      ],
+    );
+    expect(observations).toEqual([{}, { failure: 'ready' }, { failure: 'ready' }]);
+  },
+  15_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'distinguishes unstable frames from absent readiness and missing actions in a previous tree',
+  async () => {
+    const { observations, frames, stability } = await captureStaticScreens(
+      `<button onclick="move()">Start</button>
+      <script>
+        let color = 0;
+        function move() {
+          document.body.style.background = 'rgb(' + (++color % 255) + ',0,0)';
+          requestAnimationFrame(move);
+        }
+      </script>`,
+      [
+        { actions: [{ kind: 'click', role: 'button', name: 'Start' }] },
+        { ready: { role: 'button', name: 'Absent' } },
+        { actions: [{ kind: 'click', role: 'button', name: 'Absent' }] },
+      ],
+    );
+    expect(observations.map((item) => item.failure)).toEqual(['unstable', 'ready', 'missing']);
+    expect(frames.map((image) => image.length > 0)).toEqual([false, false, true]);
+    expect(stability).toEqual(['unstable', 'unstable', 'stable']);
+  },
+  15_000,
 );
 
 it('waits for desktop proof teardown on abort and fails closed on disconnect or timeout', async () => {

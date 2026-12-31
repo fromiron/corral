@@ -4,6 +4,7 @@ import type {
   ProofBriefView,
   ProofProvenance,
   ReviewGuideView,
+  ScreenProposal,
   VisualCapturePair,
   VisualCompareBlock,
 } from '@corral/contracts';
@@ -86,6 +87,18 @@ export const visualBlock = (block: Partial<VisualCompareBlock> = {}): VisualComp
   provenance: unavailable('not_run'),
   ...block,
 });
+
+export const orderScreen = {
+  route: '/orders',
+  actions: [
+    { kind: 'click', role: 'button', name: 'Filters' },
+    { kind: 'select', role: 'combobox', name: 'Status', value: 'Pending' },
+  ],
+  ready: { text: 'Matching orders' },
+  focus: 'Pending orders',
+  reason: 'The status filter changed.',
+  files: ['src/Orders.tsx'],
+} satisfies ScreenProposal;
 
 export const reviewGuide: ReviewGuideView = {
   guideId: 'guide_one',

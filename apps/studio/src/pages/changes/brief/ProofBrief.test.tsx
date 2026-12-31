@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { ExternalTurnView, ProofBriefView } from '@corral/contracts';
+import type { AutoCaptureOffer, ExternalTurnView, ProofBriefView } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
@@ -21,6 +21,7 @@ import {
   HEAD,
   OLDER,
   observed,
+  orderScreen,
   pair,
   press,
   render,
@@ -1628,6 +1629,174 @@ const withScreens = (brief: Partial<ProofBriefView>) => ({
   },
 });
 
+it('discloses the proposed steps and keeps a one-time comparison on the manual route', async () => {
+  const offer: AutoCaptureOffer = {
+    ...captureOffer,
+    screens: [
+      orderScreen,
+      {
+        ...orderScreen,
+        route: '/search',
+        actions: [
+          { kind: 'hover', role: 'button', name: 'Search' },
+          { kind: 'fill', role: 'textbox', name: 'Query', value: 'Notebook' },
+          { kind: 'press', role: 'textbox', name: 'Query', key: 'Enter' },
+        ],
+        ready: { role: 'heading', name: 'Results' },
+      },
+    ],
+  };
+  const captureProofBriefOnce = vi.fn(async (_session: string, _request: unknown) =>
+    visualBlock({ pairs: [pair()], provenance: observed() }),
+  );
+  services({
+    decideProjectAutoCapture: async () => ({ state: 'declined', revision: 5 }),
+    captureProofBriefOnce,
+    proofCaptureOptions: async () => ({
+      baseTree: BASE,
+      headTree: HEAD,
+      fingerprint: 'c'.repeat(64),
+      candidates: [
+        {
+          id: offer.candidateId,
+          ...offer.recipe,
+          route: offer.route,
+          viewports: offer.viewports.map((label) => ({ ...pair().viewport, label })),
+          themes: ['light'],
+          readiness: { kind: 'selector', value: 'main', timeoutMs: 5000 },
+        },
+      ],
+    }),
+  });
+  const draw = (mayRetryScreens: boolean) => (
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: {
+          ...auto,
+          state: 'ask',
+          status: 'idle',
+          offer: { ...offer, mayRetryScreens },
+        },
+      })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />
+  );
+  const { container, rerender } = await render(draw(true), undefined, 'ko');
+  const card = container.querySelector('section[aria-label="자동 화면 캡처"]');
+  expect(textOf(card)).toContain('에이전트가 고른 화면');
+  expect(textOf(card)).toContain('모델을 1번 더 부를 수 있습니다');
+  expect(textOf(card)).toMatch(/이번만 비교.*\/checkout.*수동.*제안한 동작/);
+  expect(textOf(card)).toMatch(/\/orders.*Filters.*클릭.*Status.*Pending.*선택.*Matching orders/);
+  expect(textOf(card)).toMatch(
+    /\/search.*Search.*마우스.*Query.*Notebook.*입력.*Enter.*누르기.*Results/,
+  );
+  await rerender(draw(false));
+  expect(textOf(card)).not.toContain('모델을 1번 더');
+  await click(captureButton(container, '이번만 비교'));
+  const request = captureProofBriefOnce.mock.calls[0]?.[1];
+  expect(request).toMatchObject({ route: '/checkout', readiness: { value: 'main' } });
+  expect(request).not.toHaveProperty('screens');
+  expect(request).not.toHaveProperty('actions');
+});
+
+it('reports the extra model call, fallback reason and each unverified page or file', async () => {
+  const brief = withScreens({
+    autoCapture: {
+      ...auto,
+      status: 'completed',
+      screenRetried: true,
+      screenFailure: 'ambiguous',
+      routeSource: 'direct_file',
+      route: '/checkout',
+      unselectedScreens: ['/cart'],
+      unselectedDetails: [
+        { name: '/cart', reason: 'not_captured' },
+        { name: 'src/Card.tsx', reason: 'not_verified', claimed: true },
+        { name: '/orders', reason: 'failed' },
+        { name: '/list', reason: 'not_captured' },
+      ],
+    },
+    visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+  });
+  const { container } = await render(
+    <ProofBrief brief={brief} imageUrl={imageUrl} />,
+    undefined,
+    'ko',
+  );
+  expect(textOf(container)).toContain('화면을 다시 고르느라 모델을 1번 더 불렀습니다');
+  expect(textOf(container)).toMatch(/같은.*여러.*규칙/);
+  const row = (name: string) =>
+    [...container.querySelectorAll('li')].find((item) => textOf(item).includes(name));
+  expect(textOf(row('/cart'))).toContain('촬영하지 않음');
+  expect(textOf(row('/list'))).toContain('촬영하지 않음');
+  expect(textOf(row('/orders'))).toContain('촬영 실패');
+  expect(textOf(row('src/Card.tsx'))).toContain('확인하지 못함');
+  expect(textOf(row('src/Card.tsx'))).toContain('에이전트가 포함됐다고 설명함');
+  expect(textOf(row('/orders'))).not.toContain('에이전트가');
+  expect(textOf(container).match(/\/cart/g)).toHaveLength(1);
+});
+
+it('distinguishes a missing proposal from a run which never offered screen selection', async () => {
+  const draw = (screenReport: 'missing' | 'not_offered') => (
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: { ...auto, status: 'completed', screenReport, routeSource: 'direct_file' },
+        visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+      })}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw('missing'));
+  expect(textOf(container)).toContain('The agent did not suggest a screen.');
+  expect(textOf(container)).toContain('route selection rules');
+  expect(textOf(container)).not.toContain('called the model');
+  await rerender(draw('not_offered'));
+  expect(textOf(container)).not.toContain('The agent did not suggest a screen.');
+  await rerender(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: {
+          ...auto,
+          status: 'completed',
+          screenReport: 'missing',
+          screenRetried: true,
+          routeSource: 'agent_retry',
+        },
+        visualCompare: visualBlock({
+          pairs: [pair({ screen: orderScreen, routeSource: 'agent_retry' })],
+          provenance: observed(),
+        }),
+      })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(textOf(container)).toContain('called the model one more time');
+  expect(textOf(container)).not.toContain('route selection rules');
+});
+
+it('does not claim a fallback or another call when an unstable proposal still needs a route', async () => {
+  services({ retryProofAutoCapture: vi.fn() });
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: {
+          ...auto,
+          status: 'skipped',
+          canRetry: true,
+          screenFailure: 'unstable',
+          needsRoutePrompt: true,
+        },
+      })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />,
+  );
+  expect(textOf(container)).toContain('The proposed screen kept changing.');
+  expect(textOf(container)).not.toMatch(/route selection rules|called the model/);
+  expect(container.querySelector('input[name="route"]')).not.toBeNull();
+});
+
 it.each([
   [
     'en',
@@ -2147,6 +2316,11 @@ it.each([
   ['moving', pair({ stability: 'unstable' }), 'text'],
   ['resized', pair({ pixelDiffRatio: 0, head: { ...pair().head, width: 640 } }), 'visual'],
   ['unknown', pair({ pixelDiffRatio: undefined }), 'visual'],
+  [
+    'unreachable previous state',
+    pair({ screen: orderScreen, previousStateUnavailable: true, pixelDiffRatio: 0 }),
+    'visual',
+  ],
 ] as const)('places a %s pair in the right part of the Brief', async (kind, shot, primary) => {
   const brief = withScreens({
     visualCompare: visualBlock({ pairs: [shot], provenance: observed() }),

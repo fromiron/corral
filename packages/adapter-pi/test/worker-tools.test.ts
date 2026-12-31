@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
-import { HashlineEditInput, PreviewFileArgs, RunCommandArgs } from '@corral/contracts';
+import {
+  HashlineEditInput,
+  PreviewFileArgs,
+  RunCommandArgs,
+  ShowScreensArgs,
+} from '@corral/contracts';
 import Ajv from 'ajv';
 import { expect, it } from 'vitest';
 import { reconcileContextUsage } from '../src/context-usage.ts';
@@ -182,6 +187,7 @@ it('exports the same resource path constraints to providers without regex flags'
   const preview = ajv.compile(parametersOf('preview_file', start, 'provider'));
   const command = ajv.compile(parametersOf('run_command', start, 'provider'));
   const edit = ajv.compile(parametersOf('edit_hashline', start, 'provider'));
+  const screens = ajv.compile(parametersOf('show_screens', start, 'provider'));
   const paths = [
     ['chapter/그림.png', true],
     ['notes/🖼️.md', true],
@@ -198,12 +204,17 @@ it('exports the same resource path constraints to providers without regex flags'
     const previewArgs = { path };
     const commandArgs = { command: 'check', cwd: path };
     const editArgs = { version: 1, path, tag: 'abcd', ops: 'CUT 1.abcd' };
+    const screenArgs = {
+      screens: [{ route: '/', focus: 'Page', reason: 'New layout', files: [path] }],
+    };
     expect(PreviewFileArgs.safeParse(previewArgs).success, path).toBe(accepted);
     expect(RunCommandArgs.safeParse(commandArgs).success, path).toBe(accepted);
     expect(HashlineEditInput.safeParse(editArgs).success, path).toBe(accepted);
     expect(preview(previewArgs), path).toBe(accepted);
     expect(command(commandArgs), path).toBe(accepted);
     expect(edit(editArgs), path).toBe(accepted);
+    expect(ShowScreensArgs.safeParse(screenArgs).success, path).toBe(accepted);
+    expect(screens(screenArgs), path).toBe(accepted);
   }
   expect(command({ command: 'check', cwd: '.' })).toBe(true);
 });

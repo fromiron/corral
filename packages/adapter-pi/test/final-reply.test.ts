@@ -1,4 +1,4 @@
-import type { PermissionMode, RunEvent } from '@corral/contracts';
+import type { PermissionMode, RunEvent, ScreenProposal } from '@corral/contracts';
 import { type RunProjection, waitForProjection } from '@corral/core';
 import { agentConfig, runRequest } from '@corral/testkit';
 import {
@@ -229,4 +229,57 @@ it('does not publish interim text after a refused claim report', async () => {
   const final = await waitForProjection(transport, await start(transport), terminal);
   expect(final.status).toBe('failed');
   expect(final.output).toBeNull();
+});
+
+it('records an offered screen proposal privately without accepting its accompanying text as a final answer', async () => {
+  const screen: ScreenProposal = {
+    route: '/search',
+    focus: 'Matching results',
+    reason: 'Highlights now mark matches',
+    files: ['src/search.tsx'],
+    actions: [
+      { kind: 'fill', role: 'searchbox', name: 'Search', value: 'pear' },
+      { kind: 'press', role: 'searchbox', name: 'Search', key: 'Enter' },
+    ],
+  };
+  const { transport } = liveRuntime(
+    [
+      fauxAssistantMessage([fauxToolCall('load_tools', { names: ['show_screens'] })], {
+        stopReason: 'toolUse',
+      }),
+      fauxAssistantMessage(
+        [
+          { type: 'text', text: 'Interim answer' },
+          fauxToolCall('show_screens', { screens: [screen] }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage(''),
+    ],
+    { screenProposals: true },
+  );
+  const runId = await start(transport);
+  const events: RunEvent[] = [];
+  const unsubscribe = transport.subscribe(runId, 0, { onEvent: (event) => events.push(event) });
+  try {
+    const final = await waitForProjection(transport, runId, terminal);
+    expect(
+      events
+        .filter((e) => e.type === 'model.request_prepared')
+        .map((e) => !!e.payload.screenReportOffered),
+    ).toEqual([false, true, true]);
+    expect(final.screenReportOffered).toBe(true);
+    expect(Object.values(final.toolCalls)).toContainEqual(
+      expect.objectContaining({
+        name: 'show_screens',
+        phase: 'finished',
+        completedSeq: expect.any(Number),
+      }),
+    );
+    expect(JSON.stringify(events)).not.toContain(screen.reason);
+    expect(final.status).toBe('failed');
+    expect(final.output).toBeNull();
+  } finally {
+    unsubscribe();
+  }
 });

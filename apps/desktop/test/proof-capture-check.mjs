@@ -20,6 +20,7 @@ let reports = 0;
 let expectedSecret;
 let badHeaders = 0;
 let blockedHeaders = 0;
+let writes = 0;
 let loaded;
 function recordBlocked(req) {
   if (Object.hasOwn(req.headers, 'x-corral-preview')) blockedHeaders++;
@@ -57,6 +58,35 @@ async function check() {
       return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('');
     }
     if (req.headers['x-corral-preview'] !== expectedSecret) badHeaders++;
+    if (!['GET', 'HEAD'].includes(req.method)) writes++;
+    if (path === '/screens') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <label>Query<input id="query"></label>
+        <label>City<select id="city"><option>Any</option><option value="ny">New York</option></select></label>
+        <button id="menu">Menu</button>
+        <button hidden id="open">Open</button>
+        <button>Repeat</button><button>Repeat</button>
+        <label>Password<input type="password"></label>
+        <a href="${allowedOrigin}/leave">Leave</a>
+        <span style="opacity:0">Saved</span>
+        <dialog aria-label="Details">Saved <h1>Details</h1></dialog>
+        <script>
+          const fresh = !localStorage.used && !document.cookie;
+          localStorage.used = 'yes';
+          document.cookie = 'used=yes';
+          const button = document.getElementById('open');
+          menu.onmouseenter = () => { if (query.value === 'hello' && city.value === 'ny') button.hidden = false; };
+          button.onkeydown = (e) => { if (e.key === 'Enter') button.innerText = 'Confirm'; };
+          button.onclick = async (event) => {
+            if (!event.detail) return;
+            navigator.sendBeacon('/beacon', 'data');
+            fetch('/write', {method:'POST'}).catch(() => {});
+            await fetch('/data');
+            if (fresh) document.querySelector('dialog').showModal();
+          };
+        </script>`);
+    }
     if (path === '/report') {
       reports++;
       return res.writeHead(200).end('ok');
@@ -171,6 +201,68 @@ async function check() {
     browserKind: 'electron-chromium',
     browserVersion: `chrome-${process.versions.chrome}/electron-${process.versions.electron}`,
   };
+  if (process.argv.includes('screens')) {
+    const screen = { route: '/screens', focus: 'Test', reason: 'Changed', files: ['app.html'] };
+    const click = (name) => ({ kind: 'click', role: 'button', name });
+    const run = async (screens, sizes = variants.slice(0, 1)) => {
+      const reply = await request({
+        ...base,
+        allowedOrigin: anonymous,
+        url: `${anonymous}/screens`,
+        ready: { kind: 'selector', value: 'body', timeoutMs: 1500 },
+        stabilize: true,
+        variants: sizes,
+        screens,
+      });
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      assert.equal(reply.result.cleanupConfirmed, true);
+      return reply.result.images;
+    };
+    const failures = await run(
+      [
+        { ...screen, actions: [click('Repeat')] },
+        { ...screen, actions: [{ kind: 'fill', role: 'textbox', name: 'Password', value: 'no' }] },
+        { ...screen, actions: [{ kind: 'click', role: 'link', name: 'Leave' }] },
+      ],
+      variants,
+    );
+    assert.deepEqual(
+      failures.map((frame) => frame.observation?.failure),
+      ['ambiguous', 'ambiguous', 'unsafe', 'unsafe', 'navigation', 'navigation'],
+    );
+    const [missing, unready, modal] = await run([
+      { ...screen, actions: [click('Open')] },
+      { ...screen, ready: { text: 'Saved' } },
+      {
+        ...screen,
+        actions: [
+          { kind: 'fill', role: 'textbox', name: 'Query', value: 'hello' },
+          { kind: 'select', role: 'combobox', name: 'City', value: 'New York' },
+          { kind: 'hover', role: 'button', name: 'Menu' },
+          { kind: 'press', role: 'button', name: 'Open', key: 'Enter' },
+          click('Confirm'),
+        ],
+        ready: { text: 'Saved' },
+      },
+    ]);
+    assert.equal(missing.observation.failure, 'missing');
+    assert.equal(unready.observation.failure, 'ready');
+    assert.equal(unready.pngBase64, '');
+    assert.deepEqual(modal.observation, { blockedWriteRequests: 2 });
+    assert.equal(modal.stability, 'stable');
+    assert.equal(
+      nativeImage.createFromBuffer(Buffer.from(modal.pngBase64, 'base64')).isEmpty(),
+      false,
+    );
+    const [moving] = await run([{ ...screen, route: '/changing', actions: [click('Open')] }]);
+    assert.equal(moving.observation.failure, 'unstable');
+    assert.equal(moving.pngBase64, '');
+    assert.deepEqual({ writes, external, badHeaders }, { writes: 0, external: 0, badHeaders: 0 });
+    assert.equal(partitions.size, 10);
+    assert.ok(contents.every((wc) => wc.isDestroyed()));
+    console.log('Offscreen proof capture passed');
+    return;
+  }
   const probe = await request();
   assert.equal(probe.ok, true);
   assert.deepEqual(probe.result, { available: true, ...identity, platform: 'linux' });

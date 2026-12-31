@@ -39,6 +39,7 @@ import {
   V3_ADDITIONS,
   V4_ADDITIONS,
   V5_ADDITIONS,
+  V6_ADDITIONS,
 } from '../src/schema.ts';
 
 const dirs: string[] = [];
@@ -181,7 +182,7 @@ describe('SQLite schema upgrades', () => {
       db.close();
 
       const upgraded = openDatabase(file);
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(6);
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(7);
       expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
       expect(await repository(upgraded).getSession(created.session.sessionId)).toEqual(session);
       expect(new SqliteRunStore(upgraded).readEvents(runId, 0)).toEqual(events);
@@ -203,10 +204,10 @@ describe('SQLite schema upgrades', () => {
     const upgraded = openDatabase(file);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(upgraded.prepare('SELECT id FROM review_comments').pluck().all()).toEqual(['draft']);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(6);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(7);
   });
 
-  it('preserves v3 proof captures and adds the same strict tables as a fresh v6 database', async () => {
+  it('preserves v3 proof captures and adds the same strict tables as a fresh v7 database', async () => {
     const file = tempFile();
     const db = legacyDatabase(file);
     db.exec(V2_ADDITIONS + V3_ADDITIONS);
@@ -219,7 +220,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(6);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(7);
     expect(upgraded.prepare('SELECT * FROM proof_captures').all()).toEqual(captures);
     expect(
       upgraded
@@ -251,7 +252,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(6);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(7);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
       sessionId: created.session.sessionId,
@@ -437,7 +438,7 @@ describe('SQLite automatic visual captures', () => {
     );
   }
 
-  it('preserves v4 snapshots and upgrades to the same schema as a fresh v6 database', async () => {
+  it('preserves v4 snapshots and upgrades to the same schema as a fresh v7 database', async () => {
     const file = tempFile();
     const db = legacyDatabase(file);
     db.exec(V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS);
@@ -448,7 +449,7 @@ describe('SQLite automatic visual captures', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(6);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(7);
     expect(upgraded.prepare('SELECT * FROM proof_visual_snapshots').all()).toEqual(snapshots);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(
@@ -467,6 +468,29 @@ describe('SQLite automatic visual captures', () => {
     );
   });
 
+  it('preserves v6 sources and limits screen selection to one paid dispatch per run', async () => {
+    const file = tempFile();
+    const db = legacyDatabase(file);
+    db.exec(V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS + V6_ADDITIONS);
+    db.pragma('user_version = 6');
+    const id = await captureSession(db);
+    addRun(db, id, 'first');
+    db.exec(
+      "INSERT INTO proof_visual_run_route_sources VALUES('first','checkout','recent_capture')",
+    );
+    db.close();
+    const next = openDatabase(file);
+    expect(
+      next.prepare('SELECT route_source FROM proof_visual_run_route_sources').pluck().get(),
+    ).toBe('recent_capture');
+    const dispatch = next.prepare("INSERT INTO proof_screen_retries VALUES('first',?,'now')");
+    dispatch.run('request1');
+    expect(() => dispatch.run('request2')).toThrow(/UNIQUE/);
+    next.exec("DELETE FROM runs WHERE id='first'");
+    expect(next.prepare('SELECT * FROM proof_screen_retries').get()).toBeUndefined();
+    expect(catalog(next)).toEqual(catalog(openDatabase(':memory:')));
+  });
+
   it('preserves existing route sources when enabling recent captured screens on a v5 workspace', async () => {
     const file = tempFile();
     const db = legacyDatabase(file);
@@ -479,7 +503,7 @@ describe('SQLite automatic visual captures', () => {
     db.close();
     const next = openDatabase(file);
     next.exec(
-      "INSERT INTO proof_visual_run_route_sources VALUES('second','checkout','recent_capture')",
+      "INSERT INTO proof_visual_run_route_sources(run_id,scenario_id,route_source) VALUES('second','checkout','recent_capture')",
     );
     expect(
       next
@@ -789,7 +813,7 @@ describe('SQLite database', () => {
   it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
     expect(db.pragma('application_id', { simple: true })).toBe(0x43524c50);
-    expect(db.pragma('user_version', { simple: true })).toBe(6);
+    expect(db.pragma('user_version', { simple: true })).toBe(7);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
@@ -849,7 +873,7 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it.each(['application_id = 123', 'user_version = 0', 'user_version = 7', 'user_version = 999'])(
+  it.each(['application_id = 123', 'user_version = 0', 'user_version = 8', 'user_version = 999'])(
     'refuses %s for writing and read-only history without changes',
     (pragma) => {
       const file = tempFile();

@@ -8,6 +8,7 @@ import {
   click,
   HEAD,
   observed,
+  orderScreen,
   pair,
   press,
   render,
@@ -40,6 +41,144 @@ const tab = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((item) =>
     textOf(item).includes(name),
   );
+
+it('separates the agent explanation from observed images, actions and blocked writes', async () => {
+  const shot = pair({ screen: orderScreen, routeSource: 'agent_retry', blockedWriteRequests: 1 });
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [shot], provenance: observed() })}
+      scenarios={[scenario]}
+      profiles={[
+        {
+          scenarioId: scenario.scenarioId,
+          scenarioRevision: 1,
+          origin: 'http://localhost:4100',
+          profileId: 'test_login',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      ]}
+      onCapture={vi.fn()}
+      imageUrl={imageUrl}
+      expandable
+    />,
+    undefined,
+    'ko',
+  );
+  const ai = container.querySelector('section[aria-label="AI 설명"]');
+  expect(textOf(ai)).toContain('Pending orders');
+  expect(textOf(ai)).toContain('The status filter changed.');
+  const evidence = container.querySelector('[data-testid="brief-visual"]');
+  expect(textOf(evidence)).toContain('관측');
+  expect(textOf(evidence)).not.toContain('The status filter changed.');
+  expect(textOf(evidence)).toContain('에이전트가 다시 고른 화면');
+  expect(textOf(evidence)).toMatch(/\/orders.*Filters.*Pending/);
+  expect(textOf(evidence)).toContain('보내는 요청 1건을 막고 찍었습니다');
+  expect(textOf(evidence)).not.toContain('로그인');
+  expect(evidence?.querySelectorAll('img')).toHaveLength(2);
+  await click(tab('픽셀 차이'));
+  expect(evidence?.querySelector('[data-testid="pixel-share"]')).not.toBeNull();
+  await click(container.querySelector('button[aria-label="화면 비교 크게 보기"]'));
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(textOf(dialog)).toContain('보내는 요청 1건을 막고 찍었습니다');
+  expect(textOf(dialog)).toMatch(/\/orders.*Filters.*Pending/);
+});
+
+it('shows the reached base state after the head without offering a misleading diff or curtain', async () => {
+  const shot = pair({
+    screen: orderScreen,
+    routeSource: 'agent_proposal',
+    previousStateUnavailable: true,
+    pixelDiffRatio: 0,
+  });
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [shot], provenance: observed() })}
+      imageUrl={imageUrl}
+      expandable
+    />,
+    undefined,
+    'ko',
+  );
+  const check = (root: Element | null) => {
+    expect(textOf(root)).toContain('이전 버전에서는 이 상태를 열 수 없습니다');
+    expect(textOf(root)).not.toMatch(/픽셀|커튼|크기가 다|기능이 없/);
+    const images = [...(root?.querySelectorAll('img') ?? [])];
+    expect(images.map((img) => img.getAttribute('src'))).toEqual([
+      '/captures/capture_head.png',
+      '/captures/capture_base.png',
+    ]);
+    expect(textOf(images[1]?.closest('figure'))).toContain('여기까지 열림');
+  };
+  check(container);
+  await click(container.querySelector('button[aria-label="화면 비교 크게 보기"]'));
+  check(document.querySelector('[role="dialog"]'));
+});
+
+it('keeps an identical proposed screen available alongside a changed comparison', async () => {
+  const same = pair({
+    scenarioId: 'auto_option_filters',
+    screen: orderScreen,
+    routeSource: 'agent_proposal',
+    pixelDiffRatio: 0,
+    head: { ...pair().head, captureId: 'filters_head' },
+  });
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [same, pair()], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(
+    container.querySelector('img[src="/captures/capture_head.png"]')?.closest('details'),
+  ).toBeNull();
+  const disclosure = container
+    .querySelector('img[src="/captures/filters_head.png"]')
+    ?.closest('details');
+  expect(disclosure?.open).toBe(false);
+  expect(textOf(disclosure?.querySelector('summary'))).toMatch(/\/orders.*no visible difference/i);
+  await click(disclosure?.querySelector('summary'));
+  expect(disclosure?.open).toBe(true);
+  expect(textOf(disclosure)).toContain('Pending orders');
+  expect(disclosure?.querySelectorAll('img')).toHaveLength(2);
+});
+
+it('distinguishes two proposed states of one route and switches the explanation with the images', async () => {
+  const before = pair({
+    scenarioId: 'screen_filters',
+    screen: orderScreen,
+    routeSource: 'agent_proposal',
+  });
+  const after = pair({
+    scenarioId: 'screen_details',
+    screen: {
+      ...orderScreen,
+      actions: [{ kind: 'click', role: 'button', name: 'Details' }],
+      focus: 'Order summary',
+      reason: 'The dialog has more details.',
+    },
+    routeSource: 'agent_proposal',
+    head: { ...pair().head, captureId: 'details_head' },
+  });
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [before, after], provenance: observed() })}
+      imageUrl={imageUrl}
+      scenarios={[before, after].map(({ scenarioId }) => ({
+        scenarioId,
+        revision: 1,
+        name: '/orders',
+      }))}
+    />,
+  );
+  await click(container.querySelector('[role="combobox"]'));
+  const options = [...document.querySelectorAll('[role="option"]')];
+  expect(textOf(options[0])).toMatch(/\/orders.*Filters/);
+  expect(textOf(options[1])).toMatch(/\/orders.*Details/);
+  await click(options[1]);
+  expect(textOf(container)).toContain('Order summary');
+  expect(textOf(container)).not.toContain('Pending orders');
+  expect(container.querySelector('img[src="/captures/details_head.png"]')).not.toBeNull();
+});
 
 it.each([
   [
