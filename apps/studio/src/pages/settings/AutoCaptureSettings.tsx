@@ -4,7 +4,15 @@ import { Button } from '@corral/react/components';
 import { useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { CaptureRecipe, OfferSummary, offerDecision } from '../../workbench/AutoCaptureOffer.tsx';
+import {
+  CaptureRecipe,
+  GuidanceOption,
+  guidanceDecision,
+  OfferApproval,
+  OfferSummary,
+  offerDecision,
+  offerKey,
+} from '../../workbench/AutoCaptureOffer.tsx';
 import { useCaptureText } from '../../workbench/autoCaptureMessages.ts';
 import { SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
@@ -26,9 +34,14 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
   const disabled =
     locked || busy || read.state !== 'ready' || !workspaces?.decideProjectAutoCapture;
   const offer = status?.currentOffer;
-  const review =
-    offer &&
-    (status?.state !== 'approved' || offer.changedReasons?.length || status.changedReasons?.length);
+  const sessionId = offer?.sessionId;
+  const scopeHash = status?.scopeHash;
+  const changedReasons = offer?.changedReasons ?? status?.changedReasons;
+  const toggleGuidance =
+    status?.state === 'approved' && scopeHash && !changedReasons?.includes('project_folder_changed')
+      ? () => void decide(guidanceDecision(status.revision, scopeHash, !status.guidedScreens))
+      : undefined;
+  const review = offer && (status?.state !== 'approved' || changedReasons?.length);
   async function decide(request: ProjectAutoCaptureDecisionRequest) {
     if (disabled || pending.current || !workspaces?.decideProjectAutoCapture) return;
     pending.current = true;
@@ -62,15 +75,34 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
         {status ? (
           <div className="flex w-full min-w-0 flex-col gap-2">
             <p role="status" className="m-0">
-              {t(`state.${status.state}`)}
+              {t(review && status.state === 'approved' ? 'reapproval' : `state.${status.state}`)}
             </p>
-            {status.state === 'approved' && status.approvedRecipe ? (
+            {status.state === 'approved' && status.approvedRecipe && !(review && sessionId) ? (
               <>
                 {status.approvedRecipe.source === 'static' ? (
                   <p className="m-0">{t('staticFiles')}</p>
                 ) : null}
                 <CaptureRecipe recipe={status.approvedRecipe} />
               </>
+            ) : null}
+            {toggleGuidance && !review ? (
+              <GuidanceOption
+                immediate
+                checked={!!status.guidedScreens}
+                disabled={disabled}
+                onToggle={toggleGuidance}
+              />
+            ) : null}
+            {toggleGuidance && review && status.guidedScreens ? (
+              <Button
+                className="self-start"
+                variant="tertiary"
+                size="row-compact"
+                disabled={disabled}
+                onClick={toggleGuidance}
+              >
+                {t('disableGuidance')}
+              </Button>
             ) : null}
             {status.state !== 'off' ? (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -91,28 +123,26 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
                 <span className="text-caption text-muted-foreground">{t('cancelPending')}</span>
               </div>
             ) : null}
-            {offer && review && offer.sessionId ? (
+            {offer && review && sessionId ? (
               <div className="flex min-w-0 flex-col gap-3">
                 <OfferSummary
                   offer={{
                     ...offer,
-                    changedReasons: offer.changedReasons ?? status.changedReasons,
+                    changedReasons,
+                    previousRecipe: offer.previousRecipe ?? status.approvedRecipe ?? undefined,
                   }}
                   expanded
                 />
-                <Button
-                  className="self-start px-3"
-                  size="row"
+                <OfferApproval
+                  key={offerKey(offer, status.revision)}
+                  offer={offer}
                   disabled={disabled}
-                  onClick={() => {
-                    if (offer.sessionId)
-                      void decide(
-                        offerDecision(offer, offer.sessionId, status.revision, 'approve'),
-                      );
-                  }}
-                >
-                  {t('approve')}
-                </Button>
+                  onApprove={(guidedScreens) =>
+                    void decide(
+                      offerDecision(offer, sessionId, status.revision, 'approve', guidedScreens),
+                    )
+                  }
+                />
               </div>
             ) : status.state !== 'approved' ? (
               <p className="m-0 text-caption text-muted-foreground">{t('noOffer')}</p>

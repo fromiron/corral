@@ -1098,6 +1098,7 @@ export class ModelRegistry implements ModelResolver {
       sessionId?: string;
       goalRunId?: string;
       screenRetryRunId?: string;
+      screenPngBase64?: string;
       pinned?: ModelProfileSnapshot;
       review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
@@ -1137,14 +1138,15 @@ export class ModelRegistry implements ModelResolver {
         message: 'The selected model changed after the request started.',
       };
     const { provider, modelId } = resolution.snapshot;
+    const stillPinned = () => {
+      const current = this.resolve(resolution.snapshot.profile, 'live');
+      return current.ok && canonicalJson(current.snapshot) === canonicalJson(resolution.snapshot);
+    };
     const onDispatch = screenRetryRunId
-      ? () => {
-          const current = this.resolve(resolution.snapshot.profile, 'live');
-          if (!current.ok || canonicalJson(current.snapshot) !== canonicalJson(resolution.snapshot))
-            return null;
-          return request.onDispatch?.() ?? null;
-        }
+      ? () => (stillPinned() ? (request.onDispatch?.() ?? null) : null)
       : request.onDispatch;
+    const png =
+      run?.kind === 'screen_retry' && request.pinned?.imageInput && request.screenPngBase64;
     const model = this.models.getModel(provider, modelId);
     if (!model) return { ok: false, code: 'CAPABILITY_DENIED', message: 'no such model' };
     const unavailable = (message: string, uncertain = false) =>
@@ -1184,7 +1186,18 @@ export class ModelRegistry implements ModelResolver {
         sent.model,
         {
           systemPrompt,
-          messages: [{ role: 'user', content: request.content, timestamp: this.now() }],
+          messages: [
+            {
+              role: 'user',
+              content: png
+                ? [
+                    { type: 'text', text: request.content },
+                    { type: 'image', data: png, mimeType: 'image/png' },
+                  ]
+                : request.content,
+              timestamp: this.now(),
+            },
+          ],
           ...(review
             ? {
                 tools: [
@@ -1232,6 +1245,7 @@ export class ModelRegistry implements ModelResolver {
           uncertain,
         );
       }
+      if (screenRetryRunId && !stillPinned()) return unavailable('The selected model changed.');
       if (review) {
         const calls = answer.content.filter((part) => part.type === 'toolCall');
         const submission = calls[0];

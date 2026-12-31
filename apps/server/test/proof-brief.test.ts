@@ -10,7 +10,9 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
+  type CaptureLaunch,
   ProofOrigin,
   type ScreenProposal,
   VerificationReport,
@@ -22,14 +24,17 @@ import { expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
 import {
+  type AutomaticBrowser,
   browserCapture,
   type ScreenObservation,
   type Stability,
   selectProofBrowser,
 } from '../src/proof-brief/browser.ts';
+import { comparePixels } from '../src/proof-brief/changed-regions.ts';
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
+import type { GuideDecision, GuideView, ScreenGuide } from '../src/proof-brief/screen-guide.ts';
 import { observedFrames } from '../src/proof-brief/screen-plan.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
 import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
@@ -404,6 +409,22 @@ it('keeps the two component sizes and calculates a difference only on matching p
   expect((await capture(30, false)).block.provenance).toMatchObject({ reason: 'fixture_mismatch' });
 });
 
+it('locates up to three separate changed areas and leaves a spread-out change unmarked', () => {
+  const image = (...points: [number, number][]) => {
+    const png = new PNG({ width: 400, height: 200 });
+    for (const [x, y] of points) png.data[(y * 400 + x) * 4] = 255;
+    return png;
+  };
+  const areas = (...points: [number, number][]) =>
+    comparePixels(image(), image(...points))?.regions;
+  expect(areas()).toBeUndefined();
+  expect(areas([10, 10], [30, 12], [399, 199])).toEqual([
+    { x: 8, y: 8, width: 24, height: 8 },
+    { x: 392, y: 192, width: 8, height: 8 },
+  ]);
+  expect(areas([0, 0], [100, 0], [200, 0], [300, 0])).toBeUndefined();
+});
+
 it('does not certify model chart values or invent diagram locations from a real artifact ID', async () => {
   const { resolveExtraBlock } = await import('../src/proof-brief/extra-block.ts');
   const provenance = {
@@ -597,6 +618,377 @@ it('binds only selected nested scripts and hooks to approval, and checks the sea
     await root.remove();
   }
 });
+
+function suggested(launch: CaptureLaunch) {
+  const { command, cwd } = launch;
+  const service = { id: 'serve', command, ...(cwd ? { cwd } : {}) };
+  return { scenario, service, source: 'suggested' as const, launch };
+}
+
+it('binds suggested installs to their dependency inputs while allowing new app code on approved trees', async () => {
+  const { captureContent, captureScope, changedReasons, recipeSummary } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-suggested-'));
+  const write = (path: string, body: string) => writeFile(join(root.path, 'shop', path), body);
+  const tree = async () => {
+    await gitText(root.path, ['add', '.']);
+    return gitText(root.path, ['write-tree']);
+  };
+  await gitText(root.path, ['init', '-q']);
+  await mkdir(join(root.path, 'shop/deps'), { recursive: true });
+  await write('app.py', 'print("before")');
+  await write('requirements.txt', '-r deps/base.txt');
+  await write('deps/base.txt', 'flask==3.0.0');
+  await write('extra.in', 'v1');
+  const definition = suggested({
+    command: 'python3 app.py',
+    cwd: 'shop',
+    installCommand: 'pip install -r requirements.txt',
+    dependencyFiles: ['shop/extra.in'],
+  });
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  const before = await tree();
+  const initial = captureContent(root.path, definition, before);
+  expect(recipeSummary(initial.recipe)).toEqual({
+    source: 'suggested',
+    command: 'python3 app.py',
+    cwd: 'shop',
+    installCommand: 'pip install -r requirements.txt',
+    preparation: null,
+    installCwd: 'shop',
+    installMayUseNetwork: true,
+    installMayRunCode: true,
+    dependencyFiles: ['shop/deps/base.txt', 'shop/extra.in', 'shop/requirements.txt'],
+  });
+  expect(captureContent(root.path, definition)).toEqual(initial);
+  const scope = captureScope(binding, initial.recipe);
+  await write('app.py', 'print("after")');
+  const updated = captureContent(root.path, definition, await tree());
+  expect(updated.digest).not.toBe(initial.digest);
+  expect(captureScope(binding, updated.recipe)).toBe(scope);
+  await write('deps/base.txt', 'flask==3.0.1');
+  const changed = captureContent(root.path, definition, await tree());
+  expect(captureScope(binding, changed.recipe)).not.toBe(scope);
+  expect(changedReasons(initial.recipe, changed.recipe, false)).toEqual(['dependencies_changed']);
+  expect(captureContent(root.path, definition, before)).toEqual(initial);
+  await write('extra.in', 'v2');
+  const dirty = captureContent(root.path, definition);
+  expect(dirty.digest).not.toBe(changed.digest);
+  expect(captureScope(binding, dirty.recipe)).not.toBe(captureScope(binding, changed.recipe));
+});
+
+it('accepts direct suggested starts across languages and keeps them distinct from registered commands', async () => {
+  const { captureContent, captureScope, changedReasons, suggestedStart } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-start-'));
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  for (const name of ['app.py', 'app.js', 'server.pl', 'App.java', 'index.web'])
+    await writeFile(join(root.path, name), 'before');
+  const bind = `other-tool serve index.web --bind \${HOST}:\${PORT}`;
+  for (const command of [
+    'python3 app.py',
+    'perl server.pl',
+    'java --add-modules jdk.httpserver App.java',
+    'node app.js --port=$PORT',
+    bind,
+  ]) {
+    const definition = suggested({ command });
+    const { recipe } = captureContent(root.path, definition);
+    expect(recipe).toMatchObject({ source: 'suggested', command, cwd: '.', installCommand: null });
+  }
+  expect(suggestedStart(bind, 3456)).toEqual({
+    executable: 'other-tool',
+    args: ['serve', 'index.web', '--bind', '127.0.0.1:3456'],
+  });
+  const { service, launch } = suggested({ command: 'node app.js' });
+  const direct = captureContent(root.path, suggested(launch)).recipe;
+  const registered = captureContent(root.path, { scenario, service, source: 'registered' }).recipe;
+  expect(captureScope(binding, direct)).not.toBe(captureScope(binding, registered));
+  expect(changedReasons(registered, direct, false)).toEqual(['command_changed']);
+});
+
+it('rejects mismatched, chained, out-of-tree and system install suggestions before offering them', async () => {
+  const { captureContent } = await import('../src/repo-config/auto-capture.ts');
+  const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-refuse-'));
+  const command = 'node app.js';
+  await writeFile(join(root.path, 'app.js'), '');
+  await writeFile(join(root.path, 'dependencies.txt'), '');
+  const direct = suggested({ command });
+  for (const definition of [
+    { ...direct, launch: { command: 'python3 app.py' } },
+    { ...direct, launch: { command, cwd: 'other' } },
+    { ...direct, service: { ...direct.service, shellId: 'bash' as const } },
+    { ...direct, scenario: { ...scenario, preparation: 'npm_ci' as const } },
+    ...[
+      'node app.js && node other.js',
+      'npm i',
+      'bash -c true',
+      'other-tool --port=$TOKEN',
+      'tool ../app',
+      'tool --path=/tmp',
+      'node app.js;exit',
+      'node app.js | other',
+    ].map((start) => suggested({ command: start })),
+    ...[
+      'npm i other',
+      'pnpm install --ignore-scripts=false',
+      'pip install --user flask',
+      'apt install app',
+      'sudo make install',
+      'other-tool --global',
+      'node app.js && echo done',
+      'other-tool --target=../outside',
+    ].map((installCommand) =>
+      suggested({ command, installCommand, dependencyFiles: ['dependencies.txt'] }),
+    ),
+    suggested({ command, installCommand: 'other-tool sync' }),
+    suggested({ command, installCommand: 'other-tool sync', dependencyFiles: ['missing'] }),
+    suggested({ command, installCommand: 'other-tool sync', dependencyFiles: ['../other'] }),
+  ])
+    expect(() => captureContent(root.path, definition), JSON.stringify(definition.launch)).toThrow(
+      ContentReviewRequired,
+    );
+});
+
+it('accepts runtime options with quoted port arguments and a local Python requirements file', async () => {
+  const { captureContent, suggestedStart } = await import('../src/repo-config/auto-capture.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-options-'));
+  await writeFile(join(root.path, 'app.py'), '');
+  await writeFile(join(root.path, 'requirements.txt'), 'flask==3.0.0');
+  const command = 'python3 -u app.py -p "$PORT"';
+  expect(suggestedStart(command, 3210)).toEqual({
+    executable: 'python3',
+    args: ['-u', 'app.py', '-p', '3210'],
+  });
+  const installCommand = 'python3 -m pip install -r ./requirements.txt';
+  expect(captureContent(root.path, suggested({ command, installCommand })).recipe).toMatchObject({
+    installCommand,
+    dependencyFiles: ['requirements.txt'],
+  });
+});
+
+it('binds nested installer arguments in addition to the declared dependency files', async () => {
+  const { captureContent, changedReasons } = await import('../src/repo-config/auto-capture.ts');
+  const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-inputs-'));
+  await gitText(root.path, ['init', '-q']);
+  await mkdir(join(root.path, 'tools'));
+  const path = join(root.path, 'tools/manifest.data');
+  await writeFile(path, 'before');
+  await writeFile(join(root.path, 'lockfile'), 'v1');
+  await gitText(root.path, ['add', '.']);
+  const tree = await gitText(root.path, ['write-tree']);
+  const definition = suggested({
+    command: 'my-preview --port=$PORT',
+    installCommand: 'my-tool sync --file=tools/manifest.data',
+    dependencyFiles: ['lockfile'],
+  });
+  const planned = captureContent(root.path, definition, tree);
+  expect(planned.recipe.dependencyFiles).toEqual(['lockfile', 'tools/manifest.data']);
+  await writeFile(path, 'after');
+  const updated = captureContent(root.path, definition);
+  expect(changedReasons(planned.recipe, updated.recipe, false)).toEqual(['dependencies_changed']);
+  if (process.platform !== 'win32') {
+    await rm(path);
+    await symlink('../lockfile', path);
+    expect(() => captureContent(root.path, definition)).toThrow(ContentReviewRequired);
+    await gitText(root.path, ['add', '.']);
+    const linkTree = await gitText(root.path, ['write-tree']);
+    expect(() => captureContent(root.path, definition, linkTree)).toThrow(ContentReviewRequired);
+  }
+});
+
+it('keeps suggested npm and pnpm installs on the existing private, script-free recipes', async () => {
+  const { captureContent, suggestedPreparation, captureScope, changedReasons } = await import(
+    '../src/repo-config/auto-capture.ts'
+  );
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-planned-'));
+  await gitText(root.path, ['init', '-q']);
+  await writeFile(join(root.path, 'app.js'), '');
+  await writeFile(join(root.path, 'package.json'), '{}');
+  const lock = join(root.path, 'package-lock.json');
+  await writeFile(lock, '{"lockfileVersion":3}');
+  await gitText(root.path, ['add', '.']);
+  const definition = suggested({ command: 'node app.js', installCommand: 'npm install' });
+  expect(() => captureContent(root.path, definition)).toThrow();
+  expect(suggestedPreparation(definition.launch)).toBe('npm_ci');
+  const npm = { ...definition, scenario: { ...scenario, preparation: 'npm_ci' as const } };
+  const initial = captureContent(root.path, npm);
+  expect(initial.recipe).toMatchObject({
+    source: 'suggested',
+    installCommand: 'npm ci --ignore-scripts',
+    installCwd: '.',
+    installMayRunCode: false,
+    installMayUseNetwork: true,
+    preparation: 'npm_ci',
+  });
+  const binding = { projectId: 'app', bindingId: 'binding', originalId: 'folder' };
+  await writeFile(lock, '{"lockfileVersion":3,"requires":true}');
+  const updated = captureContent(root.path, npm);
+  expect(updated.digest).not.toBe(initial.digest);
+  expect(captureScope(binding, updated.recipe)).toBe(captureScope(binding, initial.recipe));
+  const declared = captureContent(root.path, {
+    ...npm,
+    launch: { ...npm.launch, dependencyFiles: ['package-lock.json'] },
+  });
+  expect(captureScope(binding, declared.recipe)).not.toBe(captureScope(binding, updated.recipe));
+  expect(changedReasons(updated.recipe, declared.recipe, false)).toEqual(['dependencies_changed']);
+  await writeFile(join(root.path, 'package.json'), '{"packageManager":"pnpm@12.0.0"}');
+  await writeFile(
+    join(root.path, 'pnpm-lock.yaml'),
+    "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+  );
+  await gitText(root.path, ['add', '.']);
+  const pnpm = suggested({ command: 'node app.js', installCommand: 'pnpm install' });
+  expect(suggestedPreparation(pnpm.launch)).toBe('pnpm_frozen');
+  expect(
+    captureContent(root.path, {
+      ...pnpm,
+      scenario: { ...scenario, preparation: 'pnpm_frozen' },
+    }).recipe.installCommand,
+  ).toBe('pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --no-runtime');
+});
+
+it.each([
+  ['yarn', 'yarn.lock', '.yarnrc.yml', '--frozen-lockfile --ignore-scripts'],
+  ['bun', 'bun.lock', 'bunfig.toml', '--frozen-lockfile --ignore-scripts'],
+  ['composer', 'composer.lock', 'composer.json', '--no-plugins --no-scripts --no-interaction'],
+])(
+  'disables %s install scripts and requires another approval for changed installer settings',
+  async (tool, lock, settings, flags) => {
+    const { captureContent, changedReasons } = await import('../src/repo-config/auto-capture.ts');
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-other-install-'));
+    const write = (name: string, body: string) => writeFile(join(root.path, name), body);
+    await write(lock, 'locked');
+    await write(settings, 'first');
+    const definition = suggested({ command: 'my-preview', installCommand: `${tool} install` });
+    const approved = captureContent(root.path, definition).recipe;
+    expect(approved).toMatchObject({
+      installCommand: `${tool} install ${flags}`,
+      installCwd: '.',
+      dependencyFiles: [lock, settings].sort(),
+      installMayRunCode: true,
+      installMayUseNetwork: true,
+    });
+    await write(settings, 'second');
+    const changed = captureContent(root.path, definition).recipe;
+    expect(changedReasons(approved, changed, false)).toEqual(['dependencies_changed']);
+  },
+);
+
+it.each(['install', 'revoke', 'stale', 'changed', 'cancel'] as const)(
+  'runs an approved custom installer only in the disposable copy and private environment (%s)',
+  async (mode) => {
+    const { captureContent } = await import('../src/repo-config/auto-capture.ts');
+    const { ContentReviewRequired } = await import('../src/repo-config/decisions.ts');
+    const { prepareSuggestedCapture } = await import('../src/proof-brief/capture-preparation.ts');
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-custom-'));
+    const repo = join(root.path, 'project');
+    const shop = join(repo, 'shop');
+    let disposableHome = '';
+    await mkdir(shop, { recursive: true });
+    await gitText(repo, ['init', '-q']);
+    await writeFile(join(shop, 'app.js'), '');
+    await writeFile(join(shop, 'deps.lock'), 'original');
+    await writeFile(
+      join(shop, 'install.cjs'),
+      `const fs = require('node:fs');
+      const {HOME, USERPROFILE, CORRAL_CAPTURE_TEST_SECRET} = process.env;
+      fs.writeFileSync(HOME + '/receipt', JSON.stringify({
+        home: HOME, profile: USERPROFILE, secret: CORRAL_CAPTURE_TEST_SECRET,
+        npm: process.env.NPM_CONFIG_IGNORE_SCRIPTS, pnpm: process.env.PNPM_CONFIG_IGNORE_SCRIPTS,
+        cwd: process.cwd(), dependency: fs.readFileSync('deps.lock', 'utf8'), pid: process.pid
+      }));
+      if (process.argv[2] === 'changed') fs.writeFileSync('deps.lock', 'changed');
+      if (process.argv[2] === 'cancel') setInterval(() => {}, 100);`,
+    );
+    await gitText(repo, ['add', '.']);
+    let tree = await gitText(repo, ['write-tree']);
+    const definition = suggested({
+      command: 'node app.js',
+      cwd: 'shop',
+      installCommand: `node install.cjs ${mode}`,
+      dependencyFiles: ['shop/deps.lock'],
+    });
+    const { recipe } = captureContent(repo, definition, tree);
+    expect(recipe.installCommand).toBe(definition.launch.installCommand);
+    if (mode === 'stale') {
+      await writeFile(join(shop, 'deps.lock'), 'unapproved');
+      await gitText(repo, ['add', '.']);
+      tree = await gitText(repo, ['write-tree']);
+      await writeFile(join(shop, 'deps.lock'), 'original');
+    }
+    const controller = new AbortController();
+    vi.stubEnv('CORRAL_CAPTURE_TEST_SECRET', 'private');
+    try {
+      await captureTree(
+        {
+          sourceDirectory: repo,
+          copyRoot: join(root.path, 'copies'),
+          current: async () => true,
+          signal: controller.signal,
+          now: () => source.recordedAt,
+          capture: async (input) => {
+            disposableHome = input.home;
+            const receipt = join(input.home, 'receipt');
+            const read = async () => JSON.parse(await readFile(receipt, 'utf8'));
+            let authorized = false;
+            const result = prepareSuggestedCapture(
+              input,
+              recipe,
+              { sessionId: 'session', operationId: 'operation' },
+              () => {
+                if (mode === 'revoke' && authorized) throw new ContentReviewRequired();
+                authorized = true;
+              },
+              controller.signal,
+            );
+            if (mode === 'revoke') {
+              await expect(result).rejects.toThrow(ContentReviewRequired);
+              await expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
+            } else if (mode === 'stale') {
+              await expect(result).rejects.toMatchObject({ reason: 'source_drift' });
+              await expect(read()).rejects.toMatchObject({ code: 'ENOENT' });
+            } else if (mode === 'cancel') {
+              try {
+                await vi.waitFor(read, { timeout: 3000 });
+              } finally {
+                controller.abort();
+              }
+              await expect(result).rejects.toMatchObject({ reason: 'not_run' });
+              const { pid } = await read();
+              expect(() => process.kill(pid, 0)).toThrow();
+            } else if (mode === 'changed') {
+              await expect(result).rejects.toMatchObject({ reason: 'source_drift' });
+            } else {
+              await result;
+              expect(await read()).toEqual({
+                home: input.home,
+                profile: input.home,
+                npm: 'true',
+                pnpm: 'true',
+                cwd: join(input.directory, 'shop'),
+                dependency: 'original',
+                pid: expect.any(Number),
+              });
+            }
+            return [];
+          },
+        },
+        scenario,
+        tree,
+      );
+      expect(await readFile(join(shop, 'deps.lock'), 'utf8')).toBe('original');
+      await expect(readFile(disposableHome)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      controller.abort();
+      vi.unstubAllEnvs();
+    }
+  },
+);
 
 it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest group under retention', async () => {
   const { VisualSnapshots, captureRecipes } = await import(
@@ -1027,6 +1419,13 @@ async function captureStaticScreens(
     value: 'body',
     timeoutMs: 1000,
   },
+  {
+    guide,
+    guidedReplay,
+    signal,
+  }: Pick<AutomaticBrowser, 'guide' | 'guidedReplay'> & {
+    signal?: AbortSignal;
+  } = {},
 ) {
   assert(process.env.CORRAL_BROWSER_EXECUTABLE);
   await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-screen-'));
@@ -1049,10 +1448,20 @@ async function captureStaticScreens(
     process.env.CORRAL_BROWSER_EXECUTABLE,
     systemTimers,
     () => {},
+    signal,
     undefined,
     undefined,
-    undefined,
-    { clock, launched() {}, stability, observations, screens, previous, shortWait: true },
+    {
+      clock,
+      launched() {},
+      stability,
+      observations,
+      screens,
+      previous,
+      shortWait: true,
+      ...(guide && { guide, variantIndices: [0] }),
+      guidedReplay,
+    },
   )({
     staticTree: true,
     directory: root.path,
@@ -1061,10 +1470,384 @@ async function captureStaticScreens(
     port: 0,
     blockedExternalRequests: blocked,
     side: previous ? 'base' : 'head',
-    scenario: { ...scenario, readiness },
+    scenario: {
+      ...scenario,
+      readiness,
+      ...((guide || guidedReplay) && {
+        viewports: [{ label: 'test', width: 480, height: 320 }],
+      }),
+    },
   });
   return { observations, frames, stability, blocked };
 }
+
+const chooseScreen = { kind: 'capture', focus: 'Discount', reason: 'New total' } as const;
+function elementId(view: GuideView, name: string) {
+  const element = view.elements.find((element) => element.name === name);
+  assert(element, `Expected a visible ${name}`);
+  return element.id;
+}
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'guides one live Chrome page by visible IDs and replays the resolved disclosure from scratch',
+  async () => {
+    const html = `<!doctype html>
+      <h1>Store</h1>
+      <details><summary>Orders</summary>
+        <button onclick="document.querySelector('dialog').showModal()">Apply</button>
+      </details>
+      <button hidden>Hidden</button><button style="opacity:0">Invisible</button>
+      <label>Password<input type=password value="never-in-view"></label>
+      <dialog aria-label="Details"><h2>Discount applied</h2></dialog>
+      <p>${'x'.repeat(5000)}</p>`;
+    const views: GuideView[] = [];
+    const guide: ScreenGuide = async (view) => {
+      views.push(view);
+      if (views.length === 1) return { kind: 'click', id: elementId(view, 'Orders') };
+      if (views.length === 2) return { kind: 'click', id: elementId(view, 'Apply') };
+      if (views.length === 3) return { kind: 'wait' };
+      return { ...chooseScreen, id: elementId(view, 'Details') };
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    expect(views).toHaveLength(4);
+    const [initial, opened, modal, waited] = views;
+    assert(initial && opened && modal && waited);
+    expect(initial.text).toContain('Store');
+    expect(initial.text.length).toBeLessThanOrEqual(4096);
+    expect(initial.elements).toContainEqual({
+      id: expect.any(Number),
+      role: 'DisclosureTriangle',
+      name: 'Orders',
+    });
+    expect(initial.elements.map(({ name }) => name)).not.toContain('Apply');
+    expect(JSON.stringify([initial.elements, initial.text])).not.toMatch(
+      /Hidden|Invisible|never-in-view/,
+    );
+    expect(opened.text).toContain('Apply');
+    expect(modal.elements).toContainEqual({
+      id: expect.any(Number),
+      role: 'heading',
+      name: 'Discount applied',
+    });
+    const actions = [
+      { kind: 'click', role: 'DisclosureTriangle', name: 'Orders' },
+      { kind: 'click', role: 'button', name: 'Apply' },
+    ];
+    expect(views.map((view) => view.actions)).toEqual([[], actions.slice(0, 1), actions, actions]);
+    expect(new Set(views.map((view) => view.pngBase64)).size).toBe(3);
+    assert(live.frames[0]);
+    expect(live.frames[0].toString('base64') === waited.pngBase64).toBe(true);
+    const guided = live.observations[0]?.guided;
+    expect(guided).toEqual({
+      route: '/index.html',
+      files: ['index.html'],
+      focus: chooseScreen.focus,
+      reason: chooseScreen.reason,
+      actions,
+      ready: { role: 'dialog', name: 'Details' },
+    });
+    assert(guided);
+    const replay = await captureStaticScreens(html, [guided], false, undefined, {
+      guidedReplay: true,
+    });
+    expect(replay.observations).toEqual([{}]);
+    expect(replay.frames[0]?.equals(live.frames[0])).toBe(true);
+    const previous = await captureStaticScreens(
+      html.replace('>Apply<', '>Other<'),
+      [guided],
+      true,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(previous.observations).toEqual([{ failure: 'missing' }]);
+    expect(previous.stability).toEqual(['stable']);
+    expect(previous.frames[0]?.length).toBeGreaterThan(0);
+  },
+  35_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
+  ['duplicate', 'Repeat', 'ambiguous'],
+  ['password', 'Password', 'unsafe'],
+  ['credential field', 'API key', 'unsafe'],
+  ['file', 'Upload', 'unsafe'],
+  ['file label', 'Attach', 'unsafe'],
+  ['duplicate revealed by hover', 'Open', 'ambiguous'],
+  ['external navigation', 'Leave', 'navigation'],
+  ['blocked write', 'Save', 'unsafe'],
+  ['invalid ID', '', 'action'],
+  ['explicit stop', '', 'action'],
+  ['forged role and selector', 'Safe', 'unsafe'],
+  ['ambiguous ready anchor', 'Repeat', 'ambiguous'],
+  ['invalid ready ID', '', 'action'],
+] as const)('rejects a guided %s in Chrome', async (kind, name, failure) => {
+  const html = `<button>Repeat</button><button>Repeat</button>
+    <label>Password<input type=password></label><label>Upload<input type=file></label>
+    <label>API key<input></label><input hidden id="upload" type=file><label for="upload" role="button">Attach</label>
+    <button onmouseenter="this.nextElementSibling.hidden=false">Open</button><button hidden>Open</button>
+    <a href="https://outside.invalid/">Leave</a><button>Safe</button>
+    <button onclick="fetch('/save',{method:'POST'}).catch(()=>{});this.innerText='Saved'">Save</button>`;
+  const views: GuideView[] = [];
+  const guide: ScreenGuide = async (view) => {
+    views.push(view);
+    if (views.length > 1) return chooseScreen;
+    const id = name ? elementId(view, name) : 9999;
+    if (kind === 'explicit stop') return { kind: 'stop' };
+    if (kind === 'credential field') return { kind: 'fill', id, value: 'sample' };
+    if (kind === 'forged role and selector')
+      return { kind: 'click', id, role: 'button', selector: 'button' } as GuideDecision;
+    if (kind.includes('ready')) return { ...chooseScreen, id };
+    return { kind: 'click', id };
+  };
+  const result = await captureStaticScreens(html, [{}], false, undefined, { guide });
+  expect(views).toHaveLength(1);
+  expect(result.observations[0]?.failure).toBe(failure);
+  expect(result.observations[0]?.guided).toBeUndefined();
+  expect(result.frames[0]?.length).toBe(0);
+  if (kind === 'blocked write') expect(result.observations[0]?.blockedWriteRequests).toBe(1);
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'replays typed, selected, hovered and keyboard choices using only host-observed names',
+  async () => {
+    const html = `<label>Query<input id="query"></label>
+      <label>City<select id="city"><option>Any</option><option value="ny">New York</option></select></label>
+      <label>Show password<input type="checkbox"></label>
+      <button id="menu">Menu</button><button id="go" hidden>Open</button>
+      <dialog aria-label="Details">Changed</dialog>
+      <script>
+        menu.onmouseenter = () => {
+          if (query.value === 'book' && city.value === 'ny') go.hidden = false;
+        };
+        go.onkeydown = (event) => {
+          if (event.key === 'Enter') document.querySelector('dialog').showModal();
+        };
+      </script>`;
+    const guide: ScreenGuide = async (view) => {
+      switch (view.actions.length) {
+        case 0:
+          return { kind: 'fill', id: elementId(view, 'Query'), value: 'book' };
+        case 1:
+          return { kind: 'select', id: elementId(view, 'City'), value: 'New York' };
+        case 2:
+          return { kind: 'hover', id: elementId(view, 'Menu') };
+        case 3:
+          return { kind: 'press', id: elementId(view, 'Open'), key: 'Enter' };
+        default:
+          return { ...chooseScreen, id: elementId(view, 'Details') };
+      }
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    const guided = live.observations[0]?.guided;
+    assert(guided && live.frames[0]);
+    expect(guided.actions).toEqual([
+      { kind: 'fill', role: 'textbox', name: 'Query', value: 'book' },
+      { kind: 'select', role: 'combobox', name: 'City', value: 'New York' },
+      { kind: 'hover', role: 'button', name: 'Menu' },
+      { kind: 'press', role: 'button', name: 'Open', key: 'Enter' },
+    ]);
+    const replay = await captureStaticScreens(html, [guided], false, undefined, {
+      guidedReplay: true,
+    });
+    expect(replay.observations).toEqual([{}]);
+    expect(replay.frames[0]?.equals(live.frames[0])).toBe(true);
+  },
+  25_000,
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'rejects the previous view’s ID when a different button takes its place',
+  async () => {
+    let oldId = 0;
+    const guide: ScreenGuide = async (view) => {
+      if (!oldId) oldId = elementId(view, 'First');
+      return view.actions.length > 1 ? chooseScreen : { kind: 'click', id: oldId };
+    };
+    const page = await captureStaticScreens(
+      '<button onclick="this.innerText=\'Second\'">First</button>',
+      [{}],
+      false,
+      undefined,
+      { guide },
+    );
+    expect(page.observations).toEqual([{ failure: 'action' }]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'refuses blocked writes while a guide decides and keeps only the last safe replay image',
+  async () => {
+    const html = `<button onclick="save()">Save</button>
+      <script>
+        function save() {
+          setTimeout(() => {
+            navigator.sendBeacon('/save', 'data');
+            document.body.style.background = 'red';
+          }, 1500);
+        }
+      </script>`;
+    const views: GuideView[] = [];
+    const guide: ScreenGuide = async (view) => {
+      views.push(view);
+      if (!view.actions.length) return { kind: 'click', id: elementId(view, 'Save') };
+      await delay(1200);
+      return chooseScreen;
+    };
+    const live = await captureStaticScreens(html, [{}], false, undefined, { guide });
+    expect(live.observations).toMatchObject([{ failure: 'unsafe', blockedWriteRequests: 1 }]);
+    expect(live.observations[0]?.guided).toBeUndefined();
+    expect(live.frames[0]?.length).toBe(0);
+    const replay = await captureStaticScreens(
+      html.replace('1500', '50'),
+      [{ actions: [{ kind: 'click', role: 'button', name: 'Save' }] }],
+      false,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(replay.frames[0]?.length).toBe(0);
+    assert(views[0]?.pngBase64);
+    expect(replay.observations).toEqual([
+      { failure: 'unsafe', blockedWriteRequests: 1, lastStablePng: views[0].pngBase64 },
+    ]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'replays a delayed guided state without a ready anchor on the final frame',
+  async () => {
+    const html = `<button onclick="setTimeout(() => document.body.style.background='lime', 1800)">Show</button>`;
+    const replay = await captureStaticScreens(
+      html,
+      [{ actions: [{ kind: 'click', role: 'button', name: 'Show' }] }],
+      false,
+      undefined,
+      { guidedReplay: true },
+    );
+    expect(replay.observations).toEqual([{}]);
+    assert(replay.frames[0]);
+    expect([...PNG.sync.read(replay.frames[0]).data.subarray(0, 3)]).toEqual([0, 255, 0]);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'drops a guide decision after abort even when the model callback does not resolve',
+  async () => {
+    const controller = new AbortController();
+    const guide: ScreenGuide = async () => {
+      controller.abort();
+      return new Promise(() => {});
+    };
+    await expect(
+      captureStaticScreens('<button>Open</button>', [{}], false, undefined, {
+        guide,
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ reason: 'not_run' });
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'stops before sending credential-bearing text to the guide or putting its secret into a trace',
+  async () => {
+    const secret = 'sk-untrusted-placeholder';
+    const guide = vi.fn<ScreenGuide>(async (view) => ({
+      kind: 'fill',
+      id: elementId(view, 'Code'),
+      value: secret,
+    }));
+    const form = '<label>Code<input></label>';
+    const exposed = await captureStaticScreens(form + secret, [{}], false, undefined, { guide });
+    expect(exposed.observations[0]?.failure).toBeTruthy();
+    expect(guide).not.toHaveBeenCalled();
+    const sensitivePage = `${'<button>X</button>'.repeat(65)}<div></div>
+      <script>
+        document.querySelector('div').attachShadow({mode:'open'}).innerHTML =
+          '<span id="hint">API key</span><input aria-labelledby="hint" value="${secret}">';
+      </script>`;
+    const filled = await captureStaticScreens(sensitivePage, [{}], false, undefined, { guide });
+    expect(filled.observations[0]?.failure).toBe('unsafe');
+    expect(guide).not.toHaveBeenCalled();
+    const replay = await captureStaticScreens(
+      sensitivePage,
+      [{ ready: { text: 'X' } }],
+      false,
+      undefined,
+      {
+        guidedReplay: true,
+      },
+    );
+    expect(replay.observations).toEqual([{ failure: 'unsafe' }]);
+    expect(replay.frames[0]?.length).toBe(0);
+    const input = await captureStaticScreens(form, [{}], false, undefined, { guide });
+    expect(input.observations[0]?.failure).toBeTruthy();
+    expect(guide).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(input.observations)).not.toContain(secret);
+  },
+);
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'enforces the eight-action limit even if a guide keeps clicking',
+  async () => {
+    const steps: number[] = [];
+    const guide: ScreenGuide = async (view) => {
+      steps.push(view.actions.length);
+      if (view.actions.length > 8) return chooseScreen;
+      return { kind: 'click', id: elementId(view, 'More') };
+    };
+    const result = await captureStaticScreens('<button>More</button>', [{}], false, undefined, {
+      guide,
+    });
+    expect(steps).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(result.observations[0]?.failure).toBe('action');
+    expect(result.observations[0]?.guided).toBeUndefined();
+  },
+  24_000,
+);
+
+it('discards duplicate desktop views and late guide decisions after disconnect', async () => {
+  const messages: object[] = [];
+  const channel = createDesktopProofCaptureChannel((message) => messages.push(message));
+  let resolve!: (choice: GuideDecision) => void;
+  const guide = vi.fn<ScreenGuide>(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  const requestId = 'private-guide';
+  const running = channel.capture(
+    {
+      url: 'http://proof.localhost/',
+      proxyUrl: 'http://127.0.0.1:4567',
+      allowedOrigin: 'http://proof.localhost',
+      variants: [{ viewport: { label: 'desktop', width: 800, height: 600 }, theme: 'light' }],
+      ready: scenario.readiness,
+      screens: [{ route: '/', files: [], focus: 'Test', reason: 'Changed' }],
+      variantIndices: [0],
+      stabilize: true,
+    },
+    undefined,
+    requestId,
+    guide,
+  );
+  const event = {
+    type: 'proof-capture-view',
+    requestId,
+    stepId: 1,
+    view: { elements: [], text: 'Ready', actions: [], pngBase64: 'AA==' },
+  };
+  channel.receive({ ...event, requestId: 'other' });
+  channel.receive({ ...event, stepId: 2 });
+  channel.receive(event);
+  channel.receive(event);
+  await Promise.resolve();
+  channel.disconnect();
+  resolve(chooseScreen);
+  await expect(running).rejects.toMatchObject({ cleanupConfirmed: false });
+  expect(guide).toHaveBeenCalledExactlyOnceWith(event.view);
+  expect(messages).toHaveLength(1);
+  expect(messages[0]).toMatchObject({ type: 'proof-capture-run', requestId, guided: true });
+});
 
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'captures the same final pixels for late animated dialogs by role and repeated visible text in Chrome',
@@ -1198,7 +1981,8 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
       false,
       { kind: 'text', value: 'Before', timeoutMs: 1000 },
     );
-    expect(observations).toEqual([{}, { failure: 'ready' }, { failure: 'ready' }]);
+    const failed = { failure: 'ready', lastStablePng: expect.stringMatching(/^iVBOR/) };
+    expect(observations).toEqual([{}, failed, failed]);
   },
   15_000,
 );

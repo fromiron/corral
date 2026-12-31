@@ -43,7 +43,7 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { AutomaticCapture } from './auto-capture.ts';
-import { captureStatus } from './auto-queue.ts';
+import { captureStatus, withUncapturedProposals } from './auto-queue.ts';
 import { browserCapture, checkExternalBrowser, selectProofBrowser } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import {
@@ -361,19 +361,22 @@ export class ProofBriefService {
       ),
     };
     const diff = briefDiff(detailed, runGit, briefBlobs);
+    const project = this.project(sessionId, projectId, detailed, run, {
+      locale,
+      runGit,
+      diff,
+      config: { checks: base?.checks ?? [], visualScenarios: config?.visualScenarios },
+    });
     const [brief, files, head, excerpts, capture] = await Promise.allSettled([
-      this.project(sessionId, projectId, detailed, run, {
-        locale,
-        runGit,
-        diff,
-        config: { checks: base?.checks ?? [], visualScenarios: config?.visualScenarios },
-      }),
+      project,
       changes,
       workingRefs.then(
         (refs) =>
           refs?.head ?? gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], env),
       ),
-      changes.then((files) => briefExcerpts(files, diff)),
+      Promise.all([changes, project]).then(([files, { view }]) =>
+        briefExcerpts(this.deps.db, files, diff, view.autoCapture),
+      ),
       scope
         ? changes.then((files) =>
             captureCandidateAvailable(
@@ -495,15 +498,17 @@ export class ProofBriefService {
     if (!listed)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
     const diff = briefDiff(trees);
-    const [{ view, scenarios, comparison, explanation }, excerpts] = await Promise.all([
-      this.project(sessionId, target.projectId, trees, run, {
-        completion: bundle,
-        historical: true,
-        diff,
-      }),
-      briefExcerpts(listed, diff),
+    const { view, scenarios, comparison, explanation } = await this.project(
+      sessionId,
+      target.projectId,
+      trees,
+      run,
+      { completion: bundle, historical: true, diff },
+    );
+    const [excerpts, sources] = await Promise.all([
+      briefExcerpts(db, listed, diff, view.autoCapture),
+      briefSources(view.extraBlocks, diff),
     ]);
-    const sources = await briefSources(view.extraBlocks, diff);
     return {
       ...view,
       details: {
@@ -790,7 +795,10 @@ export class ProofBriefService {
             .pluck()
             .get(automatic[0].head.captureId);
         if (typeof source === 'string')
-          autoCapture = captureStatus(db, projectId, sessionId, source);
+          autoCapture = withUncapturedProposals(
+            captureStatus(db, projectId, sessionId, source),
+            autoCapture,
+          );
       }
       const remaining = visual.pairs.filter(
         (pair) => !automatic.some((auto) => auto.head.captureId === pair.head.captureId),
@@ -1354,7 +1362,7 @@ export class ProofBriefService {
       /^capture_[a-f0-9-]{36}$/.test(id) &&
       this.deps.db
         .prepare<
-          [string, string, string, string],
+          [string, string, string, string, string, string, number],
           { restricted: number; png_sha256: string | null }
         >(
           `SELECT coalesce(json_extract(c.block_json,'$.private'),0) AS restricted,NULL AS png_sha256
@@ -1362,9 +1370,16 @@ export class ProofBriefService {
        JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL WHERE i.id=? AND c.session_id=?
        UNION ALL SELECT 0,i.png_sha256 FROM proof_visual_snapshots i JOIN proof_visual_conditions c ON c.id=i.condition_id
        JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
-       WHERE i.id=? AND c.session_id=?`,
+       WHERE i.id=? AND c.session_id=?
+       UNION ALL SELECT 0,i.png_sha256 FROM proof_screen_stops i
+       JOIN proof_auto_runs r ON r.run_id=i.run_id AND r.session_id=i.session_id
+       JOIN projects p ON p.id=r.project_id AND p.deleted_at IS NULL
+       WHERE i.id=? AND i.session_id=? AND ?=0 AND i.route=coalesce((
+         SELECT json_extract(m.value,'$.route') FROM json_each(r.plan_json,'$.missedScreens') m
+         WHERE json_extract(m.value,'$.reached')=1 LIMIT 1
+       ),json_extract(r.plan_json,'$.failedRoute'))`,
         )
-        .get(id, sessionId, id, sessionId);
+        .get(id, sessionId, id, sessionId, id, sessionId, Number(publish));
     if (!record || (publish && record.restricted))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
     const bytes = await readFile(

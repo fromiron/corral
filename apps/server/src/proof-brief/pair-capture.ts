@@ -14,6 +14,7 @@ import { checkGitEnvironment, git } from '../files/git.ts';
 import { disposableTreeCommit } from '../files/verification.ts';
 
 import type { ProofLogin } from './auth-state.ts';
+import { comparePixels } from './changed-regions.ts';
 
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
@@ -238,13 +239,10 @@ export async function capturePair(
         };
         const left = side(base[pairs.length], input.baseTree),
           right = side(head[pairs.length], input.headTree);
-        let pixelDiffRatio: number | undefined;
-        if (left.image.width === right.image.width && left.image.height === right.image.height) {
-          let changed = 0;
-          for (let i = 0; i < left.pixels.length; i += 4)
-            if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
-          pixelDiffRatio = changed / (left.image.width * left.image.height);
-        }
+        const diff = comparePixels(
+          { ...left.image, data: left.pixels },
+          { ...right.image, data: right.pixels },
+        );
         const blockedExternalRequests = Math.max(
           baseBlocked[pairs.length] ?? 0,
           headBlocked[pairs.length] ?? 0,
@@ -262,7 +260,8 @@ export async function capturePair(
           ...(scenario.component ? { componentState: scenario.component.state } : {}),
           base: left.image,
           head: right.image,
-          ...(pixelDiffRatio !== undefined ? { pixelDiffRatio } : {}),
+          ...(diff ? { pixelDiffRatio: diff.ratio } : {}),
+          ...(diff?.regions ? { changedRegions: diff.regions } : {}),
           provenance: right.image.provenance,
         });
       }

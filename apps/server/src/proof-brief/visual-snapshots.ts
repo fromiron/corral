@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  type ChangedRegion,
   canonicalJson,
   PROOF_ORIGIN,
   type RouteDiscoverySource,
@@ -13,6 +14,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 import { digest } from '../repo-config/content.ts';
 import type { BrowserIdentity, SessionClock, Stability } from './browser.ts';
+import { comparePixels } from './changed-regions.ts';
 import { CaptureFailure } from './pair-capture.ts';
 import { PROOF_STABILITY_VERSION } from './stability.ts';
 import type { visualHistory } from './visual-continuity.ts';
@@ -93,19 +95,15 @@ export function identicalScreens(before: Frame[], after: Frame[]) {
   );
 }
 function pixels(base: Buffer, head: Buffer) {
-  const left = PNG.sync.read(base),
-    right = PNG.sync.read(head);
-  if (left.width !== right.width || left.height !== right.height)
-    return { mismatch: 1, changed: null, ratio: null };
-  let changed = 0;
-  for (let i = 0; i < left.data.length; i += 4)
-    if (left.data.readUInt32LE(i) !== right.data.readUInt32LE(i)) changed++;
-  return { mismatch: 0, changed, ratio: changed / (left.width * left.height) };
+  const diff = comparePixels(PNG.sync.read(base), PNG.sync.read(head));
+  if (!diff) return { mismatch: 1, changed: null, ratio: null, regions: null };
+  const { changed, ratio, regions = null } = diff;
+  return { mismatch: 0, changed, ratio, regions };
 }
 type Diff = ReturnType<typeof pixels>;
 function cache(db: Db, condition: number, base: string, head: string, diff: Diff, now: string) {
-  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,created_at)
- SELECT ?,?,?,1,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
+  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,changed_regions_json,created_at)
+ SELECT ?,?,?,2,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
  AND EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)`).run(
     condition,
     base,
@@ -113,6 +111,7 @@ function cache(db: Db, condition: number, base: string, head: string, diff: Diff
     diff.mismatch,
     diff.changed,
     diff.ratio,
+    diff.regions && JSON.stringify(diff.regions),
     now,
     base,
     condition,
@@ -181,18 +180,76 @@ export class VisualSnapshots {
   async unlink(sessionId: string, ids: string[]) {
     await Promise.all(ids.map((id) => rm(this.path(sessionId, id), { force: true })));
   }
+  async recordStop(
+    sessionId: string,
+    runId: string,
+    authorize: () => void,
+    stop?: { route: string; bytes: Buffer },
+  ) {
+    const { db } = this;
+    const id = 'capture_' + randomUUID();
+    const limit = 32 * 1024 * 1024;
+    let stored = false;
+    const removed: string[] = [];
+    const removePrevious = () => {
+      authorize();
+      const old = db
+        .prepare<[string], { id: string }>(
+          'DELETE FROM proof_screen_stops WHERE run_id=? RETURNING id',
+        )
+        .get(runId);
+      if (old) removed.push(old.id);
+    };
+    try {
+      if (stop && stop.bytes.length <= limit) {
+        const { width, height } = PNG.sync.read(stop.bytes);
+        if (!width || !height || width > 3840 || height > 2160)
+          throw new CaptureFailure('fixture_mismatch');
+        await mkdir(this.directory(sessionId), { recursive: true, mode: 0o700 });
+        await writeFile(this.path(sessionId, id), stop.bytes, { flag: 'wx', mode: 0o600 });
+        stored = true;
+        db.transaction(() => {
+          removePrevious();
+          db.prepare(`INSERT INTO proof_screen_stops(run_id,session_id,id,route,width,height,png_bytes,png_sha256)
+            VALUES(?,?,?,?,?,?,?,?)`).run(
+            runId,
+            sessionId,
+            id,
+            stop.route,
+            width,
+            height,
+            stop.bytes.length,
+            digest(stop.bytes),
+          );
+          const expired = db
+            .prepare<[string, number], { id: string }>(`DELETE FROM proof_screen_stops WHERE id IN (
+            SELECT id FROM (SELECT id, row_number() OVER w AS n, sum(png_bytes) OVER w AS size
+              FROM proof_screen_stops WHERE session_id=? WINDOW w AS (ORDER BY rowid DESC))
+            WHERE n>8 OR size>?) RETURNING id`)
+            .all(sessionId, limit);
+          removed.push(...expired.map((row) => row.id));
+        }).immediate();
+      } else removePrevious();
+    } catch (error) {
+      if (stored) await this.unlink(sessionId, [id]);
+      throw error;
+    }
+    await this.unlink(sessionId, removed);
+  }
   async cleanupDeletedProjects(projectId?: string) {
     const pending = this.db
       .prepare<[string | null, string | null], { session_id: string; ids: string }>(`
- SELECT c.session_id,json_group_array(i.id) FILTER (WHERE i.id IS NOT NULL) ids
- FROM proof_visual_conditions c JOIN work_sessions s ON s.id=c.session_id
- JOIN projects p ON p.id=s.project_id LEFT JOIN proof_visual_snapshots i ON i.condition_id=c.id
- WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?) GROUP BY c.session_id`)
+ SELECT i.session_id,json_group_array(i.id) FILTER (WHERE i.id IS NOT NULL) ids
+ FROM (SELECT c.session_id,s.id FROM proof_visual_conditions c LEFT JOIN proof_visual_snapshots s ON s.condition_id=c.id
+   UNION ALL SELECT session_id,id FROM proof_screen_stops) i
+ JOIN work_sessions s ON s.id=i.session_id JOIN projects p ON p.id=s.project_id
+ WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?) GROUP BY i.session_id`)
       .all(projectId ?? null, projectId ?? null);
     let complete = true;
     for (const row of pending) {
       try {
         await this.unlink(row.session_id, JSON.parse(row.ids));
+        this.db.prepare('DELETE FROM proof_screen_stops WHERE session_id=?').run(row.session_id);
         this.db
           .prepare('DELETE FROM proof_visual_conditions WHERE session_id=?')
           .run(row.session_id);
@@ -248,7 +305,7 @@ export class VisualSnapshots {
     end: string,
     images: Map<string, (Frame & Partial<Snapshot>)[]>,
     authorize: () => void,
-    finish: (unchanged: boolean) => void,
+    finish: (unchanged: boolean, confirmed: ReadonlySet<ScreenProposal>) => void,
   ) {
     const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
     const db = this.db;
@@ -423,8 +480,26 @@ export class VisualSnapshots {
         if (removed.some((id) => stored.includes(id))) throw new SnapshotCapacityExceeded();
         obsolete.push(...removed);
         const current = diffs.filter(({ prior }) => prior.tree === start);
+        const confirmed = new Set<ScreenProposal>();
+        const changed = new Set(current.filter(({ diff }) => diff.changed).map(({ head }) => head));
+        const initial = byTree.get(start);
+        for (const [i, head] of heads?.entries() ?? []) {
+          const { screen } = scope.groups[i]!;
+          const prior = initial?.[i];
+          if (
+            screen &&
+            prior &&
+            (prior.stopped || changed.has(head)) &&
+            prior.stability === 'stable' &&
+            head.stability === 'stable' &&
+            !prior.blockedWriteRequests &&
+            !head.blockedWriteRequests
+          )
+            confirmed.add(screen);
+        }
         finish(
           current.length === recipes.length && current.every(({ diff }) => diff.changed === 0),
+          confirmed,
         );
       }).immediate();
     } catch (error) {
@@ -458,6 +533,7 @@ export class VisualSnapshots {
           recipe_json: string;
           pixel_diff_ratio: number | null;
           dimension_mismatch: number | null;
+          changed_regions_json: string | null;
           route_source: RouteDiscoverySource | null;
           related: number | null;
           blocked: number;
@@ -472,7 +548,7 @@ export class VisualSnapshots {
    FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
  )
  SELECT h.*,b.id base_id,v.run_id,n.run_number,coalesce(origin.run_number,n.run_number) captured_number,
- v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
+ v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,d.changed_regions_json,r.route_source,
  json_extract(a.plan_json,'$.relatedScreen') related, r.screen_json,
  coalesce(bs.stopped_before_action,0) stopped,
  coalesce(bs.ready_missing,0) ready_missing,
@@ -490,13 +566,14 @@ export class VisualSnapshots {
  LEFT JOIN numbered origin ON origin.id=coalesce(hs.captured_run_id,(
    SELECT run_id FROM proof_visual_run_variants WHERE head_id=h.id ORDER BY rowid LIMIT 1
  ))
- LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
+ LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=2
  JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
  WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=?
    AND (? IS NULL OR v.run_id=?)
    AND (?=0 OR (a.session_base_tree=b.tree AND n.status='succeeded'))
    AND coalesce(hs.stopped_before_action,0)=0 AND coalesce(hs.ready_missing,0)=0
- ORDER BY h.tree=? DESC,n.run_number DESC, r.rowid, v.ordinal`)
+ ORDER BY h.tree=? DESC,n.run_number DESC, CASE WHEN ? AND r.screen_json IS NOT NULL THEN 0 ELSE 1 END,
+   r.rowid, v.ordinal`)
       .all(
         sessionId,
         headTree,
@@ -510,6 +587,7 @@ export class VisualSnapshots {
         runId ?? null,
         history ? 1 : 0,
         headTree,
+        history ? 1 : 0,
       );
     const seen = new Set<string>();
     const side = (s: Snapshot) => ({
@@ -547,9 +625,12 @@ export class VisualSnapshots {
       if (!left || !right) continue;
       seen.add(key);
       let ratio = head.pixel_diff_ratio;
+      let regions: ChangedRegion[] | null =
+        head.changed_regions_json && JSON.parse(head.changed_regions_json);
       if (!head.stopped && head.dimension_mismatch === null) {
         const diff = pixels(left, right);
         ratio = diff.ratio;
+        regions = diff.regions;
         cache(this.db, head.condition_id, base.id, head.id, diff, this.now());
         trimDiffs(this.db, sessionId);
       }
@@ -577,6 +658,7 @@ export class VisualSnapshots {
         stability:
           base.stability === 'unstable' || head.stability === 'unstable' ? 'unstable' : 'stable',
         ...(!head.stopped && ratio !== null ? { pixelDiffRatio: ratio } : {}),
+        ...(!head.stopped && regions ? { changedRegions: regions } : {}),
       });
     }
     return pairs;

@@ -70,6 +70,15 @@ it('prefers a real permission change over an earlier file path in the Brief', ()
   expect(editSummary(answer, 'brief')).toBe(`${opening} ${change}`);
 });
 
+it('keeps a Korean price change above its visual comparison without folding chat or hiding warnings', () => {
+  const increase = '쿠폰 할인 금액을 3,000원에서 5,000원으로 올렸습니다.';
+  const decrease = '배송비를 4,000원에서 2,000원으로 내렸습니다.';
+  expect(editSummary(increase, 'brief')).toBe(increase);
+  expect(editSummary(decrease, 'brief')).toBe(decrease);
+  expect(editSummary(`${increase} 결제 확인은 아직 남았습니다.`, 'brief')).toBeNull();
+  expect(editSummary(increase)).toBeNull();
+});
+
 it.each([
   '접근 권한을 바꿨습니다.',
   '`src/config/list.ts`의 설정을 변경했습니다.',

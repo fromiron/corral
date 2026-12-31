@@ -12,21 +12,32 @@ export type BriefFileLink = (
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
+function distinctText(before: string, after: string) {
+  const from = before.trim().replace(/\s+/gu, ' ');
+  const to = after.trim().replace(/\s+/gu, ' ');
+  return !!from && !!to && from !== to;
+}
+
 function literalChange({ before, after, partial }: Excerpt) {
   if (partial || before.length !== 1 || after.length !== 1) return null;
   const literal =
-    /^(?<prefix>\s*(?:(?:export\s+)?(?:const|let|var)\s+)?(?<key>[a-zA-Z_$][\w$]*|"[\w.-]+")\s*[:=]\s*)(?<value>-?(?:0|[1-9]\d*)(?:\.\d+)?|true|false)(?<end>[,;]?\s*)$/u;
+    /^(?<prefix>.+?[:=]\s*)(?<value>-?(?:0|[1-9]\d*)(?:\.\d+)?|true|false|'[^'\\]{1,80}'|"[^"\\]{1,80}")(?<end>[,;]?\s*)$/u;
   const old = before[0]?.text.match(literal)?.groups;
   const next = after[0]?.text.match(literal)?.groups;
-  if (
-    !old ||
-    !next ||
-    old.prefix !== next.prefix ||
-    old.end !== next.end ||
-    old.value === next.value
-  )
-    return null;
-  return { key: old.key, before: old.value, after: next.value };
+  if (!old?.prefix || !next || old.prefix !== next.prefix || old.end !== next.end) return null;
+  const key =
+    /^\s*(?:(?:export\s+)?(?:const|let|var)\s+)?([a-zA-Z_$][\w$.]*|"[\w.-]+")\s*[:=]\s*$/u.exec(
+      old.prefix,
+    )?.[1];
+  const quoted = (value = '') => /^['"]/.test(value);
+  const text = quoted(old.value);
+  if (text !== quoted(next.value)) return null;
+  if (!key && !(text && /^[^;=\r\n]+\.[\w$]+\s*=\s*$/u.test(old.prefix))) return null;
+  const shown = (value = '') => value.replace(/^(['"])(.*)\1$/u, '$2');
+  const from = shown(old.value);
+  const to = shown(next.value);
+  if (!distinctText(from, to)) return null;
+  return { key, before: from, after: to, text };
 }
 
 function sourceLabels({ path, before, after, partial }: Excerpt) {
@@ -68,8 +79,7 @@ function sourceLabels({ path, before, after, partial }: Excerpt) {
   if (
     !old.length ||
     old.length > 3 ||
-    old.some((label) => !label.trim() || next.includes(label)) ||
-    next.some((label) => !label.trim())
+    old.some((label, i) => !distinctText(label, next[i] ?? '') || next.includes(label))
   )
     return null;
   return { before: old.join('\n'), after: next.join('\n') };
@@ -111,7 +121,7 @@ function Highlight({
       <mark
         key={part.start}
         className={cn(
-          'rounded-xs text-inherit forced-colors:outline',
+          'rounded-xs text-inherit forced-colors:forced-color-adjust-none forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:outline',
           before ? 'bg-destructive/15' : 'bg-success/15',
         )}
         style={semibold}
@@ -237,7 +247,7 @@ export function BriefExcerpt({
           <div
             className={cn(
               'border-t border-border-subtle px-3 pt-3 text-body wrap-anywhere',
-              literal && 'font-mono',
+              literal?.key && 'font-mono',
             )}
             style={semibold}
           >
@@ -257,7 +267,7 @@ export function BriefExcerpt({
                   dir="auto"
                   className={cn(
                     'm-0 tabular-nums whitespace-pre-line wrap-anywhere',
-                    literal ? 'font-mono text-title' : 'text-body',
+                    literal && !literal.text ? 'font-mono text-title' : 'text-body',
                   )}
                   style={semibold}
                 >

@@ -10377,6 +10377,12 @@ export class WorkspaceService implements FileTools {
     );
   }
 
+  commandEdited(operationId: string) {
+    return !!this.db
+      .prepare('SELECT 1 FROM command_operations WHERE id=? AND before_tree<>after_tree')
+      .get(operationId);
+  }
+
   private async commandChangedFiles(sessionId: string, before: string, after: string) {
     const root = this.worktree(sessionId)?.worktree_path;
     if (!root || !existsSync(join(root, '.git'))) return null;

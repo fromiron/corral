@@ -28,6 +28,7 @@ import {
   RunCommand,
   RunEvent,
   SecretResponseSubmission,
+  ShowScreensArgs,
 } from '../src/index.ts';
 
 function compiler() {
@@ -210,6 +211,24 @@ describe('automatic visual capture', () => {
     expect(ProofBriefView.parse(saved)).toEqual(saved);
     expectParity(generatedProof, ProofBriefView, [
       ['initial offer', pending, true],
+      [
+        'the host describes an install with changing dependency inputs',
+        mutate(changed, (b) => {
+          b.autoCapture.offer.changedReasons = ['dependencies_changed'];
+          b.autoCapture.offer.recipe = {
+            source: 'suggested',
+            command: 'python3 app.py',
+            cwd: 'shop',
+            preparation: null,
+            installCommand: 'pip install -r requirements.txt',
+            installCwd: 'shop',
+            installMayUseNetwork: true,
+            installMayRunCode: true,
+            dependencyFiles: ['shop/requirements.txt'],
+          };
+        }),
+        true,
+      ],
       ['changed recipe and unstable pair', changed, true],
       ['failed preparation', failed, true],
       ['approved without drift', mutate(pending, (b) => (b.autoCapture.state = 'approved')), false],
@@ -224,6 +243,31 @@ describe('automatic visual capture', () => {
     expect(PublicProofBriefView.safeParse(pending).success).toBe(false);
   });
 
+  it('replays observed roles and eight steps without exposing those privileges through show_screens', () => {
+    const step = { kind: 'click', role: 'DisclosureTriangle', name: 'Orders' };
+    const screen = {
+      route: '/orders',
+      focus: 'Total',
+      reason: 'New amount',
+      files: [],
+      actions: Array(8).fill(step),
+    };
+    const check = (actions: unknown[]) => ({
+      ...saved,
+      visualCompare: {
+        ...saved.visualCompare,
+        pairs: [{ ...pair, screen: { ...screen, actions } }],
+      },
+    });
+    expectParity(generatedProof, ProofBriefView, [
+      ['host-replayed menu', check(screen.actions), true],
+      ['over step budget', check([...screen.actions, step]), false],
+      ['no selectors', check([{ ...step, selector: 'summary' }]), false],
+    ]);
+    for (const actions of [[step], Array(6).fill({ ...step, role: 'button' })])
+      expect(ShowScreensArgs.safeParse({ screens: [{ ...screen, actions }] }).success).toBe(false);
+  });
+
   it('binds approval to the proposed scope and all decisions to the last seen revision', () => {
     const decision = { operationId: 'op_1', expectedRevision: 0 };
     const approve = {
@@ -235,6 +279,13 @@ describe('automatic visual capture', () => {
     };
     expectParity(generatedDecision, ProjectAutoCaptureDecisionRequestSchema, [
       ['approval', approve, true],
+      ['explicit sharing', { ...approve, guidedScreens: true }, true],
+      [
+        'scoped setting',
+        { ...decision, action: 'guidance', expectedHash: scopeHash, guidedScreens: false },
+        true,
+      ],
+      ['unscoped setting', { ...decision, action: 'guidance', guidedScreens: true }, false],
       ['missing hash', mutate(approve, (d) => delete d.expectedHash), false],
       ['missing session', mutate(approve, (d) => delete d.sessionId), false],
       ['missing candidate', mutate(approve, (d) => delete d.candidateId), false],

@@ -26,12 +26,19 @@ import {
   type Target,
   visualFile,
 } from './route-discovery.ts';
-import { regularFiles, safeTreePath, staticTargets } from './static-tree.ts';
+import {
+  regularFiles,
+  safeTreePath,
+  serverTemplate,
+  staticPath,
+  staticTargets,
+  treeSources,
+} from './static-tree.ts';
 import { proofGitEnvironment, treeText } from './tree-file.ts';
 
 type Manifest = { packageManager?: unknown; scripts?: Record<string, unknown> };
 type Service = NonNullable<ProjectToolConfigRevision['previewServices']>[number];
-type Suggestion = {
+export type Suggestion = {
   service: Service;
   scopeRank: number;
   recency?: number;
@@ -373,7 +380,15 @@ export async function discoverCaptures(
       maxBuffer: 1024 * 1024,
     },
   ).then((diff) => diff.stdout.toString().split('\0'));
-  const empty = automatic && !(await names).some(visualFile);
+  const indicated =
+    automatic &&
+    history.proposed !== undefined &&
+    (history.proposed.length > 0 || history.navigated.length > 0);
+  const savedFiles = new Set(history.methods?.flatMap((screen) => screen.files));
+  const empty =
+    automatic &&
+    !indicated &&
+    !(await names).some((path) => visualFile(path) || savedFiles.has(path));
   const head = empty
     ? Promise.resolve(new Map<string, string>())
     : regularFiles(directory, headTree, runGit);
@@ -383,6 +398,11 @@ export async function discoverCaptures(
     names,
   ]);
   const changed = changedFiles(paths, after);
+  const changedPaths = new Set(changed);
+  const savedMethods = (history.methods ?? [])
+    .filter((screen) => screen.files.some((path) => changedPaths.has(path)))
+    .slice(0, 3)
+    .map((screen) => ({ ...screen, files: screen.files.filter((path) => changedPaths.has(path)) }));
   const directories = packageDirectories(changed, after);
   const visualPaths = changed.filter(visualFile);
   const screens = new Map<string, { label: string; file: string; pattern?: RegExp }>();
@@ -405,6 +425,7 @@ export async function discoverCaptures(
     },
   );
   const supported = preparationSupport(trees, before, after);
+  const templates = new Set<string>();
   const add = async (
     suggestions: Suggestion[],
     service: Service,
@@ -429,10 +450,47 @@ export async function discoverCaptures(
         screen.command === service.command &&
         screen.shellId === service.shellId,
     );
-    const routes: Target[] =
+    let routes: Target[] =
       source === 'static'
         ? await staticTargets(directory, after, changed, runGit, recent)
         : await targets(cwd, storybook, recent);
+    if (source === 'static' && automatic) {
+      const proposed = history.proposed?.length
+        ? history.proposed
+        : savedMethods.map(({ route }) => route);
+      for (const route of proposed) {
+        const path = staticPath(route);
+        if (
+          path &&
+          /\.html?$/i.test(path) &&
+          after.has(path) &&
+          !routes.some((r) => r.relatedPath === path)
+        )
+          routes.push({
+            route,
+            routeSource: history.proposed?.length ? 'agent_proposal' : 'saved_method',
+            relatedPath: path,
+          });
+      }
+      const hinted = [...proposed, ...(history.override ? [history.override] : [])];
+      const pages = [
+        ...new Set([
+          ...hinted.flatMap((route) => staticPath(route) ?? []),
+          ...routes.flatMap((item) => item.relatedPath ?? []).slice(0, 64),
+        ]),
+      ];
+      const sources = await Promise.all([
+        treeSources(directory, after, pages, runGit),
+        treeSources(
+          directory,
+          before,
+          pages.filter((page) => before.get(page) !== after.get(page)),
+          runGit,
+        ),
+      ]);
+      for (const version of sources)
+        for (const [path, text] of version) if (serverTemplate(path, text)) templates.add(path);
+    }
     if (automatic)
       for (const target of routes) {
         if (screens.size >= 256) break;
@@ -440,6 +498,8 @@ export async function discoverCaptures(
         if (label && target.relatedPath)
           screens.set(screenPath(label), { label, file: target.relatedPath });
       }
+    if (source === 'static' && templates.size)
+      routes = routes.filter((route) => !route.relatedPath || !templates.has(route.relatedPath));
     for (const target of routes.slice(0, 4)) {
       const saved =
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
@@ -583,6 +643,7 @@ export async function discoverCaptures(
     options,
     selected,
     changed,
+    savedMethods,
     screenInventory() {
       const pages = [...screens.values()].map(({ label, file, pattern }) => ({
         name: label,
@@ -602,6 +663,7 @@ export async function discoverCaptures(
       if (!includeStatic) yield* withScreens(await staticFallback());
     },
     unsupported,
-    visual: paths.some(visualFile),
+    templates,
+    visual: paths.some(visualFile) || indicated || savedMethods.length > 0,
   };
 }

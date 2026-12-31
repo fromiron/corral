@@ -1577,16 +1577,30 @@ describe('SDK worker through the product adapter (H2)', () => {
           );
         },
         (context) => {
-          expect(JSON.stringify(context.messages)).toContain(
-            'Successfully replaced 1 block(s) in a.txt.',
-          );
+          const result = context.messages.at(-1);
+          expect(result).toMatchObject({
+            role: 'toolResult',
+            isError: false,
+            content: [
+              { type: 'text', text: 'Successfully replaced 1 block(s) in a.txt.' },
+              { type: 'text', text: 'Consider show_screens.' },
+            ],
+            details: { diff: 'diff', patch: 'patch', firstChangedLine: 1 },
+          });
           return fauxAssistantMessage(
             [fauxToolCall('write', { path: 'new.txt', content: 'new' })],
             { stopReason: 'toolUse' },
           );
         },
         (context) => {
-          expect(JSON.stringify(context.messages)).toContain('Successfully wrote to new.txt');
+          expect(context.messages.at(-1)).toMatchObject({
+            role: 'toolResult',
+            isError: false,
+            content: [
+              { type: 'text', text: expect.stringContaining('Successfully wrote to new.txt') },
+              { type: 'text', text: 'Consider show_screens.' },
+            ],
+          });
           return fauxAssistantMessage('Done.');
         },
       ],
@@ -1599,15 +1613,17 @@ describe('SDK worker through the product adapter (H2)', () => {
         executeTool: async (toolCallId) => ({
           ok: true,
           toolCallId,
-          result:
-            toolCallId === 'tool_1'
+          result: {
+            screenReminder: 'Consider show_screens.',
+            ...(toolCallId === 'tool_1'
               ? {
                   piResult: {
                     content: [{ type: 'text', text: 'Successfully replaced 1 block(s) in a.txt.' }],
                     details: { diff: 'diff', patch: 'patch', firstChangedLine: 1 },
                   },
                 }
-              : {},
+              : {}),
+          },
         }),
       },
     );

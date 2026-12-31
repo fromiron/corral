@@ -1,6 +1,7 @@
 import { ApiError, type BriefScenarioView } from '@corral/client';
 import type { ProofAuthProfile, VisualCapturePair, VisualCompareBlock } from '@corral/contracts';
 import { Button, fontWeights, Select, useNow } from '@corral/react/components';
+import { Bot } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import {
@@ -323,13 +324,7 @@ function Comparison({
   const comparison = (
     <BriefBlock
       framed={framed}
-      title={
-        pair?.provenance.kind === 'observed'
-          ? pair.screen
-            ? capture('observed')
-            : change('observed')
-          : t('title')
-      }
+      title={pair?.provenance.kind === 'observed' ? change('observed') : t('title')}
       provenance={pair?.provenance ?? status ?? block.provenance}
       testId="brief-visual"
     >
@@ -416,12 +411,17 @@ function Comparison({
   );
   return (
     <>
-      {pair?.screen ? (
+      {pair?.screen &&
+      pair.routeSource !== 'saved_method' &&
+      pair.routeSource !== 'agent_navigation' ? (
         <section aria-label={change('agent')} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-          <h3 className="m-0 text-caption text-muted-foreground">{change('agent')}</h3>
-          <p className="m-0 text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+          <h3
+            className="m-0 flex items-start gap-1.5 text-body"
+            style={{ fontVariationSettings: fontWeights.semibold }}
+          >
+            <Bot aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             {pair.screen.focus}
-          </p>
+          </h3>
           <p className="m-0 text-body">{pair.screen.reason}</p>
         </section>
       ) : null}

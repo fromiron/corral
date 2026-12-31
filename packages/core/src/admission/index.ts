@@ -318,7 +318,10 @@ const agentAllowlist: Gate<ToolGateView> = {
       )
         return denied('show_screens is unavailable for this execution');
       const report = parseScreenReport(args);
-      return typeof report === 'string' ? refuse('SCHEMA_INVALID', report) : allow;
+      if (typeof report === 'string') return refuse('SCHEMA_INVALID', report);
+      return report.noVisibleChange !== undefined && input.assignment.kind !== 'main'
+        ? denied('only the main agent reports noVisibleChange')
+        : allow;
     }
     if (proposal.name === 'report_claims') {
       if (

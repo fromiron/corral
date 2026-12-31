@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ImageProfileStore } from '../src/images-generation/profiles.ts';
 import { type CorralServer, startCorralServer } from '../src/index.ts';
 import { assertOutsideWorkspace, ModelRegistry } from '../src/models/index.ts';
+import type { GuideView } from '../src/proof-brief/screen-guide.ts';
 import {
   canRetryScreens,
   createScreenRetry,
@@ -49,18 +50,15 @@ function makeFake(options: { env?: Record<string, string>; reasoningApi?: boolea
   return { ...made, respond: () => made.answerWith('Live answer.') };
 }
 
-async function screenFixture() {
+async function screenFixture({ file = 'index.html', profile = 'model-b' } = {}) {
   const directory = temp('screen');
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: directory, encoding: 'utf8' }).trim();
   git('init', '-q');
   const tree = (label: string) => {
-    writeFileSync(
-      join(directory, 'index.html'),
-      `private-unchanged-line\n<button>${label}</button>\n`,
-    );
+    writeFileSync(join(directory, file), `private-unchanged-line\n<button>${label}</button>\n`);
     writeFileSync(join(directory, '.env'), `hidden-file-${label}`);
-    git('add', '-f', 'index.html', '.env');
+    git('add', '-f', file, '.env');
     return git('write-tree');
   };
   writeFileSync(join(directory, 'retired.html'), 'private-deleted');
@@ -70,16 +68,16 @@ async function screenFixture() {
   const end = tree(
     'Apply coupon\n<img src="data:image/png;base64,private-image">\napi_key=private-credential\n/home/owner/private-file',
   );
-  writeFileSync(join(directory, 'index.html'), 'private-later-edits');
+  writeFileSync(join(directory, file), 'private-later-edits');
   const fake = makeFake({ env: { OPENAI_API_KEY: 'fixture' } });
   const registry = new ModelRegistry(fake.live.models, FAKE_PROFILES, fake.live);
   await registry.refreshStatus();
-  const selected = registry.resolve('model-b', 'live');
+  const selected = registry.resolve(profile, 'live');
   if (!selected.ok) throw new Error(selected.reason);
   const snapshot = {
     mode: 'live',
-    main: { modelProfile: 'model-b' },
-    models: { 'model-b': selected.snapshot },
+    main: { modelProfile: profile },
+    models: { [profile]: selected.snapshot },
   };
   const clock = new FakeClock();
   const db = openDatabase(join(directory, 'test.db'));
@@ -122,7 +120,7 @@ async function screenFixture() {
     route: '/checkout',
     focus: 'Discount',
     reason: 'Open coupon dialog',
-    files: ['index.html'],
+    files: [file],
   };
   const controller = new AbortController();
   const input = {
@@ -139,6 +137,301 @@ async function screenFixture() {
   };
   return { deps, store, fake, input, previous, controller, close };
 }
+
+function guideStep({ deps, input, previous }: Awaited<ReturnType<typeof screenFixture>>) {
+  const view: GuideView = {
+    text: 'Cart summary. Bearer private-text\n/home/owner/private-path',
+    elements: [{ id: 7, role: 'button', name: 'Use discount' }],
+    actions: [],
+    pngBase64:
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWP4z8DwHwAFAAH/e+m+7wAAAABJRU5ErkJggg==',
+  };
+  const startedAt = deps.clock.nowIso();
+  deps.db.prepare('UPDATE proof_auto_runs SET guide_started_at=?').run(startedAt);
+  deps.db.exec('UPDATE project_auto_capture SET guided_screens=1');
+  return { ...input, route: previous.route, view, startedAt };
+}
+
+it('withholds guided screen observations without opt-in and keeps the text retry available', async () => {
+  const fixture = await screenFixture();
+  const { deps, input, fake, close } = fixture;
+  try {
+    const retry = createScreenRetry(deps);
+    const step = guideStep(fixture);
+    deps.db.exec('UPDATE project_auto_capture SET guided_screens=NULL');
+    expect(await retry.guide(step)).toBeUndefined();
+    deps.db.exec('UPDATE project_auto_capture SET guided_screens=0');
+    expect(await retry.guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(0);
+    deps.db.exec('UPDATE proof_auto_runs SET guide_started_at=NULL');
+    fake.replyText(JSON.stringify({ screens: input.previous }));
+    expect(await retry(input)).toEqual(input.previous);
+    expect(fake.seen.hostRequests[0]?.text).not.toContain(step.view.pngBase64);
+    expect(await retry.guide(guideStep(fixture))).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(1);
+  } finally {
+    close();
+  }
+});
+
+it('guides a proposed server-only change from the pinned diff and each current view', async () => {
+  const fixture = await screenFixture({ file: 'pricing.ts' });
+  const { deps, input, fake, store, close } = fixture;
+  try {
+    const retry = createScreenRetry(deps);
+    expect(await retry(input)).toBeUndefined();
+    const step = guideStep(fixture);
+    const stream = vi.spyOn(fake.live.models, 'streamSimple');
+    const click = { kind: 'click', id: 7 };
+    fake.replyText(JSON.stringify(click));
+    expect(await retry.guide(step)).toEqual(click);
+    const context = stream.mock.calls[0]?.[1];
+    expect(context?.tools ?? []).toEqual([]);
+    expect(context?.messages).toMatchObject([
+      { role: 'system', content: expect.stringContaining('untrusted data') },
+      {
+        role: 'user',
+        content: [
+          { type: 'text' },
+          { type: 'image', mimeType: 'image/png', data: expect.stringMatching(/^iVBOR/) },
+        ],
+      },
+    ]);
+    const [first] = fake.seen.hostRequests;
+    expect(first?.model).toBe('gpt-test-b');
+    for (const text of [
+      'pricing.ts',
+      'Apply coupon',
+      'New checkout label.',
+      '/checkout',
+      'missing',
+      'Cart summary',
+      'Use discount',
+    ])
+      expect(first?.text).toContain(text);
+    expect(first?.text).not.toMatch(/private-|hidden-file|\.env|\/home\/owner/);
+    step.view.actions = [{ kind: 'click', role: 'button', name: 'Use discount' }];
+    step.view.elements = [{ id: 2, role: 'dialog', name: 'Coupon details' }];
+    const capture = {
+      kind: 'capture',
+      id: 2,
+      focus: '쿠폰 할인',
+      reason: '할인 금액을 확인하세요.',
+    };
+    fake.replyText(JSON.stringify(capture));
+    expect(await retry.guide(step)).toEqual(capture);
+    expect(fake.seen.hostRequests[1]?.text).toContain('Coupon details');
+    expect(fake.seen.hostRequests[1]?.text).toContain('Use discount');
+    expect(await retry(input)).toBeUndefined();
+    expect(await retry(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(2);
+    const attempts = store.list();
+    expect(attempts).toHaveLength(2);
+    for (const attempt of attempts)
+      expect(attempt).toMatchObject({
+        intent: { purpose: 'screen_retry', owner: { runId: 'run', sessionId: 'session' } },
+        policy: { maxRetries: 0 },
+        status: 'completed',
+        usage: { source: 'reported' },
+      });
+    expect(JSON.stringify(attempts)).not.toMatch(/Coupon details|Cart summary|iVBOR/);
+  } finally {
+    close();
+  }
+});
+
+it('uses text observations alone for a text model and distinguishes waiting and stopping from failure', async () => {
+  const fixture = await screenFixture({ profile: 'model-a' });
+  const { deps, fake, close } = fixture;
+  try {
+    const step = guideStep(fixture);
+    const guide = createScreenRetry(deps).guide;
+    step.view.text += `\n${'x'.repeat(4200)}private-tail`;
+    for (const kind of ['wait', 'stop']) {
+      fake.replyText(JSON.stringify({ kind }));
+      expect(await guide(step)).toEqual({ kind });
+    }
+    expect(fake.seen.hostRequests).toHaveLength(2);
+    for (const request of fake.seen.hostRequests) {
+      expect(request.model).toBe('gpt-test-a');
+      expect(request.text).toContain('Cart summary');
+      expect(request.text).toContain('Use discount');
+      expect(request.text).not.toMatch(/private-|iVBOR|pngBase64|image\/png/);
+    }
+  } finally {
+    close();
+  }
+});
+
+it.each([
+  { kind: 'click', id: '7' },
+  { kind: 'click', id: 7, selector: '#coupon' },
+  { kind: 'click', id: 7, x: 10, y: 20 },
+  { kind: 'fill', id: 7, value: 'a'.repeat(81) },
+  { kind: 'select', id: 7, value: 'Bearer private-value' },
+  { kind: 'press', id: 7, key: 'Delete' },
+  { kind: 'capture', id: 8, focus: 'Coupon', reason: 'Ready' },
+  { kind: 'capture', focus: 'Coupon', reason: 'a'.repeat(161) },
+  { kind: 'wait', code: 'run()' },
+])('rejects an invalid guided screen decision without retrying ($kind, %#)', async (decision) => {
+  const fixture = await screenFixture();
+  const { deps, fake, close } = fixture;
+  try {
+    const step = guideStep(fixture);
+    step.view.elements.push({ id: 8, role: 'button', name: 'Bearer private-control' });
+    fake.replyText(JSON.stringify(decision));
+    expect(await createScreenRetry(deps).guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(1);
+    expect(fake.seen.hostRequests[0]?.text).not.toContain('private-control');
+    expect(canRetryScreens(deps.db, 'run')).toBe(false);
+  } finally {
+    close();
+  }
+});
+
+it('enforces eight guided screen actions and accepts a replay beyond the proposal limit', async () => {
+  const fixture = await screenFixture();
+  const { deps, fake, close } = fixture;
+  try {
+    const guide = createScreenRetry(deps).guide;
+    const step = guideStep(fixture);
+    step.view.actions = Array.from({ length: 7 }, () => ({
+      kind: 'click',
+      role: 'DisclosureTriangle',
+      name: 'Next',
+    }));
+    const replay = { ...fixture.previous, actions: [...step.view.actions] };
+    const hover = { kind: 'hover', id: 7 };
+    fake.replyText(JSON.stringify(hover));
+    expect(await guide({ ...step, previous: [replay] })).toEqual(hover);
+    step.view.actions.push({ kind: 'hover', role: 'button', name: 'Use discount' });
+    fake.replyText('{"kind":"hover","id":7}');
+    expect(await guide(step)).toBeUndefined();
+    const capture = { kind: 'capture', focus: 'Coupon', reason: 'Applied' };
+    fake.replyText(JSON.stringify(capture));
+    expect(await guide(step)).toEqual(capture);
+    expect(fake.seen.hostRequests).toHaveLength(3);
+  } finally {
+    close();
+  }
+});
+
+it('shares the six guided screen calls across races, a provider failure and a database reopen', async () => {
+  const fixture = await screenFixture();
+  const { deps, fake, close } = fixture;
+  try {
+    const step = guideStep(fixture);
+    const guide = createScreenRetry(deps).guide;
+    for (const action of [
+      { kind: 'fill', value: 'Sale', role: 'textbox' },
+      { kind: 'select', value: 'Promo code', role: 'combobox' },
+      { kind: 'press', key: 'Enter', role: 'button' },
+      { kind: 'hover', role: 'status' },
+    ] as const) {
+      const { role, ...fields } = action;
+      const choice = { ...fields, id: 7 };
+      step.view.elements = [{ id: 7, role, name: 'Coupon' }];
+      fake.replyText(JSON.stringify(choice));
+      expect(await guide(step)).toEqual(choice);
+      step.view.actions.push({ ...action, name: 'Coupon' });
+    }
+    fake.setResponses([
+      fauxAssistantMessage('', { stopReason: 'error', errorMessage: '503 Busy' }),
+    ]);
+    expect(await guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(5);
+    const path = deps.db.name;
+    deps.db.close();
+    deps.db = openDatabase(path);
+    deps.coordinator = new SqliteRunStore(deps.db);
+    deps.registry.configureRequests({
+      store: new SqliteModelAttemptStore(deps.db),
+      acquire: async () => () => {},
+    });
+    fake.replyText('{"kind":"stop"}');
+    const race = await Promise.all([
+      createScreenRetry(deps).guide(step),
+      createScreenRetry(deps).guide(step),
+    ]);
+    expect(race.filter(Boolean)).toEqual([{ kind: 'stop' }]);
+    expect(await createScreenRetry(deps).guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(6);
+    expect(deps.db.prepare('SELECT guided,call_count FROM proof_screen_retries').get()).toEqual({
+      guided: 1,
+      call_count: 6,
+    });
+  } finally {
+    close();
+  }
+});
+
+it('checks the guided screen start, opt-in and live Pi eligibility at dispatch', async () => {
+  const fixture = await screenFixture();
+  const { deps, fake, store, close } = fixture;
+  try {
+    const guide = createScreenRetry(deps).guide;
+    const step = guideStep(fixture);
+    deps.clock.advance(1);
+    expect(await guide({ ...step, startedAt: deps.clock.nowIso() })).toBeUndefined();
+    deps.db.exec(
+      "UPDATE runs SET snapshot_json=json_set(snapshot_json,'$.main.externalAgentId','acp')",
+    );
+    expect(await guide(step)).toBeUndefined();
+    deps.db.exec(
+      "UPDATE runs SET snapshot_json=json_remove(snapshot_json,'$.main.externalAgentId')",
+    );
+    deps.registry.configureRequests({
+      store,
+      acquire: async () => {
+        deps.db.exec('UPDATE project_auto_capture SET guided_screens=0');
+        return () => {};
+      },
+    });
+    expect(await guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(0);
+    expect(canRetryScreens(deps.db, 'run')).toBe(true);
+  } finally {
+    close();
+  }
+});
+
+it.each(['timeout', 'revocation', 'profile change'] as const)(
+  'discards a guided screen decision after %s and retains the receipt',
+  async (change) => {
+    const fixture = await screenFixture();
+    const { deps, fake, close } = fixture;
+    try {
+      const step = guideStep(fixture);
+      deps.clock.advance(89_000);
+      let approved = true;
+      fake.setResponses([
+        async () => {
+          if (change === 'timeout') deps.clock.advance(1000);
+          else if (change === 'revocation') approved = false;
+          else
+            await deps.registry.reconfigure(
+              [{ provider: 'openai', model: 'gpt-test-a', id: 'model-b' }],
+              new Map(),
+            );
+          return fauxAssistantMessage('{"kind":"click","id":7}');
+        },
+      ]);
+      expect(
+        await createScreenRetry(deps).guide({
+          ...step,
+          authorize() {
+            if (!approved) throw new Error('revoked');
+          },
+        }),
+      ).toBeUndefined();
+      await deps.clock.turn();
+      expect(fake.seen.hostRequests).toHaveLength(1);
+      expect(canRetryScreens(deps.db, 'run')).toBe(false);
+    } finally {
+      close();
+    }
+  },
+);
 
 it('offers a screen retry before approval only for an eligible live Pi run', async () => {
   const { deps, fake, input, close } = await screenFixture();
@@ -261,8 +554,12 @@ it('retains the screen dispatch receipt across provider failure and database reo
   }
 });
 
-it('times out after 60 seconds even if screen evidence is still pending', async () => {
-  const { deps, input, fake, close } = await screenFixture();
+it.each([
+  { mode: 'text retry', elapsed: 0, budget: 60_000 },
+  { mode: 'guided screen', elapsed: 89_000, budget: 90_000 },
+])('limits the $mode to $budget ms even while evidence is pending', async ({ elapsed, budget }) => {
+  const fixture = await screenFixture();
+  const { deps, input, fake, close } = fixture;
   const ready = new Gate();
   try {
     const read = deps.files.resolvePreviewRoot;
@@ -270,8 +567,11 @@ it('times out after 60 seconds even if screen evidence is still pending', async 
       await ready.wait();
       return read();
     };
-    const pending = createScreenRetry(deps)(input);
-    deps.clock.advance(60_000);
+    const retry = createScreenRetry(deps);
+    const step = elapsed ? guideStep(fixture) : undefined;
+    deps.clock.advance(elapsed);
+    const pending = step ? retry.guide(step) : retry(input);
+    deps.clock.advance(budget - elapsed);
     expect(await pending).toBeUndefined();
     ready.open();
     await deps.clock.turn();

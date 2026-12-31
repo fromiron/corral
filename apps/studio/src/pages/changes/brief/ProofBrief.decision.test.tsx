@@ -137,6 +137,14 @@ it('keeps check and review status without a decision while base and head are the
     briefView({
       headTree: BASE,
       latestVerdict: null,
+      autoCapture: {
+        revision: 1,
+        state: 'approved',
+        status: 'completed',
+        route: '/checkout',
+        routeSource: 'agent_proposal',
+        unselectedDetails: [{ name: 'checkout.html', reason: 'not_verified', claimed: true }],
+      },
       criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
       checksCompare: checksBlock({ provenance: unavailable('not_run') }),
       visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
@@ -146,7 +154,9 @@ it('keeps check and review status without a decision while base and head are the
   await settle();
   expect(bar(container)).toBeNull();
   const summary = container.querySelector('[data-testid="proof-brief"] > header');
-  expect(textOf(summary?.firstElementChild)).toBe('No changes to judge yet.');
+  expect(textOf(container)).not.toContain('/checkout');
+  expect(textOf(container)).not.toContain('checkout.html');
+  expect(textOf(summary?.firstElementChild)).toBe('No differences between these versions.');
   expect(textOf(summary)).toContain('Checks not configured');
   expect(textOf(summary)).toContain('No review yet');
   expect(textOf(container)).toBe(textOf(summary));

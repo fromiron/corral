@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ScreenAction, ScreenProposal } from '@corral/contracts';
 import type { CDPSession } from 'playwright';
 import type { ScreenObservation, Stability } from './browser.ts';
+import type { GuideDecision, GuideView, ScreenGuide } from './screen-guide.ts';
 import { bounded } from './stability.ts';
 
 type Send = CDPSession['send'];
@@ -28,19 +29,50 @@ export function sameScreenPath(actual: string, target: string) {
   return path(actual) === path(target);
 }
 
+export function canGuide(
+  screens: ScreenProposal[] | undefined,
+  indices: number[] | undefined,
+  variants: number,
+  previous?: boolean,
+) {
+  const screen = screens?.[0];
+  const index = indices?.[0] ?? -1;
+  return (
+    !previous &&
+    screens?.length === 1 &&
+    !!screen &&
+    !screen.ready &&
+    !screen.actions?.length &&
+    indices?.length === 1 &&
+    Number.isSafeInteger(index) &&
+    index >= 0 &&
+    index < variants
+  );
+}
+
 export class ScreenSession {
   interacting = false;
   navigationFailed = false;
+  readonly guarded: boolean;
   private blockedWriteRequests = 0;
 
+  constructor(guarded = false) {
+    this.guarded = guarded;
+  }
+
   blockWrite(method: string) {
-    if (!this.interacting || method === 'GET' || method === 'HEAD') return false;
+    if ((!this.guarded && !this.interacting) || method === 'GET' || method === 'HEAD') return false;
     this.blockedWriteRequests++;
     return true;
   }
 
+  get failure(): Failure | undefined {
+    if (this.navigationFailed) return 'navigation';
+    return this.guarded && this.blockedWriteRequests ? 'unsafe' : undefined;
+  }
+
   observation(failure?: Failure): ScreenObservation {
-    if (this.navigationFailed) failure = 'navigation';
+    failure = this.failure ?? failure;
     return {
       ...(failure ? { failure } : {}),
       ...(this.blockedWriteRequests ? { blockedWriteRequests: this.blockedWriteRequests } : {}),
@@ -70,40 +102,80 @@ export async function finishProofAnimations() {
   await new Promise<number>(requestAnimationFrame);
 }
 
-function visibleText(text: string) {
+function visibleText(text?: string) {
   const normalize = (value: string) =>
     value
       .replace(/[\u200b\u00ad]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
-  const expected = normalize(text);
-  if (!expected || !document.body) return 'missing';
+  const expected = text === undefined ? undefined : normalize(text);
+  if (!document.body || expected === '') return text === undefined ? '' : 'missing';
   const nodes = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   const visible: string[] = [];
+  let length = 0;
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     if (!node.parentElement?.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
       continue;
+    if (text === undefined && node.parentElement.closest('input,textarea,[contenteditable]'))
+      continue;
     range.selectNodeContents(node);
     const { width, height } = range.getBoundingClientRect();
-    if (width > 0 && height > 0) visible.push(node.nodeValue ?? '');
+    if (width <= 0 || height <= 0) continue;
+    const part = node.nodeValue ?? '';
+    visible.push(part);
+    length += part.length;
+    if (text === undefined && length >= 4096) break;
   }
-  return normalize(visible.join(' ')).includes(expected) ? 'ok' : 'missing';
+  const value = normalize(visible.join(' '));
+  if (expected === undefined) return value.slice(0, 4096);
+  return value.includes(expected) ? 'ok' : 'missing';
 }
 
 type Step = Failure | 'ok' | { x: number; y: number };
 
-function inspectTarget(this: HTMLElement, action?: ScreenAction): Step {
-  const box = this.getBoundingClientRect();
-  if (
-    !this.isConnected ||
-    !box.width ||
-    !box.height ||
-    !this.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-  )
-    return 'missing';
+type Inspection = ScreenAction | 'ready' | 'fields';
+
+function inspectTarget(this: HTMLElement, action?: Inspection, guarded = false): Step {
+  const editable = (node: Element): node is HTMLInputElement | HTMLTextAreaElement =>
+    node instanceof HTMLTextAreaElement ||
+    (node instanceof HTMLInputElement &&
+      ['text', 'email', 'number', 'search', 'tel', 'url'].includes(node.type));
+  const unsafe = (node: Element) => {
+    const field = node.closest('input,textarea') ?? node.closest('label')?.control;
+    if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return false;
+    if (field.type === 'password' || field.type === 'file') return true;
+    if (!guarded) return false;
+    const hint = ['name', 'id', 'autocomplete', 'aria-label', 'placeholder']
+      .map((key) => field.getAttribute(key))
+      .concat(Array.from(field.labels ?? [], (label) => label.textContent))
+      .concat(Array.from(field.ariaLabelledByElements ?? [], (label) => label.textContent))
+      .join(' ');
+    return /password|passcode|one-time-code|cc-|secret|(?:api|private)[\s_-]?key|token/i.test(hint);
+  };
+  const visible = (node: Element) => {
+    const box = node.getBoundingClientRect();
+    return (
+      node.isConnected &&
+      box.width &&
+      box.height &&
+      node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    );
+  };
+  if (action === 'fields') {
+    const roots: (Document | ShadowRoot)[] = [document];
+    for (const root of roots) {
+      for (const node of root.querySelectorAll('*')) {
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+        if (editable(node) && node.value && visible(node) && unsafe(node)) return 'unsafe';
+      }
+    }
+    return 'ok';
+  }
+  if (!(this instanceof Element) || !visible(this)) return 'missing';
   if (!action) return 'ok';
-  if (this.matches('input:is([type=password i],[type=file i])')) return 'unsafe';
+  if (unsafe(this)) return 'unsafe';
+  if (action === 'ready') return 'ok';
   if (this.closest('[inert], [aria-disabled=true]') || this.matches(':disabled')) return 'action';
   this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   if (action.kind === 'click' || action.kind === 'hover') {
@@ -112,7 +184,7 @@ function inspectTarget(this: HTMLElement, action?: ScreenAction): Step {
     const root = this.getRootNode() as Document | ShadowRoot;
     const hit = root.elementFromPoint(point.x, point.y);
     if (!hit || !this.contains(hit)) return 'action';
-    if (hit.closest('input:is([type=password i],[type=file i])')) return 'unsafe';
+    if (unsafe(hit)) return 'unsafe';
     return point;
   }
   if (action.kind === 'select') {
@@ -124,18 +196,9 @@ function inspectTarget(this: HTMLElement, action?: ScreenAction): Step {
   } else {
     this.focus();
     if (!this.matches(':focus')) return 'action';
-    if (this.matches('input:is([type=password i],[type=file i])')) return 'unsafe';
+    if (unsafe(this)) return 'unsafe';
     if (action.kind === 'press') return 'ok';
-    if (
-      action.kind !== 'fill' ||
-      !(
-        this instanceof HTMLTextAreaElement ||
-        (this instanceof HTMLInputElement &&
-          ['text', 'email', 'number', 'search', 'tel', 'url'].includes(this.type))
-      ) ||
-      this.readOnly
-    )
-      return 'action';
+    if (action.kind !== 'fill' || !editable(this) || this.readOnly) return 'action';
     this.value = action.value;
     if (this.value !== action.value) return 'action';
   }
@@ -160,9 +223,122 @@ export async function prepareProofFrame(send: Send) {
   return executionContextId;
 }
 
+async function targetObject(send: Send, executionContextId: number, backendNodeId: number) {
+  const { object } = await send('DOM.resolveNode', {
+    backendNodeId,
+    executionContextId,
+    objectGroup: 'proof-screen',
+  });
+  if (!object.objectId) throw new Error();
+  return object.objectId;
+}
+
+async function inspect(
+  send: Send,
+  context: string | number,
+  step?: Inspection,
+  guarded = false,
+): Promise<Step> {
+  const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
+    ...(typeof context === 'string' ? { objectId: context } : { executionContextId: context }),
+    functionDeclaration: inspectTarget.toString(),
+    arguments: step ? [{ value: step }, { value: guarded }] : [],
+    returnByValue: true,
+  });
+  if (exceptionDetails || !result.value) throw new Error();
+  return result.value;
+}
+
+async function safeContext(send: Send) {
+  const id = await prepareProofFrame(send);
+  return (await inspect(send, id, 'fields', true)) === 'ok' ? id : undefined;
+}
+
+function validText(value: string, max: number) {
+  return typeof value === 'string' && value.length <= max && !/[\p{Cc}\p{Cs}]/u.test(value);
+}
+
+async function observe(send: Send, firstId: number) {
+  const executionContextId = await safeContext(send);
+  if (executionContextId === undefined) return;
+  const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
+    executionContextId,
+    functionDeclaration: visibleText.toString(),
+    returnByValue: true,
+  });
+  if (exceptionDetails || typeof result.value !== 'string') throw new Error();
+  const { root } = await send('DOM.getDocument', { depth: 0 });
+  const { nodes } = await send('Accessibility.queryAXTree', { nodeId: root.nodeId });
+  const elements: GuideView['elements'] = [];
+  let examined = 0;
+  for (const node of nodes) {
+    const name = node.name?.value;
+    const role = node.role?.value;
+    if (
+      node.ignored ||
+      !node.backendDOMNodeId ||
+      typeof role !== 'string' ||
+      !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(role) ||
+      ['RootWebArea', 'StaticText', 'InlineTextBox', 'ListMarker'].includes(role) ||
+      !validText(name, 160) ||
+      !name.trim()
+    )
+      continue;
+    if (++examined > 256) break;
+    const objectId = await targetObject(send, executionContextId, node.backendDOMNodeId);
+    if ((await inspect(send, objectId)) !== 'ok') continue;
+    elements.push({ id: firstId + elements.length, role, name });
+    if (elements.length === 64) break;
+  }
+  await send('Runtime.releaseObjectGroup', { objectGroup: 'proof-screen' });
+  return { elements, text: result.value as string };
+}
+
+function resolveChoice(
+  choice: GuideDecision,
+  elements: GuideView['elements'],
+  screen: ScreenProposal,
+  actions: ScreenAction[],
+): Failure | 'wait' | ScreenAction | ScreenProposal {
+  const { kind } = choice;
+  const only = (...fields: string[]) =>
+    Object.keys(choice).every((key) => key === 'kind' || fields.includes(key));
+  if (kind === 'stop') return 'action';
+  if (kind === 'wait') return only() ? 'wait' : 'unsafe';
+  const element = elements.find(({ id }) => id === choice.id);
+  if (!element && (kind !== 'capture' || choice.id !== undefined)) return 'action';
+  const target = element && { role: element.role, name: element.name };
+  if (kind === 'capture') {
+    if (
+      !only('id', 'focus', 'reason') ||
+      !validText(choice.focus, 120) ||
+      !choice.focus.trim() ||
+      !validText(choice.reason, 160) ||
+      !choice.reason.trim()
+    )
+      return 'unsafe';
+    return {
+      route: screen.route,
+      files: screen.files,
+      focus: choice.focus,
+      reason: choice.reason,
+      actions,
+      ...(target && { ready: target }),
+    };
+  }
+  if (!target || actions.length >= 8) return 'action';
+  if ((kind === 'click' || kind === 'hover') && only('id')) return { kind, ...target };
+  if ((kind === 'fill' || kind === 'select') && only('id', 'value') && validText(choice.value, 80))
+    return { kind, ...target, value: choice.value };
+  if (kind === 'press' && only('id', 'key') && Object.hasOwn(keyCodes, choice.key))
+    return { kind, ...target, key: choice.key };
+  return 'unsafe';
+}
+
 async function locate(
   send: Send,
   target: ScreenAction | NonNullable<ScreenProposal['ready']>,
+  guarded: boolean,
 ): Promise<Step> {
   const executionContextId = await prepareProofFrame(send);
   if ('text' in target) {
@@ -178,42 +354,48 @@ async function locate(
   const { root } = await send('DOM.getDocument', { depth: 0 });
   const { nodes } = await send('Accessibility.queryAXTree', {
     nodeId: root.nodeId,
-    accessibleName: target.name,
+    ...(guarded ? {} : { accessibleName: target.name }),
     role: target.role,
   });
-  const inspect = async (objectId: string, step?: ScreenAction): Promise<Step> => {
-    const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
-      objectId,
-      functionDeclaration: inspectTarget.toString(),
-      arguments: step ? [{ value: step }] : [],
-      returnByValue: true,
-    });
-    if (exceptionDetails || !result.value) throw new Error();
-    return result.value;
-  };
   let match: string | undefined;
   for (const node of nodes) {
-    if (node.ignored || node.name?.value !== target.name || node.role?.value !== target.role)
+    if (
+      node.ignored ||
+      !node.backendDOMNodeId ||
+      node.name?.value !== target.name ||
+      node.role?.value !== target.role
+    )
       continue;
-    const { object } = await send('DOM.resolveNode', {
-      backendNodeId: node.backendDOMNodeId,
-      executionContextId,
-      objectGroup: 'proof-screen',
-    });
-    if (!object.objectId) throw new Error();
-    if ((await inspect(object.objectId)) !== 'ok') continue;
+    const objectId = await targetObject(send, executionContextId, node.backendDOMNodeId);
+    if ((await inspect(send, objectId)) !== 'ok') continue;
     if (match) return 'ambiguous';
-    match = object.objectId;
+    match = objectId;
   }
   if (!match) return 'missing';
-  return 'kind' in target ? inspect(match, target) : 'ok';
+  if ('kind' in target) return inspect(send, match, target, guarded);
+  return guarded ? inspect(send, match, 'ready', true) : 'ok';
 }
 
-async function interact(send: Send, action: ScreenAction): Promise<Failure | undefined> {
-  const result = await locate(send, action);
+async function interact(
+  send: Send,
+  action: ScreenAction,
+  session: ScreenSession,
+  signal?: AbortSignal,
+): Promise<Failure | undefined> {
+  const result = await locate(send, action, session.guarded);
+  signal?.throwIfAborted();
+  if (session.failure) return session.failure;
   if (typeof result === 'object') {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...result });
     if (action.kind === 'click') {
+      if (session.guarded) {
+        const current = await locate(send, action, true);
+        if (typeof current !== 'object')
+          return current === 'ok' || current === 'missing' ? 'action' : current;
+        if (current.x !== result.x || current.y !== result.y) return 'action';
+        signal?.throwIfAborted();
+        if (session.failure) return session.failure;
+      }
       const button = { ...result, button: 'left', clickCount: 1 } as const;
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...button });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...button });
@@ -232,53 +414,132 @@ async function interact(send: Send, action: ScreenAction): Promise<Failure | und
   }
 }
 
-export async function runScreen<T extends { stability: Stability }>(
+type Frame = { stability: Stability } & ({ image: Buffer } | { pngBase64: string });
+
+function encoded(frame: Frame) {
+  return 'image' in frame ? frame.image.toString('base64') : frame.pngBase64;
+}
+
+export async function runScreen<T extends Frame>(
   session: ScreenSession,
   screen: ScreenProposal,
   send: Send,
-  settle: () => Promise<T>,
-  { timeoutMs, previous, signal }: { timeoutMs: number; previous?: boolean; signal?: AbortSignal },
+  settle: (longWait?: boolean) => Promise<T>,
+  {
+    timeoutMs,
+    previous,
+    signal,
+    guide,
+  }: {
+    timeoutMs: number;
+    previous?: boolean;
+    signal?: AbortSignal;
+    guide?: ScreenGuide;
+  },
 ): Promise<{ frame?: T; observation: ScreenObservation }> {
   let stage: Failure = 'ready';
-  const stopped = (reason: Failure) => ({ observation: session.observation(reason) });
+  let lastStable: T | undefined;
+  const stopped = (reason: Failure) => {
+    const observation = session.observation(reason);
+    if (!previous && !guide && lastStable) observation.lastStablePng = encoded(lastStable);
+    return { observation };
+  };
+  const check = async (frame: T): Promise<Failure | undefined> => {
+    if (frame.stability !== 'stable' || session.failure) return 'unstable';
+    if (
+      session.guarded &&
+      !guide &&
+      (await bounded(safeContext(send), timeoutMs, signal)) === undefined
+    )
+      return 'unsafe';
+    if (session.failure) return session.failure;
+    if (!session.observation().blockedWriteRequests) lastStable = frame;
+  };
   try {
-    let frame = await settle();
-    if (frame.stability !== 'stable' || session.navigationFailed) return stopped('unstable');
-    for (const action of screen.actions ?? []) {
+    let nextId = 1;
+    const actions: ScreenAction[] = [];
+    const settleStep = () =>
+      settle(
+        session.guarded &&
+          !guide &&
+          !screen.ready &&
+          actions.length === (screen.actions?.length ?? 0),
+      );
+    let frame = await settleStep();
+    for (;;) {
       signal?.throwIfAborted();
-      session.interacting = true;
+      const problem = await check(frame);
+      if (problem) return stopped(problem);
       stage = 'action';
-      const failure = await bounded(interact(send, action), timeoutMs, signal);
-      if (session.navigationFailed) return stopped('navigation');
-      if (failure === 'missing') return { frame, observation: session.observation(failure) };
-      if (failure) return stopped(failure);
+      let action = screen.actions?.[actions.length];
+      if (guide) {
+        const view = await bounded(observe(send, nextId), timeoutMs, signal);
+        signal?.throwIfAborted();
+        if (session.failure) return stopped(session.failure);
+        if (!view) return stopped('unsafe');
+        nextId += view.elements.length;
+        const decision = await bounded(
+          guide({
+            ...view,
+            elements: structuredClone(view.elements),
+            actions: structuredClone(actions),
+            pngBase64: encoded(frame),
+          }),
+          90_000,
+          signal,
+        );
+        signal?.throwIfAborted();
+        if (session.failure) return stopped(session.failure);
+        const choice = resolveChoice(decision, view.elements, screen, actions);
+        if (typeof choice === 'string') {
+          if (choice !== 'wait') return stopped(choice);
+          await delay(1500, undefined, { signal });
+        } else if ('route' in choice) {
+          if (choice.ready) {
+            const match = await bounded(locate(send, choice.ready, true), timeoutMs, signal);
+            if (match !== 'ok') return stopped(typeof match === 'string' ? match : 'ready');
+          }
+          if (session.failure) return stopped(session.failure);
+          return { frame, observation: { guided: choice } };
+        } else action = choice;
+      } else if (!action) break;
+      if (action) {
+        session.interacting = true;
+        const failure = await bounded(interact(send, action, session, signal), timeoutMs, signal);
+        if (session.failure) return stopped(session.failure);
+        if (failure === 'missing' && !guide)
+          return { frame, observation: session.observation(failure) };
+        if (failure) return stopped(failure);
+        actions.push(action);
+      }
       stage = 'ready';
-      frame = await settle();
-      if (frame.stability !== 'stable' || session.navigationFailed) return stopped('unstable');
+      frame = await settleStep();
     }
     if (screen.ready) {
+      stage = 'ready';
       const waitMs = previous ? 3000 : timeoutMs;
       const pollMs = 50;
       const deadline = performance.now() + waitMs;
       for (;;) {
         signal?.throwIfAborted();
-        if (session.navigationFailed) return stopped('navigation');
+        if (session.failure) return stopped(session.failure);
         const remaining = deadline - performance.now();
         if (previous && remaining <= pollMs) {
           if (remaining > 0) await delay(remaining, undefined, { signal });
           break;
         }
         if (remaining <= 0) return stopped('ready');
-        const match = await bounded(locate(send, screen.ready), remaining, signal);
-        if (match === 'ambiguous') return stopped(match);
+        const match = await bounded(locate(send, screen.ready, session.guarded), remaining, signal);
+        if (match === 'ambiguous' || match === 'unsafe') return stopped(match);
         if (match === 'ok') break;
         if (match !== 'missing') return stopped('ready');
         await delay(pollMs, undefined, { signal });
       }
       frame = await settle();
-      if (frame.stability !== 'stable' || session.navigationFailed) return stopped('unstable');
-      const match = await bounded(locate(send, screen.ready), waitMs, signal);
-      if (session.navigationFailed) return stopped('navigation');
+      const problem = await check(frame);
+      if (problem) return stopped(problem);
+      const match = await bounded(locate(send, screen.ready, session.guarded), waitMs, signal);
+      if (session.failure) return stopped(session.failure);
       if (previous && match === 'missing')
         return { frame, observation: { ...session.observation(), readyOnlyAfter: true } };
       if (match !== 'ok') return stopped(match === 'ambiguous' ? match : 'ready');

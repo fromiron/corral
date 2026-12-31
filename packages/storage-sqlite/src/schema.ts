@@ -1628,6 +1628,66 @@ ALTER TABLE proof_visual_snapshot_signals ADD COLUMN ready_missing INTEGER NOT N
 ALTER TABLE proof_visual_snapshot_signals ADD COLUMN captured_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL;
 `;
 
+export const V9_ADDITIONS = `
+ALTER TABLE project_auto_capture ADD COLUMN guided_screens INTEGER CHECK(guided_screens IN (0,1));
+ALTER TABLE proof_auto_runs ADD COLUMN guide_started_at TEXT;
+ALTER TABLE proof_screen_retries ADD COLUMN guided INTEGER NOT NULL DEFAULT 0 CHECK(guided IN (0,1));
+ALTER TABLE proof_screen_retries ADD COLUMN call_count INTEGER NOT NULL DEFAULT 1 CHECK(call_count BETWEEN 1 AND 6 AND (guided OR call_count=1));
+
+CREATE TABLE proof_screen_stops (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  id TEXT NOT NULL UNIQUE,
+  route TEXT NOT NULL,
+  width INTEGER NOT NULL CHECK(width>0),
+  height INTEGER NOT NULL CHECK(height>0),
+  png_bytes INTEGER NOT NULL CHECK(png_bytes>0),
+  png_sha256 TEXT NOT NULL
+) STRICT;
+CREATE INDEX proof_screen_stops_session ON proof_screen_stops(session_id);
+`;
+
+export const V10_ADDITIONS = `
+CREATE TABLE proof_run_preview_methods (
+  id INTEGER PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  method_json TEXT NOT NULL CHECK(json_valid(method_json) AND json_type(method_json)='object'),
+  recorded_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX proof_run_preview_methods_run ON proof_run_preview_methods(run_id,id DESC);
+
+CREATE TABLE proof_launch_methods (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  binding_id TEXT NOT NULL,
+  original_id TEXT NOT NULL,
+  launch_json TEXT NOT NULL CHECK(json_valid(launch_json) AND json_type(launch_json)='object')
+) STRICT;
+
+CREATE TABLE proof_screen_methods (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  scope_hash TEXT NOT NULL,
+  screen_key TEXT NOT NULL,
+  screen_json TEXT NOT NULL CHECK(json_valid(screen_json) AND json_type(screen_json)='object'),
+  PRIMARY KEY(project_id,scope_hash,screen_key)
+) STRICT;
+
+CREATE TABLE proof_visual_run_route_sources_v10 (
+  run_id TEXT NOT NULL REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL,
+  route_source TEXT NOT NULL CHECK(route_source IN ('direct_file', 'agent_navigation', 'component_import', 'recent_capture', 'saved_route', 'home_fallback', 'configured', 'agent_proposal', 'agent_retry', 'saved_method')),
+  screen_json TEXT CHECK(screen_json IS NULL OR (json_valid(screen_json) AND json_type(screen_json)='object')),
+  PRIMARY KEY(run_id, scenario_id)
+) STRICT;
+INSERT INTO proof_visual_run_route_sources_v10 SELECT * FROM proof_visual_run_route_sources;
+DROP TABLE proof_visual_run_route_sources;
+ALTER TABLE proof_visual_run_route_sources_v10 RENAME TO proof_visual_run_route_sources;
+`;
+
+export const V11_ADDITIONS = `
+ALTER TABLE proof_visual_diffs ADD COLUMN changed_regions_json TEXT CHECK(changed_regions_json IS NULL OR json_type(changed_regions_json)='array');
+`;
+
 export const SCHEMA =
   V1_SCHEMA +
   V2_ADDITIONS +
@@ -1636,4 +1696,7 @@ export const SCHEMA =
   V5_ADDITIONS +
   V6_ADDITIONS +
   V7_ADDITIONS +
-  V8_ADDITIONS;
+  V8_ADDITIONS +
+  V9_ADDITIONS +
+  V10_ADDITIONS +
+  V11_ADDITIONS;

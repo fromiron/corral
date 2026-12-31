@@ -14,7 +14,7 @@ import { useReading } from '../../../workbench/reading.ts';
 import { useReviewSettlement } from '../../../workbench/runResultData.ts';
 import type { ReviewOpening } from '../../../workbench/runReview.ts';
 import { useSessionReviewVersion } from '../../../workbench/workspaceEvents.ts';
-import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
+import { AutoCaptureNotice, SecondaryScreens, UncapturedScreens } from './AutoCapture.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
 import { PreviewSettings } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
@@ -128,6 +128,9 @@ export function HistoricalBrief({
             projectId={captureProjectId}
             historicalRunId={runId}
           />
+        }
+        uncaptured={
+          <UncapturedScreens brief={brief} screens={focus.screens} projectId={captureProjectId} />
         }
         files={brief.details?.files}
         fileLink={fileLink}

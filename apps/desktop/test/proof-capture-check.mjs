@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { app, BrowserWindow, nativeImage } from 'electron';
+import { createDesktopProofCaptureChannel } from './desktop-channel.mjs';
 import { closeProofCaptures, forwardProofCapture } from './proof-capture.mjs';
 
 app.on('window-all-closed', () => {});
@@ -59,6 +60,26 @@ async function check() {
     }
     if (req.headers['x-corral-preview'] !== expectedSecret) badHeaders++;
     if (!['GET', 'HEAD'].includes(req.method)) writes++;
+    if (path === '/startup-save')
+      return res
+        .writeHead(200, { 'Content-Type': 'text/html' })
+        .end(`<body>Loading<script>fetch('/save', {method:'POST'}).catch(()=>{})</script></body>`);
+    if (path === '/guide') {
+      return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+        <details><summary>Orders</summary><button id="apply">Apply</button></details>
+        <dialog aria-label="Details"><h1>Updated total</h1></dialog>
+        <button onclick="navigator.sendBeacon('/save','data');this.innerText='Saved'">Save</button>
+        <button>Duplicate</button><button>Duplicate</button>
+        <label>Password<input type=password value="never-in-view"></label>
+        <a href="${allowedOrigin}/leave">Leave</a>
+        <a href="about:blank">Blank</a>
+        <script>
+          if (!localStorage.used && !document.cookie && typeof require === 'undefined')
+            apply.onclick = () => document.querySelector('dialog').showModal();
+          localStorage.used = 'yes';
+          document.cookie = 'used=yes';
+        </script>`);
+    }
     if (path === '/motion') {
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
         <style>
@@ -234,6 +255,124 @@ async function check() {
     browserKind: 'electron-chromium',
     browserVersion: `chrome-${process.versions.chrome}/electron-${process.versions.electron}`,
   };
+  if (process.argv.includes('guide')) {
+    const screen = { route: '/guide', focus: 'Test', reason: 'Changed', files: ['app.html'] };
+    const input = {
+      ...base,
+      allowedOrigin: anonymous,
+      url: anonymous + screen.route,
+      ready: { kind: 'selector', value: 'body', timeoutMs: 1500 },
+      stabilize: true,
+      variantIndices: [0],
+      screens: [screen],
+    };
+    const channel = createDesktopProofCaptureChannel((message) => {
+      assert.deepEqual(message, JSON.parse(JSON.stringify(message)));
+      if (message.type === 'proof-capture-choice') {
+        for (const wrong of [{ requestId: 'stale' }, { stepId: message.stepId + 1 }])
+          forwardProofCapture({ ...message, ...wrong, decision: { kind: 'stop' } }, assert.fail);
+      }
+      assert.equal(
+        forwardProofCapture(message, (event) => {
+          assert.ok(event.requestId === expectedSecret);
+          channel.receive(event);
+          if (event.type === 'proof-capture-view') channel.receive(event);
+        }),
+        true,
+      );
+    });
+    const run = async (guide, capture = input, signal) => {
+      expectedSecret = randomUUID();
+      const result = await channel.capture(capture, signal, expectedSecret, guide);
+      assert.equal(result.cleanupConfirmed, true);
+      assert.equal(BrowserWindow.getAllWindows().length, 0);
+      assert.equal(result.images.length, 1);
+      return result.images[0];
+    };
+    const capture = { kind: 'capture', focus: 'Total', reason: 'Discount' };
+    const views = [];
+    const live = await run(async (view) => {
+      const names = ['Orders', 'Apply', 'Details'];
+      const name = names[views.length];
+      views.push(view);
+      const id = view.elements.find((e) => e.name === name)?.id;
+      return name === 'Details' ? { ...capture, id } : { kind: 'click', id };
+    });
+    assert.equal(views.length, 3);
+    assert.equal(
+      views[0].elements.some((e) => e.name === 'Apply'),
+      false,
+    );
+    assert.equal(JSON.stringify(views).includes('never-in-view'), false);
+    assert.match(views[2].text, /Updated total/);
+    assert.equal(views[2].pngBase64 === live.pngBase64, true);
+    const guided = {
+      ...screen,
+      focus: capture.focus,
+      reason: capture.reason,
+      actions: [
+        { kind: 'click', role: 'DisclosureTriangle', name: 'Orders' },
+        { kind: 'click', role: 'button', name: 'Apply' },
+      ],
+      ready: { role: 'dialog', name: 'Details' },
+    };
+    assert.deepEqual(live.observation, { guided });
+    assert.deepEqual(views[2].actions, guided.actions);
+    const replay = await run(undefined, { ...input, screens: [guided], guidedReplay: true });
+    assert.deepEqual(replay.observation, {});
+    assert.ok(replay.pngBase64 && replay.pngBase64 === live.pngBase64);
+    for (const [name, failure] of [
+      ['Save', 'unsafe'],
+      ['Duplicate', 'ambiguous'],
+      ['Password', 'unsafe'],
+      ['Leave', 'navigation'],
+      ['Blank', 'navigation'],
+    ]) {
+      const image = await run(async ({ elements, actions }) =>
+        actions.length ? capture : { kind: 'click', id: elements.find((e) => e.name === name)?.id },
+      );
+      assert.equal(image.pngBase64, '');
+      assert.equal(image.observation?.failure, failure);
+      assert.equal(image.observation?.guided, undefined);
+      if (name === 'Save') assert.equal(image.observation.blockedWriteRequests, 1);
+    }
+    const failed = await run(undefined, {
+      ...input,
+      guidedReplay: true,
+      screens: [{ ...screen, actions: [{ kind: 'click', role: 'button', name: 'Save' }] }],
+    });
+    assert.equal(failed.observation.failure, 'unsafe');
+    assert.ok(failed.observation.lastStablePng === views[0].pngBase64);
+    assert.equal(failed.pngBase64, '');
+    let prompted = false;
+    const early = await run(
+      async () => {
+        prompted = true;
+        return capture;
+      },
+      { ...input, screens: [{ ...screen, route: '/startup-save' }] },
+    );
+    assert.deepEqual(early.observation, { failure: 'unsafe', blockedWriteRequests: 1 });
+    assert.equal(prompted, false);
+    const controller = new AbortController();
+    await assert.rejects(
+      run(
+        async () => {
+          controller.abort();
+          return new Promise(() => {});
+        },
+        input,
+        controller.signal,
+      ),
+      { code: 'aborted', cleanupConfirmed: true },
+    );
+    assert.deepEqual(await closeProofCaptures(), { cleanupConfirmed: true });
+    assert.ok(contents.every((wc) => wc.isDestroyed()));
+    assert.equal(partitions.size, 10);
+    assert.deepEqual({ writes, external, badHeaders }, { writes: 0, external: 0, badHeaders: 0 });
+    console.log('Offscreen proof capture passed');
+    return;
+  }
   if (process.argv.includes('screens')) {
     const screen = { route: '/screens', focus: 'Test', reason: 'Changed', files: ['app.html'] };
     const click = (name) => ({ kind: 'click', role: 'button', name });

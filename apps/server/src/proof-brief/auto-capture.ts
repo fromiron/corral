@@ -13,7 +13,6 @@ import {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
-import { readScreenReport } from '../evidence/screens.ts';
 import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import type { WorkspaceService } from '../files/service.ts';
@@ -33,6 +32,8 @@ import {
   latestCandidate,
   type Plan,
   projectStatus,
+  screenReportOf,
+  withUncapturedProposals,
 } from './auto-queue.ts';
 import {
   type BrowserIdentity,
@@ -42,13 +43,32 @@ import {
   type Stability,
   selectProofBrowser,
 } from './browser.ts';
+import {
+  type AutoSuggestion,
+  captureHints,
+  forgetLaunch,
+  forgetScreen,
+  rememberCapture,
+  suggestedCapture,
+} from './capture-methods.ts';
 import { discoverCaptures } from './capture-options.ts';
-import { planPreparation, prepareCapture } from './capture-preparation.ts';
+import { planPreparation, prepareCapture, prepareSuggestedCapture } from './capture-preparation.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, captureTree } from './pair-capture.ts';
 import { isStoryRoute, routeHistory } from './route-discovery.ts';
-import { compatibleScreens, observedFrames, sameProposals, unselected } from './screen-plan.ts';
+import {
+  compatibleScreens,
+  missedStates,
+  observedFrames,
+  recovers,
+  sameProposals,
+  sameState,
+  screenState,
+  unselected,
+} from './screen-plan.ts';
 import { canRetryScreens, mayOfferScreenRetry, type ScreenRetry } from './screen-retry.ts';
+import { type Exploration, findScreens, type MissedScreen } from './screen-search.ts';
+import { staticPath } from './static-tree.ts';
 import {
   captureRecipes,
   checkedFrames,
@@ -102,6 +122,7 @@ export class AutomaticCapture {
   wake = () => {};
   private discovering?: Promise<void>;
   private batch?: { row: AutoRun; controller: AbortController; done: Promise<void> };
+  private search?: AbortController;
   private closed = false;
   constructor(deps: Deps, snapshots: VisualSnapshots, active: Set<string>) {
     this.db = deps.db;
@@ -232,13 +253,19 @@ export class AutomaticCapture {
  AND state IN ('pending_discovery','waiting','running') AND plan_json IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
         )
         .get(projectId, sessionId, pending.binding_id, pending.copy_generation);
-      if (active) return captureStatus(this.db, projectId, sessionId, active.run_id);
+      if (active)
+        return withUncapturedProposals(
+          captureStatus(this.db, projectId, sessionId, active.run_id),
+          current,
+        );
     }
     const visual = nonvisual
       ? captureStatus(this.db, projectId, sessionId, pending.run_id)
       : current;
     if (pending.state !== 'skipped' || pending.skip_code !== 'not_approved')
-      return visual.needsRoutePrompt && visual.canRetry ? visual : current;
+      return visual.needsRoutePrompt && visual.canRetry
+        ? withUncapturedProposals(visual, current)
+        : current;
     const { status, plan } = await this.reviewedStatus(projectId, pending);
     const { state, revision, currentOffer: offer } = status;
     if (
@@ -248,14 +275,15 @@ export class AutomaticCapture {
       latestCandidate(this.db, projectId)?.run_id !== pending.run_id
     )
       return captureStatus(this.db, projectId, sessionId, runId);
-    return {
+    const offered: ProofBriefAutoCapture = {
       state,
       revision,
       status: 'idle',
       runId: offer.runId,
       candidateId: offer.candidateId,
       route: offer.screens?.[0]?.route ?? offer.route,
-      ...(plan?.screenReport ? { screenReport: plan.screenReport } : {}),
+      ...(plan ? screenReportOf(plan) : {}),
+      ...(plan?.missedScreens?.length ? { missedScreens: plan.missedScreens } : {}),
       ...(plan?.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
       routeSource: offer.routeSource,
       ...(plan?.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
@@ -264,6 +292,7 @@ export class AutomaticCapture {
       offer,
       canRetry: false,
     };
+    return withUncapturedProposals(offered, current);
   }
   private verify(row: AutoRun) {
     const scope = this.files.sharedConfig.sessionScope(row.session_id);
@@ -296,17 +325,67 @@ export class AutomaticCapture {
       scope,
       this.files.projectTools.latest(scope.projectId),
     );
-    const { withStaticFallback, unsupported, visual, changed, screenInventory } =
-      await discoverCaptures(
-        { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
-        scope,
-        config,
-        undefined,
-        true,
-        routeHistory(this.db, row.project_id, row.session_id, row.run_id),
-      );
+    const history = routeHistory(this.db, row.project_id, row.session_id, row.run_id);
+    const hints = this.screenRetry && captureHints(this.db, row);
+    const report = hints?.report;
+    if (hints) {
+      history.proposed = hints.report.screens.map(({ route }) => route);
+      history.methods = hints.methods;
+      if (hints.observed) history.navigated.unshift(hints.observed.screen.route);
+    }
+    const {
+      selected,
+      withStaticFallback,
+      unsupported,
+      visual,
+      changed,
+      savedMethods,
+      screenInventory,
+      templates,
+    } = await discoverCaptures(
+      { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
+      scope,
+      config,
+      undefined,
+      true,
+      history,
+    );
     if (!visual) return { skip: 'no_visual_changes' };
     const prior: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
+    const paths = new Set(changed);
+    const declared =
+      report?.screens.map((screen) => ({
+        ...screen,
+        files: screen.files.filter((path) => paths.has(path)),
+      })) ?? [];
+    const observed = hints?.observed?.screen;
+    const launch = report?.launch ?? hints?.observed?.launch ?? hints?.saved;
+    const route =
+      row.route_override ??
+      declared[0]?.route ??
+      observed?.route ??
+      savedMethods[0]?.route ??
+      history.navigated[0];
+    const suggestions = async function* (): AsyncGenerator<AutoSuggestion> {
+      if (launch && route) {
+        if (!launch.installCommand && !launch.dependencyFiles) {
+          const known = selected.find(
+            ({ candidate, service }) =>
+              candidate.source !== 'static' &&
+              !candidate.preparation &&
+              !service.shellId &&
+              service.command === launch.command &&
+              (service.cwd ?? '.') === (launch.cwd ?? '.'),
+          );
+          if (known) yield known;
+        }
+        try {
+          yield suggestedCapture(launch, route);
+        } catch {}
+        if (report?.launch) return;
+      }
+      yield* withStaticFallback();
+    };
     for await (const {
       candidate,
       service,
@@ -315,7 +394,18 @@ export class AutomaticCapture {
       needsRoutePrompt,
       unselectedScreens,
       relatedScreen: related,
-    } of withStaticFallback()) {
+      launch: proposed,
+    } of suggestions()) {
+      if (candidate.source === 'static' && (observed || report?.launch)) continue;
+      const usable = ({ route }: ScreenProposal) =>
+        candidate.source !== 'static' || !templates.has(staticPath(route) ?? '');
+      const proposals = declared.filter(usable);
+      if (
+        candidate.source === 'static' &&
+        (templates.has(staticPath(row.route_override ?? candidate.route) ?? '') ||
+          (!row.route_override && declared.length && !proposals.length))
+      )
+        continue;
       if (
         row.route_override &&
         (!prior ||
@@ -346,6 +436,7 @@ export class AutomaticCapture {
         scenario,
         service,
         source: candidate.source,
+        ...(proposed ? { launch: proposed } : {}),
         ...(scriptName ? { scriptName } : {}),
       };
       try {
@@ -364,6 +455,7 @@ export class AutomaticCapture {
         const plan: Plan = {
           ...(prior?.manual ? { manual: prior.manual } : {}),
           definition,
+          ...(proposed && proposed === hints?.saved ? { savedLaunch: true } : {}),
           recipe,
           candidateId: candidate.id,
           ...(unselectedScreens?.length ? { unselectedScreens } : {}),
@@ -374,14 +466,33 @@ export class AutomaticCapture {
           scopeHash,
           digests: { [row.run_end_tree]: digest },
         };
-        if (this.screenRetry) {
+        if (hints && report) {
           plan.inventory = screenInventory();
-          const report = readScreenReport(this.db, row.run_id, new Set(changed));
+          if (candidate.relatedPath && paths.has(candidate.relatedPath))
+            plan.relatedFile = candidate.relatedPath;
+          else if (changed.length === 1) plan.relatedFile = changed[0];
           plan.screenReport = report.status;
+          if (report.noVisibleChange) plan.noVisibleChange = report.noVisibleChange;
           if (!row.route_override) {
             if (mayOfferScreenRetry(this.db, row.run_id)) plan.mayRetryScreens = true;
-            plan.screens = compatibleScreens(plan, report.screens);
-            if (report.screens.length && !plan.screens) plan.screenFailure = 'incompatible';
+            plan.screens = compatibleScreens(plan, proposals);
+            if (declared.length && !plan.screens) plan.screenFailure = 'incompatible';
+            const left = declared.filter(
+              (screen) => !plan.screens?.some((s) => sameState(s, screen)),
+            );
+            if (left.length)
+              plan.missedScreens = left.map((screen) => ({
+                ...screenState(screen),
+                files: screen.files.slice(0, 8),
+                reason: 'incompatible',
+              }));
+            if (!declared.length && observed) {
+              plan.screens = compatibleScreens(plan, [{ ...observed, files: changed.slice(0, 8) }]);
+              if (plan.screens) plan.replayMethod = 'agent_navigation';
+            } else if (!declared.length && scopeHash === hints.approvedHash) {
+              plan.screens = compatibleScreens(plan, savedMethods.filter(usable));
+              if (plan.screens) plan.replayMethod = 'saved_method';
+            }
             if (plan.screens && plan.needsRoutePrompt) {
               plan.fallbackNeedsPrompt = true;
               delete plan.needsRoutePrompt;
@@ -390,12 +501,14 @@ export class AutomaticCapture {
           unselected(
             plan,
             plan.screens?.map((s) => s.route) ?? (plan.needsRoutePrompt ? [] : [scenario.route]),
-            report.screens,
+            plan.screens ?? declared,
           );
         }
         return { plan };
       } catch {}
     }
+    if (report?.launch || (launch && route)) return { skip: 'unsupported_launch' };
+    if (templates.size) return { skip: 'template_source' };
     return { skip: unsupported ? `unsupported_manager_${unsupported}` : 'no_preview_candidate' };
   }
   private receipt(operationId: string, hash: string, sessionId?: string) {
@@ -415,8 +528,45 @@ export class AutomaticCapture {
     return false;
   }
   async decide(projectId: string, request: ProjectAutoCaptureDecisionRequest) {
-    const { expectedHash, expectedRevision, action, sessionId, operationId } = request;
+    const { expectedHash, expectedRevision, action, operationId } = request;
     const hash = hashValue([projectId, request]);
+    if (request.action === 'guidance') {
+      const updated = this.db
+        .transaction(() => {
+          if (this.receipt(operationId, hash)) return false;
+          const current = approval(this.db, projectId);
+          const binding = this.files.sharedConfig.projectScope(projectId);
+          if (
+            !binding ||
+            current?.state !== 'approved' ||
+            current.revision !== expectedRevision ||
+            current.scope_hash !== expectedHash ||
+            current.binding_id !== binding.bindingId ||
+            current.original_id !== this.files.folderIdentity(binding.root)
+          )
+            conflict();
+          this.db
+            .prepare(`UPDATE project_auto_capture
+          SET guided_screens=?, revision=revision+1, updated_at=? WHERE project_id=?`)
+            .run(Number(request.guidedScreens), this.now(), projectId);
+          this.db
+            .prepare(`UPDATE proof_auto_runs SET approval_revision=approval_revision+1
+          WHERE project_id=? AND approval_revision=? AND approval_ref=? AND state IN ('waiting','running')`)
+            .run(projectId, expectedRevision, current.approval_ref);
+          return true;
+        })
+        .immediate();
+      if (
+        updated &&
+        this.batch?.row.project_id === projectId &&
+        this.batch.row.approval_revision === expectedRevision
+      ) {
+        this.batch.row.approval_revision++;
+        if (!request.guidedScreens) this.search?.abort();
+      }
+      return this.settings(projectId);
+    }
+    const { sessionId } = request;
     const row = latestCandidate(this.db, projectId);
     const selection =
       row && (expectedHash || action === 'approve')
@@ -456,7 +606,7 @@ export class AutomaticCapture {
         const at = this.now();
         this.db
           .prepare(
-            `INSERT OR REPLACE INTO project_auto_capture(project_id,binding_id,original_id,state,scope_hash,approval_ref,approved_recipe_json,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+            `INSERT OR REPLACE INTO project_auto_capture(project_id,binding_id,original_id,state,scope_hash,approval_ref,approved_recipe_json,revision,updated_at,guided_screens) VALUES(?,?,?,?,?,?,?,?,?,?)`,
           )
           .run(
             projectId,
@@ -468,6 +618,7 @@ export class AutomaticCapture {
             approved ? JSON.stringify(plan.recipe) : null,
             revision,
             at,
+            Number(request.action === 'approve' && !!request.guidedScreens),
           );
         if (approved && ['skipped', 'cancelled', 'superseded', 'failed'].includes(row.state)) {
           const updated = this.db
@@ -505,7 +656,7 @@ export class AutomaticCapture {
           throw new ToolRefusal('SCHEMA_INVALID', 'Use a local Storybook story URL.');
         const at = this.now();
         const result = this.db
-          .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(plan_json,'$.manual',?),route_override=coalesce(?,route_override)
+          .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(json_remove(plan_json,'$.screenFailure','$.failedRoute','$.missedScreens'),'$.manual',?),route_override=coalesce(?,route_override)
  WHERE run_id=? AND session_id=? AND state IN ('completed','failed','cleanup_unconfirmed','cancelled','skipped')`)
           .run(at, request.operationId, request.route ?? null, current.runId, sessionId);
         if (!result.changes) conflict();
@@ -747,7 +898,15 @@ export class AutomaticCapture {
     savePlan();
     const checks: (() => void)[] = [];
     const variantCount = scenario.viewports.length * scenario.themes.length;
-    const captureBatch = async (screens?: ScreenProposal[]) => {
+    const hasInstall = !!scenario.preparation || !!plan.recipe.installCommand;
+    const captureBatch = async (
+      screens?: ScreenProposal[],
+      mode?: Exploration | 'replay' | 'method',
+    ) => {
+      const exploration = typeof mode === 'object' ? mode : undefined;
+      const captureSignal = exploration?.signal ?? signal;
+      let observation: ScreenObservation | undefined;
+      const missed = new Map<number, MissedScreen>();
       const render: VisualScenarioConfig = screens
         ? {
             ...scenario,
@@ -763,10 +922,10 @@ export class AutomaticCapture {
         ? screens.flatMap((screen) => captureRecipes(render, scopeHash, clock, screen))
         : captureRecipes(render, scopeHash, clock);
       const conditions = { sessionId, bindingId, copyGeneration, recipes };
-      let indices = recipes.map((_, i) => i);
+      let indices = exploration ? [exploration.variant] : recipes.map((_, i) => i);
       const failedRoutes = new Set<string>();
       const existing =
-        browser && !plan.manual
+        browser && !plan.manual && !mode
           ? await this.snapshots.existing({ ...conditions, browser }, trees, end)
           : new Map<string, Frame[]>();
       if (existing.size < trees.length) await preflight();
@@ -792,16 +951,24 @@ export class AutomaticCapture {
             bindingId,
             copyGeneration,
             tree,
-            hashValue({ ...conditions, executableHash, recheck }),
+            hashValue({
+              ...conditions,
+              executableHash,
+              recheck,
+              ...(exploration
+                ? { explore: exploration.variant, attempt: operationId }
+                : mode
+                  ? { guidedReplay: mode }
+                  : {}),
+            }),
             Number(!!plan.manual),
             this.now(),
           );
         if (!claimed.changes) throw new CaptureFailure('not_run');
         const authorize = (checkout?: string) => {
-          if (signal.aborted) throw new CaptureFailure('not_run');
+          if (captureSignal.aborted) throw new CaptureFailure('not_run');
           const digest = plan.digests[tree];
-          if (!digest)
-            throw new CaptureFailure('source_drift', scenario.preparation ? 'install' : 'start');
+          if (!digest) throw new CaptureFailure('source_drift', hasInstall ? 'install' : 'start');
           files.sharedConfig.execution(
             scope,
             'scenario',
@@ -826,7 +993,7 @@ export class AutomaticCapture {
             },
           );
         };
-        let stage: Failure = scenario.preparation ? 'install' : 'start';
+        let stage: Failure = hasInstall ? 'install' : 'start';
         try {
           authorize();
           const preparation = scenario.preparation
@@ -846,7 +1013,7 @@ export class AutomaticCapture {
               sourceDirectory: directory,
               copyRoot: this.copies,
               now: this.now,
-              signal,
+              signal: captureSignal,
               current: async () => {
                 authorize();
                 return true;
@@ -859,7 +1026,15 @@ export class AutomaticCapture {
                     preparation,
                     { sessionId, operationId },
                     dispatch,
-                    signal,
+                    captureSignal,
+                  );
+                else if (plan.recipe.installCommand)
+                  await prepareSuggestedCapture(
+                    input,
+                    plan.recipe,
+                    { sessionId, operationId },
+                    dispatch,
+                    captureSignal,
                   );
                 stage = 'start';
                 return browserCapture(
@@ -867,7 +1042,7 @@ export class AutomaticCapture {
                   'path' in backend ? backend.path : backend,
                   this.timers,
                   dispatch,
-                  signal,
+                  captureSignal,
                   undefined,
                   undefined,
                   {
@@ -875,8 +1050,13 @@ export class AutomaticCapture {
                     stability,
                     screens,
                     observations,
+                    guide: exploration?.guide,
+                    suggested: definition.source === 'suggested',
+                    guidedReplay: mode === 'replay' || mode === 'method',
                     variantIndices:
-                      screens && indices.length !== recipes.length ? indices : undefined,
+                      screens && (exploration || indices.length !== recipes.length)
+                        ? indices
+                        : undefined,
                     previous: tree !== end,
                     longWait,
                     shortWait: moving,
@@ -898,6 +1078,19 @@ export class AutomaticCapture {
             blocked,
           );
           authorize();
+          if (exploration) {
+            observation = observations[0];
+            if (!observation || observation.failure) {
+              db.prepare(
+                "UPDATE proof_auto_attempts SET state='failed',failure_stage='readiness',reason=?,finished_at=? WHERE operation_id=? AND state='running'",
+              ).run(observation?.failure ?? 'action', this.now(), operationId);
+            } else {
+              db.prepare(
+                "UPDATE proof_auto_attempts SET state='completed',finished_at=? WHERE operation_id=? AND state='running'",
+              ).run(this.now(), operationId);
+            }
+            return;
+          }
           if (screens) {
             const result = observedFrames(
               render,
@@ -909,7 +1102,27 @@ export class AutomaticCapture {
               tree !== end,
             );
             for (const [index, reason] of result.failed) {
-              failedRoutes.add(screens[Math.floor(index / variantCount)]!.route);
+              const group = Math.floor(index / variantCount);
+              const screen = screens[group]!;
+              failedRoutes.add(screen.route);
+              if (!missed.has(group) || missed.get(group)?.reason === 'unstable') {
+                const n = indices.indexOf(index);
+                const last = tree === end ? observations[n]?.lastStablePng : undefined;
+                missed.set(group, {
+                  screen,
+                  reason,
+                  variant: index % variantCount,
+                  previousOnly: tree !== end,
+                  bytes:
+                    tree !== end
+                      ? images.get(end)?.[n]?.bytes
+                      : last
+                        ? Buffer.from(last, 'base64')
+                        : stability[n] === 'stable'
+                          ? bytes[n]
+                          : undefined,
+                });
+              }
               if (!rejected || (tree === end && rejected === 'unstable')) rejected = reason;
               rejectedHead ||= tree === end;
             }
@@ -974,7 +1187,7 @@ export class AutomaticCapture {
           if (!indices.length || (screens && tree === end && !images.has(end))) break;
         }
       };
-      await shoot(trees);
+      await shoot(exploration ? [end] : trees);
       const same = () => {
         const after = images.get(end);
         return !after
@@ -1009,7 +1222,27 @@ export class AutomaticCapture {
       ) {
         failure ??= new CaptureFailure('source_drift');
       }
+      if (unchanged) {
+        const targets = screens ?? [
+          {
+            route: render.route,
+            focus: render.name,
+            reason: render.name,
+            files: plan.relatedFile ? [plan.relatedFile] : [],
+          },
+        ];
+        for (const [i, screen] of targets.entries()) {
+          missed.set(i, {
+            screen,
+            variant: 0,
+            reason: 'identical',
+            bytes: images.get(end)?.[i * variantCount]?.bytes,
+          });
+        }
+      }
       return {
+        observation,
+        missed: [...missed.values()],
         conditions: { ...conditions, recipes: indices.map((index) => recipes[index]!) },
         variants: indices.map((index) => ({
           screen: screens?.[Math.floor(index / variantCount)],
@@ -1027,15 +1260,157 @@ export class AutomaticCapture {
       };
     };
     const declared = plan.screens;
-    const first = await captureBatch(declared);
+    const incompatible = plan.missedScreens ?? [];
+    const misses = new Map<ScreenProposal, MissedScreen>();
+    const replacements = new Map<ScreenProposal, ScreenProposal>();
+    const noteMisses = (items: MissedScreen[]) => {
+      for (const item of items) misses.set(item.screen, item);
+    };
+    const replace = (intended: ScreenProposal, screen: ScreenProposal) => {
+      if (recovers(intended, screen)) replacements.set(intended, screen);
+    };
+    let intended = declared ?? [];
+    const recordMissed = async (captured: Parameters<typeof missedStates>[3]) => {
+      const states = missedStates(
+        intended,
+        misses,
+        replacements,
+        captured,
+        scenario.viewports.flatMap(({ label }) => scenario.themes.map(() => label)),
+      );
+      const stop = states.find(
+        ({ entry, bytes }) => bytes?.length && (!captured.length || entry.reason !== 'identical'),
+      );
+      if (stop?.bytes) {
+        stop.entry.reached = true;
+        await this.snapshots.recordStop(sessionId, runId, live, {
+          route: stop.entry.route,
+          bytes: stop.bytes,
+        });
+      } else if (plan.manual && captured.length)
+        await this.snapshots.recordStop(sessionId, runId, live);
+      plan.missedScreens = [
+        ...states.map(({ entry }) =>
+          plan.replayMethod ? { ...entry, focus: entry.route.slice(0, 120) } : entry,
+        ),
+        ...incompatible,
+      ].slice(0, 3);
+    };
+    const first = await captureBatch(declared, plan.replayMethod ? 'method' : undefined);
+    live();
+    if (
+      plan.savedLaunch &&
+      definition.launch &&
+      !first.images.has(end) &&
+      (first.failure?.stage === 'start' || first.failure?.stage === 'install') &&
+      forgetLaunch(db, row, definition.launch)
+    ) {
+      const next = await this.select(row);
+      live();
+      if (
+        'plan' in next &&
+        next.plan.scopeHash !== scopeHash &&
+        next.plan.definition.source !== 'static'
+      ) {
+        db.prepare(
+          "UPDATE proof_auto_runs SET state='pending_discovery',updated_at=? WHERE run_id=? AND state='running'",
+        ).run(this.now(), runId);
+        return;
+      }
+    }
+    if (plan.replayMethod === 'saved_method')
+      for (const miss of first.missed)
+        if (!miss.previousOnly && miss.reason !== 'identical' && miss.reason !== 'unstable')
+          forgetScreen(db, row.project_id, scopeHash, miss.screen);
+    noteMisses(first.missed);
     let chosen = first;
     const batches = [first];
     const fallbackSource = plan.routeSource;
     const failed: string[] = [];
     const proposals = [...(declared ?? [])];
     const reason = first.rejected ?? (first.unchanged ? 'identical' : undefined);
-    if (declared) plan.routeSource = 'agent_proposal';
-    if (reason) {
+    if (declared) plan.routeSource = plan.replayMethod ?? 'agent_proposal';
+    const guided = approval(db, row.project_id)?.guided_screens === 1;
+    const external =
+      reason &&
+      declared &&
+      db
+        .prepare(
+          "SELECT 1 FROM runs WHERE id=? AND json_extract(snapshot_json,'$.main.externalAgentId') IS NOT NULL",
+        )
+        .get(runId);
+    if (reason && !row.route_override && (guided || external || plan.replayMethod)) {
+      let unresolved = first.missed;
+      if (!declared) intended = first.missed.map(({ screen }) => screen);
+      if (
+        guided &&
+        this.screenRetry?.guide &&
+        (first.rejectedHead || first.unchanged) &&
+        reason !== 'unstable' &&
+        canRetryScreens(db, runId)
+      ) {
+        const controller = new AbortController();
+        this.search = controller;
+        const result = await findScreens({
+          db,
+          runId,
+          sessionId,
+          now: this.now,
+          timers: this.timers,
+          signal,
+          controller,
+          authorize: live,
+          previous: declared ?? [],
+          targets: first.missed,
+          choose: this.screenRetry.guide,
+          visit: async (page, search) => (await captureBatch([page], search)).observation,
+        }).finally(() => {
+          delete this.search;
+        });
+        live();
+        unresolved = result.missed;
+        noteMisses(result.missed);
+        const revised = compatibleScreens(plan, [...result.found.keys()]);
+        if (revised) {
+          proposals.push(...revised);
+          const replay = await captureBatch(revised, 'replay');
+          for (const screen of revised) {
+            const reached = result.found.get(screen)!;
+            const miss = replay.missed.find((entry) => entry.screen === screen);
+            const stopped = miss
+              ? { ...miss, bytes: miss.bytes?.length ? miss.bytes : reached.bytes }
+              : replay.failure || !replay.images.has(end)
+                ? { ...reached, screen }
+                : undefined;
+            replace(reached.screen, screen);
+            if (stopped) {
+              unresolved.push(stopped);
+              misses.set(screen, stopped);
+              if (!replay.images.has(end)) misses.set(reached.screen, stopped);
+            }
+          }
+          if (!replay.unchanged && !replay.failure && replay.images.has(end)) {
+            chosen = replay;
+            plan.routeSource = 'agent_retry';
+            delete plan.screenFailure;
+          }
+        }
+      }
+      if (first.unchanged) batches.length = 0;
+      const miss = unresolved.find((m) => m.bytes?.length) ?? unresolved[0];
+      if (miss) {
+        plan.screenFailure = miss.reason;
+        plan.failedRoute = miss.screen.route;
+        plan.needsRoutePrompt = true;
+        if (chosen.unchanged || !chosen.images.has(end)) {
+          await recordMissed([]);
+          unselected(plan, [], proposals, failed);
+          savePlan();
+          this.finish(row, 'skipped', null, null);
+          return;
+        }
+      }
+    } else if (reason) {
       failed.push(...first.failedRoutes);
       let retry: ScreenProposal[] | undefined;
       if (
@@ -1049,6 +1424,7 @@ export class AutomaticCapture {
           sessionId,
           runId,
           previous: declared ?? [],
+          targets: declared ? first.missed.map(({ screen }) => screen) : [],
           reason,
           signal,
           authorize: live,
@@ -1060,6 +1436,12 @@ export class AutomaticCapture {
         proposals.push(...revised);
         const next = await captureBatch(revised);
         batches.push(next);
+        noteMisses(next.missed);
+        for (const [i, { screen }] of first.missed.entries()) {
+          const answer = retry?.[i];
+          const taken = answer && revised.find((item) => sameState(item, answer));
+          if (declared && taken) replace(screen, taken);
+        }
         if (!next.rejected && !next.unchanged && !next.failure) {
           chosen = next;
           plan.routeSource = 'agent_retry';
@@ -1076,6 +1458,7 @@ export class AutomaticCapture {
             plan.needsRoutePrompt = true;
             delete plan.screens;
             plan.routeSource = fallbackSource;
+            await recordMissed([]);
             unselected(plan, [], proposals, failed);
             savePlan();
             this.finish(row, 'skipped', null, null);
@@ -1108,9 +1491,13 @@ export class AutomaticCapture {
         if (conditions.recipes.includes(recipe)) continue;
         for (const [tree, frames] of images) frames.push(batch.images.get(tree)![i]!);
         conditions.recipes.push(recipe);
-        groups.push({ ...variant, source: batch === first ? 'agent_proposal' : 'agent_retry' });
+        groups.push({
+          ...variant,
+          source: batch === first ? (plan.replayMethod ?? 'agent_proposal') : 'agent_retry',
+        });
       }
     }
+    await recordMissed(images.has(end) ? groups : []);
     const observed = images.has(end)
       ? groups.map(({ screen }) => screen?.route ?? scenario.route)
       : [];
@@ -1131,7 +1518,8 @@ export class AutomaticCapture {
       end,
       images,
       publish,
-      (unchanged) => {
+      (unchanged, confirmed) => {
+        if (!failure && images.has(end)) rememberCapture(db, row, plan, confirmed);
         if (unchanged && plan.routeSource === 'home_fallback') {
           plan.needsRoutePrompt = true;
           savePlan();

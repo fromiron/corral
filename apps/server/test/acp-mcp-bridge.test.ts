@@ -87,10 +87,14 @@ const agentProgram = String.raw`
       if (screenEdit && names.includes('show_screens')) {
         const submit = (screens) => rpc('tools/call', { name: 'show_screens', arguments: { screens } });
         const screen = {route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt', 'unknown.txt']};
+        const declined = await rpc('tools/call', { name: 'show_screens',
+          arguments: { noVisibleChange: 'Only a text file changed.' } });
         await submit([{ ...screen, route: '/older' }]);
         const latest = await submit([screen, {...screen, route: '/second', files: ['unknown.txt']}]);
         const refused = await submit([{...screen, route: '//outside.invalid'}]);
-        return JSON.stringify({ guidance: prompt.includes('show_screens'),
+        return JSON.stringify({
+          guidance: prompt.includes('show_screens') && prompt.includes('noVisibleChange'),
+          declined: !!declined.result && !declined.result.isError,
           accepted: !!latest.result && !latest.result.isError, refused: !!refused.result?.isError });
       }
       return JSON.stringify({ opened, names, selectedResult, siblingBlocked, claimAccepted: !!report.result && !report.result.isError, delegationBlocked });
@@ -392,7 +396,12 @@ it('bridges optional ACP screen proposals and reads only the last successful pri
   const { runId, final, answer } = await current.run(false);
   expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
   expect(final.screenReportOffered).toBe(true);
-  expect(JSON.parse(answer ?? '{}')).toEqual({ guidance: true, accepted: true, refused: true });
+  expect(JSON.parse(answer ?? '{}')).toEqual({
+    guidance: true,
+    declined: true,
+    accepted: true,
+    refused: true,
+  });
   vi.stubEnv('CORRAL_SCREEN_PROPOSALS', '0');
   await current.restart();
   const disabled = await current.run(false);

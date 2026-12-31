@@ -9,10 +9,12 @@ import type { ScreenObservation, Stability } from './browser.ts';
 import { screenPath } from './capture-options.ts';
 import { CaptureFailure } from './pair-capture.ts';
 import { matchesRoute } from './route-discovery.ts';
+import type { MissedScreen } from './screen-search.ts';
 import { checkedFrames, type Frame } from './visual-snapshots.ts';
 
 const screenKey = ({ route, actions, ready }: ScreenProposal) =>
   canonicalJson({ route, actions: actions ?? [], ready: ready ?? null });
+export const sameState = (a: ScreenProposal, b: ScreenProposal) => screenKey(a) === screenKey(b);
 export function sameProposals(a: ScreenProposal[] | undefined, b: ScreenProposal[]) {
   return a?.length === b.length && a.every((screen, i) => screenKey(screen) === screenKey(b[i]!));
 }
@@ -24,6 +26,50 @@ export function compatibleScreens(plan: Plan, proposals: ScreenProposal[]) {
     unique.set(screenKey(screen), screen);
   }
   return unique.size ? [...unique.values()] : undefined;
+}
+
+type Missed = NonNullable<Plan['missedScreens']>[number];
+type Captured = { screen?: ScreenProposal | undefined; ordinal: number };
+
+export function screenState({ route, actions, ready, focus }: ScreenProposal) {
+  return { route, ...(actions?.length ? { actions } : {}), ...(ready ? { ready } : {}), focus };
+}
+
+export function recovers(intended: ScreenProposal, replacement: ScreenProposal) {
+  if (intended.actions?.length && !replacement.actions?.length) return false;
+  return (
+    !intended.files.length ||
+    !replacement.files.length ||
+    intended.files.some((file) => replacement.files.includes(file))
+  );
+}
+
+export function missedStates(
+  intended: ScreenProposal[],
+  misses: ReadonlyMap<ScreenProposal, MissedScreen>,
+  replacements: ReadonlyMap<ScreenProposal, ScreenProposal>,
+  captured: Captured[],
+  viewports: readonly string[],
+) {
+  const reached = (screen: ScreenProposal | undefined) =>
+    screen && misses.get(screen)?.reason !== 'identical'
+      ? captured.filter((item) => item.screen === screen).map(({ ordinal }) => ordinal)
+      : [];
+  return intended.flatMap((screen) => {
+    const replacement = replacements.get(screen);
+    const done = new Set([...reached(screen), ...reached(replacement)]);
+    const open = viewports.filter((_, ordinal) => !done.has(ordinal));
+    if (!open.length) return [];
+    const miss = (replacement && misses.get(replacement)) ?? misses.get(screen);
+    const entry: Missed = {
+      ...screenState(screen),
+      files: screen.files.slice(0, 8),
+      ...(miss ? { reason: miss.reason } : {}),
+      ...(done.size ? { viewports: [...new Set(open)] } : {}),
+      ...(miss?.previousOnly ? { previousOnly: true } : {}),
+    };
+    return [{ entry, bytes: miss?.bytes }];
+  });
 }
 
 export function unselected(
@@ -38,7 +84,10 @@ export function unselected(
       ? '/index.html'
       : screenPath(route).replace(/\/$/, '') || '/';
   const paths = observed.map(pathFor);
-  const missing = new Set(failed.filter((route) => !paths.includes(pathFor(route))));
+  const reported = new Set(plan.missedScreens?.map(({ route }) => pathFor(route)));
+  const missing = new Set(
+    failed.filter((route) => !paths.includes(pathFor(route)) && !reported.has(pathFor(route))),
+  );
   const literalRoutes = new Set(
     plan.inventory?.flatMap(({ route }) => (route ? [pathFor(route)] : [])),
   );
@@ -47,7 +96,7 @@ export function unselected(
   for (const { name, file, route, pattern } of plan.inventory ?? []) {
     if (
       route
-        ? paths.includes(pathFor(route))
+        ? paths.includes(pathFor(route)) || reported.has(pathFor(route))
         : pattern && dynamicPaths.some((path) => matchesRoute([new RegExp(pattern)], path, false))
     )
       continue;
@@ -57,8 +106,6 @@ export function unselected(
       ...(claimed.has(file) ? { claimed: true } : {}),
     });
   }
-  for (const name of missing)
-    if (!details.some((item) => item.name === name)) details.push({ name, reason: 'failed' });
   plan.unselectedDetails = details.slice(0, 256);
   plan.unselectedScreens = details.slice(0, 32).map((item) => item.name);
 }

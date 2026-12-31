@@ -39,11 +39,12 @@ const changed = new RegExp(
   String.raw`\b(?:${changedEnglish.source}|removed|deleted|now [a-z]+)\b|${changedKorean.source}|(?:삭제|제거)(?:했|됐|되었)|없앴`,
   'iu',
 );
+const changedInBrief = new RegExp(`${changed.source}|올렸|내렸`, 'iu');
 
-function concreteChange(sentence: string) {
-  if (!/\s/u.test(sentence) || !changed.test(sentence)) return false;
+function concreteChange(sentence: string, verb = changedInBrief) {
+  if (!/\s/u.test(sentence) || !verb.test(sentence)) return false;
   const subject = sentence
-    .replace(changed, '')
+    .replace(verb, '')
     .replace(/\b(?:I|we|it|that|this|all|everything|the|issue|problem|as requested)\b/giu, '')
     .replace(/(?:요청|말씀)(?:하신|한)?\s*대로|모두|전부|습니다|어요/gu, '');
   return /[\p{L}\p{N}]{2}/u.test(subject);
@@ -150,7 +151,8 @@ export function editPreview(text: string, surface: 'chat' | 'brief' = 'chat') {
   let count = 0;
   const sentences = new Intl.Segmenter(undefined, { granularity: 'sentence' });
   for (const { segment } of sentences.segment(first)) {
-    if (!count && !concreteChange(segment.trim())) return null;
+    if (!count && !concreteChange(segment.trim(), surface === 'brief' ? changedInBrief : changed))
+      return null;
     if (excerpt.length + segment.trimEnd().length > 260) break;
     excerpt += segment;
     count++;

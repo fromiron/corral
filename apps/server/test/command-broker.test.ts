@@ -85,6 +85,11 @@ describe('primary working copy command broker', () => {
     );
     const plan = await service.planCommand(input, live());
     expect((await service.runCommand(input, plan, plan.fingerprint, live())).exitCode).toBe(0);
+    expect(service.commandEdited(plan.operationId)).toBe(true);
+    const look = { ...input, effectId: 'effect_look', request: { command: 'git status' } };
+    const looked = await service.planCommand(look, live());
+    await service.runCommand(look, looked, looked.fingerprint, live());
+    expect(service.commandEdited(looked.operationId)).toBe(false);
     const read = async () =>
       (await service.changes('session_1', { kind: 'session' }, () => false)).files.find(
         (f) => f.path === 'a.txt',

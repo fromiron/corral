@@ -1,4 +1,4 @@
-import type { ScreenProposal } from '@corral/contracts';
+import type { CaptureLaunch, ProofBriefAutoCapture, ScreenProposal } from '@corral/contracts';
 import { validatedScreenReport } from '@corral/core';
 import { type Db, SqliteEvidenceStore } from '@corral/storage-sqlite';
 import { parseJson } from '../proof-brief/fences.ts';
@@ -6,10 +6,12 @@ import { parseJson } from '../proof-brief/fences.ts';
 export function readScreenReport(
   db: Db,
   runId: string,
-  changed: ReadonlySet<string>,
+  changed?: ReadonlySet<string>,
 ): {
-  status: 'present' | 'missing' | 'unavailable' | 'not_offered';
+  status: NonNullable<ProofBriefAutoCapture['screenReport']>;
   screens: ScreenProposal[];
+  noVisibleChange?: string;
+  launch?: CaptureLaunch;
 } {
   const run = db
     .prepare<[string], { offered: number | null; toolCallId: string | null }>(
@@ -26,11 +28,18 @@ export function readScreenReport(
   const stored = new SqliteEvidenceStore(db).toolArgs(runId, run.toolCallId);
   const report = stored && !stored.truncated && validatedScreenReport(parseJson(stored.json));
   if (!report) return { status: 'unavailable', screens: [] };
+  if (!report.screens)
+    return {
+      status: 'no_visible_change',
+      screens: [],
+      noVisibleChange: report.noVisibleChange,
+    };
   return {
     status: 'present',
+    ...(report.launch ? { launch: report.launch } : {}),
     screens: report.screens.map((screen) => ({
       ...screen,
-      files: screen.files.filter((path) => changed.has(path)),
+      files: screen.files.filter((path) => !changed || changed.has(path)),
     })),
   };
 }

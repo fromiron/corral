@@ -39,7 +39,7 @@ import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
-import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
+import { AutoCaptureNotice, SecondaryScreens, UncapturedScreens } from './AutoCapture.tsx';
 import { noChecks, noCriteria } from './BriefEvidence.tsx';
 import { BriefFacts } from './BriefFacts.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
@@ -285,6 +285,9 @@ export function ProofBrief({
         captureNotice={
           <AutoCaptureNotice brief={brief} screens={focus.screens} projectId={captureProjectId} />
         }
+        uncaptured={
+          <UncapturedScreens brief={brief} screens={focus.screens} projectId={captureProjectId} />
+        }
         guide={guide}
       />
       {focus.primary !== 'visual' ? (
@@ -515,9 +518,6 @@ export function ProofBriefPanel({
           }
           setupAction={reading.setupAction}
         />
-        {!desk && !readOnly ? (
-          <p className="m-0 text-caption text-muted-foreground">{t('decideInChanges')}</p>
-        ) : null}
         {editable ? (
           <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
             <DecisionPanel

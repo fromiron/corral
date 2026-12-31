@@ -5,7 +5,7 @@ import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
-import { ScreenProposal } from './screens.ts';
+import { NoVisibleChange, ScreenProposal } from './screens.ts';
 import {
   CheckComparisonChange,
   CheckComparisonReason,
@@ -123,6 +123,7 @@ export const RouteDiscoverySourceSchema = z.enum([
   'component_import',
   'recent_capture',
   'saved_route',
+  'saved_method',
   'home_fallback',
   'configured',
 ]);
@@ -164,14 +165,19 @@ export const AutoCaptureChangeReasonSchema = z.enum([
   'command_changed',
   'cwd_changed',
   'install_changed',
+  'dependencies_changed',
   'project_folder_changed',
 ]);
 export type AutoCaptureChangeReason = z.infer<typeof AutoCaptureChangeReasonSchema>;
 export const AutoCaptureRecipeSummarySchema = z.strictObject({
-  source: ProofCaptureCandidate.shape.source.optional(),
+  source: z.union([ProofCaptureCandidate.shape.source, z.literal('suggested')]).optional(),
   command: ProofCaptureCandidate.shape.command,
   cwd: ProofCaptureCandidate.shape.cwd.unwrap(),
   installCommand: ProofCaptureCandidate.shape.command.nullish(),
+  installCwd: ProofCaptureCandidate.shape.cwd,
+  installMayRunCode: z.boolean().optional(),
+  installMayUseNetwork: z.boolean().optional(),
+  dependencyFiles: z.array(ResourcePath).max(256).optional(),
   preparation: ProofCaptureCandidate.shape.preparation.nullable(),
 });
 export type AutoCaptureRecipeSummary = z.infer<typeof AutoCaptureRecipeSummarySchema>;
@@ -189,6 +195,7 @@ export const AutoCaptureOfferSchema = z.strictObject({
   previousRecipe: AutoCaptureRecipeSummarySchema.optional(),
   screens: z.array(ScreenProposal).min(1).max(3).optional(),
   mayRetryScreens: z.boolean().optional(),
+  guidedScreens: z.boolean().optional(),
 });
 export type AutoCaptureOffer = z.infer<typeof AutoCaptureOfferSchema>;
 
@@ -209,6 +216,23 @@ const CaptureFailureStage = z.enum([
   'cleanup',
   'other',
 ]);
+const ScreenFailure = z.enum([
+  'missing',
+  'ambiguous',
+  'unsafe',
+  'action',
+  'ready',
+  'navigation',
+  'identical',
+  'incompatible',
+  'unstable',
+  'limit',
+  'timeout',
+  'stopped',
+  'unavailable',
+  'replay',
+]);
+const ScreenState = ScreenProposal.pick({ route: true, actions: true, ready: true, focus: true });
 export const ProofBriefAutoCaptureSchema = z
   .strictObject({
     state: AutoCaptureStateSchema,
@@ -223,6 +247,8 @@ export const ProofBriefAutoCaptureSchema = z
         'unsupported_manager_npm',
         'unsupported_manager_pnpm',
         'no_preview_candidate',
+        'unsupported_launch',
+        'template_source',
         'external_review',
         'independent_review',
         'direct_mode',
@@ -243,20 +269,41 @@ export const ProofBriefAutoCaptureSchema = z
     routeSource: RouteDiscoverySourceSchema.optional(),
     storybook: z.boolean().optional(),
     needsRoutePrompt: z.boolean().optional(),
-    screenReport: z.enum(['present', 'missing', 'unavailable', 'not_offered']).optional(),
+    screenReport: z
+      .enum(['present', 'no_visible_change', 'missing', 'unavailable', 'not_offered'])
+      .optional(),
+    noVisibleChange: NoVisibleChange.optional(),
+    uncapturedProposals: z
+      .strictObject({
+        runId: Identifier,
+        screens: z.array(ScreenState).min(1).max(3),
+      })
+      .optional(),
     screenRetried: z.boolean().optional(),
-    screenFailure: z
-      .enum([
-        'missing',
-        'ambiguous',
-        'unsafe',
-        'action',
-        'ready',
-        'navigation',
-        'identical',
-        'incompatible',
-        'unstable',
-      ])
+    guidedScreens: z.boolean().optional(),
+    guidanceNotice: z.boolean().optional(),
+    scopeHash: ContentHash.optional(),
+    screenCalls: z.int().min(0).max(6).optional(),
+    lastScreen: z
+      .strictObject({
+        captureId: Identifier,
+        route: CaptureSettings.shape.route,
+        width: Viewport.shape.width,
+        height: Viewport.shape.height,
+      })
+      .optional(),
+    screenFailure: ScreenFailure.optional(),
+    missedScreens: z
+      .array(
+        ScreenState.extend({
+          reason: ScreenFailure.optional(),
+          files: ScreenProposal.shape.files.max(8),
+          viewports: z.array(Viewport.shape.label).min(1).max(8).optional(),
+          previousOnly: z.literal(true).optional(),
+          reached: z.literal(true).optional(),
+        }),
+      )
+      .max(3)
       .optional(),
     unselectedDetails: z
       .array(
@@ -304,6 +351,7 @@ export const ProjectAutoCaptureStatusSchema = z.strictObject({
   revision: z.int().nonnegative(),
   scopeHash: ContentHash.nullish(),
   approvedRecipe: AutoCaptureRecipeSummarySchema.nullish(),
+  guidedScreens: z.boolean().optional(),
   changedReasons: z.array(AutoCaptureChangeReasonSchema).optional(),
   currentOffer: AutoCaptureOfferSchema.nullish(),
   updatedAt: z.iso.datetime().nullish(),
@@ -318,7 +366,18 @@ const AutoCaptureDecision = z.strictObject({
   candidateId: Identifier,
 });
 export const ProjectAutoCaptureDecisionRequestSchema = z.discriminatedUnion('action', [
-  AutoCaptureDecision.extend({ action: z.literal('approve') }),
+  AutoCaptureDecision.extend({
+    action: z.literal('approve'),
+    guidedScreens: z.boolean().optional(),
+  }),
+  AutoCaptureDecision.pick({
+    operationId: true,
+    expectedRevision: true,
+    expectedHash: true,
+  }).extend({
+    action: z.literal('guidance'),
+    guidedScreens: z.boolean(),
+  }),
   AutoCaptureDecision.partial({ expectedHash: true, sessionId: true, candidateId: true }).extend({
     action: z.enum(['decline', 'off']),
   }),
@@ -343,6 +402,13 @@ const Image = z.strictObject({
   height: z.int().positive(),
   provenance: ProofProvenance,
 });
+const ChangedRegion = z.strictObject({
+  x: z.int().nonnegative(),
+  y: z.int().nonnegative(),
+  width: z.int().positive(),
+  height: z.int().positive(),
+});
+export type ChangedRegion = z.infer<typeof ChangedRegion>;
 export const VisualCapturePair = z.strictObject({
   private: z.literal(true).optional(),
   baseTree: TreeHash,
@@ -355,6 +421,7 @@ export const VisualCapturePair = z.strictObject({
   base: Image,
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
+  changedRegions: z.array(ChangedRegion).min(1).max(3).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
   relatedScreen: z.literal(true).optional(),
   screen: ScreenProposal.optional(),

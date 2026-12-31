@@ -875,8 +875,9 @@ async function createCorralServer(
     },
   });
   resources.defer(() => previews.dispose());
+  const screenProposals = process.env.CORRAL_SCREEN_PROPOSALS !== '0';
   const previewTools = new PreviewToolsBroker(previews, {
-    proof: { db, clock },
+    proof: { db, clock, screenProposals },
     privateDirectory: join(privateProofRoot, 'previews'),
     sessionOfRun: (runId) => files.sessionOfRun(runId),
     directory: join(workspace.root, '.corral-state', 'previews'),
@@ -960,7 +961,6 @@ async function createCorralServer(
   );
   const recall = new SessionRecall(db, local?.engine, options.timers ?? systemTimers);
   evidence.start();
-  const screenProposals = process.env.CORRAL_SCREEN_PROPOSALS !== '0';
   const coordinator = new Coordinator({
     screenProposals,
     recall: recall.search.bind(recall),

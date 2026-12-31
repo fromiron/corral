@@ -18,6 +18,7 @@ import {
 } from '@corral/react/icons';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { BriefComparison, BriefVisual, briefFocus } from '../../../workbench/BriefComparison.tsx';
 import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
 import { CHECK_TONES, checkStanding, standingIcon } from '../../../workbench/briefStanding.ts';
@@ -29,7 +30,7 @@ import {
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
-import { AutoCaptureNotice } from './AutoCapture.tsx';
+import { AutoCaptureNotice, UncapturedScreens } from './AutoCapture.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
@@ -279,6 +280,7 @@ function BriefRows({
   const t = useTranslations('ReviewEvidence');
   const { anchor, brief } = selection;
   const change = useTranslations('BriefChange');
+  const capture = useCaptureText();
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
@@ -421,6 +423,13 @@ function BriefRows({
               projectId={reading.captureProjectId}
             />
           }
+          uncaptured={
+            <UncapturedScreens
+              brief={brief}
+              screens={focus.screens}
+              projectId={reading.captureProjectId}
+            />
+          }
           guide={guideBlock}
           fileLink={fileLink}
         />
@@ -443,7 +452,7 @@ function BriefRows({
               : undefined
           }
           icon={<ImageIcon />}
-          title={tb('visual.title')}
+          title={focus.screens.otherState ? capture('otherStates') : tb('visual.title')}
           result={
             staleCapture
               ? t('guideStale')

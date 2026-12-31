@@ -5,6 +5,7 @@ import {
   ResourcePath,
   type RouteDiscoverySource,
   RouteDiscoverySourceSchema,
+  type ScreenProposal,
   VisualScenarioConfig,
 } from '@corral/contracts';
 import { hasVisualChanges, redactCredentials, redactPortableText } from '@corral/core';
@@ -14,7 +15,8 @@ import type { AutoRun, Plan } from './auto-queue.ts';
 import { safeTreePath, treeSources } from './static-tree.ts';
 import { treeText } from './tree-file.ts';
 
-type RecentScreen = Pick<ProofCaptureCandidate, 'route' | 'readiness' | 'source' | 'command'> & {
+type RecentScreen = Pick<ProofCaptureCandidate, 'route' | 'readiness' | 'command'> & {
+  source: Plan['definition']['source'];
   cwd: string;
   serviceId: string;
   shellId?: string;
@@ -22,6 +24,8 @@ type RecentScreen = Pick<ProofCaptureCandidate, 'route' | 'readiness' | 'source'
 };
 export type RouteHistory = {
   navigated: string[];
+  proposed?: string[];
+  methods?: ScreenProposal[];
   remembered?: ReadonlyMap<string, string>;
   recent?: RecentScreen[];
   override?: string;

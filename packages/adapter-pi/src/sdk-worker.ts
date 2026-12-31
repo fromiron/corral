@@ -939,7 +939,13 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     ? (reply.reason ?? 'Corral write refused')
                     : 'Corral write refused',
                 );
-              if (name === 'edit') return EditTextResult.shape.result.parse(reply.result?.piResult);
+              const reminder = reply.result?.screenReminder;
+              const note =
+                typeof reminder === 'string' ? [{ type: 'text' as const, text: reminder }] : [];
+              if (name === 'edit') {
+                const edited = EditTextResult.shape.result.parse(reply.result?.piResult);
+                return { ...edited, content: [...edited.content, ...note] };
+              }
               const formatter = createWriteToolDefinition(cwd, {
                 operations: { mkdir: async () => {}, writeFile: async () => {} },
               });
@@ -949,7 +955,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 name,
                 arguments: args as JsonObject,
               });
-              return formatter.execute(piCallId, input, signal, update, ctx);
+              const written = await formatter.execute(piCallId, input, signal, update, ctx);
+              return { ...written, content: [...written.content, ...note] };
             },
           };
         }

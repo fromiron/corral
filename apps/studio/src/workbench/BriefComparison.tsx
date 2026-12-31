@@ -89,6 +89,11 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     : !brief.guideContext?.sinceRead
       ? (guide?.summary ?? answer)
       : undefined;
+  const run = presentation?.run;
+  const judgment =
+    run?.matches && !presentation?.provisional && run.runId === brief.autoCapture?.runId
+      ? brief.autoCapture.noVisibleChange
+      : undefined;
   const remaining = extraBlocks
     .filter((item) => item !== block)
     .map((item) =>
@@ -112,6 +117,7 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     block,
     heading,
     impact: description?.impact,
+    judgment,
     remaining,
     optionalGuide,
   };
@@ -284,6 +290,7 @@ export function BriefComparison({
   files,
   visual,
   captureNotice,
+  uncaptured,
   guide,
   fileLink,
   previous = false,
@@ -294,13 +301,14 @@ export function BriefComparison({
   files?: readonly FileChangeView[] | null | undefined;
   visual?: ReactNode;
   captureNotice?: ReactNode;
+  uncaptured?: ReactNode;
   guide?: ReactNode;
   fileLink?: BriefFileLink | undefined;
   previous?: boolean;
 }) {
   const t = useTranslations('BriefChange');
   const [all, setAll] = useState(false);
-  const { primary, supporting, heading, impact, block } = focus;
+  const { primary, supporting, heading, impact, judgment, block } = focus;
   const run = presentation?.run;
   const incomplete = run?.matches && ['cancelled', 'failed', 'interrupted'].includes(run.status);
   const combined = presentation?.combined && !presentation.provisional && !incomplete;
@@ -309,17 +317,26 @@ export function BriefComparison({
   const extra = supporting === 'text' ? examples.slice(1) : fileLink ? [] : examples;
   const count = files?.length ?? brief.guideContext?.totalFiles;
   const shown = all ? examples.length : 1;
+  const sampled = supporting === 'text' && count && count > shown;
   const file =
     supporting === 'text' && first ? files?.find((item) => item.path === first.path) : files?.[0];
   const hasChanges = brief.baseTree !== brief.headTree;
   if (
     !primary &&
     !heading &&
+    !judgment &&
     !incomplete &&
     !presentation?.provisional &&
     !(presentation && hasChanges)
-  )
-    return captureNotice ?? null;
+  ) {
+    if (!hasChanges && brief.autoCapture?.status === 'completed') return null;
+    return (
+      <>
+        {captureNotice}
+        {uncaptured}
+      </>
+    );
+  }
   const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
   const Icon = kind === 'agent' ? Bot : FileDiff;
   return (
@@ -329,7 +346,6 @@ export function BriefComparison({
       data-primary={primary ?? 'files'}
       className="@container/comparison flex min-w-0 flex-col gap-3"
     >
-      {captureNotice}
       {previous || incomplete || presentation?.provisional ? (
         <p className="m-0 flex items-start gap-1.5 text-caption text-warning">
           {previous ? (
@@ -350,6 +366,7 @@ export function BriefComparison({
       combined ||
       (run?.matches && !presentation?.provisional) ||
       heading ||
+      judgment ||
       (!primary && file) ? (
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
@@ -391,9 +408,6 @@ export function BriefComparison({
                 {t(kind)}
               </span>
             ) : null}
-            {supporting === 'text' && count && count > shown ? (
-              <span>{t('sample', { shown, count })}</span>
-            ) : null}
             {run?.matches && !presentation?.provisional ? (
               <Button
                 variant="ghost"
@@ -424,9 +438,36 @@ export function BriefComparison({
               {files && files.length > 1 ? ' ' + t('plusFiles', { count: files.length - 1 }) : null}
             </p>
           ) : null}
+          {judgment ? (
+            <p className="m-0 text-body wrap-anywhere">
+              {kind === 'agent' ? null : (
+                <>
+                  <Bot
+                    aria-hidden
+                    className="me-1 inline size-3.5 align-[-0.125em] text-muted-foreground"
+                  />
+                  <span className="text-muted-foreground">{t('agent')} · </span>
+                </>
+              )}
+              {t('noVisibleChange')} {judgment}
+            </p>
+          ) : null}
+          {impact && impact !== heading ? (
+            <dl className="m-0 mt-2 flex min-w-0 flex-col gap-1">
+              <dt className="text-caption text-muted-foreground" style={semibold}>
+                {t('impacts')}
+              </dt>
+              <dd className="m-0 text-body wrap-anywhere">{impact}</dd>
+            </dl>
+          ) : null}
         </div>
       ) : null}
-      {primary === 'visual' ? visual : null}
+      {primary === 'visual' ? (
+        <>
+          {visual}
+          {captureNotice}
+        </>
+      ) : null}
       {supporting === 'guide' ? (
         guide
       ) : block ? (
@@ -449,19 +490,17 @@ export function BriefComparison({
       ) : hasChanges && !heading && !primary ? (
         <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
       ) : null}
-      {impact && impact !== heading ? (
-        <dl className="m-0 flex min-w-0 flex-col gap-1">
-          <dt className="text-caption text-muted-foreground" style={semibold}>
-            {t('impacts')}
-          </dt>
-          <dd className="m-0 text-body wrap-anywhere">{impact}</dd>
-        </dl>
-      ) : null}
-      {extra.length ? (
+      {primary === 'visual' ? null : captureNotice}
+      {extra.length || sampled ? (
         <div className="flex flex-col items-start gap-2">
-          <Button variant="tertiary" aria-expanded={all} onClick={() => setAll(!all)}>
-            {t(supporting === 'text' ? 'additional' : 'excerpts', { count: extra.length })}
-          </Button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+            {extra.length ? (
+              <Button variant="tertiary" aria-expanded={all} onClick={() => setAll(!all)}>
+                {t(supporting === 'text' ? 'additional' : 'excerpts', { count: extra.length })}
+              </Button>
+            ) : null}
+            {sampled ? <span>{t('sample', { shown, count })}</span> : null}
+          </div>
           {all ? (
             <div className="grid w-full min-w-0 gap-3">
               {extra.map((item) => (
@@ -471,6 +510,7 @@ export function BriefComparison({
           ) : null}
         </div>
       ) : null}
+      {uncaptured}
     </section>
   );
 }

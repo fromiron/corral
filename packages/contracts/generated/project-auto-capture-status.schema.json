@@ -37,11 +37,19 @@
           "type": "object",
           "properties": {
             "source": {
-              "type": "string",
-              "enum": [
-                "registered",
-                "package",
-                "static"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "registered",
+                    "package",
+                    "static"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "const": "suggested"
+                }
               ]
             },
             "command": {
@@ -75,6 +83,36 @@
                 }
               ]
             },
+            "installCwd": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "."
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                }
+              ]
+            },
+            "installMayRunCode": {
+              "type": "boolean"
+            },
+            "installMayUseNetwork": {
+              "type": "boolean"
+            },
+            "dependencyFiles": {
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+              }
+            },
             "preparation": {
               "anyOf": [
                 {
@@ -101,6 +139,9 @@
         }
       ]
     },
+    "guidedScreens": {
+      "type": "boolean"
+    },
     "changedReasons": {
       "type": "array",
       "items": {
@@ -109,6 +150,7 @@
           "command_changed",
           "cwd_changed",
           "install_changed",
+          "dependencies_changed",
           "project_folder_changed"
         ]
       }
@@ -150,6 +192,7 @@
                 "component_import",
                 "recent_capture",
                 "saved_route",
+                "saved_method",
                 "home_fallback",
                 "configured"
               ]
@@ -168,11 +211,19 @@
               "type": "object",
               "properties": {
                 "source": {
-                  "type": "string",
-                  "enum": [
-                    "registered",
-                    "package",
-                    "static"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
                   ]
                 },
                 "command": {
@@ -205,6 +256,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
                 },
                 "preparation": {
                   "anyOf": [
@@ -240,6 +321,7 @@
                   "command_changed",
                   "cwd_changed",
                   "install_changed",
+                  "dependencies_changed",
                   "project_folder_changed"
                 ]
               }
@@ -248,11 +330,19 @@
               "type": "object",
               "properties": {
                 "source": {
-                  "type": "string",
-                  "enum": [
-                    "registered",
-                    "package",
-                    "static"
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
                   ]
                 },
                 "command": {
@@ -285,6 +375,36 @@
                       "type": "null"
                     }
                   ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
                 },
                 "preparation": {
                   "anyOf": [
@@ -320,7 +440,7 @@
                     "maxLength": 2048
                   },
                   "actions": {
-                    "maxItems": 5,
+                    "maxItems": 8,
                     "type": "array",
                     "items": {
                       "anyOf": [
@@ -336,23 +456,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -379,23 +483,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -424,23 +512,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -497,23 +569,7 @@
                         "properties": {
                           "role": {
                             "type": "string",
-                            "enum": [
-                              "button",
-                              "link",
-                              "checkbox",
-                              "radio",
-                              "tab",
-                              "textbox",
-                              "searchbox",
-                              "combobox",
-                              "option",
-                              "menuitem",
-                              "switch",
-                              "spinbutton",
-                              "slider",
-                              "dialog",
-                              "heading"
-                            ]
+                            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                           },
                           "name": {
                             "type": "string",
@@ -559,6 +615,9 @@
               }
             },
             "mayRetryScreens": {
+              "type": "boolean"
+            },
+            "guidedScreens": {
               "type": "boolean"
             }
           },
