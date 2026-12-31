@@ -244,9 +244,6 @@ it('records an offered screen proposal privately without accepting its accompany
   };
   const { transport } = liveRuntime(
     [
-      fauxAssistantMessage([fauxToolCall('load_tools', { names: ['show_screens'] })], {
-        stopReason: 'toolUse',
-      }),
       fauxAssistantMessage(
         [
           { type: 'text', text: 'Interim answer' },
@@ -267,7 +264,7 @@ it('records an offered screen proposal privately without accepting its accompany
       events
         .filter((e) => e.type === 'model.request_prepared')
         .map((e) => !!e.payload.screenReportOffered),
-    ).toEqual([false, true, true]);
+    ).toEqual([true, true]);
     expect(final.screenReportOffered).toBe(true);
     expect(Object.values(final.toolCalls)).toContainEqual(
       expect.objectContaining({
