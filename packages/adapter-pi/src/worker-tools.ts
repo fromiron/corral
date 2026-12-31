@@ -506,7 +506,7 @@ export function promptSections(start: PromptStart): PromptSection[] {
   if (start.tools.includes('spawn_subagents'))
     tools.push(
       start.tools.includes('await_tasks')
-        ? 'For up to two independent read-only investigations, use spawn_subagents. Use mode="wait" when you can wait immediately. Otherwise keep working, then collect results with await_tasks.'
+        ? 'For up to two independent read-only investigations, use spawn_subagents. Use mode="wait" when you can wait immediately. Otherwise keep working, then call await_tasks with pendingTaskIds from Corral state.'
         : 'Only serial read-only investigations with spawn_subagents mode="items" are available.',
     );
   if (start.tools.includes('ask'))

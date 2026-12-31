@@ -8478,6 +8478,7 @@ export class Coordinator {
         criteria: read(input.criteriaVersionId),
         plans,
         interactions,
+        ...(delegations.pending.size ? { pendingTaskIds: [...delegations.pending] } : {}),
         ...(delegations.collected.size
           ? { delegatedTasks: this.childResults(run, [...delegations.collected]) }
           : {}),
@@ -11466,7 +11467,11 @@ export class Coordinator {
         const id = this.latestTaskExecution(run, taskId);
         const execution = id && run.projection.executions[id];
         if (!execution || !run.interruptions.delete(execution.executionId)) continue;
-        const child = { taskId, executionId: execution.executionId, attemptNo: execution.attemptNo };
+        const child = {
+          taskId,
+          executionId: execution.executionId,
+          attemptNo: execution.attemptNo,
+        };
         stopped.push(child);
         if (delegation.collected.has(taskId)) delegation.stopped.push(child);
       }

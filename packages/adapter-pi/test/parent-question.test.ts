@@ -119,6 +119,7 @@ function currentState({ messages }: TranscriptContext) {
   if (state?.role !== 'user' || typeof state.content !== 'string')
     throw new Error('Missing Coordinator state');
   return JSON.parse(state.content.slice(state.content.indexOf('\n') + 1)) as {
+    pendingTaskIds?: string[];
     delegatedTasks?: { taskId: string; status: string; artifactVersionIds: string[] }[];
     questions: { questionId: string; status: string }[];
   };
@@ -360,12 +361,16 @@ it.each([
   { sdk: true, mode: 'wait' },
   { sdk: false, mode: 'parallel' },
   { sdk: true, mode: 'parallel' },
+  { sdk: false, mode: 'pending' },
+  { sdk: true, mode: 'pending' },
 ])(
-  'collected versions survive a summary without IDs (SDK=$sdk, mode=$mode)',
+  'delegation references survive a summary without IDs (SDK=$sdk, mode=$mode)',
   async ({ sdk, mode }) => {
-    let stage: 'delegate' | 'summary' | 'retry' = 'delegate';
+    let stage: 'delegate' | 'summary' | 'retry' | 'collected' = 'delegate';
     let submitted: ReturnType<typeof currentState>['delegatedTasks'];
-    let retained: typeof submitted;
+    let pending: string[] | undefined;
+    let retry: ReturnType<typeof currentState> | undefined;
+    let collected: typeof retry;
     const { transport, runId } = await investigation(
       sdk,
       (context) => {
@@ -374,7 +379,13 @@ it.each([
           return fauxAssistantMessage('The independent check is complete. Review its evidence.');
         }
         if (stage === 'retry') {
-          retained = currentState(context).delegatedTasks;
+          retry = currentState(context);
+          stage = 'collected';
+          if (retry.pendingTaskIds) return tool('await_tasks', { taskIds: retry.pendingTaskIds });
+          return fauxAssistantMessage('Checked.');
+        }
+        if (stage === 'collected') {
+          collected = currentState(context);
           return fauxAssistantMessage('Checked.');
         }
         if (JSON.stringify(context.messages).includes('Another agent delegated a task'))
@@ -394,7 +405,9 @@ it.each([
         if (latest.role !== 'toolResult' || latest.content[0]?.type !== 'text')
           throw new Error('Missing tool result');
         const result = JSON.parse(latest.content[0].text);
-        if (!result.tasks) return tool('await_tasks', { taskIds: result.taskIds });
+        if (!result.tasks && mode !== 'pending')
+          return tool('await_tasks', { taskIds: result.taskIds });
+        pending = result.taskIds;
         submitted = result.tasks;
         stage = 'summary';
         return {
@@ -415,10 +428,21 @@ it.each([
     );
     expect(final.status).toBe('succeeded');
     expect(Object.values(final.compactions ?? {}).map((c) => c.phase)).toEqual(['completed']);
+    if (mode === 'pending') {
+      expect(pending).toHaveLength(1);
+      expect(retry?.pendingTaskIds).toEqual(pending);
+      expect(retry?.delegatedTasks).toBeUndefined();
+      expect(collected?.pendingTaskIds).toBeUndefined();
+      expect(collected?.delegatedTasks).toEqual([
+        { taskId: pending?.[0], status: 'completed', artifactVersionIds: [expect.any(String)] },
+      ]);
+      return;
+    }
     expect(submitted).toEqual([
       { taskId: expect.any(String), status: 'completed', artifactVersionIds: [expect.any(String)] },
     ]);
-    expect(retained).toEqual(submitted);
+    expect(retry?.pendingTaskIds).toBeUndefined();
+    expect(retry?.delegatedTasks).toEqual(submitted);
   },
 );
 
