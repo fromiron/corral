@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {
   mkdir,
   mkdtemp,
@@ -9,18 +10,19 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
+import { ProofOrigin, VerificationReport, type VisualScenarioConfig } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 import { expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import { checksCompare, criteriaMatrix, resolveProvenance } from '../src/proof-brief/assemble.ts';
-import { selectProofBrowser } from '../src/proof-brief/browser.ts';
+import { browserCapture, type Stability, selectProofBrowser } from '../src/proof-brief/browser.ts';
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
-import { CaptureFailure, capturePair } from '../src/proof-brief/pair-capture.ts';
+import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
 import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
+import { systemTimers } from '../src/runtime.ts';
 
 const base = 'a'.repeat(40),
   head = 'b'.repeat(40);
@@ -678,6 +680,162 @@ it('rolls back cancelled snapshots, pins the baseline, and unlinks the oldest gr
     await folder.remove();
   }
 });
+
+const clock = { fixedTime: '2026-05-01T12:34:56.000Z', timezone: 'Asia/Tokyo', locale: 'ko-KR' };
+
+it('keeps saved proof origins exact while allowing the secure-context fixture', () => {
+  for (const origin of ['http://proof.test', 'http://proof.localhost'])
+    expect(ProofOrigin.parse(origin)).toBe(origin);
+  for (const origin of ['http://proof.localhost:5432', 'http://proof.localhost.example'])
+    expect(ProofOrigin.safeParse(origin).success).toBe(false);
+});
+
+it('sends the anonymous origin and wait policy to the desktop capture channel', async () => {
+  await using root = await mkdtempDisposable(join(tmpdir(), 'brief-origin-'));
+  await gitText(root.path, ['init', '-q']);
+  const tree = await gitText(root.path, ['write-tree']);
+  const identity = { kind: 'electron-chromium' as const, version: 'test' };
+  for (const wait of [{ longWait: true }, { shortWait: true }]) {
+    const messages: object[] = [];
+    const desktop = createDesktopProofCaptureChannel((message) => {
+      messages.push(message);
+      desktop.receive({
+        type: 'proof-capture-reply',
+        requestId: (message as { requestId: string }).requestId,
+        ok: true,
+        result: {
+          browserKind: identity.kind,
+          browserVersion: identity.version,
+          cleanupConfirmed: true,
+          images: [{ stability: 'stable', pngBase64: 'AA==' }],
+        },
+      });
+    });
+    await browserCapture(
+      { id: 'serve', command: 'static-tree' },
+      { desktop, identity },
+      systemTimers,
+      () => {},
+      undefined,
+      undefined,
+      undefined,
+      { clock, stability: [], launched() {}, ...wait },
+    )({
+      staticTree: true,
+      directory: root.path,
+      home: root.path,
+      tree,
+      port: 0,
+      blockedExternalRequests: [],
+      side: 'head',
+      scenario,
+    });
+    expect(messages).toMatchObject([
+      {
+        type: 'proof-capture-run',
+        capture: {
+          ...wait,
+          stabilize: true,
+          allowedOrigin: 'http://proof.localhost',
+          url: 'http://proof.localhost/',
+        },
+      },
+    ]);
+  }
+});
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
+  { route: '/late-data', longWait: false },
+  { route: '/long-poll', longWait: false },
+  { route: '/timer-after-load', longWait: true },
+  { route: '/abort', longWait: false },
+])(
+  'settles or cancels $route in Chrome with an open event stream',
+  async ({ route, longWait }) => {
+    assert(process.env.CORRAL_BROWSER_EXECUTABLE);
+    await using root = await mkdtempDisposable(join(tmpdir(), 'brief-settle-'));
+    await gitText(root.path, ['init', '-q']);
+    await writeFile(
+      join(root.path, 'app.mjs'),
+      `import {createServer} from 'node:http';
+      createServer((req, res) => {
+        if (req.url === '/events') {
+          res.writeHead(200, {'content-type': 'text/event-stream'});
+          return res.write('data: ready\\n\\n');
+        }
+        if (req.url === '/data') return setTimeout(() => res.end('ok'), 800);
+        if (req.url === '/poll') return;
+        if (req.url === '/slow.png') return setTimeout(() => res.writeHead(404).end(), 1600);
+        res.writeHead(200, {'content-type':'text/html'}).end(\`
+          <body style="background:black">Ready<script>
+          const stream = new EventSource('/events');
+          const fixed = Date.now();
+          const reveal = () => {
+            if (location.origin === 'http://proof.localhost' && crypto.randomUUID() &&
+                stream.readyState === 1 && Date.now() === fixed)
+              document.body.style.background = 'red';
+          };
+          if (location.pathname === '/long-poll') {
+            fetch('/poll');
+            stream.onmessage = reveal;
+          } else if (location.pathname === '/timer-after-load') {
+            const image = new Image();
+            image.src = '/slow.png';
+            addEventListener('load', () => setTimeout(reveal, 3000));
+          } else {
+            setTimeout(async () => {
+              await fetch('/data');
+              document.body.style.background = 'blue';
+              setTimeout(reveal, 800);
+            }, 700);
+          }
+          </script>\`);
+      }).listen(Number(process.env.PORT), process.env.HOST);`,
+    );
+    await gitText(root.path, ['add', 'app.mjs']);
+    const tree = await gitText(root.path, ['write-tree']);
+    const stability: Stability[] = [];
+    const controller = new AbortController();
+    const capture = captureTree(
+      {
+        signal: controller.signal,
+        sourceDirectory: root.path,
+        copyRoot: join(root.path, 'copies'),
+        now: () => source.recordedAt,
+        current: async () => true,
+        capture: browserCapture(
+          { id: 'serve', command: 'node app.mjs' },
+          process.env.CORRAL_BROWSER_EXECUTABLE,
+          systemTimers,
+          () => {},
+          controller.signal,
+          undefined,
+          undefined,
+          {
+            clock,
+            stability,
+            longWait,
+            launched() {
+              if (route === '/abort') setTimeout(() => controller.abort(), 500).unref();
+            },
+          },
+        ),
+      },
+      { ...scenario, route, readiness: { kind: 'selector', value: 'body', timeoutMs: 5000 } },
+      tree,
+    );
+    if (route === '/abort') {
+      await expect(capture).rejects.toMatchObject({ reason: 'not_run' });
+      expect(stability).toEqual([]);
+      return;
+    }
+    const [frame] = await capture;
+    assert(frame);
+    expect(PNG.sync.read(frame).data.subarray(0, 3)).toEqual(Buffer.from([255, 0, 0]));
+    expect(stability).toEqual(['stable']);
+  },
+  20_000,
+);
 
 it('waits for desktop proof teardown on abort and fails closed on disconnect or timeout', async () => {
   const messages: { type?: string; requestId?: string }[] = [];

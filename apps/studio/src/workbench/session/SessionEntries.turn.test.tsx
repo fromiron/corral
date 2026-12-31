@@ -979,6 +979,29 @@ it('offers a screen comparison hint only when captures match the answer’s tree
   expect(f.button('브리프 보기 · 화면 비교')).toBeDefined();
   expect(f.button('변경 파일 2')).toBeDefined();
   expect(f.button('실행 기록')).toBeDefined();
+  const earlier = capture('c'.repeat(40));
+  const reusedFrom = { runId: 'run_1', runNumber: 1, forTree: head.provenance.tree };
+  fixture.result = {
+    ...bundle,
+    captures: bundle.captures.map((pair) => ({
+      ...pair,
+      head: earlier,
+      headTree: earlier.provenance.tree,
+      provenance: earlier.provenance,
+      reusedFrom,
+    })),
+  };
+  await f.render();
+  expect(f.button('브리프 보기 · 화면 비교')).toBeDefined();
+  fixture.result = {
+    ...bundle,
+    captures: bundle.captures.map((pair) => ({
+      ...pair,
+      reusedFrom: { ...reusedFrom, forTree: earlier.provenance.tree },
+    })),
+  };
+  await f.render();
+  expect(f.button('브리프 보기 · 화면 비교')).toBeUndefined();
   fixture.result = {
     ...bundle,
     captures: bundle.captures.map((pair) => ({

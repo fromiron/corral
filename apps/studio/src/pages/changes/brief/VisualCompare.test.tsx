@@ -93,6 +93,7 @@ it('moves the curtain by 1% per arrow, 10% with Shift, and to either end with Ho
       imageUrl={imageUrl}
     />,
   );
+  await click(tab('Curtain'));
   const input = slider(container);
   const before = () =>
     container.querySelector<HTMLImageElement>('[data-testid="curtain"] img[data-split]');
@@ -121,6 +122,7 @@ it('names each image by side, tree, size and theme', async () => {
       imageUrl={imageUrl}
     />,
   );
+  await click(tab('Curtain'));
   const images = [...container.querySelectorAll<HTMLImageElement>('[data-testid="curtain"] img')];
   expect(images.map((image) => [image.getAttribute('src'), image.alt])).toEqual([
     ['/captures/capture_head.png', `After ${HEAD.slice(0, 7)}, 1,280×800, Light`],
@@ -149,20 +151,22 @@ it('states the changed share of pixels in words on Pixel diff', async () => {
   }
 });
 
-it('shows base and head next to each other on Side by side', async () => {
+it('shows both images by default and lets the reviewer switch to the curtain', async () => {
   const { container } = await render(
     <VisualCompare
       block={visualBlock({ pairs: [pair()], provenance: observed() })}
       imageUrl={imageUrl}
     />,
   );
-  await click(tab('Side by side'));
+  expect(tab('Side by side')?.getAttribute('aria-selected')).toBe('true');
   const side = container.querySelector('[data-testid="side-by-side"]');
   expect([...(side?.querySelectorAll('figcaption') ?? [])].map(textOf)).toEqual([
     `Before · ${BASE.slice(0, 7)}`,
     `After · ${HEAD.slice(0, 7)}`,
   ]);
   expect(side?.className).toContain('@min-[36rem]/block:grid-cols-2');
+  await click(tab('Curtain'));
+  expect(slider(container).closest('[hidden]')).toBeNull();
 });
 
 it('offers only the captured viewport and theme combinations', async () => {
@@ -265,7 +269,10 @@ it('separates anonymous and signed-in versions of the same scenario, viewport an
       [...document.querySelectorAll('[role="option"]')].find((item) => textOf(item) === name),
     );
   };
-  const image = () => container.querySelector('[data-testid="curtain"] img')?.getAttribute('src');
+  const image = () =>
+    container
+      .querySelector('[data-testid="side-by-side"] figure:last-child img')
+      ?.getAttribute('src');
   expect(image()).toBe('/captures/capture_head.png');
   expect(textOf(container)).not.toContain('Excluded from public exports');
   await choose('Home page · Signed in');
@@ -380,6 +387,7 @@ it('zooms around the visible center and resets the pan when fitted', async () =>
       imageUrl={imageUrl}
     />,
   );
+  await click(tab('Curtain'));
   const frame = container.querySelector<HTMLElement>('[data-testid="curtain"]');
   assert(frame);
   let width = 480;
@@ -413,6 +421,7 @@ it('expands a fitted image directly without intercepting the curtain or requesti
       onCapture={capture}
     />,
   );
+  await click(tab('Curtain'));
   expect(container.querySelector('[data-testid="curtain"] img')?.closest('button')).toBeNull();
   await click(tab('Side by side'));
   const image = container.querySelector('[data-testid="side-by-side"] img');
@@ -579,6 +588,7 @@ it('withholds a broken comparison and retries just the images without running co
       onCapture={capture}
     />,
   );
+  await click(tab('Curtain'));
   const previous = container.querySelector('img[src="/captures/capture_head.png"]');
   assert(previous);
   await act(async () => {
@@ -665,9 +675,11 @@ it('opens the changed pair when a saved and automatic capture share a viewport a
       imageUrl={imageUrl}
     />,
   );
-  expect(container.querySelector('[data-testid="curtain"] img')?.getAttribute('src')).toBe(
-    '/captures/current_head.png',
-  );
+  expect(
+    container
+      .querySelector('[data-testid="side-by-side"] figure:last-child img')
+      ?.getAttribute('src'),
+  ).toBe('/captures/current_head.png');
 });
 
 it('shows npm runtime guidance when recapturing a saved scenario fails with missing_npm', async () => {

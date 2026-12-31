@@ -528,11 +528,18 @@ it('does not offer to retry a rejected command after the session was archived', 
   expect(api.reload).toHaveBeenCalledOnce();
 });
 
-it('discards evidence marked as observed on a different tree even if the response has pairs', async () => {
+it.each([
+  ['the block', visualBlock({ pairs: [pair()], provenance: observed(OLDER) })],
+  [
+    'a reused pair',
+    visualBlock({
+      pairs: [pair({ reusedFrom: { runId: 'run_1', runNumber: 1, forTree: OLDER } })],
+      provenance: observed(),
+    }),
+  ],
+] as const)('discards evidence when %s refers to a different tree', async (_, block) => {
   const api = setup();
-  api.captureProofBriefOnce.mockResolvedValueOnce(
-    visualBlock({ pairs: [pair()], provenance: observed(OLDER) }),
-  );
+  api.captureProofBriefOnce.mockResolvedValueOnce(block);
   await render(api.view());
   await click(button('Capture screens'));
   await click(button('Run and capture'));

@@ -232,15 +232,24 @@ it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process
   async () => {
     const folder = await mkdtemp(join(tmpdir(), 'corral-proof-test-'));
     try {
+      const compile = (source: string) =>
+        ts.transpileModule(source, {
+          compilerOptions: {
+            target: ts.ScriptTarget.ES2023,
+            module: ts.ModuleKind.ESNext,
+            verbatimModuleSyntax: true,
+          },
+        }).outputText;
       const source = await readFile(new URL('../src/proof-capture.ts', import.meta.url), 'utf8');
-      const compiled = ts.transpileModule(source, {
-        compilerOptions: {
-          target: ts.ScriptTarget.ES2023,
-          module: ts.ModuleKind.ESNext,
-          verbatimModuleSyntax: true,
-        },
-      });
-      await writeFile(join(folder, 'proof-capture.mjs'), compiled.outputText);
+      const helper = '../../server/src/proof-brief/stability.ts';
+      await writeFile(
+        join(folder, 'proof-stability.mjs'),
+        compile(await readFile(new URL(helper, import.meta.url), 'utf8')),
+      );
+      await writeFile(
+        join(folder, 'proof-capture.mjs'),
+        compile(source.replace(helper, './proof-stability.mjs')),
+      );
       const runner = join(folder, 'check.mjs');
       await copyFile(new URL('./proof-capture-check.mjs', import.meta.url), runner);
       const binary = createRequire(import.meta.url)('electron') as string;
@@ -252,7 +261,7 @@ it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process
         {
           cwd: folder,
           env,
-          timeout: 30_000,
+          timeout: 50_000,
         },
       );
       expect(stdout).toContain('Offscreen proof capture passed');
@@ -260,5 +269,5 @@ it.runIf(process.platform === 'linux' && (process.env.WAYLAND_DISPLAY || process
       await rm(folder, { recursive: true, force: true });
     }
   },
-  35_000,
+  55_000,
 );

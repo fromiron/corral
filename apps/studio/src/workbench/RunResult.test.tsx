@@ -1752,6 +1752,45 @@ it('lists the automatic checks still waiting or left out beside the ones with a 
   ]);
 });
 
+it('includes only verified reused images and identifies the original run', async () => {
+  const image = (letter: string) => ({
+    captureId: letter,
+    width: 200,
+    height: 200,
+    provenance: {
+      kind: 'observed' as const,
+      sourceKind: 'capture' as const,
+      sourceId: letter,
+      tree: letter.repeat(40),
+      recordedAt: new Date(0).toISOString(),
+    },
+  });
+  const base = image('a');
+  const head = image('c');
+  const { container } = await mount(
+    server(async () =>
+      resultBundle({
+        captures: ['b', 'd'].map((letter) => ({
+          scenarioId: 'checkout',
+          scenarioRevision: 1,
+          viewport: { label: 'phone', width: 200, height: 200 },
+          theme: 'light',
+          baseTree: base.provenance.tree,
+          headTree: head.provenance.tree,
+          provenance: head.provenance,
+          base,
+          head,
+          reusedFrom: { runId: 'run_1', runNumber: 1, forTree: letter.repeat(40) },
+        })),
+      }),
+    ),
+  );
+  await open(container);
+  const row = container.querySelector('[data-testid="run-result-captures"]');
+  expect(row?.querySelectorAll('img')).toHaveLength(2);
+  expect(row?.textContent).toContain('BriefCapture.reused{"number":1}');
+});
+
 it('marks private comparison images in the completed run result', async () => {
   const p = {
     kind: 'observed' as const,

@@ -38,13 +38,14 @@ async function listen(handler) {
 
 async function check() {
   await app.whenReady();
+  const anonymous = 'http://proof.localhost';
   const allowedOrigin = await listen((req, res) => {
     recordBlocked(req);
     external++;
     res.writeHead(403).end();
   });
   const proxyUrl = await listen((req, res) => {
-    if (!req.url.startsWith(`${allowedOrigin}/`)) {
+    if (!req.url.startsWith(`${allowedOrigin}/`) && !req.url.startsWith(`${anonymous}/`)) {
       recordBlocked(req);
       external++;
       return res.writeHead(403).end();
@@ -64,6 +65,11 @@ async function check() {
       loaded();
       return;
     }
+    if (path === '/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      return res.write('data: ready\n\n');
+    }
+    if (path === '/data') return setTimeout(() => res.end('ok'), 800);
     if (path === '/favicon.ico') return res.writeHead(204).end();
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
       <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -80,12 +86,26 @@ async function check() {
       <script>
         const output = document.querySelector('output');
         if (location.pathname === '/animated') document.body.className = 'animated';
+        if (location.pathname === '/delayed') {
+          const stream = new EventSource('/events');
+          if (crypto.randomUUID()) {
+            fetch('/data').then(() => {
+              document.body.style.background = 'blue';
+              setTimeout(() => {
+                if (stream.readyState === 1) document.body.style.background = 'black';
+              }, 800);
+            });
+          }
+        }
+        if (location.pathname === '/timer')
+          setTimeout(() => { document.body.style.background = 'black'; }, 3000);
         const fresh = !localStorage.getItem('used') && !document.cookie;
         localStorage.setItem('used', 'yes');
         document.cookie = 'used=yes';
         if (location.pathname === '/changing') {
           let i = 0;
           const change = () => {
+            if (matchMedia('(prefers-color-scheme: dark)').matches && performance.now() > 3500) return;
             document.body.style.backgroundColor = 'rgb(' + (++i % 255) + ',0,0)';
             requestAnimationFrame(change);
           };
@@ -198,8 +218,17 @@ async function check() {
     assert.equal(reply.ok, true, JSON.stringify(reply.error));
     verify(reply.result.images[0], 90, 41, 255);
   }
-  const dynamic = await request({ ...base, url: `${allowedOrigin}/changing`, stabilize: true });
-  assert.equal(dynamic.result?.images[0].stability, 'unstable');
+  const automatic = { ...base, allowedOrigin: anonymous, stabilize: true };
+  const delayed = await request({ ...automatic, url: `${anonymous}/delayed` });
+  assert.equal(delayed.ok, true, JSON.stringify(delayed.error));
+  verify(delayed.result.images[0], 820, 600, 0);
+  const retry = await request({ ...automatic, url: `${anonymous}/timer`, longWait: true });
+  verify(retry.result.images[0], 820, 600, 0);
+  const dynamic = await request({ ...automatic, variants, url: `${anonymous}/changing` });
+  assert.deepEqual(
+    dynamic.result?.images.map((frame) => frame.stability),
+    ['unstable', 'unstable'],
+  );
   assert.equal(dynamic.result.images[0].blockedExternalRequests, 0);
   const invisible = await request({
     ...base,
@@ -265,7 +294,7 @@ async function check() {
     });
     assert.equal(matched.ok, true, JSON.stringify({ text, expected, error: matched.error }));
   }
-  assert.equal(contents.length, 12 + textCases.length);
+  assert.equal(contents.length, 15 + textCases.length);
   assert.deepEqual(await closeProofCaptures(), { cleanupConfirmed: false });
   assert.equal(badHeaders, 0);
   assert.equal(blockedHeaders, 0);
