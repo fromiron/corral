@@ -186,14 +186,20 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  'waits for an uncollected investigation before publishing the main answer (SDK=%s)',
-  async (sdk) => {
+it.each([
+  { sdk: false, draft: 'Still counting.' },
+  { sdk: true, draft: 'Still counting.' },
+  { sdk: false, draft: '' },
+  { sdk: true, draft: '   ' },
+])(
+  'waits for an uncollected investigation after a normal stop (SDK=$sdk, draft="$draft")',
+  async ({ sdk, draft }) => {
     const release = new Gate();
     let answers = 0;
-    const { transport, runId } = await investigation(sdk, async (context) => {
+    const { transport, runId } = await investigation(sdk, async (context, options) => {
       const messages = JSON.stringify(context.messages);
       if (messages.includes('Another agent delegated a task')) {
+        options?.signal?.addEventListener('abort', () => release.open(), { once: true });
         await release.wait();
         return fauxAssistantMessage('The table has 27 entries.');
       }
@@ -204,7 +210,7 @@ it.each([false, true])(
         !context.messages.some((m) => m.role === 'toolResult' && m.toolName === 'spawn_subagents')
       )
         return tool('spawn_subagents', { tasks: [{ brief: 'Count entries.' }] });
-      if (++answers === 1) return fauxAssistantMessage('Still counting.');
+      if (++answers === 1) return fauxAssistantMessage(draft);
       if (messages.includes('The table has 27 entries.'))
         return fauxAssistantMessage('I verified the count of 27.');
       const state = context.messages.find(
@@ -235,7 +241,9 @@ it.each([false, true])(
           (e) =>
             e.purpose === 'main' &&
             (e.status === 'waiting_children' || p.tasks[e.taskId]?.status === 'completed'),
-        ) || ['failed', 'cancelled'].includes(p.status),
+        ) ||
+        Object.values(p.executions).some((e) => e.status === 'cancelling') ||
+        ['failed', 'cancelled'].includes(p.status),
     );
     release.open();
     const final = await waitForProjection(transport, runId, (p) =>

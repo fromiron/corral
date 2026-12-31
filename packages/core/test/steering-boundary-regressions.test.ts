@@ -145,6 +145,59 @@ it.each(['parallel', 'items', 'wait'])(
   },
 );
 
+it('keeps an items-only parent waiting when it cannot start a separate wait', async () => {
+  const definition = investigationRequest();
+  definition.main.allowedCollaborationTools = ['spawn_subagents'];
+  const s = controlled(definition);
+  await drain();
+  const parentId = required(s.projection().executionOrder[0]);
+  const parent = required(s.hosts.get(parentId));
+  const batch = parent.invokeTool({
+    name: 'spawn_subagents',
+    args: { mode: 'items', tasks: [{ brief: 'First' }, { brief: 'Second' }] },
+  });
+  await drain();
+  const receipt = s.send('steer', {
+    targetExecutionId: parentId,
+    delivery: 'interrupt',
+    text: 'New note',
+  });
+  await drain();
+  expect(receipt.requestedBoundary).toBe('next_request');
+  expect(s.projection().executions[parentId]?.status).toBe('waiting_children');
+  for (const index of [1, 2]) {
+    const id = required(s.projection().executionOrder[index]);
+    const worker = required(s.hosts.get(id));
+    required(s.exits.get(id))(await finishReply(worker, 'Item complete'));
+    await drain();
+  }
+  expect(await batch).toMatchObject({ ok: true, result: { remaining: 0 } });
+  expect((await completeRequest(parent)).directives.map((d) => d.text)).toEqual(['New note']);
+  required(s.exits.get(parentId))(await finishReply(parent, 'Done'));
+  await drain();
+  expect(s.projection().status).toBe('succeeded');
+});
+
+it('rejects a reply written before a delegation even after its result was collected', async () => {
+  const s = controlled(investigationRequest());
+  await drain();
+  const parentId = required(s.projection().executionOrder[0]);
+  const parent = required(s.hosts.get(parentId));
+  const old = await finishReply(parent, 'Before delegation.');
+  const joined = parent.invokeTool({
+    name: 'spawn_subagents',
+    args: { mode: 'wait', tasks: [{ brief: 'New evidence' }] },
+  });
+  await drain();
+  const id = required(s.projection().executionOrder[1]);
+  required(s.exits.get(id))(await finishReply(required(s.hosts.get(id)), 'New finding.'));
+  expect(await joined).toMatchObject({ ok: true, result: { tasks: [{ status: 'completed' }] } });
+  required(s.exits.get(parentId))(old);
+  await drain();
+  expect(s.projection().status).toBe('failed');
+  expect(s.projection().output).toBeNull();
+});
+
 it('does not publish an adapter settlement that skipped a delegated result', async () => {
   const s = controlled(investigationRequest());
   await drain();
