@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ApiError } from '@corral/client';
 import type { VisualScenarioConfig } from '@corral/contracts';
 import { act } from 'react';
 import { assert, expect, it, vi } from 'vitest';
@@ -622,4 +623,31 @@ it('opens the changed pair when a saved and automatic capture share a viewport a
   expect(container.querySelector('[data-testid="curtain"] img')?.getAttribute('src')).toBe(
     '/captures/current_head.png',
   );
+});
+
+it('shows npm runtime guidance when recapturing a saved scenario fails with missing_npm', async () => {
+  const onCapture = vi.fn().mockRejectedValue(
+    new ApiError(
+      403,
+      'CAPABILITY_DENIED',
+      'Couldn’t verify the host npm executable (missing_npm).',
+      {
+        reason: 'runtime_unavailable',
+      },
+    ),
+  );
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair()], provenance: observed() })}
+      scenarios={[scenario]}
+      imageUrl={imageUrl}
+      onCapture={onCapture}
+    />,
+  );
+  await click(
+    [...container.querySelectorAll('button')].find((b) => textOf(b) === 'Capture Home page again'),
+  );
+  expect(onCapture).toHaveBeenCalledExactlyOnceWith('home');
+  expect(textOf(container)).toContain('npm executable on this computer');
+  expect(textOf(container)).not.toContain('Corral couldn’t confirm the capture');
 });

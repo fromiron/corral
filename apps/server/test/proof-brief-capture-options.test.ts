@@ -131,3 +131,48 @@ it('offers a framework preview only when both versions include the pinned manage
     { command: 'node app.cjs', preparation: 'pnpm_frozen' },
   ]);
 });
+
+it.each(['package-lock.json', 'npm-shrinkwrap.json'])(
+  'checks tracked npm inputs on both trees for %s and never installs for direct Node scripts',
+  async (lock) => {
+    await using folder = await mkdtempDisposable(join(tmpdir(), 'capture-options-'));
+    const candidates = await project(folder.path, 'npm@10.0.0');
+    const tree = async (contents: string) => {
+      await writeFile(join(folder.path, lock), contents);
+      await gitText(folder.path, ['add', lock]);
+      return gitText(folder.path, ['write-tree']);
+    };
+    const valid = await tree('{"lockfileVersion":3,"packages":{"":{}}}');
+    const unsupported = await tree('{"lockfileVersion":42}');
+    const invalid = await tree('{"lockfileVersion":3,"packages":{"../external":{}}}');
+    const options = await candidates(valid);
+    expect(options).toMatchObject([
+      { framework: 'Vite', preparation: 'npm_ci' },
+      { command: 'node app.cjs' },
+    ]);
+    expect(options[1]).not.toHaveProperty('preparation');
+    for (const pair of [
+      [valid, unsupported],
+      [invalid, valid],
+    ] as const)
+      expect(await candidates(...pair)).toMatchObject([{ command: 'node app.cjs' }]);
+  },
+);
+
+it('does not advertise a framework preview for invalid npm inputs in the brief', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'capture-options-'));
+  const directory = folder.path;
+  await gitText(directory, ['init', '-q']);
+  await writeFile(join(directory, 'package.json'), '{"scripts":{"dev":"vite"}}');
+  await writeFile(join(directory, 'package-lock.json'), 'not JSON');
+  await writeFile(join(directory, 'Page.tsx'), 'page');
+  await gitText(directory, ['add', '.']);
+  const tree = await gitText(directory, ['write-tree']);
+  expect(
+    await captureCandidateAvailable(
+      { directory, baseTree: tree, headTree: tree, copy: null },
+      [{ path: 'Page.tsx' }],
+      () => null,
+    ),
+  ).toBe(false);
+});

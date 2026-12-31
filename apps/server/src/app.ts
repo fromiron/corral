@@ -281,6 +281,7 @@ import {
 } from './prompt-suggestion.ts';
 import { ProofAuth } from './proof-brief/auth.ts';
 import { ProofAuthStore } from './proof-brief/auth-state.ts';
+import type { DesktopProofCapture } from './proof-brief/desktop-channel.ts';
 import { comparedRun } from './proof-brief/presentation.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
@@ -365,6 +366,7 @@ export interface ServerOptions {
   cliSessionImport?: CliSessionImportOptions;
   providerQuotaReader?: ProviderQuotaReaders;
   desktopPreviewBrowser?: DesktopPreviewBrowser;
+  desktopProofCapture?: DesktopProofCapture;
   proofAuthDirectory?: string;
   externalAgentProber?: AgentProber;
   externalAgentCatalogProvider?: ExternalAgentCatalogProvider;
@@ -2052,6 +2054,7 @@ async function createCorralServer(
   });
   resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
+    desktopProofCapture: options.desktopProofCapture,
     auth: proofAuth,
     compareRun: (run, trees) => comparedRun(bundles, run, trees),
     privateDirectory: privateProofRoot,

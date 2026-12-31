@@ -102,13 +102,15 @@ const CaptureSettings = z
       new Set(s.viewports.map((v) => v.label)).size === s.viewports.length,
     'duplicate capture variant',
   );
+export const VisualCapturePreparation = z.enum(['pnpm_frozen', 'npm_ci']);
+export type VisualCapturePreparation = z.infer<typeof VisualCapturePreparation>;
 export const VisualScenarioConfig = CaptureSettings.safeExtend({
   scenarioId: Identifier,
   name: ScenarioName,
   revision: z.int().positive(),
   serviceCommandId: Identifier,
   component: Component.optional(),
-  preparation: z.literal('pnpm_frozen').optional(),
+  preparation: VisualCapturePreparation.optional(),
   fixtureNote: z.string().max(1000).optional(),
 });
 export type VisualScenarioConfig = z.infer<typeof VisualScenarioConfig>;
@@ -119,7 +121,7 @@ export const ProofCaptureCandidate = CaptureSettings.safeExtend({
   cwd: z.union([z.literal('.'), ResourcePath]).optional(),
   framework: z.string().min(1).max(80).optional(),
   port: z.int().min(1).max(65535).optional(),
-  preparation: z.literal('pnpm_frozen').optional(),
+  preparation: VisualCapturePreparation.optional(),
   relatedPath: ResourcePath.optional(),
 });
 export type ProofCaptureCandidate = z.infer<typeof ProofCaptureCandidate>;

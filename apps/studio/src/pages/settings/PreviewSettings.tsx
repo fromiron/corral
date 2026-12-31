@@ -5,20 +5,20 @@ import {
   type ProjectToolConfigRevision,
   RegisteredPreviewService,
   ShellId,
+  type VisualCapturePreparation,
   VisualScenarioConfig,
 } from '@corral/contracts';
-import { FROZEN_INSTALL_COMMAND } from '@corral/react';
-import { Button, Checkbox, Input, Select, Textarea } from '@corral/react/components';
+import { Button, Input, Select, Textarea } from '@corral/react/components';
 import { Plus } from '@corral/react/icons';
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import { captureInstallCommands, useCaptureText } from '../../workbench/autoCaptureMessages.ts';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import {
   captureIssue,
-  captureOption,
   desktop,
   VisualScenarioFields,
 } from '../../workbench/VisualScenarioFields.tsx';
@@ -284,7 +284,9 @@ export function PreviewSettings({
             {scenario.themes.map((theme) => t(theme)).join(' · ')}
           </p>
           {scenario.preparation ? (
-            <code className="text-caption wrap-anywhere">{FROZEN_INSTALL_COMMAND}</code>
+            <code className="text-caption wrap-anywhere">
+              {captureInstallCommands[scenario.preparation]}
+            </code>
           ) : null}
           <SettingsRowActions>
             <Button
@@ -513,6 +515,8 @@ function ScenarioFields({
   update: (values: Partial<VisualScenarioConfig>) => void;
 }) {
   const t = useTranslations('BriefCapture');
+  const capture = useCaptureText();
+  const installCommandId = useId();
   return (
     <div className="@container/capture flex min-w-0 flex-col gap-2 pe-3">
       <label className="flex min-w-0 flex-col gap-1">
@@ -538,22 +542,34 @@ function ScenarioFields({
           onValueChange={(id) => update({ serviceCommandId: id })}
         />
       </label>
+      <label className="flex min-w-0 flex-col gap-1">
+        {capture('install')}
+        <Select<VisualCapturePreparation | 'none'>
+          label={capture('install')}
+          describedBy={scenario.preparation ? installCommandId : undefined}
+          disabled={busy}
+          value={scenario.preparation ?? 'none'}
+          options={[
+            { value: 'none', label: capture('none') },
+            { value: 'pnpm_frozen', label: 'pnpm', hint: t('prepare', { manager: 'pnpm' }) },
+            { value: 'npm_ci', label: 'npm', hint: t('prepare', { manager: 'npm' }) },
+          ]}
+          onValueChange={(method) =>
+            update({ preparation: method === 'none' ? undefined : method })
+          }
+        />
+      </label>
+      {scenario.preparation ? (
+        <code id={installCommandId} className="text-caption wrap-anywhere">
+          {captureInstallCommands[scenario.preparation]}
+        </code>
+      ) : null}
       <VisualScenarioFields
         value={scenario}
         initialViewports={initial.viewports}
         disabled={busy}
         onChange={update}
       />
-      <Checkbox
-        className={captureOption}
-        disabled={busy}
-        label={t('prepare', { manager: 'pnpm' })}
-        checked={Boolean(scenario.preparation)}
-        onToggle={() => update({ preparation: scenario.preparation ? undefined : 'pnpm_frozen' })}
-      />
-      {scenario.preparation ? (
-        <code className="text-caption wrap-anywhere">{FROZEN_INSTALL_COMMAND}</code>
-      ) : null}
       <label className="flex min-w-0 flex-col gap-1">
         {t('fixture')}
         <Textarea

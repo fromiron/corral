@@ -5,7 +5,7 @@ import type {
   VisualScenarioConfig,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
-import { frozenRecipe } from '../files/check-preparation.ts';
+import { frozenRecipe, npmRecipe } from '../files/check-preparation.ts';
 import { executionContent, hashValue } from './content.ts';
 import { ContentReviewRequired, type ContentScope } from './decisions.ts';
 import { reviewTreeBytes } from './review-tree.ts';
@@ -28,8 +28,8 @@ export type CaptureRecipe = AutoCaptureRecipeSummary & {
   shellId: string | null;
   selectedScriptHashes: [string, string, string][];
   install: null | {
-    method: 'pnpm_frozen';
-    manager: 'pnpm';
+    method: 'pnpm_frozen' | 'npm_ci';
+    manager: 'pnpm' | 'npm';
     cwd: '.';
     args: readonly string[];
     privateOptions: readonly string[];
@@ -50,6 +50,7 @@ export function captureScope(binding: CaptureBinding, recipe: CaptureRecipe) {
     originalId,
     start: { shellId, command, cwd, scripts },
     install,
+    ...(install?.method === 'npm_ci' ? { installCommand: recipe.installCommand } : {}),
   });
 }
 export function changedReasons(
@@ -83,13 +84,15 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
     definition,
   );
   const preparation = scenario.preparation ?? null;
+  const install =
+    preparation === 'npm_ci' ? npmRecipe : preparation === 'pnpm_frozen' ? frozenRecipe : null;
   if (
     !entry.valid ||
     entry.dynamic ||
-    (preparation &&
-      (preparation !== 'pnpm_frozen' || !frozenRecipe.args.includes('--ignore-scripts')))
+    (preparation && (!install || !install.args.includes('--ignore-scripts')))
   )
     throw new ContentReviewRequired();
+  const manager = preparation === 'npm_ci' ? 'npm' : 'pnpm';
   const scripts: CaptureRecipe['selectedScriptHashes'] = [];
   for (const key of Object.keys(entry.inputs).sort()) {
     const marker = key.indexOf('#scripts.');
@@ -102,14 +105,14 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
     cwd: service.cwd ?? '.',
     selectedScriptHashes: scripts,
     preparation,
-    installCommand: preparation ? ['pnpm', ...frozenRecipe.args].join(' ') : null,
-    install: preparation
+    installCommand: install ? [manager, ...install.args].join(' ') : null,
+    install: install
       ? {
-          method: preparation,
-          manager: 'pnpm',
+          method: install.method,
+          manager,
           cwd: '.',
-          args: frozenRecipe.args,
-          privateOptions: frozenRecipe.privateOptions,
+          args: install.args,
+          privateOptions: install.privateOptions,
           ignoreScripts: true,
         }
       : null,

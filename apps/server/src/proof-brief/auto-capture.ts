@@ -11,13 +11,9 @@ import {
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import type { WorkspaceService } from '../files/service.ts';
-import {
-  browserCandidates,
-  resolvePreviewBrowser,
-  verifyPreviewBrowserPreflight,
-} from '../preview/preflight.ts';
 import { reserveBackgroundProcessGroup } from '../processes/owned-process.ts';
 import {
   type CaptureDefinition,
@@ -33,9 +29,16 @@ import {
   type Plan,
   projectStatus,
 } from './auto-queue.ts';
-import { type BrowserIdentity, browserCapture, type Stability } from './browser.ts';
+import {
+  type BrowserIdentity,
+  browserCapture,
+  checkExternalBrowser,
+  type Stability,
+  selectProofBrowser,
+} from './browser.ts';
 import { discoverCaptures } from './capture-options.ts';
 import { planPreparation, prepareCapture } from './capture-preparation.ts';
+import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, captureTree } from './pair-capture.ts';
 import {
   captureRecipes,
@@ -45,7 +48,14 @@ import {
   type VisualSnapshots,
 } from './visual-snapshots.ts';
 
-type Deps = { db: Db; files: WorkspaceService; directory: string; clock: Clock; timers: Scheduler };
+type Deps = {
+  desktopProofCapture?: DesktopProofCapture;
+  db: Db;
+  files: WorkspaceService;
+  directory: string;
+  clock: Clock;
+  timers: Scheduler;
+};
 type Scope = { projectId: string } | { sessionId: string };
 type Failure = NonNullable<ProofBriefAutoCapture['failureStage']>;
 type Selection = { plan: Plan } | { skip: NonNullable<ProofBriefAutoCapture['skipCode']> };
@@ -57,6 +67,7 @@ const anchors = (r: AutoRun) => [
 ];
 export class AutomaticCapture {
   private readonly db: Db;
+  private readonly desktopProofCapture?: DesktopProofCapture;
   private readonly files: WorkspaceService;
   readonly copies: string;
   readonly snapshots: VisualSnapshots;
@@ -69,6 +80,7 @@ export class AutomaticCapture {
   private closed = false;
   constructor(deps: Deps, snapshots: VisualSnapshots, active: Set<string>) {
     this.db = deps.db;
+    this.desktopProofCapture = deps.desktopProofCapture;
     this.files = deps.files;
     this.copies = join(deps.directory, 'auto-copies');
     this.snapshots = snapshots;
@@ -250,6 +262,16 @@ export class AutomaticCapture {
         ...(scriptName ? { scriptName } : {}),
       };
       try {
+        if (scenario.preparation === 'pnpm_frozen') {
+          for (const tree of new Set([row.session_base_tree, row.run_start_tree]))
+            preparationInputs(directory, tree);
+        } else if (
+          scenario.preparation === 'npm_ci' &&
+          row.session_base_tree !== row.run_start_tree &&
+          row.session_base_tree !== row.run_end_tree
+        ) {
+          readNpmPreparationInputs(directory, row.session_base_tree);
+        }
         const { recipe, digest } = captureContent(directory, definition, row.run_end_tree);
         const scopeHash = captureScope({ ...scope, originalId: row.original_id }, recipe);
         const manual = row.plan_json ? (JSON.parse(row.plan_json) as Plan).manual : undefined;
@@ -459,7 +481,8 @@ export class AutomaticCapture {
             ? 'cancelled'
             : 'failed';
         const stage = error instanceof CaptureFailure ? error.stage : 'other';
-        const reason = error instanceof CaptureFailure ? error.reason : 'capture_failed';
+        const reason =
+          error instanceof CaptureFailure ? (error.detail ?? error.reason) : 'capture_failed';
         this.finish(
           row,
           state,
@@ -514,10 +537,7 @@ export class AutomaticCapture {
       run_end_tree: end,
     } = row;
     if (!row.plan_json) conflict();
-    const plan = JSON.parse(row.plan_json) as Plan & {
-      browser?: BrowserIdentity;
-      executableHash?: string;
-    };
+    const plan = JSON.parse(row.plan_json) as Plan;
     const { definition, scopeHash } = plan;
     const { scenario, service } = definition;
     const live = () => {
@@ -562,17 +582,22 @@ export class AutomaticCapture {
       }
     }
     live();
-    const executable = await resolvePreviewBrowser(browserCandidates());
-    if (!executable) throw new CaptureFailure('browser_unavailable');
-    const executableHash = hashValue(executable);
-    const previous = db
-      .prepare<[string], { plan_json: string }>(
-        `SELECT plan_json FROM proof_auto_runs WHERE json_extract(plan_json,'$.executableHash')=? AND json_extract(plan_json,'$.browser.version') IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
-      )
-      .get(executableHash);
-    let browser: BrowserIdentity | undefined = previous
-      ? JSON.parse(previous.plan_json).browser
-      : undefined;
+    const backend = await selectProofBrowser(this.desktopProofCapture, signal);
+    const executableHash = hashValue('identity' in backend ? backend.identity : backend);
+    const previous =
+      'path' in backend
+        ? db
+            .prepare<[string], { plan_json: string }>(
+              `SELECT plan_json FROM proof_auto_runs WHERE json_extract(plan_json,'$.executableHash')=? AND json_extract(plan_json,'$.browser.version') IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
+            )
+            .get(executableHash)
+        : undefined;
+    let browser: BrowserIdentity | undefined =
+      'identity' in backend
+        ? backend.identity
+        : previous
+          ? JSON.parse(previous.plan_json).browser
+          : undefined;
     live();
     const clock = this.snapshots.clock(sessionId);
     const recipes = captureRecipes(scenario, scopeHash, clock);
@@ -582,17 +607,9 @@ export class AutomaticCapture {
       browser && !plan.manual
         ? await this.snapshots.existing({ ...conditions, browser }, trees)
         : new Map<string, Frame[]>();
-    if (existing.size < trees.length) {
+    if ('path' in backend && existing.size < trees.length) {
       live();
-      const preflight = await verifyPreviewBrowserPreflight({
-        directory: join(this.copies, 'browser'),
-        resolve: async () => executable,
-      });
-      if (!preflight.ok)
-        throw new CaptureFailure(
-          preflight.code === 'shutdown_check' ? 'cleanup_unconfirmed' : 'browser_unavailable',
-          'browser',
-        );
+      await checkExternalBrowser(join(this.copies, 'browser'), backend);
     }
     const images = new Map<string, Frame[]>(existing);
     const savePlan = () =>
@@ -655,7 +672,12 @@ export class AutomaticCapture {
       try {
         authorize();
         const preparation = scenario.preparation
-          ? await planPreparation(directory, tree)
+          ? await planPreparation(
+              directory,
+              tree,
+              scenario.preparation,
+              files.sharedConfig.projectScope(row.project_id)?.root,
+            )
           : undefined;
         const stability: Stability[] = [];
         const bytes = await captureTree(
@@ -681,7 +703,7 @@ export class AutomaticCapture {
               stage = 'start';
               return browserCapture(
                 service,
-                executable.path,
+                'path' in backend ? backend.path : backend,
                 this.timers,
                 dispatch,
                 signal,
@@ -719,7 +741,7 @@ export class AutomaticCapture {
           error instanceof CaptureFailure ? error : new CaptureFailure('build_failed', stage);
         db.prepare(
           "UPDATE proof_auto_attempts SET state='failed',failure_stage=?,reason=?,finished_at=? WHERE operation_id=? AND state='running'",
-        ).run(failure.stage, failure.reason, this.now(), operationId);
+        ).run(failure.stage, failure.detail ?? failure.reason, this.now(), operationId);
       }
     }
     if (!browser || !images.size) throw failure ?? new CaptureFailure('browser_unavailable');
@@ -746,7 +768,7 @@ export class AutomaticCapture {
           row,
           failure ? 'failed' : 'completed',
           failure?.stage ?? null,
-          failure?.reason ?? null,
+          failure?.detail ?? failure?.reason ?? null,
         );
       },
     );

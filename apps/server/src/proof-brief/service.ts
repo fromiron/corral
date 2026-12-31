@@ -31,21 +31,24 @@ import {
   ToolRefusal,
 } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
-import { preparationInputs } from '../files/check-preparation.ts';
+import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { git, gitText } from '../files/git.ts';
 import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
 import { WorkspaceError, type WorkspaceService } from '../files/service.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
-import { verifyPreviewBrowserPreflight } from '../preview/preflight.ts';
 import { lastPrReviewObservation, remoteReviewDrift } from '../pull-requests/review-sessions.ts';
 import { digest, hashValue } from '../repo-config/content.ts';
 import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { AutomaticCapture } from './auto-capture.ts';
-import { browserCapture } from './browser.ts';
+import { browserCapture, checkExternalBrowser, selectProofBrowser } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
-import { planPreparation, prepareCapture } from './capture-preparation.ts';
+import {
+  checkManualCaptureRuntime,
+  planPreparation,
+  prepareCapture,
+} from './capture-preparation.ts';
 import {
   captureReceipt,
   historicalBlocks,
@@ -53,6 +56,7 @@ import {
   oneOffPrefix,
   savedCaptures,
 } from './capture-records.ts';
+import type { DesktopProofCapture } from './desktop-channel.ts';
 import { metricRecords } from './metrics.ts';
 import { CaptureFailure, capturePair, unavailable } from './pair-capture.ts';
 import {
@@ -72,6 +76,7 @@ import { VisualSnapshots } from './visual-snapshots.ts';
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
   auth?: ProofAuth;
+  desktopProofCapture?: DesktopProofCapture;
   privateDirectory?: string;
   db: Db;
   files: WorkspaceService;
@@ -365,7 +370,13 @@ export class ProofBriefService {
       changes.then((files) => briefExcerpts(files, diff)),
       scope
         ? changes.then((files) =>
-            captureCandidateAvailable(trees, files, () => config, runGit, briefBlobs),
+            captureCandidateAvailable(
+              { ...trees, objects },
+              files,
+              () => config,
+              runGit,
+              briefBlobs,
+            ),
           )
         : undefined,
     ]);
@@ -882,8 +893,11 @@ export class ProofBriefService {
     };
     const trees = await this.trees(sessionId, objects);
     const { scope, config } = await this.captureSettings(sessionId, projectId, trees);
-    const { options } = await discoverCaptures(trees, scope, config, (cwd, args, options) =>
-      git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
+    const { options } = await discoverCaptures(
+      { ...trees, objects },
+      scope,
+      config,
+      (cwd, args, options) => git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
     );
     if (files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration)
       throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
@@ -971,6 +985,13 @@ export class ProofBriefService {
         config?.previewServices?.find((s) => s.id === scenario?.serviceCommandId);
       if (!scenario || !service) return unavailable('scenario_not_configured');
       const { scenarioId } = scenario;
+      const existingService = base?.previewServices?.find((item) => item.id === service.id);
+      const reuseService =
+        selected?.candidate.source === 'package' &&
+        existingService !== undefined &&
+        existingService.command === service.command &&
+        (existingService.cwd ?? '.') === (service.cwd ?? '.') &&
+        existingService.shellId === service.shellId;
       const saved =
         once?.saveAs && !base?.visualScenarios?.some((item) => item.scenarioId === scenarioId)
           ? files.validateProjectTools(projectId, base?.revision ?? 0, {
@@ -983,12 +1004,12 @@ export class ProofBriefService {
                 : {}),
               previewServices: [
                 ...(base?.previewServices ?? []),
-                ...(selected?.candidate.source === 'package' ? [service] : []),
+                ...(selected?.candidate.source === 'package' && !reuseService ? [service] : []),
               ],
               visualScenarios: [...(base?.visualScenarios ?? []), scenario],
             })
           : undefined;
-      let executable = '';
+      let browser: Parameters<typeof browserCapture>[1];
       const profile = () =>
         authState && config
           ? this.deps.auth?.read({ sessionId, projectId, scenarioId }, authState.profileId, config)
@@ -1072,7 +1093,8 @@ export class ProofBriefService {
             scenarioContent(tree, scope.root, true, side);
           } catch (e) {
             if (!(e instanceof ContentReviewRequired)) throw e;
-            if (scenario.preparation) preparationInputs(scope.root, tree);
+            if (scenario.preparation === 'pnpm_frozen') preparationInputs(scope.root, tree);
+            if (scenario.preparation === 'npm_ci') readNpmPreparationInputs(scope.root, tree);
             pending ??= e;
           }
         }
@@ -1087,10 +1109,24 @@ export class ProofBriefService {
           next?.headTree === trees.headTree
         );
       };
+      const projectRoot =
+        scenario.preparation === 'npm_ci'
+          ? files.sharedConfig.projectScope(projectId)?.root
+          : undefined;
       const preparation = scenario.preparation
         ? {
-            base: await planPreparation(trees.directory, trees.baseTree),
-            head: await planPreparation(trees.directory, trees.headTree),
+            base: await planPreparation(
+              trees.directory,
+              trees.baseTree,
+              scenario.preparation,
+              projectRoot,
+            ),
+            head: await planPreparation(
+              trees.directory,
+              trees.headTree,
+              scenario.preparation,
+              projectRoot,
+            ),
           }
         : undefined;
       authorizeLaunch();
@@ -1113,13 +1149,15 @@ export class ProofBriefService {
         now: () => clock.nowIso(),
         current,
         preflight: async () => {
-          const result = await verifyPreviewBrowserPreflight({
-            directory: join(directory, 'browser'),
-          });
-          if (result.ok) executable = result.executablePath;
-          else if (result.code === 'shutdown_check')
-            throw new CaptureFailure('cleanup_unconfirmed');
-          return result.ok;
+          const selected = await selectProofBrowser(
+            authState ? undefined : this.deps.desktopProofCapture,
+            signal,
+          );
+          if ('path' in selected) {
+            await checkExternalBrowser(join(directory, 'browser'), selected);
+            browser = selected.path;
+          } else browser = selected;
+          return true;
         },
         capture: async (input) => {
           const evidence = scenarioContent(input.tree, input.directory, false, input.side);
@@ -1151,7 +1189,7 @@ export class ProofBriefService {
           }
           return browserCapture(
             service,
-            executable,
+            browser,
             timers,
             check,
             signal,
@@ -1177,6 +1215,8 @@ export class ProofBriefService {
         )
       )
         return unavailable('not_run');
+      if (result.block.provenance.kind === 'unavailable')
+        checkManualCaptureRuntime(result.block.provenance.detail);
       const stored: string[] = [];
       try {
         if (result.images.size) {
@@ -1217,7 +1257,10 @@ export class ProofBriefService {
       }
       return result.block;
     } catch (error) {
-      if (error instanceof CaptureFailure) return unavailable(error.reason);
+      if (error instanceof CaptureFailure) {
+        checkManualCaptureRuntime(error.detail);
+        return unavailable(error.reason);
+      }
       throw error;
     } finally {
       this.active.delete(sessionId);

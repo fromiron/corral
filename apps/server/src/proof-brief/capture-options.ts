@@ -4,6 +4,7 @@ import {
   type ProofCaptureCandidate,
   ProofCaptureOptions,
   ResourcePath,
+  type VisualCapturePreparation,
   type VisualScenarioConfig,
 } from '@corral/contracts';
 import {
@@ -13,6 +14,7 @@ import {
   redactPortableText,
 } from '@corral/core';
 import { managerFor } from '../files/check-candidates.ts';
+import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { git, readBlobBatch } from '../files/git.ts';
 import { decodeText, safeRelative } from '../files/service.ts';
 import { hashValue } from '../repo-config/content.ts';
@@ -31,6 +33,9 @@ type Suggestion = {
 };
 type Target = { route: string; relatedPath?: string };
 type Files = ReadonlyMap<string, string>;
+type CaptureTrees = ProofComparisonTrees & {
+  objects?: Parameters<typeof readNpmPreparationInputs>[2];
+};
 const manifestLimit = 512 * 1024;
 const scriptNames = [
   'dev',
@@ -196,6 +201,37 @@ function packageDirectories(changed: readonly string[], after: Files) {
   return directories;
 }
 
+function pnpmLocked(files: Files) {
+  return files.has('package.json') && files.has('pnpm-lock.yaml');
+}
+
+function supportsPnpm({ directory, baseTree, headTree, objects }: CaptureTrees) {
+  try {
+    for (const tree of new Set([baseTree, headTree])) preparationInputs(directory, tree, objects);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function npmLocked(files: Files) {
+  return (
+    files.has('package.json') &&
+    (files.has('package-lock.json') || files.has('npm-shrinkwrap.json')) &&
+    !['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].some((lock) => files.has(lock))
+  );
+}
+
+function supportsNpm({ directory, baseTree, headTree, objects }: CaptureTrees) {
+  try {
+    for (const tree of new Set([baseTree, headTree]))
+      readNpmPreparationInputs(directory, tree, objects);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function packagePreviews(
   before: Files,
   after: Files,
@@ -207,7 +243,8 @@ async function packagePreviews(
   const previews = [];
   let unsupported: 'npm' | 'bun' | 'yarn' | undefined;
   for (const cwd of directories) {
-    const [base, head] = cwd === '.' ? root : await read(cwd);
+    const [previous, head] = cwd === '.' ? root : await read(cwd);
+    const base = previous ?? (automatic ? head : undefined);
     if (!base || !head) continue;
     const managers = await Promise.all(
       [before, after].map((files, side) => {
@@ -220,14 +257,17 @@ async function packagePreviews(
         );
       }),
     );
-    const manager = managers[0];
-    if (manager !== managers[1]) continue;
-    if (automatic && manager && manager !== 'pnpm') {
+    const manager = managers[1];
+    if (manager !== managers[0]) continue;
+    const npm =
+      manager === 'npm' && !!previous && root.every(Boolean) && [before, after].every(npmLocked);
+    if (automatic && manager && manager !== 'pnpm' && !npm) {
       unsupported ??= manager;
-      continue;
+      if (manager !== 'npm') continue;
     }
     const frozen =
       manager === 'pnpm' &&
+      !!previous &&
       before.has('pnpm-lock.yaml') &&
       after.has('pnpm-lock.yaml') &&
       root.every(
@@ -238,16 +278,21 @@ async function packagePreviews(
     for (const name of scriptNames) {
       const info = scriptInfo(head.scripts, name, automatic);
       if (!info || (!automatic && scriptInfo(base.scripts, name)?.entry !== info.entry)) continue;
+      const preparation: VisualCapturePreparation | undefined = frozen
+        ? 'pnpm_frozen'
+        : npm && info.framework !== 'Node.js'
+          ? 'npm_ci'
+          : undefined;
       if (info.framework === 'Node.js') {
         const path = posix.join(cwd, info.entry.slice('node '.length));
         if (
-          !before.has(path) ||
+          (!automatic && !before.has(path)) ||
           !after.has(path) ||
           isSecretName(path) ||
           redactPortableText(path) !== path
         )
           continue;
-      } else if (!frozen) continue;
+      } else if (!preparation) continue;
       const command = info.flags ? `${info.entry} ${info.flags}` : info.entry;
       const service = {
         id: 'preview_' + hashValue([cwd, command]).slice(0, 24),
@@ -255,14 +300,14 @@ async function packagePreviews(
         ...(cwd !== '.' ? { cwd } : {}),
         timeoutMs: 60000,
       };
-      previews.push({ service, info, frozen, scriptName: name });
+      previews.push({ service, info, preparation, scriptName: name });
     }
   }
   return { previews, unsupported };
 }
 
 export async function captureCandidateAvailable(
-  trees: ProofComparisonTrees,
+  trees: CaptureTrees,
   files: readonly { path: string }[],
   readConfig: () => Pick<ProjectToolConfigRevision, 'previewServices' | 'visualScenarios'> | null,
   runGit = git,
@@ -300,11 +345,14 @@ export async function captureCandidateAvailable(
       return body && manifest(decodeText(body, true));
     }),
   );
-  return previews.length > 0;
+  return (
+    previews.some(({ preparation }) => preparation !== 'npm_ci') ||
+    (previews.length > 0 && supportsNpm(trees))
+  );
 }
 
 export async function discoverCaptures(
-  trees: ProofComparisonTrees,
+  trees: CaptureTrees,
   scope: ContentScope,
   config: ProjectToolConfigRevision | null,
   runGit = git,
@@ -325,7 +373,7 @@ export async function discoverCaptures(
     ? Promise.resolve(new Map<string, string>())
     : regularFiles(directory, headTree, runGit);
   const [before, after, paths] = await Promise.all([
-    automatic ? head : regularFiles(directory, baseTree, runGit),
+    empty ? head : regularFiles(directory, baseTree, runGit),
     head,
     names,
   ]);
@@ -356,12 +404,14 @@ export async function discoverCaptures(
     return found.length ? found.slice(0, 4) : [{ route: '/' }];
   };
   const suggestions: Suggestion[] = [];
+  let pnpmSupported: boolean | undefined;
+  let npmSupported: boolean | undefined;
   const add = (
     service: Service,
     source: ProofCaptureCandidate['source'],
     framework?: string,
     port?: number,
-    frozen = false,
+    preparation?: VisualCapturePreparation,
     scriptName?: string,
   ) => {
     const storybook = framework === 'Storybook';
@@ -372,7 +422,16 @@ export async function discoverCaptures(
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
         (automatic ? configured[0] : undefined);
       const prepared =
-        frozen || (saved ? saved.preparation : configured.some((s) => s.preparation));
+        preparation ??
+        (saved ? saved.preparation : configured.find((s) => s.preparation)?.preparation);
+      if (prepared === 'pnpm_frozen') {
+        pnpmSupported ??= [before, after].every(pnpmLocked) && supportsPnpm(trees);
+        if (!pnpmSupported) continue;
+      }
+      if (prepared === 'npm_ci') {
+        npmSupported ??= [before, after].every(npmLocked) && supportsNpm(trees);
+        if (!npmSupported) continue;
+      }
       const route = saved?.route ?? target.route;
       if (
         suggestions.some(
@@ -395,7 +454,7 @@ export async function discoverCaptures(
           ...(framework ? { framework } : {}),
           ...(port ? { port } : {}),
           ...(target.relatedPath ? { relatedPath: target.relatedPath } : {}),
-          ...(prepared ? { preparation: 'pnpm_frozen' as const } : {}),
+          ...(prepared ? { preparation: prepared } : {}),
           route,
           readiness: saved?.readiness ?? {
             kind: 'selector',
@@ -424,19 +483,19 @@ export async function discoverCaptures(
     );
   }
   const { previews, unsupported } = await packagePreviews(
-    automatic ? after : before,
+    before,
     after,
     directories,
     (cwd) =>
       Promise.all(
-        [automatic ? headTree : baseTree, headTree].map(async (tree) =>
+        [baseTree, headTree].map(async (tree) =>
           manifest(await treeText(directory, tree, posix.join(cwd, 'package.json'), runGit)),
         ),
       ),
     automatic,
   );
-  for (const { service, info, frozen, scriptName } of previews)
-    add(service, 'package', info.framework, info.port, frozen, scriptName);
+  for (const { service, info, preparation, scriptName } of previews)
+    add(service, 'package', info.framework, info.port, preparation, scriptName);
   if (automatic) suggestions.sort((left, right) => Number(!!right.saved) - Number(!!left.saved));
   const selected = suggestions.slice(0, 32);
   const candidates = selected.map(({ candidate }) => candidate);

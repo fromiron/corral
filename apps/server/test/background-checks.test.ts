@@ -1,19 +1,35 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { RestCorralRepository, WorkspacesApi } from '@corral/client';
 import type { AgentHost, RegisteredCheck, RunResultBundle } from '@corral/contracts';
 import { openDatabase } from '@corral/storage-sqlite';
 import { FakeClock, Gate, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
+import { PNG } from 'pngjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readCheckQueue } from '../src/background-checks/queue-read.ts';
 import { BackgroundChecks } from '../src/background-checks/scheduler.ts';
 import { WorkspaceService } from '../src/files/service.ts';
-import { prepareDesktopCommandPath, startCorralServer } from '../src/index.ts';
+import {
+  createDesktopProofCaptureChannel,
+  type DesktopProofCapture,
+  prepareDesktopCommandPath,
+  startCorralServer,
+} from '../src/index.ts';
 import { CommandRuntime } from '../src/processes/runtime.ts';
+import { hashValue } from '../src/repo-config/content.ts';
 import { readWorkspaceStatus } from '../src/workspace-status.ts';
 import { packageManager, workspaceFiles, writeWorkspace } from './fixtures/frozen-workspace.ts';
 import { checkVersion } from './fixtures/workspace-checks.ts';
@@ -72,6 +88,7 @@ async function setup(
   files: Record<string, string> | ((root: string) => Record<string, string>) = {},
   worktree = true,
   code?: ConstructorParameters<typeof WorkspaceService>[0]['code'],
+  desktopProofCapture?: DesktopProofCapture,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'corral-background-checks-'));
   const original = join(root, 'original');
@@ -101,6 +118,8 @@ async function setup(
     startCorralServer({
       workspace,
       worktreeRoot: copies,
+      desktopProofCapture,
+      proofAuthDirectory: join(root, 'proof-auth'),
       ...(code ? { code } : {}),
       bootstrapToken: token,
       port: 0,
@@ -2508,4 +2527,646 @@ it('rejects a stale saved command before approval and shows the reviewed replace
   expect(brief.autoCapture?.candidateId).toBe(current.currentOffer?.candidateId);
   expect((await s.bundle(runId)).autoCapture?.offer).toEqual(current.currentOffer);
   expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(0);
+});
+
+function proofDesktop() {
+  type Capture = Parameters<DesktopProofCapture['capture']>[0];
+  const state = {
+    available: true,
+    cleanupFailsAt: 0,
+    probes: 0,
+    captures: [] as Capture[],
+    responses: [] as number[],
+  };
+  const browser = { browserKind: 'electron-chromium', browserVersion: 'chrome-1/electron-2' };
+  const channel = createDesktopProofCaptureChannel((message) => {
+    const { requestId, capture, type } = message as {
+      requestId: string;
+      capture: Capture;
+      type: string;
+    };
+    const reply = (result: unknown) =>
+      channel.receive({ type: 'proof-capture-reply', requestId, ok: true, result });
+    if (type === 'proof-capture-preflight') {
+      state.probes++;
+      reply(
+        state.available
+          ? { ...browser, available: true, platform: 'linux' }
+          : { available: false, platform: 'darwin', reason: 'unsupported_platform' },
+      );
+      return;
+    }
+    if (type !== 'proof-capture-run') return;
+    state.captures.push(capture);
+    const probe = (secret: string) =>
+      new Promise<number>((resolve, reject) => {
+        httpRequest(
+          capture.proxyUrl,
+          {
+            path: capture.url,
+            headers: { host: new URL(capture.url).host, 'x-corral-preview': secret },
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode!);
+          },
+        )
+          .on('error', reject)
+          .end();
+      });
+    void Promise.all([probe('wrong'), probe(requestId)]).then(
+      (codes) => {
+        state.responses.push(...codes);
+        reply({
+          ...browser,
+          cleanupConfirmed: state.cleanupFailsAt !== state.captures.length,
+          images: capture.variants.map(({ viewport: { width, height } }) => ({
+            width,
+            height,
+            pngBase64: PNG.sync.write(new PNG({ width, height })).toString('base64'),
+            stability: 'stable',
+          })),
+        });
+      },
+      () => channel.disconnect(),
+    );
+  });
+  return { state, channel, browser };
+}
+
+it('uses desktop proof for manual and automatic anonymous previews without a working Chrome and keeps the proxy private', async () => {
+  vi.stubEnv('CORRAL_BROWSER_EXECUTABLE', process.execPath);
+  cleanups.push(() => {
+    vi.unstubAllEnvs();
+  });
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    {
+      ...previewFiles,
+      'app.cjs':
+        "require('node:http').createServer((req,res)=>res.writeHead(req.headers['x-corral-preview']?403:200).end('Ready')).listen(+process.env.PORT,process.env.HOST)",
+    },
+    true,
+    undefined,
+    channel,
+  );
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  await approveCapture(s, first);
+  const result = await captureEnded(s, first);
+  expect(result.captures).toHaveLength(2);
+  expect(
+    s.db.prepare('SELECT DISTINCT browser_kind,browser_version FROM proof_visual_conditions').all(),
+  ).toEqual([{ browser_kind: 'electron-chromium', browser_version: 'chrome-1/electron-2' }]);
+  expect(state.captures[0]).toMatchObject({
+    allowedOrigin: 'http://proof.test',
+    url: 'http://proof.test/',
+    stabilize: true,
+    clock: { fixedTime: stamp },
+  });
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  const manual = await s.ws.captureProofBriefOnce(s.sessionId, {
+    operationId: 'manual',
+    candidateId: options.candidates[0]!.id,
+    fingerprint: options.fingerprint,
+    route: '/preview',
+    themes: ['dark'],
+    viewports: [{ width: 320, height: 180, label: 'Small' }],
+    readiness: { kind: 'text', value: 'Ready', timeoutMs: 3000 },
+    component: { selector: 'button', state: 'focus' },
+  });
+  expect(manual.pairs).toHaveLength(1);
+  expect(state.captures[2]).toMatchObject({
+    url: 'http://proof.test/preview',
+    ready: { kind: 'text', value: 'Ready' },
+    component: { selector: 'button', state: 'focus' },
+    variants: [{ viewport: { width: 320, height: 180 }, theme: 'dark' }],
+  });
+  expect(state.captures[2]?.clock).toBeUndefined();
+  expect(state.probes).toBe(2);
+  expect(state.responses).toEqual([403, 200, 403, 200, 403, 200, 403, 200]);
+});
+
+it('publishes no partial desktop proof when teardown is unconfirmed', async () => {
+  const { state, channel } = proofDesktop();
+  state.cleanupFailsAt = 2;
+  const s = await setup(previewFiles, true, undefined, channel);
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  await approveCapture(s, first);
+  const result = await captureEnded(s, first, 'cleanup_unconfirmed');
+  expect(state.captures).toHaveLength(2);
+  expect(result.autoCapture).toMatchObject({
+    failureStage: 'cleanup',
+    reason: 'cleanup_unconfirmed',
+  });
+  expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(0);
+  expect(result.captures).toHaveLength(0);
+  expect(
+    execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: s.original, encoding: 'utf8' }),
+  ).not.toContain('auto-copies');
+});
+
+browserTest(
+  'falls back to external Chromium then recaptures A, B and C on an electron-chromium switch',
+  async () => {
+    const { state, channel, browser } = proofDesktop();
+    state.available = false;
+    const s = await setup(previewFiles, true, undefined, channel);
+    const first = await s.finishRun({ 'Page.tsx': 'one' });
+    await approveCapture(s, first);
+    const one = await captureEnded(s, first);
+    expect(one.captures).toHaveLength(2);
+    expect(state.captures).toHaveLength(0);
+    browser.browserVersion = s.db
+      .prepare('SELECT browser_version FROM proof_visual_conditions LIMIT 1')
+      .pluck()
+      .get() as string;
+    state.available = true;
+    const next = await s.finishRun({ 'Page.tsx': 'two' });
+    const two = await captureEnded(s, next);
+    expect(state.captures).toHaveLength(3);
+    expect(two.captures[0]!.base.captureId).not.toBe(one.captures[0]!.head.captureId);
+    expect(
+      s.db
+        .prepare(
+          "SELECT count(DISTINCT tree) FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id WHERE c.browser_kind='electron-chromium'",
+        )
+        .pluck()
+        .get(),
+    ).toBe(3);
+    state.available = false;
+    const third = await s.finishRun({ 'Page.tsx': 'three' });
+    const three = await captureEnded(s, third);
+    expect(three.captures[0]!.base.captureId).not.toBe(two.captures[0]!.head.captureId);
+    expect(
+      s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE run_id=?').pluck().get(third),
+    ).toBe(2);
+    expect(state.captures).toHaveLength(3);
+    expect(
+      s.db
+        .prepare(
+          'SELECT count(*) FROM proof_visual_diffs d JOIN proof_visual_snapshots b ON d.base_id=b.id JOIN proof_visual_snapshots h ON d.head_id=h.id WHERE b.condition_id!=h.condition_id',
+        )
+        .pluck()
+        .get(),
+    ).toBe(0);
+  },
+);
+
+browserTest('never preflights or sends authenticated proof to the desktop browser', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    {
+      'app.cjs':
+        "require('node:http').createServer((req,res)=>res.setHeader('content-type','text/html').end(req.headers.cookie==='fixture=synthetic'?'<button>Sign out</button>':'Anonymous')).listen(+process.env.PORT,process.env.HOST)",
+    },
+    true,
+    undefined,
+    channel,
+  );
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'serve', command: 'node app.cjs' }],
+    visualScenarios: [
+      {
+        scenarioId: 'local',
+        revision: 1,
+        name: 'Account',
+        serviceCommandId: 'serve',
+        route: '/',
+        themes: ['light'],
+        viewports: [{ width: 320, height: 180, label: 'Small' }],
+        readiness: { kind: 'text', value: 'Sign out', timeoutMs: 4000 },
+      },
+    ],
+  });
+  const tree = await s.ws.worktree(s.sessionId);
+  assert(tree);
+  const saved = await s.server.saveProofAuthState({
+    selection: {
+      projectId: 'default',
+      sessionId: s.sessionId,
+      scenarioId: 'local',
+      scenarioRevision: 1,
+      bindingId: tree.bindingId,
+      copyGeneration: tree.copyGeneration,
+      origin: 'http://localhost:4183',
+      cookies: ['fixture'],
+      localStorage: [],
+      indexedDB: [],
+      signedInText: 'Sign out',
+    },
+    source: { kind: 'page' },
+    storageState: {
+      cookies: [
+        {
+          name: 'fixture',
+          value: 'synthetic',
+          domain: 'localhost',
+          expires: -1,
+          path: '/',
+          secure: false,
+          httpOnly: true,
+          sameSite: 'Lax',
+        },
+      ],
+      origins: [],
+    },
+  });
+  const { baseTree, headTree } = await s.ws.proofBrief(s.sessionId);
+  const block = await s.ws.captureProofBrief(s.sessionId, 'local', undefined, {
+    profileId: saved.profileId,
+    baseTree,
+    headTree,
+  });
+  expect(block).toMatchObject({ private: true, pairs: [{ private: true }] });
+  expect(state.probes).toBe(0);
+  expect(state.captures).toHaveLength(0);
+});
+
+const previewCli = { name: 'fixture-preview', version: '1.0.0', bin: { vite: 'serve.cjs' } };
+const npmManifest = {
+  private: true,
+  name: 'preview',
+  version: '1.0.0',
+  scripts: { dev: 'vite', postinstall: 'exit 1' },
+  dependencies: { 'fixture-preview': 'file:preview' },
+};
+const npmPackages = {
+  '': npmManifest,
+  'node_modules/fixture-preview': { ...previewCli, resolved: 'file:preview' },
+};
+const npmFiles = {
+  ...previewFiles,
+  '.gitignore': 'node_modules/\n',
+  '.npmrc': 'install-links=true\n',
+  'preview/package.json': JSON.stringify(previewCli),
+  'preview/serve.cjs': "#!/usr/bin/env node\nrequire(process.cwd() + '/app.cjs')\n",
+  'package.json': JSON.stringify(npmManifest),
+  'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: npmPackages }),
+  'local/package.json': JSON.stringify({
+    name: 'fixture-local',
+    version: '1.0.0',
+    scripts: { install: 'exit 1' },
+  }),
+};
+
+it.each([
+  ['pnpm_frozen', 'npm_ci'],
+  ['npm_ci', 'pnpm_frozen'],
+] as const)('skips mixed trees and offers %s → %s only after a clean switch', async (from, to) => {
+  const framework = (preparation: typeof from) => {
+    const pnpm = preparation === 'pnpm_frozen';
+    return {
+      'package.json': JSON.stringify({
+        packageManager: pnpm ? packageManager : 'npm@10.0.0',
+        scripts: { dev: 'vite' },
+      }),
+      ...(pnpm
+        ? { 'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n" }
+        : { 'package-lock.json': '{"lockfileVersion":3,"packages":{"":{}}}' }),
+    };
+  };
+  const s = await setup(framework(from));
+  const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
+  cleanups.push(() => {
+    slots.mockRestore();
+  });
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  expect((await approveCapture(s, first)).approvedRecipe?.preparation).toBe(from);
+  const copy = s.copy;
+  assert(copy);
+  const change = (root: string) => {
+    rmSync(join(root, from === 'npm_ci' ? 'package-lock.json' : 'pnpm-lock.yaml'));
+    for (const [path, contents] of Object.entries(framework(to)))
+      writeFileSync(join(root, path), contents);
+  };
+  const mixed = await s.start(() => {
+    change(copy);
+    writeFileSync(join(copy, 'Page.tsx'), 'two');
+  });
+  await s.ended(mixed);
+  const skipped = async (run: string) => {
+    const { autoCapture } = await captureEnded(s, run, 'skipped');
+    expect(autoCapture?.skipCode).toBe('no_preview_candidate');
+    expect(autoCapture?.offer).toBeUndefined();
+  };
+  await skipped(mixed);
+  await skipped(await s.finishRun({ 'Page.tsx': 'three' }));
+  expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
+  change(s.original);
+  execFileSync('git', ['add', '-A'], { cwd: s.original });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.test',
+      'commit',
+      '-qm',
+      'switch manager',
+    ],
+    { cwd: s.original },
+  );
+  const fresh = await s.session('default');
+  const runId = await s.finishRun({ 'Page.tsx': 'fresh' }, fresh);
+  const offer = await vi.waitUntil(
+    async () => (await s.bundle(runId, fresh.sessionId)).autoCapture?.offer,
+    WAIT,
+  );
+  expect(offer).toMatchObject({
+    changedReasons: ['install_changed'],
+    recipe: { preparation: to },
+    previousRecipe: { preparation: from },
+  });
+  expect((await s.ws.proofCaptureOptions(fresh.sessionId)).candidates).toMatchObject([
+    { id: offer.candidateId, preparation: to, command: offer.recipe.command },
+  ]);
+  expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(0);
+});
+
+it('does not let a stale saved pnpm scenario hide a clean migration to npm_ci', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup(
+    {
+      'package.json': JSON.stringify({
+        packageManager,
+        scripts: { dev: 'vite' },
+      }),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+    },
+    true,
+    undefined,
+    channel,
+  );
+  const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
+  cleanups.push(() => {
+    slots.mockRestore();
+  });
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  expect((await approveCapture(s, first)).approvedRecipe?.preparation).toBe('pnpm_frozen');
+  const pnpmCandidate = (await s.ws.proofCaptureOptions(s.sessionId)).candidates[0];
+  assert(pnpmCandidate);
+  const generatedServiceId = `preview_${hashValue(['.', pnpmCandidate.command]).slice(0, 24)}`;
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: generatedServiceId, command: pnpmCandidate.command }],
+    visualScenarios: [
+      {
+        scenarioId: 'home_saved',
+        name: 'Home',
+        revision: 1,
+        serviceCommandId: generatedServiceId,
+        preparation: 'pnpm_frozen',
+        route: '/',
+        viewports: [{ label: 'Desktop', width: 1440, height: 900 }],
+        themes: ['light'],
+        readiness: { kind: 'selector', value: 'body', timeoutMs: 15000 },
+      },
+    ],
+  });
+  rmSync(join(s.original, 'pnpm-lock.yaml'));
+  writeFileSync(
+    join(s.original, 'package.json'),
+    JSON.stringify({ packageManager: 'npm@10.0.0', scripts: { dev: 'vite' } }),
+  );
+  writeFileSync(join(s.original, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
+  execFileSync('git', ['add', '-A'], { cwd: s.original });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.test',
+      'commit',
+      '-qm',
+      'migrate to npm with stale saved pnpm scenario',
+    ],
+    { cwd: s.original },
+  );
+  const fresh = await s.session('default');
+  const runId = await s.finishRun({ 'Page.tsx': 'migrated' }, fresh);
+  const offer = await vi.waitUntil(
+    async () => (await s.bundle(runId, fresh.sessionId)).autoCapture?.offer,
+    WAIT,
+  );
+  expect(offer).toMatchObject({
+    changedReasons: ['install_changed'],
+    recipe: { preparation: 'npm_ci' },
+    previousRecipe: { preparation: 'pnpm_frozen' },
+  });
+  const options = await s.ws.proofCaptureOptions(fresh.sessionId);
+  expect(options.candidates).toMatchObject([
+    { id: offer.candidateId, preparation: 'npm_ci', command: offer.recipe.command },
+  ]);
+  const npmCandidate = options.candidates[0];
+  assert(npmCandidate);
+  const outcome = await s.ws
+    .captureProofBriefOnce(fresh.sessionId, {
+      operationId: 'save_migrated_npm',
+      candidateId: npmCandidate.id,
+      fingerprint: options.fingerprint,
+      route: npmCandidate.route,
+      readiness: npmCandidate.readiness,
+      viewports: npmCandidate.viewports,
+      themes: npmCandidate.themes,
+      saveAs: 'Home npm',
+    })
+    .catch((error) => error);
+  expect(String(outcome)).not.toContain('duplicate tool ID');
+  expect(outcome).not.toBeInstanceOf(Error);
+});
+
+it.each(['npm-shrinkwrap.json', 'package-lock.json'])(
+  'suggests npm_ci only with an unambiguous tracked root %s on both sides',
+  async (lock) => {
+    const s = await setup({
+      'package.json': JSON.stringify({ scripts: { dev: 'vite' } }),
+      [lock]: '{"lockfileVersion":3,"packages":{"":{}}}',
+    });
+    const first = await s.finishRun({ 'Page.tsx': 'one' });
+    const offer = (await captureEnded(s, first, 'skipped')).autoCapture?.offer;
+    expect(offer?.recipe).toMatchObject({
+      preparation: 'npm_ci',
+      installCommand: 'npm ci --ignore-scripts',
+    });
+    expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toMatchObject([
+      { framework: 'Vite', preparation: 'npm_ci' },
+    ]);
+    const mixed = await s.finishRun({ 'Page.tsx': 'two', 'yarn.lock': 'conflict' });
+    expect((await captureEnded(s, mixed, 'skipped')).autoCapture?.offer).toBeUndefined();
+    expect((await s.ws.proofCaptureOptions(s.sessionId)).candidates).toEqual([]);
+    const restored = await s.start(() => {
+      rmSync(join(s.copy!, 'yarn.lock'));
+      writeFileSync(join(s.copy!, 'Page.tsx'), 'three');
+    });
+    await s.ended(restored);
+    expect((await captureEnded(s, restored, 'skipped')).autoCapture?.offer).toBeUndefined();
+  },
+);
+
+browserTest(
+  'installs npm_ci once per anchor without scripts, reuses B for a dependency update and skips mixed managers',
+  async () => {
+    const s = await setup(npmFiles);
+    const first = await s.finishRun({ 'Page.tsx': 'one' });
+    const approved = await approveCapture(s, first);
+    expect(approved.approvedRecipe).toMatchObject({
+      preparation: 'npm_ci',
+      installCommand: 'npm ci --ignore-scripts',
+    });
+    const one = await captureEnded(s, first);
+    expect(one.captures).toHaveLength(2);
+    const added = {
+      ...npmManifest,
+      dependencies: { ...npmManifest.dependencies, 'fixture-local': 'file:local' },
+    };
+    const second = await s.finishRun({
+      'Page.tsx': 'two',
+      'package.json': JSON.stringify(added),
+      'package-lock.json': JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          ...npmPackages,
+          '': added,
+          'node_modules/fixture-local': { version: '1.0.0', resolved: 'file:local' },
+        },
+      }),
+      'app.cjs': "require('fixture-local/package.json');" + previewFiles['app.cjs'],
+    });
+    const two = await captureEnded(s, second);
+    expect(two.autoCapture).toMatchObject({ state: 'approved', revision: 1 });
+    expect(two.captures[0]!.base).toEqual(one.captures[0]!.head);
+    expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(3);
+    expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(6);
+    const changed = await s.start(() => {
+      rmSync(join(s.copy!, 'package-lock.json'));
+      rmSync(join(s.copy!, '.npmrc'));
+      writeWorkspace(s.copy!);
+      const manifest = JSON.parse(workspaceFiles['package.json']);
+      manifest.scripts.dev = 'vite';
+      writeFileSync(join(s.copy!, 'package.json'), JSON.stringify(manifest));
+      writeFileSync(join(s.copy!, 'Page.tsx'), 'three');
+    });
+    await s.ended(changed);
+    const { autoCapture } = await captureEnded(s, changed, 'skipped');
+    expect(autoCapture?.skipCode).toBe('no_preview_candidate');
+    expect(autoCapture?.offer).toBeUndefined();
+  },
+);
+
+it('keeps npm user config and cache private on a saved manual preview without running lifecycle hooks', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    {
+      ...npmFiles,
+      '.gitignore': '',
+      'package.json': JSON.stringify({ ...npmManifest, engines: { node: '<1' } }),
+      'app.cjs':
+        `const fs=require('node:fs');
+      for(const name of ['NPM_CONFIG_USERCONFIG','NPM_CONFIG_GLOBALCONFIG']){
+        const path=process.env[name];
+        if(require('node:path').dirname(path)!==process.env.HOME || fs.readFileSync(path,'utf8'))process.exit(1);
+        if(process.platform!=='win32' && (fs.statSync(path).mode&0o777)!==0o600)process.exit(1);
+      }
+      ` + previewFiles['app.cjs'],
+    },
+    true,
+    undefined,
+    channel,
+  );
+  const host = join(s.root, 'host');
+  mkdirSync(host);
+  const npmrc = join(host, '.npmrc');
+  const sentinel = 'engine-strict=true\nignore-scripts=false\n';
+  writeFileSync(npmrc, sentinel);
+  vi.stubEnv('HOME', host);
+  vi.stubEnv('NPM_CONFIG_USERCONFIG', npmrc);
+  vi.stubEnv('NPM_CONFIG_CACHE', join(host, '.npm'));
+  cleanups.push(() => {
+    vi.unstubAllEnvs();
+  });
+  writeFileSync(join(s.copy!, 'Page.tsx'), 'manual');
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true });
+  expect(brief.details?.captureCandidateAvailable).toBe(true);
+  const options = await s.ws.proofCaptureOptions(s.sessionId);
+  const once = await s.ws.captureProofBriefOnce(s.sessionId, {
+    operationId: 'save_npm',
+    candidateId: options.candidates[0]!.id,
+    fingerprint: options.fingerprint,
+    route: '/',
+    themes: ['light'],
+    viewports: [{ width: 256, height: 180, label: 'Small' }],
+    readiness: { kind: 'selector', value: 'body', timeoutMs: 5000 },
+    saveAs: 'Prepared preview',
+  });
+  expect(once.pairs).toHaveLength(1);
+  const saved = await s.ws.proofCaptureOptions(s.sessionId);
+  expect(saved.candidates[0]).toMatchObject({ source: 'registered', preparation: 'npm_ci' });
+  expect(
+    (await s.ws.captureProofBrief(s.sessionId, once.pairs[0]!.scenarioId, 'saved_npm')).pairs,
+  ).toHaveLength(1);
+  expect(state.captures).toHaveLength(4);
+  expect(existsSync(join(host, '.npm'))).toBe(false);
+  expect(readFileSync(npmrc, 'utf8')).toBe(sentinel);
+});
+
+it('reports missing npm at install and a preview requiring install scripts at start without enabling them', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    {
+      ...npmFiles,
+      'app.cjs': "require('./built.cjs');" + previewFiles['app.cjs'],
+      'package.json': JSON.stringify({
+        ...npmManifest,
+        scripts: {
+          dev: 'vite',
+          postinstall: `node -e "require('fs').writeFileSync('built.cjs','')"`,
+        },
+      }),
+    },
+    true,
+    undefined,
+    channel,
+  );
+  const first = await s.finishRun({ 'Page.tsx': 'one' });
+  const preparation = await import('../src/files/check-preparation.ts');
+  const unavailable = vi.spyOn(preparation, 'installedNpm').mockResolvedValue(null);
+  try {
+    await approveCapture(s, first);
+    expect((await captureEnded(s, first, 'failed')).autoCapture).toMatchObject({
+      failureStage: 'install',
+      reason: 'missing_npm',
+    });
+    const { candidates, fingerprint } = await s.ws.proofCaptureOptions(s.sessionId);
+    const [candidate] = candidates;
+    assert(candidate);
+    await expect(
+      s.ws.captureProofBriefOnce(s.sessionId, {
+        operationId: 'missing_host_npm',
+        candidateId: candidate.id,
+        fingerprint,
+        route: candidate.route,
+        themes: candidate.themes,
+        viewports: candidate.viewports,
+        readiness: candidate.readiness,
+      }),
+    ).rejects.toMatchObject({
+      code: 'CAPABILITY_DENIED',
+      reason: 'runtime_unavailable',
+      message: expect.stringContaining('missing_npm'),
+    });
+  } finally {
+    unavailable.mockRestore();
+  }
+  const second = await s.finishRun({ 'Page.tsx': 'two' });
+  expect((await captureEnded(s, second, 'failed')).autoCapture).toMatchObject({
+    failureStage: 'start',
+    reason: 'build_failed',
+  });
+  expect(state.captures).toHaveLength(0);
+  expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(0);
 });

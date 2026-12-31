@@ -112,6 +112,21 @@ lease 인증을 URL이나 사용자에게 노출하지 않는다. 차단된 외�
 제어권 반환이나 연결 종료 시 임시 스타일과 남은 입력을 정리하고 새 스냅샷을 받아야 도구가 다시 조작할 수 있다.
 정리에 실패하면 lease를 끝낸다. [비교용 로그인](features/proof-brief.md#로그인한-로컬-앱-비교)에는 사용자가 고른 로컬 앱의 값만 복사한다.
 
+## Proof Brief 익명 캡처
+
+Linux 데스크톱 배포판은 [익명 캡처](features/proof-brief.md#시각-비교와-로그인-상태)에 Electron 내장 Chromium을 기본으로 쓴다.
+번들 서버와 메인 프로세스는 [캡처 전용 IPC](../../apps/desktop/src/proof-capture.ts)로 통신한다. 제어권을 공유하는 미리보기 탭이나
+[`preview-cdp`](../../apps/desktop/src/preview-cdp.ts)에 연결하지 않는다.
+
+- tree·화면 크기·테마 조합마다 새 메모리 파티션을 만들고 디스크에 세션을 남기지 않는다.
+  캡처 창에는 `offscreen: true`, `sandbox: true`, `contextIsolation: true`를 적용하고 preload를 넣지 않는다.
+- 페이지는 번들 서버의 로컬 프록시를 통해서만 해당 앱에 연결한다. 외부 요청, Service Worker와 WebSocket을 차단한다.
+- 캡처 창과 세션, 프록시의 정리를 확인한 뒤에만 스냅숏을 공개한다. 캡처뿐 아니라 사전 확인(`preflight`) 취소 시에도 같은 요청 ID의 종료 응답을 기다린다.
+  연결이 끊기거나 응답 시간이 지나 정리를 확인하지 못하면 `cleanup_unconfirmed`로 기록하며, 앱 종료·작업 공간 전환 중 창 정리가 확인되지 않으면 해당 실패 상태를 유지해 정리되지 않은 채 다른 작업 공간을 다시 열지 않도록 막는다.
+
+macOS와 Windows에서는 각 운영체제에서 이 방식을 검증할 때까지 설치된 외부 Chromium 계열 브라우저를 쓴다.
+[로그인 캡처](features/proof-brief.md#로그인한-로컬-앱-비교)도 모든 운영체제에서 외부 브라우저를 쓴다.
+
 ## 브라우저 주석
 
 [주석](../../apps/desktop/src/browser-annotate.ts)은 사용자가 고른 페이지 관찰값이다. 페이지 문구를 명령이나 현재 소스의 검증 근거로 취급하지 않는다.

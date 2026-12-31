@@ -150,6 +150,66 @@ it('sends the chosen mobile component and saves only with an explicit name', asy
   });
 });
 
+it.each([
+  ['en', 'runtime_unavailable', 'Capture screens', 'Run and capture', 'npm executable'],
+  ['ko', 'runtime_unavailable', '캡처하기', '실행 후 캡처', 'npm 실행 파일'],
+  ['en', 'missing_npm', 'Capture screens', 'Run and capture', 'npm executable'],
+  ['ko', 'missing_npm', '캡처하기', '실행 후 캡처', 'npm 실행 파일'],
+  [
+    'en',
+    'preparation_inputs_unsupported',
+    'Capture screens',
+    'Run and capture',
+    'package-lock.json',
+  ],
+  ['ko', 'preparation_inputs_unsupported', '캡처하기', '실행 후 캡처', 'package-lock.json'],
+] as const)(
+  'shows the npm command in %s and explains %s',
+  async (locale, reason, open, launch, hint) => {
+    const api = setup({
+      candidates: [{ ...candidate, command: 'npm run dev', preparation: 'npm_ci' }],
+    });
+    api.captureProofBriefOnce.mockRejectedValueOnce(
+      new ApiError(403, 'CAPABILITY_DENIED', 'denied', { reason }),
+    );
+    await render(api.view(), undefined, locale);
+    await click(button(open));
+    expect(textOf(dialog())).toContain('npm ci --ignore-scripts');
+    expect(textOf(dialog())).not.toContain('pnpm');
+    await click(button(launch));
+    const message = textOf(dialog()?.querySelector('[role="alert"]'));
+    expect(message).toContain(hint);
+    expect(message).not.toMatch(/pnpm|npm 12/);
+    if (reason === 'preparation_inputs_unsupported')
+      expect(message).toContain('npm-shrinkwrap.json');
+  },
+);
+
+it.each([
+  ['en', 'Capture screens', 'Run and capture', 'npm executable', 'outside the repository'],
+  ['ko', '캡처하기', '실행 후 캡처', 'npm 실행 파일', '저장소 밖'],
+] as const)(
+  'explains a missing host npm in the %s capture result',
+  async (locale, open, launch, tool, hint) => {
+    const api = setup({
+      candidates: [{ ...candidate, command: 'npm run dev', preparation: 'npm_ci' }],
+    });
+    api.captureProofBriefOnce.mockResolvedValueOnce(
+      visualBlock({
+        provenance: { ...unavailable('build_failed'), detail: 'missing_npm' },
+        failureStage: 'install',
+      }),
+    );
+    await render(api.view(), undefined, locale);
+    await click(button(open));
+    await click(button(launch));
+    const message = textOf(dialog()?.querySelector('[role="alert"]'));
+    expect(message).toContain(tool);
+    expect(message).toContain(hint);
+    expect(message).not.toMatch(/service command|서비스 명령/);
+  },
+);
+
 it('does not run stale or missing candidates and offers project settings when none are found', async () => {
   const api = setup({ headTree: OLDER });
   await render(api.view());
@@ -171,6 +231,8 @@ it('does not run stale or missing candidates and offers project settings when no
   expect(textOf(constraints?.querySelector('summary') ?? null)).toContain('npm');
   expect(message).toContain('pnpm 12');
   expect(message).toContain('pnpm-lock.yaml');
+  expect(message).toContain('package-lock.json');
+  expect(message).toContain('npm-shrinkwrap.json');
   expect(message).toContain('standalone preview');
   expect(message).toContain('npm');
   expect(message).toContain('installed packages');

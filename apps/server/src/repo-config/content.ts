@@ -3,7 +3,12 @@ import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import { canonicalJson } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
-import { frozenRecipe, preparationInputs } from '../files/check-preparation.ts';
+import {
+  frozenRecipe,
+  npmRecipe,
+  preparationInputs,
+  readNpmPreparationInputs,
+} from '../files/check-preparation.ts';
 import { readBytes, scopedPath } from './paths.ts';
 
 export const digest = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -269,7 +274,9 @@ export function executionContent(
     if (script) entry(script);
     else dynamic = true;
   };
-  let preparation: { recipe: typeof frozenRecipe; inputDigest: string } | undefined;
+  let preparation:
+    | { recipe: typeof frozenRecipe | typeof npmRecipe; inputDigest: string }
+    | undefined;
   try {
     const selected =
       kind === 'scenario' &&
@@ -283,13 +290,19 @@ export function executionContent(
       selected &&
       typeof selected === 'object' &&
       'preparation' in selected &&
-      selected.preparation === 'pnpm_frozen'
+      (selected.preparation === 'pnpm_frozen' ||
+        (kind === 'scenario' && selected.preparation === 'npm_ci'))
     ) {
-      const frozen = preparationInputs(root, tree);
-      preparation = { recipe: frozenRecipe, inputDigest: frozen.inputDigest };
-      for (const [path, hash] of Object.entries(frozen.files)) if (hash) inputs[path] = { hash };
+      const npm = selected.preparation === 'npm_ci';
+      const install = npm ? readNpmPreparationInputs(root, tree) : preparationInputs(root, tree);
+      preparation = { recipe: npm ? npmRecipe : frozenRecipe, inputDigest: install.inputDigest };
+      for (const [path, hash] of Object.entries(install.files)) if (hash) inputs[path] = { hash };
     }
-    if (autoCapture?.scriptName) inspectArgv(['pnpm', 'run', autoCapture.scriptName], 0);
+    if (autoCapture?.scriptName)
+      inspectArgv(
+        [preparation?.recipe.method === 'npm_ci' ? 'npm' : 'pnpm', 'run', autoCapture.scriptName],
+        0,
+      );
     if (typeof command === 'string') inspectShell(command, 0);
     else inspectArgv(command, 0);
     if (kind === 'mcp' && definition && typeof definition === 'object' && 'browser' in definition) {

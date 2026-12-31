@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   createDesktopPreviewChannel,
+  createDesktopProofCaptureChannel,
   createLiveModels,
   defaultLocalIntelligence,
   ketchWebSearch,
@@ -50,12 +51,16 @@ const send = (message) => {
 const desktopPreviewBrowser = createDesktopPreviewChannel(send);
 process.on('message', desktopPreviewBrowser.receive);
 process.once('disconnect', desktopPreviewBrowser.disconnect);
+const desktopProofCapture = createDesktopProofCaptureChannel(send);
+process.on('message', desktopProofCapture.receive);
+process.once('disconnect', desktopProofCapture.disconnect);
 const retainFailedCleanup = (error) => {
   cleanupFailed ||= error?.code === 'RESOURCE_CLEANUP_FAILED';
   if (cleanupFailed && !cleanupHold) cleanupHold = setInterval(() => {}, 1000);
 };
 const options = {
   desktopPreviewBrowser,
+  desktopProofCapture,
   workspace,
   staticDir,
   worktreeRoot,

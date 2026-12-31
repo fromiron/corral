@@ -5,7 +5,6 @@ import {
   type ProofCaptureOptions,
   type VisualCompareBlock,
 } from '@corral/contracts';
-import { FROZEN_INSTALL_COMMAND } from '@corral/react';
 import {
   Button,
   Checkbox,
@@ -24,6 +23,11 @@ import { Camera } from '@corral/react/icons';
 import { type ReactNode, useCallback, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
+import {
+  captureInstallCommands,
+  missingNpm,
+  useCaptureText,
+} from '../../../workbench/autoCaptureMessages.ts';
 import { useModalConfirmation } from '../../../workbench/modalConfirmation.ts';
 import {
   type CaptureFields,
@@ -130,6 +134,7 @@ function CaptureEntry({
   settingsAction,
 }: SetupProps & { workspaces: Workspaces }) {
   const t = useTranslations('BriefCapture');
+  const capture = useCaptureText();
   const missing = useTranslations('ProofBrief.unavailable');
   const trustId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -224,8 +229,9 @@ function CaptureEntry({
         return;
       }
       if (source.kind === 'unavailable' && source.reason !== 'source_drift') {
-        const error =
-          source.reason === 'not_run'
+        const error = missingNpm(source)
+          ? capture('npmRefused.runtime_unavailable')
+          : source.reason === 'not_run'
             ? missing('notRun.visual')
             : source.reason === 'readiness_failed' && parsed.data.component
               ? t('componentNotReady', { state: parsed.data.component.state })
@@ -249,6 +255,14 @@ function CaptureEntry({
       reconcile(Boolean(parsed.data.saveAs));
     } catch (cause) {
       if (controller.signal.aborted) return;
+      if (cause instanceof ApiError && cause.code === 'CAPABILITY_DENIED' && missingNpm(cause)) {
+        setPanel({
+          state: 'notice',
+          message: capture('npmRefused.runtime_unavailable'),
+          previous: draft,
+        });
+        return;
+      }
       if (
         candidate.preparation &&
         cause instanceof ApiError &&
@@ -258,7 +272,10 @@ function CaptureEntry({
       ) {
         setPanel({
           state: 'notice',
-          message: t(`preparationRefused.${cause.reason}`, packageFiles),
+          message:
+            candidate.preparation === 'npm_ci'
+              ? capture(`npmRefused.${cause.reason}`)
+              : t(`preparationRefused.${cause.reason}`, packageFiles),
           previous: draft,
         });
         return;
@@ -488,7 +505,9 @@ function CaptureDraft({
             .filter(Boolean)
             .join(' · ')}
         </span>
-        {candidate.preparation ? <code>{FROZEN_INSTALL_COMMAND}</code> : null}
+        {candidate.preparation ? (
+          <code>{captureInstallCommands[candidate.preparation]}</code>
+        ) : null}
         <code className="whitespace-pre-wrap">{candidate.command}</code>
         {candidate.cwd && candidate.cwd !== '.' ? (
           <span>{t('location', { path: candidate.cwd })}</span>

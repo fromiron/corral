@@ -8,12 +8,18 @@ import type { ProjectToolConfig, Scheduler, VisualScenarioConfig } from '@corral
 import type { BrowserServer, Page } from 'playwright';
 import { PNG } from 'pngjs';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
+import {
+  browserCandidates,
+  resolvePreviewBrowser,
+  verifyPreviewBrowserPreflight,
+} from '../preview/preflight.ts';
 import { ownedConnection, proxyHttp } from '../preview/proxy.ts';
 import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
 import { matchesLogin } from './auth-state.ts';
-import { CaptureFailure, type CaptureInput } from './pair-capture.ts';
+import type { DesktopProofCapture } from './desktop-channel.ts';
+import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
 
 async function screenshot(
   page: Page,
@@ -45,7 +51,7 @@ async function screenshot(
 
 export type SessionClock = { fixedTime: string; timezone: string; locale: string };
 export type BrowserIdentity = {
-  kind: 'chrome' | 'chromium' | 'edge' | 'playwright-chromium';
+  kind: 'chrome' | 'chromium' | 'edge' | 'playwright-chromium' | 'electron-chromium';
   version: string;
 };
 export type Stability = 'stable' | 'unstable';
@@ -112,9 +118,105 @@ async function stabilized(
   return last;
 }
 
+type DesktopBrowser = { desktop: DesktopProofCapture; identity: BrowserIdentity };
+function cleanupConfirmed(error: unknown): error is { cleanupConfirmed: true } {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'cleanupConfirmed' in error &&
+    error.cleanupConfirmed === true
+  );
+}
+export async function selectProofBrowser(desktop?: DesktopProofCapture, signal?: AbortSignal) {
+  if (signal?.aborted) throw new CaptureFailure('not_run');
+  if (desktop) {
+    const result = await desktop.preflight(signal).catch((error: unknown) => {
+      if (!cleanupConfirmed(error)) throw new CaptureFailure('cleanup_unconfirmed');
+      throw new CaptureFailure(signal?.aborted ? 'not_run' : 'browser_unavailable');
+    });
+    if (result.available) {
+      if (result.browserKind !== 'electron-chromium' || !result.browserVersion)
+        throw new CaptureFailure('browser_unavailable');
+      return {
+        desktop,
+        identity: { kind: result.browserKind, version: result.browserVersion },
+      } satisfies DesktopBrowser;
+    }
+    if (result.reason === 'cleanup_unconfirmed') throw new CaptureFailure('cleanup_unconfirmed');
+    if (result.available !== false) throw new CaptureFailure('browser_unavailable');
+  }
+  const executable = await resolvePreviewBrowser(browserCandidates());
+  if (!executable) throw new CaptureFailure('browser_unavailable');
+  return executable;
+}
+export async function checkExternalBrowser(
+  directory: string,
+  executable: NonNullable<Awaited<ReturnType<typeof resolvePreviewBrowser>>>,
+) {
+  const result = await verifyPreviewBrowserPreflight({
+    directory,
+    resolve: async () => executable,
+  });
+  if (!result.ok)
+    throw new CaptureFailure(
+      result.code === 'shutdown_check' ? 'cleanup_unconfirmed' : 'browser_unavailable',
+    );
+}
+
+async function captureDesktop(
+  backend: DesktopBrowser,
+  scenario: VisualScenarioConfig,
+  origin: string,
+  proxyUrl: string,
+  secret: string,
+  automatic?: AutomaticBrowser,
+  signal?: AbortSignal,
+) {
+  const variants = scenario.viewports.flatMap((viewport) =>
+    scenario.themes.map((theme) => ({ viewport, theme })),
+  );
+  const result = await backend.desktop
+    .capture(
+      {
+        url: new URL(origin + scenario.route).href,
+        proxyUrl,
+        allowedOrigin: origin,
+        variants,
+        ready: scenario.readiness,
+        ...(scenario.component ? { component: scenario.component } : {}),
+        ...(automatic ? { clock: automatic.clock, stabilize: true } : {}),
+      },
+      signal,
+      secret,
+    )
+    .catch((error: unknown) => {
+      if (!cleanupConfirmed(error)) throw new DesktopCleanupFailure();
+      if (signal?.aborted) throw new CaptureFailure('not_run');
+      if ('stage' in error && error.stage === 'readiness')
+        throw new CaptureFailure('readiness_failed');
+      throw new CaptureFailure('browser_unavailable');
+    });
+  if (result?.cleanupConfirmed !== true) throw new DesktopCleanupFailure();
+  if (signal?.aborted) throw new CaptureFailure('not_run');
+  if (
+    result.browserKind !== backend.identity.kind ||
+    result.browserVersion !== backend.identity.version
+  )
+    throw new CaptureFailure('browser_unavailable');
+  if (!Array.isArray(result.images) || result.images.length !== variants.length)
+    throw new CaptureFailure('fixture_mismatch');
+  automatic?.launched(backend.identity);
+  return result.images.map((image) => {
+    if (image.stability !== 'stable' && image.stability !== 'unstable')
+      throw new CaptureFailure('fixture_mismatch');
+    automatic?.stability.push(image.stability);
+    return Buffer.from(image.pngBase64, 'base64');
+  });
+}
+
 export function browserCapture(
   service: NonNullable<ProjectToolConfig['previewServices']>[number],
-  executablePath: string,
+  backend: string | DesktopBrowser,
   timers: Scheduler,
   authorizeLaunch: () => void,
   signal?: AbortSignal,
@@ -123,7 +225,8 @@ export function browserCapture(
   automatic?: AutomaticBrowser,
 ): CaptureInput['capture'] {
   return async ({ directory, home, port, scenario, authState }) => {
-    if (automatic && authState) throw new CaptureFailure('auth_unavailable');
+    if ((automatic || typeof backend !== 'string') && authState)
+      throw new CaptureFailure('auth_unavailable');
     const cwd = await realpath(resolve(directory, service.cwd ?? '.'));
     if (cwd !== directory && !cwd.startsWith(directory + sep))
       throw new CaptureFailure('fixture_mismatch');
@@ -140,9 +243,6 @@ export function browserCapture(
         .filter(Boolean)
         .join(delimiter);
     if (signal?.aborted) throw new CaptureFailure('not_run');
-    const { chromium } = await import('playwright').catch(() => {
-      throw new CaptureFailure('browser_unavailable');
-    });
     authorizeLaunch();
     if (signal?.aborted) throw new CaptureFailure('not_run');
     const child = spawnOwnedProcess(shell.executable, shell.args, {
@@ -234,13 +334,20 @@ export function browserCapture(
       const address = proxy.address();
       if (!address || typeof address === 'string') throw new CaptureFailure('build_failed');
       if (automatic) authorizeLaunch();
+      const proxyUrl = `http://127.0.0.1:${address.port}`;
+      if (typeof backend !== 'string')
+        return await captureDesktop(backend, scenario, origin, proxyUrl, secret, automatic, signal);
+      const { chromium } = await import('playwright').catch(() => {
+        throw new CaptureFailure('browser_unavailable');
+      });
+      if (signal?.aborted) throw new CaptureFailure('not_run');
       try {
         browser = await chromium.launchServer({
-          executablePath,
+          executablePath: backend,
           chromiumSandbox: true,
           headless: true,
           env: env as Record<string, string>,
-          proxy: { server: 'http://127.0.0.1:' + address.port, bypass: '<-loopback>' },
+          proxy: { server: proxyUrl, bypass: '<-loopback>' },
           args: ['--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
         });
       } catch {
@@ -249,7 +356,7 @@ export function browserCapture(
       const client = await chromium.connect(browser.wsEndpoint()).catch(() => {
         throw new CaptureFailure('browser_unavailable');
       });
-      automatic?.launched({ kind: browserKind(executablePath), version: client.version() });
+      automatic?.launched({ kind: browserKind(backend), version: client.version() });
       const screenshots: Buffer[] = [];
       for (const viewport of scenario.viewports)
         for (const theme of scenario.themes) {

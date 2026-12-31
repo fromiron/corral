@@ -17,6 +17,7 @@ import type { ProofLogin } from './auth-state.ts';
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
   readonly reason: Reason;
+  readonly detail?: 'missing_npm';
   readonly stage: NonNullable<ProofBriefAutoCapture['failureStage']>;
   constructor(
     reason: Reason,
@@ -29,10 +30,17 @@ export class CaptureFailure extends Error {
           : reason === 'build_failed'
             ? 'start'
             : 'other',
+    detail?: CaptureFailure['detail'],
   ) {
     super(reason);
     this.reason = reason;
     this.stage = stage;
+    this.detail = detail;
+  }
+}
+export class DesktopCleanupFailure extends CaptureFailure {
+  constructor() {
+    super('cleanup_unconfirmed');
   }
 }
 export interface CaptureInput {
@@ -56,8 +64,12 @@ export interface CaptureInput {
     scenario: VisualScenarioConfig;
   }) => Promise<Buffer[]>;
 }
-export function unavailable(reason: Reason): VisualCompareBlock {
-  return { kind: 'visual_compare', pairs: [], provenance: { kind: 'unavailable', reason } };
+export function unavailable(reason: Reason, detail?: CaptureFailure['detail']): VisualCompareBlock {
+  return {
+    kind: 'visual_compare',
+    pairs: [],
+    provenance: { kind: 'unavailable', reason, ...(detail ? { detail } : {}) },
+  };
 }
 async function reservePort() {
   const server = createServer();
@@ -122,7 +134,9 @@ async function captureSide(
       ...(input.authState ? { authState: structuredClone(input.authState) } : {}),
     });
   } catch (error) {
-    processClean = !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
+    processClean =
+      error instanceof DesktopCleanupFailure ||
+      !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
     throw error;
   } finally {
     if (processClean) {
@@ -225,7 +239,9 @@ export async function capturePair(
     return {
       block: {
         ...privacy,
-        ...unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+        ...(error instanceof CaptureFailure
+          ? unavailable(error.reason, error.detail)
+          : unavailable('build_failed')),
         failureStage: error instanceof CaptureFailure ? error.stage : 'other',
       },
       images: new Map(),

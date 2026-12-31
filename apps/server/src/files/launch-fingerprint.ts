@@ -17,10 +17,13 @@ import { desktopCommandPathReady } from '../processes/command-path.ts';
 import { isolatedCheckLaunch } from './check-isolation.ts';
 import {
   frozenRecipe,
+  installedNpm,
   installedPnpm,
+  npmRecipe,
   PreparationRefusal,
   PreparationRuntimeUnavailable,
   preparationInputs,
+  readNpmPreparationInputs,
 } from './check-preparation.ts';
 import { git } from './git.ts';
 
@@ -210,6 +213,41 @@ async function treeHashes(directory: string, tree: string, names: Iterable<strin
     }
   }
   return found;
+}
+
+export async function npmLaunchFingerprint(
+  directory: string,
+  tree?: string,
+  ...excludedRoots: string[]
+) {
+  const inputs = readNpmPreparationInputs(directory, tree);
+  const npm = await installedNpm(directory, ...excludedRoots);
+  if (!npm) return null;
+  const [node, binary, cli] = await Promise.all([
+    fileHash(await realpath(process.execPath)),
+    fileHash(npm.binary),
+    npm.cli === npm.binary ? null : fileHash(npm.cli),
+  ]);
+  const preparation = {
+    method: npmRecipe.method,
+    inputDigest: inputs.inputDigest,
+    timeoutMs: npmRecipe.timeoutMs,
+  };
+  return {
+    fingerprint: hash({
+      preparation,
+      recipe: npmRecipe,
+      platform: process.platform,
+      arch: process.arch,
+      node,
+      nodeVersion: process.version,
+      npmVersion: npm.version,
+      binary,
+      cli: cli ?? binary,
+    }),
+    installer: npm.cli,
+    preparation,
+  };
 }
 
 async function checkPolicy(directory: string, command: RegisteredCheck, tree?: string) {

@@ -11,11 +11,11 @@ import { ProjectToolSettings, WorkspaceToolSettings } from './ProjectToolSetting
 const forms = vi.hoisted(() => ({ dirty: [] as boolean[] }));
 vi.mock('use-intl', async (original) => ({
   ...(await original<typeof import('use-intl')>()),
-  useLocale: () => 'en',
+  useLocale: () => services.locale,
   useTranslations: (namespace: string) =>
     useCallback((key: string) => `${namespace}.${key}`, [namespace]),
 }));
-const services = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+const services = vi.hoisted(() => ({ current: {} as Record<string, unknown>, locale: 'en' }));
 vi.mock('../../services.tsx', () => ({ useServices: () => services.current }));
 vi.mock('../../workbench/SettingsLifecycle.tsx', () => ({
   useSettingsForm: (form: { dirty: boolean }) => {
@@ -143,6 +143,7 @@ const unmounts: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const unmount of unmounts.splice(0)) await unmount();
   services.current = {};
+  services.locale = 'en';
   vi.unstubAllGlobals();
 });
 function mount() {
@@ -908,6 +909,59 @@ it('updates a scenario in place without replacing its custom dimensions, fixture
     }),
   );
 });
+
+it.each([
+  ['en', 'Install command', 'Automatic capture is on'],
+  ['ko', '설치 명령', '자동 캡처 켜짐'],
+] as const)(
+  'shows approved and saved npm commands and switches a pnpm scenario to npm in %s',
+  async (locale, install, approved) => {
+    services.locale = locale;
+    services.current = {
+      workspaces: {
+        projectAutoCapture: async () => ({
+          projectId: 'project',
+          state: 'approved',
+          revision: 2,
+          approvedRecipe: { command: 'npm run dev', cwd: '.', preparation: 'npm_ci' },
+        }),
+      },
+    };
+    const config = previewProject();
+    const [home, about] = config.visualScenarios ?? [];
+    assert(home && about);
+    home.preparation = 'pnpm_frozen';
+    about.preparation = 'npm_ci';
+    const saveProjectTools = previewSave(config);
+    const { container } = await show(config, { saveProjectTools });
+    expect(container.textContent).toContain(approved);
+    expect(container.querySelector('dl')?.textContent).toContain('npm ci --ignore-scripts');
+    const npm = await expandPreview(container, 'visual-scenarios', 1);
+    expect(npm.textContent).toContain('npm ci --ignore-scripts');
+    const pnpm = await expandPreview(container, 'visual-scenarios');
+    expect(pnpm.textContent).toContain('pnpm install --frozen-lockfile --ignore-scripts');
+    await clickNamed(pnpm, 'BriefCapture.editScenario');
+    const select = previewDialog().querySelector<HTMLElement>(
+      `[role="combobox"][aria-label="${install}"]`,
+    );
+    assert(select);
+    expect(select.textContent).toBe('pnpm');
+    await act(async () => select.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.startsWith('npm'),
+    );
+    assert(option);
+    await act(async () => option.click());
+    expect(previewDialog().textContent).toContain('npm ci --ignore-scripts');
+    expect(previewDialog().textContent).not.toContain('pnpm install');
+    await clickNamed(previewDialog(), 'BriefCapture.saveScenario');
+    expect(saveProjectTools.mock.calls[0]?.[2].visualScenarios?.[0]).toEqual({
+      ...home,
+      revision: home.revision + 1,
+      preparation: 'npm_ci',
+    });
+  },
+);
 
 it('identifies saved components in the collapsed scenario list and retains their timing on rename', async () => {
   const config = previewProject();
