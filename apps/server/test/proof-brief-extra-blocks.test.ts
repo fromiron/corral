@@ -1,10 +1,14 @@
 import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ProofBriefView, VerificationReport } from '@corral/contracts';
-import { emptyProjection } from '@corral/core';
+import {
+  type ProofBriefView,
+  TERMINAL_RUN_STATUSES,
+  type VerificationReport,
+} from '@corral/contracts';
+import { Coordinator, emptyProjection, InProcessTransport, waitForProjection } from '@corral/core';
 import { openDatabase, SqliteCorralRepository, SqliteRunStore } from '@corral/storage-sqlite';
-import { FakeClock, runSnapshot } from '@corral/testkit';
+import { FakeClock, runSnapshot, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { gitText } from '../src/files/git.ts';
 import type { WorkspaceService } from '../src/files/service.ts';
@@ -44,7 +48,7 @@ beforeEach(async () => {
   store.insertRun({
     runId: 'run',
     sessionId: 'session',
-    projection: emptyProjection('run'),
+    projection: { ...emptyProjection('run'), status: 'succeeded' },
     snapshot: runSnapshot({ criteriaVersionId: 'criteria', startedAt: clock.nowIso() }),
   });
   const files = {
@@ -53,14 +57,26 @@ beforeEach(async () => {
     copyOf: () => ({ baseTree: base, worktree: root }),
     projectTools: { latest: () => ({ visualScenarios, checks: [{ id: 'check', name: 'Build' }] }) },
   } as unknown as WorkspaceService;
-  service = new ProofBriefService({ db, files, store, clock, timers: clock, directory: root });
+  service = new ProofBriefService({
+    db,
+    files,
+    store,
+    clock,
+    timers: clock,
+    directory: root,
+    compareRun: async () => 'run',
+  });
 });
 afterEach(async () => {
   db.close();
   await rm(root, { recursive: true, force: true });
 });
 
-function artifact(id: string, body: string, submitted = true) {
+function artifact(
+  id: string,
+  body: string,
+  options: { submitted?: boolean; bodyAvailable?: boolean } = {},
+) {
   const projection = store.getRun('run')?.projection;
   if (!projection) throw new Error('missing run');
   projection.artifacts[id] = {
@@ -75,13 +91,15 @@ function artifact(id: string, body: string, submitted = true) {
     authorExecutionId: 'writer',
     modelCallId: null,
     contextSnapshotId: null,
-    submitted,
+    submitted: true,
+    ...options,
     configRevision: 1,
     criteriaVersionId: 'criteria',
     inputArtifactVersionIds: [],
   };
   store.putArtifactText('run', id, body);
   store.saveProjection('run', projection);
+  return projection;
 }
 
 function check(
@@ -170,6 +188,116 @@ it('reports stale captures ahead of unavailable scenarios in either order', asyn
   }
 });
 
+it('reads the final workspace answer even when retained investigations fill the visual limit', async () => {
+  const saved = await new SqliteCorralRepository(db, { clock }).createSession({
+    projectId: 'default',
+    title: 'Multi-agent change',
+  });
+  if (!saved.ok) throw new Error(saved.message);
+  const { sessionId } = saved.session;
+  const final = {
+    ...diagram,
+    view: 'flow',
+    title: 'Final route',
+    fileBindings: [{ nodeId: 'node', path: 'app', line: 2, side: 'head' }],
+  };
+  const coordinator = new Coordinator({
+    clock,
+    timers: clock,
+    ids: new SequentialIdFactory('team'),
+    store,
+    agents: new ScriptedAgentAdapter({
+      turns: 1,
+      collaborate: true,
+      appendNotes: false,
+      reply: (_turn, { purpose }) =>
+        purpose === 'main'
+          ? `Changed dispatch.\n${fence('corral-visual', final)}`
+          : fence('corral-visual', Array(12).fill(diagram)),
+    }),
+  });
+  const transport = new InProcessTransport(coordinator, { workspace: { mode: 'copy' } });
+  const { runId, receipt } = await transport.startRun({
+    schemaVersion: '0.1',
+    commandId: 'start',
+    sessionId,
+    brief: 'Update dispatch',
+    mode: 'mock',
+    choice: { modelProfile: 'model-a' },
+  });
+  if (!runId) throw new Error(JSON.stringify(receipt));
+  const run = await waitForProjection(transport, runId, (p) => TERMINAL_RUN_STATUSES.has(p.status));
+  expect(run.status).toBe('succeeded');
+  expect(Object.values(run.artifacts).filter((a) => a.submitted)).toHaveLength(3);
+  expect((await service.view(sessionId, 'default')).extraBlocks).toEqual([final]);
+});
+
+it('only uses the completed main task for a successful legacy run without output references', async () => {
+  artifact('early', fence('corral-visual', { ...diagram, title: 'Earlier attempt' }));
+  const projection = artifact('final', fence('corral-visual', diagram));
+  projection.tasks.main = {
+    taskId: 'main',
+    name: 'Assistant',
+    purpose: 'main',
+    contract: 'text',
+    status: 'completed',
+    attemptCount: 2,
+    activeExecutionId: null,
+    submittedArtifactVersionIds: ['final'],
+  };
+  store.saveProjection('run', projection);
+  expect((await view()).extraBlocks).toEqual([diagram]);
+  store.saveProjection('run', { ...projection, status: 'interrupted' });
+  expect((await view()).extraBlocks).toEqual([]);
+});
+
+it('never substitutes an earlier submission for a missing or released final answer', async () => {
+  check('real', head, JSON.stringify({ corralMetrics: [{ label: 'Count', value: 5 }] }));
+  artifact('earlier', fence('corral-visual', diagram));
+  const projection = artifact('released', fence('corral-visual', diagram), {
+    bodyAvailable: false,
+  });
+  projection.output = { artifactVersionIds: ['missing', 'released'] };
+  store.saveProjection('run', projection);
+  expect((await view()).extraBlocks).toMatchObject([
+    { kind: 'metric_compare', provenance: { kind: 'observed', tree: head } },
+  ]);
+});
+
+it('honors the finalized order once per version and rejects ambiguous legacy submissions', async () => {
+  const second = { ...diagram, title: 'Second diagram' };
+  artifact('second', fence('corral-visual', second));
+  const projection = artifact('first', fence('corral-visual', diagram));
+  expect((await view()).extraBlocks).toEqual([]);
+  projection.output = { artifactVersionIds: ['first', 'first', 'second'] };
+  store.saveProjection('run', projection);
+  expect((await view()).extraBlocks).toEqual([diagram, second]);
+});
+
+it('ignores a stale diagram even when its claimed source and line exist on the current tree', async () => {
+  check('real', head, JSON.stringify({ corralMetrics: [{ label: 'Count', value: 5 }] }));
+  const stale = {
+    ...diagram,
+    view: 'flow',
+    fileBindings: [{ nodeId: 'node', path: 'app', line: 2 }],
+    provenance: {
+      kind: 'stale',
+      sourceKind: 'verification_report',
+      sourceId: 'real',
+      recordedAt: clock.nowIso(),
+      recordedTree: base,
+      currentTree: head,
+    },
+  };
+  artifact('result', fence('corral-visual', [stale, diagram]));
+  const brief = await view();
+  expect(brief.extraBlocks).toMatchObject([
+    { kind: 'metric_compare', provenance: { kind: 'observed' } },
+    diagram,
+  ]);
+  expect(brief.overallProvenance.kind).toBe('observed');
+});
+
 it('downgrades a model metric claiming a fake observed source', async () => {
   artifact(
     'fake',
@@ -218,6 +346,93 @@ it('retains only a real diagram node and line from the immutable head', async ()
   ]);
   expect(saved).not.toMatch(/Routing|"app"|passwd/);
 });
+it('drops legacy links to unchanged rows, unchanged files and unspecified lines', async () => {
+  await writeFile(join(root, 'untouched'), 'unchanged\n');
+  await gitText(root, ['add', '.']);
+  base = await gitText(root, ['write-tree']);
+  await writeFile(join(root, 'app'), 'one\nnew\n');
+  await gitText(root, ['add', '.']);
+  head = await gitText(root, ['write-tree']);
+  const current = { nodeId: 'node', path: 'app', line: 2 };
+  const legacy = {
+    ...diagram,
+    title: 'Existing routing diagram '.repeat(6).trim(),
+    nodes: [
+      { nodeId: 'node', label: 'Original module detail '.repeat(6).trim(), change: 'changed' },
+    ],
+  };
+  artifact(
+    'legacy',
+    fence('corral-visual', {
+      ...legacy,
+      fileBindings: [
+        { ...current, path: 'untouched', line: 1 },
+        { ...current, line: 1 },
+        { ...current, line: undefined },
+        current,
+      ],
+    }),
+  );
+  expect((await view()).extraBlocks).toEqual([{ ...legacy, fileBindings: [current] }]);
+});
+
+it('does not attach a changed source line to an ambiguous stage ID', async () => {
+  artifact(
+    'ambiguous',
+    fence('corral-visual', {
+      ...diagram,
+      view: 'flow',
+      nodes: [
+        { nodeId: 'step', label: 'Old stage', change: 'removed' },
+        { nodeId: 'step', label: 'New stage', change: 'added' },
+      ],
+      fileBindings: [{ nodeId: 'step', path: 'app', side: 'head', line: 1 }],
+    }),
+  );
+  expect((await view()).extraBlocks).toMatchObject([{ fileBindings: [] }]);
+});
+
+it('keeps only changed lines on the correct side of a submitted architecture diagram', async () => {
+  base = head;
+  await writeFile(join(root, 'app'), 'one\nnew\nextra\n');
+  await gitText(root, ['add', '.']);
+  head = await gitText(root, ['write-tree']);
+  await writeFile(join(root, 'app'), 'working copy drift');
+  const before = { nodeId: 'node', path: 'app', side: 'base', line: 2 };
+  const after = { ...before, side: 'head', line: 3 };
+  const input = {
+    ...diagram,
+    view: 'architecture',
+    explanation: 'Move dispatch out of /home/private/local.',
+    impact: 'Dispatch now has a separate retry path.',
+    nodes: [
+      { nodeId: 'node', label: 'Dispatcher', beforeLabel: 'Router', change: 'changed' },
+      { nodeId: 'retry', label: 'Retry', change: 'added' },
+    ],
+    edges: [{ from: 'node', to: 'retry', change: 'added', label: 'When pending' }],
+    fileBindings: [
+      before,
+      after,
+      after,
+      { ...after, side: 'base' },
+      { ...before, line: 1 },
+      { ...before, nodeId: 'retry' },
+      { ...after, nodeId: 'missing' },
+      { ...after, side: 'disk' },
+    ],
+  };
+  artifact('plan', fence('corral-visual', input));
+  expect((await view()).extraBlocks).toEqual([
+    {
+      ...input,
+      explanation: expect.stringContaining('[path]'),
+      fileBindings: [before, after],
+    },
+  ]);
+  const saved = db.prepare('SELECT proof_json FROM run_public_proofs').pluck().get() as string;
+  expect(saved).not.toMatch(/Dispatcher|Router|When pending|retry path|Move dispatch|private/);
+});
+
 it('pairs observed tree metrics, ignores self-reported baselines and marks retained values stale on drift', async () => {
   check('old', base, JSON.stringify({ corralMetrics: [{ label: 'Count', value: 3 }] }));
   check(
@@ -267,7 +482,7 @@ it('pairs observed tree metrics, ignores self-reported baselines and marks retai
   expect(stale.overallProvenance.kind).toBe('stale');
 });
 it('ignores malformed, unknown, oversized and nested fences and caps valid submitted blocks', async () => {
-  artifact('draft', fence('corral-visual', diagram), false);
+  artifact('draft', fence('corral-visual', diagram), { submitted: false });
   const chart = { kind: 'data_chart', title: 'Trend', provenance: summary, series: [] };
   artifact(
     'charts',

@@ -38,6 +38,7 @@ const activeSession = `JOIN ${publishedWorkSessions} s ON s.id=r.session_id AND 
 const visible = "s.archived_at IS NULL AND COALESCE(json_extract(r.snapshot_json,'$.aside'),0)=0";
 const successful = `${visible} AND r.status='succeeded' AND s.project_id=@projectId AND s.id<>@sessionId`;
 const noMeeting = "json_type(r.snapshot_json,'$.meeting') IS NULL";
+const noProjectInstructions = "json_type(r.snapshot_json,'$.projectInstructionsRevision') IS NULL";
 const sources = `
  SELECT r.session_id AS sessionId,r.id AS runId,CASE WHEN ${noMeeting} THEN 'answer' ELSE 'meeting' END AS source,
  '' AS scope,NULL AS throughRunId,json_extract(t.turn_json,'$.answer') AS body
@@ -52,7 +53,8 @@ const sources = `
  JOIN runs b ON b.id=json_extract(t.summary_json,'$.summary.throughRunId')
    AND b.session_id=s.id AND b.project_id=s.project_id AND b.rowid<r.rowid
    AND COALESCE(json_extract(b.snapshot_json,'$.aside'),0)=0 AND json_type(b.snapshot_json,'$.meeting') IS NULL
- WHERE ${successful} AND ${noMeeting} AND json_type(t.summary_json,'$.summary.text')='text'`;
+ WHERE ${successful} AND ${noMeeting} AND ${noProjectInstructions}
+   AND json_type(t.summary_json,'$.summary.text')='text'`;
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
 
@@ -174,6 +176,7 @@ export class SessionRecall {
    FROM session_recalls d JOIN runs r ON r.id=d.run_id
    ${indexed ? 'JOIN session_recalls_fts ON session_recalls_fts.rowid=d.id' : ''}
    WHERE d.project_id=? AND d.session_id<>? AND d.source IN (${placeholders})
+   AND (d.source<>'summary' OR ${noProjectInstructions})
    ${indexed ? 'AND session_recalls_fts MATCH ?' : ''}
    ${short.map(() => 'AND instr(d.normalized,?)>0').join(' ')}
    ORDER BY ${indexed ? 'bm25(session_recalls_fts),' : ''}r.started_at DESC,d.id DESC LIMIT 8`)

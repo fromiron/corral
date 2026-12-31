@@ -233,6 +233,46 @@ afterEach(async () => {
   await f?.close();
 });
 
+it('keeps project instructions on the linked host and out of ACP and review copies', async () => {
+  const original = 'HOST_APPROVED_INSTRUCTIONS';
+  const untrusted = 'COPY_INSTRUCTIONS';
+  writeFileSync(join(f.source, 'AGENTS.md'), original);
+  writeFileSync(join(f.copy, 'AGENTS.md'), untrusted);
+  const api = f.api();
+  const preview = await api.previewProjectInstructions('default', 'AGENTS.md');
+  await api.trustProjectInstructions('default', preview.source, preview.expectedHash);
+  const prompts: string[] = [];
+  const runPi = async () => {
+    f.setPiResponses([
+      (context) => {
+        prompts.push(JSON.stringify(context.messages));
+        return fauxAssistantMessage('Checked.');
+      },
+    ]);
+    const completed = await f.finish(
+      f.start({ choice: { modelProfile: 'model-a' }, brief: 'Inspect the project.' }),
+    );
+    expect(completed.status).toBe('succeeded');
+    return prompts.at(-1);
+  };
+  expect(await runPi()).toContain(original);
+  expect(prompts[0]).not.toContain(untrusted);
+  const { agentId } = await f.registerV1Fixture();
+  const external = await f.finish(f.start(f.external(agentId, '@say Ready')));
+  expect(external.status).toBe('succeeded');
+  const payloads = f.log().filter((row) => row.event === 'prompt');
+  expect(payloads).toHaveLength(1);
+  expect(payloads[0]?.text).not.toContain(original);
+  expect(payloads[0]?.text).not.toContain(untrusted);
+  expect(
+    f.server.coordinator.getRunSnapshot(external.runId)?.projectInstructionsRevision,
+  ).toBeUndefined();
+  f.db.prepare('UPDATE work_sessions SET permission_review_copy=1 WHERE id=?').run(f.sessionId);
+  const review = await runPi();
+  expect(review).not.toContain(original);
+  expect(review).not.toContain(untrusted);
+});
+
 it('keeps each blind reply and secretary action in a separate read-only ACP session', async () => {
   vi.stubEnv('ACP_FIXTURE_MODES', 'read-only');
   const { agentId } = await f.registerV1Fixture();

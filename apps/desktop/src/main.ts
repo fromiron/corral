@@ -38,6 +38,8 @@ import { canvasProcess } from './canvas-process.ts';
 import { createCliPath } from './cli-path.ts';
 import { commandLineReply, desktopProfilePath } from './command-line.ts';
 import { desktopCommandPath } from './command-path.ts';
+import { observeRenderer, observeServer } from './diagnostic-events.ts';
+import { createDesktopDiagnostics } from './diagnostics.ts';
 import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
@@ -59,6 +61,7 @@ import {
   type DesktopCommand,
   desktopAccelerators,
   desktopIpcHandler,
+  desktopViews,
   externalUrl,
   localRoute,
   notificationTarget,
@@ -151,6 +154,12 @@ try {
 
 let window: BrowserWindow | null = null;
 let child: ChildProcess | null = null;
+let serverMonitor: ReturnType<typeof observeServer> | null = null;
+const diagnostics = createDesktopDiagnostics(
+  join(profilePath, 'diagnostics.json'),
+  app.getVersion(),
+  Date.now,
+);
 let serverPath: string | undefined;
 let pathPending = false;
 let origin: string | null = null;
@@ -172,6 +181,7 @@ let tray: Tray | null = null;
 let browserTabs: BrowserTabs | null = null;
 let updater: DesktopUpdater | null = null;
 let keybindings: Partial<Record<DesktopCommand, string>> | null = null;
+let sessionViews = desktopViews();
 let capturingShortcut = false;
 const accelerator = (id: DesktopCommand, fallback: string) =>
   keybindings === null ? fallback : keybindings[id];
@@ -398,7 +408,10 @@ async function stopServer(idleOnly = false) {
     }, 15000);
     sidecar.once('exit', exited);
     sidecar.on('message', refused);
-    if (sidecar.connected) sidecar.send({ type: idleOnly ? 'stop-if-idle' : 'stop' }, () => {});
+    if (sidecar.connected) {
+      if (serverMonitor?.child === sidecar) serverMonitor.expectStop();
+      sidecar.send({ type: idleOnly ? 'stop-if-idle' : 'stop' }, () => {});
+    }
   });
   if (!stopped) {
     if (!idleOnly) {
@@ -422,6 +435,7 @@ async function stopServer(idleOnly = false) {
 
 async function startServer() {
   if (!window || child) return;
+  diagnostics.step('start-server');
   status = 'starting';
   failure = null;
   startedAt = Date.now();
@@ -432,6 +446,7 @@ async function startServer() {
     if (own !== generation || closing || status === 'failed') return;
     status = 'failed';
     origin = null;
+    diagnostics.step('recover-window');
     const recovering = window;
     if (recovering && !recovering.isDestroyed())
       void recovering.loadURL(STARTUP).catch(() => {
@@ -489,6 +504,11 @@ async function startServer() {
     );
     if (log) closeSync(log.fd);
     const sidecar = child;
+    serverMonitor = observeServer(
+      sidecar,
+      () => own === generation && child === sidecar,
+      diagnostics.record,
+    );
     const timer = setTimeout(() => {
       if (own === generation) {
         fail();
@@ -566,6 +586,7 @@ async function startServer() {
     });
     sidecar.once('exit', () => {
       clearTimeout(timer);
+      if (serverMonitor?.child === sidecar) serverMonitor = null;
       if (own === generation) browserTabs?.closeAll();
       if (child === sidecar) child = null;
       desktopRuns = [];
@@ -860,6 +881,28 @@ function buildMenu() {
           },
           { type: 'separator' },
           {
+            label: say('Changes', '변경'),
+            enabled: sessionViews.has('panel:changes'),
+            click: command('panel:changes'),
+          },
+          {
+            label: say('Brief', '브리프'),
+            enabled: sessionViews.has('view.brief'),
+            accelerator: accelerator('view.brief', 'CommandOrControl+Alt+E'),
+            click: command('view.brief'),
+          },
+          {
+            label: say('Checks', '검사'),
+            enabled: sessionViews.has('panel:checks'),
+            click: command('panel:checks'),
+          },
+          {
+            label: say('Trace', '트레이스'),
+            enabled: sessionViews.has('panel:trace'),
+            click: command('panel:trace'),
+          },
+          { type: 'separator' },
+          {
             label: say('Back', '뒤로'),
             accelerator: accelerator('nav.back', 'CommandOrControl+['),
             click: command('nav.back'),
@@ -1118,9 +1161,15 @@ else {
       ];
       if (items.length && window) Menu.buildFromTemplate(items).popup({ window });
     });
+    observeRenderer(
+      contents,
+      () => !closing && window?.webContents === contents && !contents.isDestroyed(),
+      diagnostics.record,
+    );
     contents.on('render-process-gone', () => {
       browserTabs?.unloadAll();
       if (closing) return;
+      diagnostics.step('recover-window');
       status = 'failed';
       origin = null;
       void contents.loadURL(STARTUP).catch(() => {
@@ -1148,9 +1197,15 @@ else {
     contents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument) browserTabs?.unloadAll();
     });
+    contents.on('did-navigate', (_event, url) => {
+      const parsed = new URL(url);
+      if (origin && parsed.origin === origin) diagnostics.navigate(parsed);
+    });
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame && origin && new URL(url).origin === origin) {
-        const parsed = new URL(url);
+      if (!isMainFrame || !origin) return;
+      const parsed = new URL(url);
+      if (parsed.origin === origin) {
+        diagnostics.navigate(parsed);
         saved.route = localRoute(`${parsed.pathname}${parsed.search}`);
         persist();
       }
@@ -1175,6 +1230,30 @@ else {
           action,
         ),
       );
+    const diagnosticBridge = diagnostics.bridge(
+      () =>
+        status === 'ready' &&
+        origin &&
+        !closing &&
+        !switching &&
+        window?.webContents === contents &&
+        !contents.isDestroyed() &&
+        contents.getURL().startsWith(`${origin}/`)
+          ? contents.mainFrame
+          : null,
+      async () => {
+        if (!window) return null;
+        const choice = await dialog.showSaveDialog(window, {
+          title: korean() ? '진단 기록 저장' : 'Save diagnostics',
+          defaultPath: 'corral-diagnostics.json',
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+          properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
+        });
+        return choice.canceled ? null : choice.filePath;
+      },
+    );
+    handle('diagnostics-preview', diagnosticBridge.preview);
+    handle('diagnostics-export', diagnosticBridge.export);
     const editors = createEditorLauncher({
       async resolveTarget(sessionId, expectedGeneration, expectedBindingId) {
         const owner = window;
@@ -1292,8 +1371,10 @@ else {
       if (cliPath && action === 'remove') return cliPath.remove();
       throw new Error('Packaged CLI unavailable');
     });
-    handle('shortcuts', (value) => {
+    handle('shortcuts', (value, views) => {
+      const enabled = desktopViews(views);
       keybindings = desktopAccelerators(value);
+      sessionViews = enabled;
       capturingShortcut = Object.keys(value as object).length === 0;
       window?.webContents.setIgnoreMenuShortcuts(capturingShortcut);
       buildMenu();

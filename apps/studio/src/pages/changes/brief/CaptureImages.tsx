@@ -1,0 +1,404 @@
+import type { VisualCapturePair } from '@corral/contracts';
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+  Provenance,
+  rowClass,
+  Slider,
+  shortTree,
+  TabItem,
+  TabPanel,
+  Tabs,
+  TabsList,
+  tabStripItem,
+  tabStripList,
+} from '@corral/react/components';
+import { Maximize2, Minus, Plus } from '@corral/react/icons';
+import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
+import { useFormatter, useTranslations } from 'use-intl';
+
+const PERCENT = Array.from({ length: 101 }, (_, n) => n);
+const MODES = ['curtain', 'side', 'before', 'after', 'diff'] as const;
+const SIDES = ['base', 'head'] as const;
+
+type Shot = VisualCapturePair['head'];
+
+function ImageFrame({
+  shot,
+  zoom,
+  center,
+  component,
+  label,
+  children,
+  curtain = false,
+}: {
+  shot: Shot;
+  zoom: number;
+  center: RefObject<{ x: number; y: number }> | null;
+  component: boolean;
+  label: string;
+  children: ReactNode;
+  curtain?: boolean;
+}) {
+  const scale = zoom / 100;
+  const restored = useRef<{ left: number; top: number } | null>(null);
+  const position = useCallback(
+    (frame: HTMLElement | null) => {
+      if (!frame || !center) return;
+      if (zoom === 100) {
+        center.current = { x: 0.5, y: 0.5 };
+        return;
+      }
+      const restore = () => {
+        frame.scrollLeft = frame.scrollWidth * center.current.x - frame.clientWidth / 2;
+        frame.scrollTop = frame.scrollHeight * center.current.y - frame.clientHeight / 2;
+        restored.current = { left: frame.scrollLeft, top: frame.scrollTop };
+        if (curtain) frame.style.setProperty('--pan-x', `${frame.scrollLeft}px`);
+      };
+      restore();
+      const observer = new ResizeObserver(restore);
+      observer.observe(frame);
+      return () => observer.disconnect();
+    },
+    [center, curtain, zoom],
+  );
+  const frame = (
+    <section
+      ref={position}
+      onScroll={({ currentTarget: frame }) => {
+        if (!center || zoom === 100) return;
+        const { scrollLeft, scrollTop, scrollWidth, scrollHeight, clientWidth, clientHeight } =
+          frame;
+        if (restored.current?.left === scrollLeft && restored.current.top === scrollTop) return;
+        restored.current = null;
+        if (scrollWidth > clientWidth)
+          center.current.x = (scrollLeft + clientWidth / 2) / scrollWidth;
+        if (scrollHeight > clientHeight)
+          center.current.y = (scrollTop + clientHeight / 2) / scrollHeight;
+        if (curtain) frame.style.setProperty('--pan-x', `${scrollLeft}px`);
+      }}
+      aria-label={label}
+      data-testid={curtain ? 'curtain' : undefined}
+      tabIndex={zoom > 100 ? 0 : undefined}
+      className={cn(
+        '@container box-content max-h-[70dvh] min-w-0 overflow-auto bg-muted',
+        !component && 'rounded-lg border border-border',
+      )}
+    >
+      <div
+        className="relative isolate mx-auto overflow-hidden transition-none *:transition-none"
+        style={{
+          width: `min(${zoom}%, ${shot.width * scale}px, ${(70 * scale * shot.width) / shot.height}dvh)`,
+          aspectRatio: `${shot.width} / ${shot.height}`,
+        }}
+      >
+        {children}
+      </div>
+    </section>
+  );
+  return component ? (
+    <div className="min-w-0 rounded-lg border border-border bg-muted p-1">{frame}</div>
+  ) : (
+    frame
+  );
+}
+
+export function CaptureImages({
+  pair,
+  description,
+  imageUrl,
+  expandable = false,
+  showBoth = false,
+}: {
+  pair: VisualCapturePair;
+  description: string;
+  imageUrl: (captureId: string) => string;
+  expandable?: boolean;
+  showBoth?: boolean;
+}) {
+  const t = useTranslations('ProofBrief.visual');
+  const capture = useTranslations('BriefCapture');
+  const format = useFormatter();
+  const aligned = pair.head.width === pair.base.width && pair.head.height === pair.base.height;
+  const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
+  const [mode, setMode] = useState(aligned && !showBoth ? 'curtain' : 'side');
+  const [zoom, setZoom] = useState(100);
+  const [split, setSplit] = useState(50);
+  const [open, setOpen] = useState(false);
+  const imageTrigger = useRef<HTMLButtonElement | null>(null);
+  const center = useRef({ x: 0.5, y: 0.5 });
+  const [broken, setBroken] = useState(false);
+  if (broken) {
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-2 text-caption text-destructive">
+        {capture('imageFailed')}
+        <Button variant="secondary" onClick={() => setBroken(false)}>
+          {capture('retryImages')}
+        </Button>
+      </div>
+    );
+  }
+  const theme = t(`themes.${pair.theme}`);
+  const frameProps = (expanded: boolean) => ({
+    zoom,
+    component: Boolean(pair.componentState),
+    center: expanded === open ? center : null,
+  });
+  const divider =
+    zoom === 100 ? `${split}%` : `calc(var(--pan-x, 0px) + min(${split}%, ${split}cqw))`;
+  const clipped = zoom === 100 ? `${100 - split}%` : `calc(100% - ${divider})`;
+  const tree = (side: (typeof SIDES)[number]) =>
+    shortTree(side === 'base' ? pair.baseTree : pair.headTree);
+  const image = (side: (typeof SIDES)[number], overlay?: 'curtain' | 'diff') => {
+    const shot = pair[side];
+    return (
+      <img
+        src={imageUrl(shot.captureId)}
+        alt={t('alt', {
+          side: t(side),
+          sha: tree(side),
+          width: shot.width,
+          height: shot.height,
+          theme,
+        })}
+        data-split={overlay === 'curtain' ? split : undefined}
+        style={overlay === 'curtain' ? { clipPath: `inset(0 ${clipped} 0 0)` } : undefined}
+        className={cn(
+          'absolute inset-0 size-full object-contain',
+          overlay === 'diff' && 'mix-blend-difference',
+        )}
+        onError={() => {
+          setOpen(false);
+          setBroken(true);
+        }}
+      />
+    );
+  };
+  const label = (side: (typeof SIDES)[number]) => (
+    <span>
+      {t(side)} · <span className="font-mono">{tree(side)}</span>
+    </span>
+  );
+  const fitted = (content: ReactNode, name: string, expanded: boolean) =>
+    expandable && !expanded && zoom === 100 ? (
+      <button
+        type="button"
+        className={cn(rowClass, 'absolute inset-0 isolate cursor-zoom-in *:-z-10')}
+        aria-label={capture('expand') + ' · ' + name}
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          imageTrigger.current = event.currentTarget;
+          setOpen(true);
+        }}
+      >
+        {content}
+      </button>
+    ) : (
+      content
+    );
+  const figure = (side: (typeof SIDES)[number], expanded: boolean) => (
+    <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
+      <figcaption className="text-caption text-muted-foreground wrap-anywhere">
+        {label(side)}
+      </figcaption>
+      <ImageFrame shot={pair[side]} {...frameProps(expanded)} label={t(side)}>
+        {fitted(image(side), t(side), expanded)}
+      </ImageFrame>
+    </figure>
+  );
+  const changed = aligned ? pair.pixelDiffRatio : undefined;
+  const size = (shot: Pick<Shot, 'width' | 'height'>) =>
+    `${format.number(shot.width)}×${format.number(shot.height)}`;
+  const modeLabel = (value: (typeof MODES)[number]) => {
+    if (value === 'before' || value === 'after') return capture(value);
+    if (value !== 'side') return t(`modes.${value}`);
+    return (
+      <>
+        <span className="@min-[36rem]/block:hidden">{t('modes.both')}</span>
+        <span className="@max-[36rem]/block:hidden">{t('modes.side')}</span>
+      </>
+    );
+  };
+  const render = (expanded: boolean): ReactNode => (
+    <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <TabsList
+          aria-label={t('views')}
+          className={cn(tabStripList, aligned && '@max-[17rem]/block:px-0.5')}
+        >
+          {modes.map((value) => (
+            <TabItem
+              key={value}
+              value={value}
+              label={modeLabel(value)}
+              className={cn(
+                tabStripItem,
+                aligned && '@max-[21rem]/block:px-1.5 @max-[17rem]/block:px-1',
+              )}
+            />
+          ))}
+        </TabsList>
+        <fieldset aria-label={capture('zoom')} className="ml-auto flex min-w-0 items-center gap-1">
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={capture('zoomOut')}
+            title={capture('zoomOut')}
+            disabled={zoom === 100}
+            onClick={() => setZoom(zoom - 50)}
+          >
+            <Minus aria-hidden />
+          </Button>
+          <Button
+            variant="ghost"
+            title={capture('fit')}
+            aria-label={`${zoom}% · ${capture('fit')}`}
+            className="tabular-nums"
+            disabled={zoom === 100}
+            onClick={() => setZoom(100)}
+          >
+            <span aria-live="polite">{zoom}%</span>
+          </Button>
+          <Button
+            size="icon"
+            variant="ghost"
+            aria-label={capture('zoomIn')}
+            title={capture('zoomIn')}
+            disabled={zoom === 400}
+            onClick={() => setZoom(zoom + 50)}
+          >
+            <Plus aria-hidden />
+          </Button>
+          {expandable && !expanded ? (
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger asChild>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={capture('expand')}
+                  title={capture('expand')}
+                  onClick={() => {
+                    imageTrigger.current = null;
+                  }}
+                >
+                  <Maximize2 aria-hidden />
+                </Button>
+              </DialogTrigger>
+              <DialogContent
+                size="xl"
+                finalFocus={() => {
+                  const origin = imageTrigger.current;
+                  return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
+                }}
+                className="@container/block flex min-w-0 flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
+                  <DialogTitle>{t('title')}</DialogTitle>
+                  <Provenance provenance={pair.provenance} />
+                </div>
+                <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
+                {render(true)}
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </fieldset>
+      </div>
+      {aligned ? (
+        <TabPanel value="curtain" hidden={mode !== 'curtain'}>
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap justify-between gap-2 text-caption text-muted-foreground">
+              {label('base')}
+              {label('head')}
+            </div>
+            <ImageFrame
+              shot={pair.head}
+              {...frameProps(expanded)}
+              label={t('modes.curtain')}
+              curtain
+            >
+              {image('head')}
+              {image('base', 'curtain')}
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 w-px bg-foreground outline outline-background forced-colors:forced-color-adjust-none forced-colors:bg-[CanvasText] forced-colors:outline-[Canvas]"
+                style={{ left: divider }}
+              />
+            </ImageFrame>
+            <div className="flex min-h-11 items-center">
+              <Slider
+                steps={PERCENT}
+                showValue={false}
+                value={split}
+                onChange={(value) => setSplit(value as number)}
+                label={t('split')}
+                formatValue={(n) => t('beforeShare', { n })}
+                thumbBorderColor="var(--muted-foreground)"
+                className="mb-0"
+              />
+            </div>
+          </div>
+        </TabPanel>
+      ) : null}
+      <TabPanel value="side" hidden={mode !== 'side'}>
+        <div
+          data-testid="side-by-side"
+          className={cn(
+            'grid min-w-0 gap-3 @min-[36rem]/block:grid-cols-2',
+            pair.componentState &&
+              expandable &&
+              !expanded &&
+              zoom === 100 &&
+              'grid-cols-2 @max-[36rem]/block:gap-2',
+          )}
+        >
+          {SIDES.map((side) => figure(side, expanded))}
+        </div>
+      </TabPanel>
+      <TabPanel value="before" hidden={mode !== 'before'}>
+        {figure('base', expanded)}
+      </TabPanel>
+      <TabPanel value="after" hidden={mode !== 'after'}>
+        {figure('head', expanded)}
+      </TabPanel>
+      {aligned ? (
+        <TabPanel value="diff" hidden={mode !== 'diff'}>
+          <div className="flex min-w-0 flex-col gap-2">
+            <ImageFrame shot={pair.head} {...frameProps(expanded)} label={t('modes.diff')}>
+              {fitted(
+                <>
+                  {image('base')}
+                  {image('head', 'diff')}
+                </>,
+                t('modes.diff'),
+                expanded,
+              )}
+            </ImageFrame>
+            <p className="m-0 text-caption text-muted-foreground">{capture('legend')}</p>
+            <p data-testid="pixel-share" className="m-0 text-body">
+              {changed === undefined
+                ? capture('noPixelCount')
+                : changed === 0
+                  ? t('noneChanged')
+                  : t('changed', {
+                      share: format.number(changed, {
+                        style: 'percent',
+                        maximumSignificantDigits: 2,
+                      }),
+                    })}
+            </p>
+          </div>
+        </TabPanel>
+      ) : (
+        <p data-testid="pixel-share" className="m-0 text-caption text-muted-foreground">
+          {size(pair.base)} → {size(pair.head)} · {t('sizesDiffer')}
+        </p>
+      )}
+    </Tabs>
+  );
+  return render(false);
+}

@@ -92,7 +92,9 @@ pnpm test:e2e
 
 ## 데모
 
-`pnpm dev`로 띄운 Studio의 `/demo`에서는 프로젝트나 실제 모델 없이 요청을 보내고 진행과 결과를 확인할 수 있다. [데모 검사](../../apps/studio/e2e/demo.spec.ts)는 모의 모델 표시, 예제의 첫 검사 실패와 보완 후 완료, `/api/v1/` 요청이 없음을 확인한다. 워커의 명령 중복, 재생 순서와 취소 경계도 별도로 확인한다.
+`pnpm dev`로 띄운 Studio의 `/demo`에서는 프로젝트나 실제 모델 없이 요청을 보내고 진행과 결과를 확인할 수 있다. [데모 검사](../../apps/studio/e2e/demo.spec.ts)는 모의 모델 표시, 예제의 첫 검사 실패와 보완 후 완료, `/api/v1/` 요청이 없음을 확인한다. 완료한 예제의 Brief에서 이전 검사 결과가 모의 재검사 전까지 남는지, 좁은 한국어 화면에서도 모의 실행 표시가 보이는지도 확인한다. 워커의 명령 중복, 재생 순서와 취소 경계도 별도로 확인한다.
+
+브리프의 대화·완성 예제는 `pnpm test:e2e:extended e2e/demo.spec.ts --project=chromium --workers=1`로 확인한다. 전후 흐름, 양쪽 소스 줄과 닫은 뒤의 초점, 작은 화면에서 마지막 단계와 재검사 동작을 확인한다. 서버가 보존한 과거 실행은 먼저 Studio를 빌드하고 `pnpm test:e2e:extended e2e/server/files.spec.ts --project=server --workers=1 -g 'recorded Brief|older answer'`로 확인한다.
 
 전체 출시 게이트는 `CORRAL_STATIC_DEMO=1`로 `5181` 포트에 production 빌드를 띄운다. Chromium과 Firefox에서 각 프로젝트가 선택한 Studio·접근성 검사를 돌린다. 데모 전용 파일은 Chromium에서 실행하고 개발 소스를 직접 불러오는 워커 검사는 이 단계에서 제외한다.
 

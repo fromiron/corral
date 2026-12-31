@@ -19,6 +19,8 @@ const contained = (file) => {
   return actual;
 };
 contained(process.execPath);
+const watcher = await import(pathToFileURL(contained(join(server, 'diagnostic-watch.js'))).href);
+assert.equal(typeof watcher.watchPeer, 'function');
 const cli = contained(join(server, 'cli/src/main.js'));
 const help = spawnSync(process.execPath, [cli, '--help'], { cwd: tmpdir(), encoding: 'utf8' });
 assert.equal(help.status, 0, help.stderr);

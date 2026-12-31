@@ -5,22 +5,33 @@ import { forgetOnReset } from './viewMemory.ts';
 
 const LIMIT = 200;
 const choices = new Map<string, boolean>();
+const answers = new Map<string, boolean>();
 
-const key = (runId: string, density: string) => `${runId}\u0000${density}`;
+const key = (runId: string, part: string) => `${runId}\u0000${part}`;
+
+function remember<T>(rows: Map<string, T>, id: string, value: T) {
+  rows.delete(id);
+  rows.set(id, value);
+  if (rows.size > LIMIT) {
+    const oldest = rows.keys().next().value;
+    if (oldest !== undefined) rows.delete(oldest);
+  }
+}
 
 export function processChoice(runId: string, density: string): boolean | null {
   return choices.get(key(runId, density)) ?? null;
 }
 
 export function chooseProcess(runId: string, density: string, open: boolean) {
-  const id = key(runId, density);
-  choices.delete(id);
-  choices.set(id, open);
-  while (choices.size > LIMIT) {
-    const oldest = choices.keys().next().value;
-    if (oldest === undefined) break;
-    choices.delete(oldest);
-  }
+  remember(choices, key(runId, density), open);
+}
+
+export function wasFoldable(runId: string, version: string) {
+  return answers.get(key(runId, version));
+}
+
+export function rememberFoldable(runId: string, version: string, foldable: boolean) {
+  remember(answers, key(runId, version), foldable);
 }
 
 // The height a run's row last had on screen, so a row mounted again keeps it while its record
@@ -33,16 +44,11 @@ export function rowHeight(runId: string): number | null {
 
 export function keepRowHeight(runId: string, height: number) {
   if (heights.get(runId) === height) return;
-  heights.delete(runId);
-  heights.set(runId, height);
-  while (heights.size > LIMIT) {
-    const oldest = heights.keys().next().value;
-    if (oldest === undefined) break;
-    heights.delete(oldest);
-  }
+  remember(heights, runId, height);
 }
 
 forgetOnReset(() => {
   choices.clear();
+  answers.clear();
   heights.clear();
 });

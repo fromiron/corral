@@ -35,7 +35,7 @@ function Row({
   return <FolderAccessNotice access={access} onAction={onAction} />;
 }
 
-async function mount() {
+async function mount(views = ['composer']) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const container = document.createElement('div');
   document.body.append(container);
@@ -48,7 +48,15 @@ async function mount() {
   ) =>
     act(async () =>
       root.render(
-        <Row sessionId={sessionId} projectId={projectId} revision={revision} onAction={onAction} />,
+        views.map((key) => (
+          <Row
+            key={key}
+            sessionId={sessionId}
+            projectId={projectId}
+            revision={revision}
+            onAction={onAction}
+          />
+        )),
       ),
     );
   const dispose = async () => {
@@ -63,6 +71,25 @@ const nameOf = (container: HTMLElement) =>
   container
     .querySelector('[data-testid="folder-access"], [data-testid="working-copy-chip"]')
     ?.getAttribute('aria-label');
+
+it('shares a folder read across mounted views and ignores a late reply after the folder changes', async () => {
+  const earlier = Promise.withResolvers<null>();
+  fixture.binding.mockResolvedValue({ missing: false });
+  fixture.worktree.mockReturnValue(earlier.promise);
+  const { container, render, dispose } = await mount(['composer', 'changes']);
+  try {
+    await render('one', 'project', '');
+    expect.soft(fixture.binding).toHaveBeenCalledOnce();
+    expect.soft(fixture.worktree).toHaveBeenCalledOnce();
+    fixture.worktree.mockResolvedValue({ missing: false, removedAt: null });
+    await act(async () => window.dispatchEvent(new Event(WORKSPACE_CHANGED)));
+    await act(async () => earlier.resolve(null));
+    expect(container.querySelectorAll('[data-access="copy"]')).toHaveLength(2);
+    expect(fixture.worktree).toHaveBeenCalledTimes(2);
+  } finally {
+    await dispose();
+  }
+});
 
 // composer-flow.md: the folder state is one mark in one place in every state: an icon and a few
 // words that are never cut, with the whole sentence as its name and tooltip.

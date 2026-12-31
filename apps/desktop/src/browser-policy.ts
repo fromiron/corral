@@ -81,6 +81,7 @@ export const APP_PAGE_SHORTCUTS: readonly PageChord[] = [
   { id: 'search.conversation', key: 'f', mod: true },
   { id: 'view.sidebar', key: 'b', mod: true },
   { id: 'view.panel', key: 'b', mod: true, alt: true },
+  { id: 'view.brief', key: 'e', mod: true, alt: true },
   { id: 'view.dock', key: 'j', mod: true },
   { id: 'composer.focus', key: 'l', mod: true },
   { id: 'settings', key: ',', mod: true },

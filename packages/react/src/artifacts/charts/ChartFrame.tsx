@@ -11,6 +11,7 @@ export type ChartView = 'picture' | 'table';
 
 export interface ChartFrameProps {
   title: string;
+  wrapTitle?: boolean;
   provenance: ProofProvenance;
   labels: VisualBlockLabels;
   empty?: boolean;
@@ -26,6 +27,7 @@ export interface ChartFrameProps {
 
 export function ChartFrame({
   title,
+  wrapTitle = false,
   provenance,
   labels,
   empty = false,
@@ -78,12 +80,26 @@ export function ChartFrame({
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <h3
           id={titleId}
-          className="min-w-0 flex-1 truncate text-subtitle"
+          className={
+            wrapTitle
+              ? 'min-w-0 flex-1 basis-32 text-subtitle wrap-anywhere'
+              : 'min-w-0 flex-1 truncate text-subtitle'
+          }
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
           {title}
         </h3>
-        {unavailable ? null : <Provenance provenance={provenance} labels={labels} />}
+        {unavailable ? null : (
+          <Provenance
+            provenance={provenance}
+            labels={labels}
+            className={
+              wrapTitle
+                ? 'h-auto min-h-6 min-w-0 max-w-full py-0.5 whitespace-normal wrap-anywhere [&>span]:[text-box:normal]'
+                : undefined
+            }
+          />
+        )}
         {switchable ? (
           <Button
             variant="ghost"

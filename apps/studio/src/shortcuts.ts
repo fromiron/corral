@@ -23,6 +23,7 @@ export type ShortcutId =
   | 'session.next'
   | 'view.sidebar'
   | 'view.panel'
+  | 'view.brief'
   | 'search.contents'
   | 'search.conversation'
   | 'view.dock'
@@ -61,6 +62,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: 'search.conversation', chord: { mod: true, key: 'f' } },
   { id: 'view.sidebar', chord: { mod: true, key: 'b' } },
   { id: 'view.panel', chord: { mod: true, alt: true, key: 'b' } },
+  { id: 'view.brief', chord: { mod: true, alt: true, key: 'e' } },
   // The bottom dock (features/session-panel.md 하단 도크): the same keys in a browser.
   { id: 'view.dock', chord: { mod: true, key: 'j' } },
   { id: 'composer.focus', chord: { mod: true, key: 'l' } },

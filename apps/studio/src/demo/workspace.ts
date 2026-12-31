@@ -47,6 +47,9 @@ import {
   usageTotals,
 } from '@corral/core';
 import { diffLines } from '@corral/react/diff';
+import { EXAMPLE_FOLDER_PATH, loginBug, loginFix } from './examples.ts';
+
+export { loginFix };
 
 // The browser demo's work folder: the same flow as the local server's
 // on files kept in memory, so the demo shows multi-file changes, review,
@@ -108,15 +111,10 @@ const treeId = (files: Files) =>
       .join('\n'),
   );
 
-export const loginFix = {
-  path: 'src/logout.ts',
-  text: 'export const logout = () => ({ session: null });\n',
-};
-const LOGIN_BUG = 'export const logout = (session: string) => ({ session });\n';
 const EXAMPLE_FOLDER: [string, string][] = [
   ['README.md', '# Release notes\n\nNotes for each version live in `notes/`.\n'],
   ['notes/1.3.md', '# 1.3\n\n- Faster start\n- Fixed the export dialog\n'],
-  [loginFix.path, LOGIN_BUG],
+  [loginFix.path, loginBug],
   ['src/version.ts', "export const VERSION = '1.3.0';\n"],
 ];
 
@@ -195,7 +193,7 @@ export class DemoWorkspace implements FileTools {
     return {
       bindingId: b.bindingId,
       projectId,
-      path: 'demo://example-repo',
+      path: EXAMPLE_FOLDER_PATH,
       isGit: true,
       verifyCommands: [],
       checksRevision: 0,

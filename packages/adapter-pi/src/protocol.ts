@@ -1,4 +1,5 @@
 import {
+  ApprovedProjectInstructions,
   CompactionReport,
   ContentHash,
   ConversationSummary,
@@ -230,6 +231,7 @@ const WorkAssignment = z.discriminatedUnion('kind', [
 export const StartFrame = z.strictObject({
   type: z.literal('start'),
   ...head,
+  projectInstructions: ApprovedProjectInstructions.optional(),
   meeting: MeetingRunOrigin.optional(),
   reasoningCapabilities: ReasoningCapabilities.optional(),
   model: z.strictObject({
@@ -361,6 +363,17 @@ export const HostFrame = z.discriminatedUnion('type', [
 ]);
 export type HostFrame = z.infer<typeof HostFrame>;
 export type StartFrame = z.infer<typeof StartFrame>;
+
+export function acceptsProjectInstructions(
+  start: Pick<StartFrame, 'purpose' | 'assignment' | 'meeting' | 'taskBrief'>,
+) {
+  return (
+    (start.purpose === 'main' || start.purpose === 'inspect') &&
+    start.assignment.kind !== 'advisor' &&
+    !start.meeting &&
+    start.taskBrief?.taskScope !== 'review_only'
+  );
+}
 
 /** Private IPC configuration. Never persisted in run events or exports. */
 export const SdkResources = z.strictObject({

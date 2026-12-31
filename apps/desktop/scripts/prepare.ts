@@ -172,12 +172,18 @@ function collectInternalPackages(modules: string) {
   }
 }
 collectInternalPackages(join(staging, 'server/node_modules'));
+if (target.platform === 'linux') {
+  const prebuilds = join(staging, 'server/node_modules/node-pty/prebuilds');
+  for (const binary of ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'])
+    rmSync(join(prebuilds, binary), { recursive: true, force: true });
+}
 for (const path of internal) {
   const inside = relative(staging, path);
   assert(
     !inside.startsWith('..') && !isAbsolute(inside),
     'deploy must not reference a source checkout',
   );
+  rmSync(join(path, 'test'), { recursive: true, force: true });
   compile(path);
 }
 for (const [project, helperName] of [
@@ -204,13 +210,16 @@ compile(cliSource, cliOutput);
 cpSync(join(desktop, 'cli-bin'), join(staging, 'bin'), { recursive: true });
 compile(join(desktop, 'src'), dist);
 cpSync(join(desktop, 'src/sidecar.mjs'), join(staging, 'server/sidecar.mjs'));
+cpSync(join(dist, 'diagnostic-watch.js'), join(staging, 'server/diagnostic-watch.js'));
 // The server entry is also the deployed root package, not a dependency of itself.
 const sidecar = join(staging, 'server/sidecar.mjs');
 for (const [path, before] of sourceManifests)
   assert.equal(readFileSync(path, 'utf8'), before, `packaging changed a source manifest: ${path}`);
 writeFileSync(
   sidecar,
-  readFileSync(sidecar, 'utf8').replace("from '@corral/server'", "from './src/index.js'"),
+  readFileSync(sidecar, 'utf8')
+    .replace("from '@corral/server'", "from './src/index.js'")
+    .replace("from './diagnostic-watch.ts'", "from './diagnostic-watch.js'"),
 );
 const bundledNode = join(staging, target.node);
 cpSync(process.execPath, bundledNode);

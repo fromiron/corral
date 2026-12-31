@@ -35,6 +35,8 @@ const fixture = vi.hoisted(() => ({
   refresh: vi.fn(),
   unsaved: false,
   firstModel: vi.fn(),
+  firstRequest: false,
+  closeSettings: vi.fn(),
 }));
 vi.mock('../../workbench/navigation.ts', async (load) => {
   const original = await load<typeof import('../../workbench/navigation.ts')>();
@@ -43,6 +45,8 @@ vi.mock('../../workbench/navigation.ts', async (load) => {
     useSettingsNavigation: () => ({
       ...original.useSettingsNavigation(),
       finishFirstModel: fixture.firstModel,
+      candidate: fixture.firstRequest ? 'first-request' : undefined,
+      close: fixture.closeSettings,
     }),
   };
 });
@@ -162,6 +166,7 @@ const faceSettles = () => settle(300);
 
 beforeEach(() => {
   stubBrowser();
+  fixture.firstRequest = false;
   state = {
     providers: [provider({ providerId: 'openai', signedIn: true, method: 'oauth', modelCount: 3 })],
     profiles: [],
@@ -1027,6 +1032,24 @@ describe('Add provider', () => {
     expect(alertText()).toBe('Sign-in didn’t finish');
     expect(control('Try again')).toBeDefined();
     vi.useRealTimers();
+  });
+
+  it('returns to a project draft instead of opening a blank conversation after the first connection', async () => {
+    fixture.firstRequest = true;
+    state.providers = [copilot()];
+    fixture.models = {
+      startLogin: vi.fn(async () => {
+        state.providers = [copilot({ signedIn: true, method: 'oauth', modelCount: 1 })];
+        state.profiles = [model('github-copilot', 'gpt-6')];
+        return waiting;
+      }),
+    };
+    currentStart = { face: 'connect', providerId: 'github-copilot' };
+    await show(currentStart);
+    await faceSettles();
+    await click(control('Done'));
+    expect(fixture.firstModel).not.toHaveBeenCalled();
+    expect(fixture.closeSettings).toHaveBeenCalledOnce();
   });
 
   it('finishes a sign-in that completed before the first read of the lists', async () => {

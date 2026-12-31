@@ -98,6 +98,18 @@ it('protects each test sign-in, reveals only metadata and rejects displaced prof
   expect(store.read(scope, fresh.profileId)).toBeNull();
   expect(store.describe(scope)).toBeNull();
 });
+it('hides expired sign-ins without deleting their files on a passive metadata read', async () => {
+  const { store, base, advance } = await fixture();
+  const saved = store.save(scope, login);
+  const stored = () =>
+    readdirSync(base, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  advance(3600_000);
+  expect(store.describe(scope)).toBeNull();
+  expect(stored()).toHaveLength(1);
+  expect(store.read(scope, saved.profileId)).toBeNull();
+  expect(stored()).toHaveLength(0);
+});
+
 it('refuses cross-origin state, nonlocal addresses, expired credentials, insecure fixtures and unexpected private fields', async () => {
   const { store, base } = await fixture();
   for (const invalid of [

@@ -201,6 +201,13 @@ async function setup(
   };
   const queue = () =>
     db.prepare<[], QueueRow>('SELECT * FROM background_checks ORDER BY rowid').all();
+  const proof = db.prepare<[string], { proof_json: string }>(
+    'SELECT proof_json FROM run_public_proofs WHERE run_id=? ORDER BY id LIMIT 1',
+  );
+  const recordedProof = async (runId: string) => {
+    const saved = await vi.waitUntil(() => proof.get(runId), WAIT);
+    return JSON.parse(saved.proof_json);
+  };
   const reports = () =>
     db
       .prepare<
@@ -236,6 +243,7 @@ async function setup(
     finishRun,
     bundle,
     queue,
+    recordedProof,
     reports,
     register: async (checks: RegisteredCheck[], projectId = 'default') =>
       ws.configure(projectId, {
@@ -428,6 +436,14 @@ it.skipIf(process.platform === 'win32')(
     expect(pass.verdict).toBe('pass');
     const reused = await run();
     expect(s.reports()).toHaveLength(1);
+    const expectRecorded = async (id: string, verdict: 'pass' | 'fail') => {
+      expect(await s.recordedProof(id)).toMatchObject({
+        headTree: pass.tree,
+        checksCompare: { rows: [{ head: { verdict, provenance: { kind: 'observed' } } }] },
+        criteriaMatrix: { unlinkedChecks: [{ verdict }] },
+      });
+    };
+    await expectRecorded(reused, 'pass');
     replace(1);
     const changed = await run();
     expect((await s.bundle(changed)).verdict?.checks).toMatchObject({
@@ -437,6 +453,7 @@ it.skipIf(process.platform === 'win32')(
     const fail = (await s.bundle(changed)).checks.find((c) => c.verdict === 'fail')!;
     expect(fail.tree).toBe(pass.tree);
     expect(fail.fingerprint).not.toBe(pass.fingerprint);
+    await expectRecorded(await run(), 'fail');
     await s.reopen();
     for (const id of [first, reused, changed]) {
       const current = (await s.bundle(id)).checks.filter((c) => c.matchesQueue !== false);
@@ -450,7 +467,8 @@ it.skipIf(process.platform === 'win32')(
 
 it('uses distinct launch fingerprints but the same comparison across lockfile edits', async () => {
   const s = await setup({
-    'check.cjs': "process.exit(require('node:fs').existsSync('bad') ? 1 : 0)",
+    'check.cjs':
+      "console.log('running unit'); process.exit(require('node:fs').existsSync('bad') ? 1 : 0)",
     'pnpm-lock.yaml': 'old',
   });
   await s.register([check('unit', 'check.cjs')]);
@@ -462,10 +480,22 @@ it('uses distinct launch fingerprints but the same comparison across lockfile ed
   const [head, base] = await Promise.all(
     s.queue().map((row) => s.files.waitVerification(row.verification_id!)),
   );
-  expect(head!.fingerprint).not.toBe(base!.fingerprint);
-  expect(head!.comparisonFingerprint).toMatch(/^[a-f0-9]{64}$/);
-  expect(head!.comparisonFingerprint).toBe(base!.comparisonFingerprint);
+  assert(head && base);
+  expect(head.fingerprint).not.toBe(base.fingerprint);
+  expect(head.comparisonFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(head.comparisonFingerprint).toBe(base.comparisonFingerprint);
   expect((await s.ws.proofBrief(s.sessionId)).checksCompare.rows[0]?.change).toBe('newly_failing');
+  const reader = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true });
+  expect(reader.checksCompare.rows[0]?.change).toBe('newly_failing');
+  expect(reader.details?.reports).toEqual([
+    {
+      verificationId: head.verificationId,
+      durationMs: head.durationMs,
+      output: expect.stringContaining('running unit'),
+      report: head.sourceHead ? { sourceHead: head.sourceHead } : null,
+    },
+  ]);
+  expect(reader.details?.reports[0]).not.toHaveProperty('argv');
 });
 
 it('keeps older workspace queues on one known revision without borrowing later checks', async () => {
@@ -618,6 +648,40 @@ it('does not return an empty terminal bundle while automatic checks are still be
   } finally {
     registration.open();
     barrier.mockRestore();
+  }
+});
+
+it('keeps a later run’s check out of a delayed completion even if registration reuses it', async () => {
+  const s = await setup({ 'check.cjs': 'process.exit(0)' });
+  await s.register([check('unit', 'check.cjs')]);
+  const registration = new Gate();
+  const original = s.files.automaticChecks.bind(s.files);
+  vi.spyOn(s.files, 'automaticChecks').mockImplementationOnce(async (id) => {
+    await registration.wait();
+    return original(id);
+  });
+  try {
+    const first = await s.finishRun();
+    await vi.waitFor(() => expect(registration.waiting).toBe(1), WAIT);
+    const later = await s.finishRun();
+    await vi.waitFor(
+      () => expect(s.queue()).toMatchObject([{ run_id: later, state: 'done' }]),
+      WAIT,
+    );
+    registration.open();
+    const saved = await s.recordedProof(first);
+    const [originalCheck, reused] = s.queue();
+    expect(originalCheck?.verification_id).toEqual(expect.any(String));
+    expect(reused).toMatchObject({
+      run_id: first,
+      verification_id: originalCheck?.verification_id,
+    });
+    expect(saved).toMatchObject({
+      checksCompare: { rows: [{ head: { verdict: 'not_run' } }] },
+      criteriaMatrix: { unlinkedChecks: [] },
+    });
+  } finally {
+    registration.open();
   }
 });
 

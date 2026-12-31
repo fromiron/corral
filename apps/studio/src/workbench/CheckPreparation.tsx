@@ -22,6 +22,14 @@ export const disclosure = cn(
 export const shownSeconds = (ms: number) =>
   ms < 10_000 ? Math.round(ms / 100) / 10 : Math.round(ms / 1000);
 
+export function isolationAdvice(t: ReturnType<typeof useTranslations<'Files'>>) {
+  return [
+    t('preparation.isolated'),
+    t('preparation.isolatedNext'),
+    t('preparation.withoutInstallation'),
+  ] as const;
+}
+
 type Read =
   | { state: 'loading' }
   | { state: 'failed'; reason: string }

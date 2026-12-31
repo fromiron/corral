@@ -37,6 +37,7 @@ vi.mock('@tanstack/react-router', () => ({
   ),
 }));
 vi.mock('use-intl', () => ({
+  useLocale: () => 'en',
   useTranslations: (namespace: string) => (key: string, values?: Record<string, unknown>) =>
     values?.name || values?.command
       ? `${namespace}.${key}:${values.name ?? values.command}`
@@ -179,7 +180,7 @@ it('colours the verdict, not the run state: a completed check that failed reads 
       verificationId: 'verification_fail',
       state: 'failed',
       exitCode: 1,
-      report: report('fail'),
+      report: { ...report('fail'), isolation: 'linux-bwrap' },
     },
     { ...record(['node', '-e', '0']), verificationId: 'verification_pass', report: report('pass') },
   ]);
@@ -199,6 +200,14 @@ it('colours the verdict, not the run state: a completed check that failed reads 
   const pass = part(passedRow, 'Files.checkVerdict.pass');
   expect(pass?.className).toContain('text-success');
   expect(pass?.querySelector('svg')).not.toBeNull();
+  const receipt = failedRow?.querySelector('details')?.children[1];
+  expect(receipt?.textContent).toBe('Files.isolationConfirmed');
+  expect(receipt?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  expect(failedRow?.querySelector('.text-success')).toBeNull();
+  expect(passedRow?.querySelector('details')?.children[1]?.textContent).toBe(
+    'Files.isolationNotRecorded',
+  );
+  expect(passedRow?.textContent).not.toContain('Files.isolationConfirmed');
 });
 
 const reported = (
@@ -266,6 +275,7 @@ it.each(VerificationReason.options)(
         {
           reason,
           state: reason === 'target_changed' ? 'completed' : 'error',
+          exitCode: reason === 'isolation_unconfirmed' ? 1 : null,
           timedOut: reason === 'timed_out',
           targetUnchanged: reason !== 'target_changed',
           cleanupConfirmed: reason !== 'cleanup_unconfirmed',
@@ -281,12 +291,102 @@ it.each(VerificationReason.options)(
       expect(row.textContent).not.toContain(repeated);
     expect(row.textContent).not.toContain('Checks.draftFix');
     const details = row.querySelector('details');
-    expect(details?.children[1]?.textContent).toBe(`CheckQueue.next.${reason}`);
+    if (reason === 'target_changed')
+      expect(details?.children[1]?.textContent).toBe('Files.isolationNotRecorded');
+    expect(details?.children[reason === 'target_changed' ? 2 : 1]?.textContent).toBe(
+      `CheckQueue.next.${reason}`,
+    );
     expect(details?.querySelector('a')?.getAttribute('href') ?? null).toBe(
       reason === 'start_failed' ? '/settings/project?projectId=project_a' : null,
     );
   },
 );
+
+const isolationAdvice = [
+  'Files.preparation.isolated',
+  'Files.preparation.isolatedNext',
+  'Files.preparation.withoutInstallation',
+];
+
+async function isolationRow(
+  report: Partial<VerificationReport>,
+  checksRevision: number,
+  install = true,
+) {
+  const result = reported(
+    { reason: 'isolation_unconfirmed', targetUnchanged: null, ...report },
+    { output: '', exitCode: report.exitCode ?? null },
+  );
+  const verify = vi.fn();
+  const container = await show(
+    {
+      onAttach: vi.fn(),
+      binding: {
+        checksRevision,
+        verifyCommands: [
+          {
+            id: result.commandId,
+            name: result.name,
+            argv: result.argv,
+            timeoutMs: 1000,
+            ...(install ? { preparation: 'pnpm_frozen' } : {}),
+          },
+        ],
+      } as WorkspaceBindingView,
+    },
+    { verifications: async () => [result], verify },
+  );
+  const [row] = rows(container);
+  if (!row) throw new Error('Missing check record');
+  return { row, verify };
+}
+
+it.each([
+  ['the recorded refusal survives changed settings', 'preparation_isolation_unsupported', 2, false],
+  ['a legacy refusal matches the current revision', undefined, 1, true],
+] as const)(
+  'shows the isolation conflict when %s',
+  async (_, preparationRefusal, revision, install) => {
+    const { row, verify } = await isolationRow({ preparationRefusal }, revision, install);
+    expect(row.querySelector('.text-warning')?.textContent).toBe('Files.preparation.conflict');
+    const details = row.querySelector('details');
+    expect(details?.open).toBe(true);
+    expect([...row.querySelectorAll('details p')].slice(0, 3).map((p) => p.textContent)).toEqual(
+      isolationAdvice,
+    );
+    expect(row.textContent).not.toContain('CheckQueue.next.isolation_unconfirmed');
+    expect(row.textContent).not.toContain('Files.isolationConfirmed');
+    expect(row.querySelectorAll('a, button')).toHaveLength(1);
+    expect(details?.querySelector('a')?.textContent).toBe('Checks.openProjectTools');
+    expect(details?.querySelector('a')?.getAttribute('href')).toBe(
+      '/settings/project?projectId=project_a',
+    );
+    expect(buttonNamed('Files.runCheck:README has a title')).toBeDefined();
+    expect(verify).not.toHaveBeenCalled();
+  },
+);
+
+it('does not infer an isolation conflict or suggest retrying a legacy check after a revision change', async () => {
+  const { row } = await isolationRow({}, 2);
+  expect(row.querySelector('.text-warning')?.textContent).toBe(
+    'CheckQueue.reason.isolation_unconfirmed',
+  );
+  expect(row.textContent).not.toContain('Files.preparation.isolated');
+  expect(row.textContent).not.toContain('CheckQueue.next.isolation_unconfirmed');
+  expect(row.querySelector('details')?.open).toBe(false);
+});
+
+it('keeps the retry step when isolation was unconfirmed after the check started', async () => {
+  const { row } = await isolationRow({ exitCode: 0 }, 1);
+  expect(row.querySelector('.text-warning')?.textContent).toBe(
+    'CheckQueue.reason.isolation_unconfirmed',
+  );
+  expect(row.querySelector('details')?.children[1]?.textContent).toBe(
+    'CheckQueue.next.isolation_unconfirmed',
+  );
+  expect(row.textContent).not.toContain('Files.preparation.isolated');
+  expect(row.textContent).not.toContain('Files.isolationConfirmed');
+});
 
 it('wraps a long check name on its record and on the button that runs it', async () => {
   const name = 'ProductionIntegrationDependencyCompatibilityVerificationAndReconciliationCheck';
@@ -444,6 +544,7 @@ it.each([
   );
   const alert = container.querySelector('[role="alert"]')?.textContent;
   expect(alert?.startsWith(said)).toBe(true);
+  if (reason === 'preparation_isolation_unsupported') expect(alert).toBe(isolationAdvice.join(' '));
 });
 
 it('keeps exit 127 from a check that ran as a failure that can draft a fix', async () => {

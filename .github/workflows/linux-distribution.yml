@@ -52,11 +52,19 @@ jobs:
           sudo apt-get install -y xvfb libfuse2t64
           echo "apparmor_restrict_unprivileged_userns=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo absent)"
 
-      - name: Launch the AppImage
+      - name: Check AppImage startup, simulated requests and size limits
         working-directory: apps/desktop
         run: |
           version=$(node -p "require('./package.json').version")
-          xvfb-run -a node scripts/app-smoke.ts "release/Corral-$version-x86_64.AppImage"
+          xvfb-run -a node scripts/app-smoke.ts "release/Corral-$version-x86_64.AppImage" --performance
+
+      - name: Save desktop measurements
+        if: ${{ !cancelled() && hashFiles('test-results/desktop/app-smoke-linux-x64-appimage.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: desktop-measurements-linux-x64
+          path: test-results/desktop/app-smoke-linux-x64-appimage.json
+          if-no-files-found: error
 
       - name: Save the tested AppImage
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

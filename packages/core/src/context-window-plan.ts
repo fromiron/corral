@@ -154,7 +154,15 @@ const windowScope = (
   sessionId: string,
   model: ModelProfileSnapshot,
   harnessHash: string | null | undefined,
-) => digest([sessionId, 'main', model, harnessHash ?? null]);
+  instructions?: string,
+) =>
+  digest([
+    sessionId,
+    'main',
+    model,
+    harnessHash ?? null,
+    ...(instructions && !model.workerIsolation ? [instructions] : []),
+  ]);
 
 function latestSummary(store: RunStore, turns: readonly { runId: string }[], scopeHash: string) {
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -189,7 +197,12 @@ export function returnCompactionOffer(
   )
     return null;
   const { turns } = read();
-  const scope = windowScope(run.sessionId, model, snapshot.harnesses?.main?.snapshotHash);
+  const scope = windowScope(
+    run.sessionId,
+    model,
+    snapshot.harnesses?.main?.snapshotHash,
+    snapshot.projectInstructionsRevision,
+  );
   const saved = latestSummary(store, turns, scope);
   const tokens = historyTokens(turns.slice(saved?.first ?? 0), saved?.summary);
   if (tokens < RETURN_COMPACTION.historyTokens) return null;
@@ -241,7 +254,12 @@ export function prepareSessionWindow(
       };
     else missingSource = true;
   }
-  const scopeHash = windowScope(input.sessionId, input.model, input.harness?.snapshotHash);
+  const scopeHash = windowScope(
+    input.sessionId,
+    input.model,
+    input.harness?.snapshotHash,
+    snapshot.projectInstructionsRevision,
+  );
   const limits = planContextWindow(input.model);
   const saved = latestSummary(store, conversation.turns, scopeHash);
   const summary = saved?.summary;

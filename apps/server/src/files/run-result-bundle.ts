@@ -17,16 +17,12 @@ import { checkClaims } from '../evidence/claims.ts';
 import { observedCommands } from '../evidence/observed-commands.ts';
 import { meetingCriteriaSource } from '../meeting-handoffs.ts';
 import { criteriaMatrix, reviewInputs } from '../proof-brief/assemble.ts';
+import { savedCaptures } from '../proof-brief/capture-records.ts';
 import { reviewGuidePaths } from '../proof-brief/review-guide-content.ts';
 import { readWatchedPullRequest } from '../pull-requests/watch.ts';
 import { git } from './git.ts';
 import { treeEnv } from './integration-files.ts';
-import {
-  boundCheckTarget,
-  qualifiedEndCheck,
-  type RunEvidenceRow,
-  retainedRunStart,
-} from './run-end-evidence.ts';
+import { boundCheckTarget, qualifiedEndCheck, type RunEvidenceRow } from './run-end-evidence.ts';
 import type { WorkspaceService } from './service.ts';
 import { readGitBlob } from './user-git.ts';
 
@@ -76,11 +72,8 @@ export class ResultBundles {
       .get(runId, sessionId);
   }
   async interval(row: RunEvidenceRow) {
-    const root = this.files.retainedDirectory(row.session_id, row.original_id);
+    const root = await this.files.retainedRunIntervals([row]);
     if (!root || !row.start_tree || !row.end_tree) return null;
-    const seal = await this.files.sealedRunEnd(row.session_id, row.run_id);
-    const start = await retainedRunStart(this.db, row, root);
-    if (!seal || !start) return null;
     return { root, from: row.start_tree, to: row.end_tree };
   }
   async changesSinceCheck(sessionId: string, runId: string, verificationId: string, path?: string) {
@@ -141,8 +134,10 @@ export class ResultBundles {
     source: RunResultBundle['source'],
   ): Promise<SessionResultReview | null> {
     const latest = this.db
-      .prepare<[string], { id: string }>(`
-      SELECT id FROM runs WHERE session_id=? AND NOT coalesce(json_extract(snapshot_json,'$.aside'),0)
+      .prepare<[string], { id: string; guided: number }>(`
+      SELECT id, EXISTS(
+        SELECT 1 FROM proof_review_guides g WHERE g.session_id=runs.session_id AND g.scope_kind='session'
+      ) AS guided FROM runs WHERE session_id=? AND NOT coalesce(json_extract(snapshot_json,'$.aside'),0)
       AND status IN ('succeeded','failed','cancelled','interrupted')
       ORDER BY started_at DESC, rowid DESC LIMIT 1
     `)
@@ -170,6 +165,7 @@ export class ResultBundles {
     `)
       .get(sessionId);
     return {
+      guide: Boolean(latest.guided),
       guideFiles:
         source === 'worktree' || source === 'pr_review'
           ? await this.guideFiles(sessionId).catch(() => null)
@@ -190,18 +186,20 @@ export class ResultBundles {
   async read(
     sessionId: string,
     runId: string,
-    options: { observedCommands?: boolean } = {},
+    options: { observedCommands?: boolean; scope?: 'run' } = {},
   ): Promise<RunResultBundle> {
     const run = this.selected(sessionId, runId);
     await this.files.waitRunEnd(runId)?.catch(() => null);
     const row = this.target(sessionId, runId);
     const interval = row && (await this.interval(row));
     const source = row?.source ?? null;
-    const files = interval
-      ? await this.files
-          .recordedTreeChanges(sessionId, runId, interval.root, interval.from, interval.to)
-          .catch(() => null)
-      : null;
+    const files = !interval
+      ? null
+      : interval.from === interval.to
+        ? []
+        : await this.files
+            .recordedTreeChanges(sessionId, runId, interval.root, interval.from, interval.to)
+            .catch(() => null);
     if (interval && files)
       await this.files.markRunPulledIn(runId, interval.from, interval.to, files);
     const changes: RunResultBundle['changes'] =
@@ -265,18 +263,18 @@ export class ResultBundles {
       criteria.itemMap,
       criteria.defaultCriteria,
     );
+    const target = row?.target_json
+      ? (JSON.parse(row.target_json) as RunResultBundle['target'])
+      : null;
     const captures: RunResultBundle['captures'] = [];
-    if (interval) {
-      const saved = this.db
-        .prepare<[string], { block_json: string; scenario_id: string; scenario_revision: number }>(
-          'SELECT block_json,scenario_id,scenario_revision FROM proof_captures WHERE session_id=? ORDER BY id',
-        )
-        .all(sessionId);
+    if (interval && target && 'copyGeneration' in target && target.sessionId === sessionId) {
+      const saved = savedCaptures(this.db, sessionId, target, 'all');
       for (const capture of saved) {
         const block = VisualCompareBlock.safeParse(JSON.parse(capture.block_json));
-        if (!block.success) continue;
+        if (!block.success || block.data.private) continue;
         for (const pair of block.data.pairs) {
           if (
+            pair.private ||
             pair.scenarioId !== capture.scenario_id ||
             pair.scenarioRevision !== capture.scenario_revision ||
             pair.baseTree !== interval.from ||
@@ -353,9 +351,6 @@ export class ResultBundles {
       .all(sessionId, runId);
     const evidence = this.evidence(runId);
     const ownerUnconfirmed = row?.owner_unconfirmed === 1;
-    const target = row?.target_json
-      ? (JSON.parse(row.target_json) as RunResultBundle['target'])
-      : null;
     const claimed = checkClaims({
       db: this.db,
       sessionId,
@@ -424,7 +419,8 @@ export class ResultBundles {
       ),
       integrations,
       proposals,
-      sessionReview: await this.sessionReview(sessionId, runId, source),
+      sessionReview:
+        options.scope === 'run' ? null : await this.sessionReview(sessionId, runId, source),
       observation: evidence.levels,
       retention: evidence.retention,
       checkQueue,

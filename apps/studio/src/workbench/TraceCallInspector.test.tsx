@@ -131,6 +131,94 @@ it('distinguishes a retained truncated report from suppressed command output', (
   expect(clipped).toContain('The command output was truncated.');
   expect(trace(undefined)).toContain('Command output was not retained.');
   expect(trace({ text: 'complete', truncated: false })).not.toContain('was truncated');
+  expect(trace({ text: '결과', truncated: true, bytes: 45000 })).toContain(
+    '45,000 bytes captured · 6 bytes retained',
+  );
+});
+
+it('links the actual shortened model input to the retained result, without treating other input as evidence', () => {
+  const projection = proj({
+    toolCalls: tools.toolCalls,
+    modelCalls: { m: { executionId: 'e', modelCallId: 'm' } },
+  });
+  const events = [
+    { type: 'execution.created', payload: { executionId: 'e', purpose: 'main', attemptNo: 1 } },
+    {
+      type: 'model.request_recorded',
+      executionId: 'e',
+      payload: {
+        modelCallId: 'm',
+        purpose: 'turn',
+        sections: [
+          {
+            name: 'corral_project_instructions',
+            source: 'corral',
+            projectInstructions: {
+              source: 'AGENTS.md',
+              hash: 'a'.repeat(64),
+              bytes: 350,
+            },
+          },
+        ],
+        directiveIds: [],
+      },
+    },
+    {
+      type: 'model.request_prepared',
+      payload: {
+        executionId: 'e',
+        modelCallId: 'm',
+        profile: 'p',
+        directiveIds: [],
+        inputArtifactVersionIds: ['result_a'],
+      },
+    },
+    {
+      type: 'model.payload_recorded',
+      executionId: 'e',
+      payload: {
+        modelCallId: 'm',
+        toolOutputs: [
+          { toolCallId: 'a', kind: 'duplicate', originalBytes: 4000, projectedBytes: 220 },
+          { toolCallId: 'other_call', kind: 'excerpt', originalBytes: 90000, projectedBytes: 500 },
+        ],
+      },
+    },
+  ] as unknown as RunEvent[];
+  const model = show({ projection, call: { ...call, kind: 'model', callId: 'm' }, events });
+  expect(model.textContent).toContain('Trusted project file');
+  expect(model.textContent).toContain('AGENTS.md');
+  expect(model.textContent).not.toContain('Estimated section size');
+  expect(model.textContent).toContain('Repeated read');
+  expect(model.textContent).toContain('4,000 B → 220 B');
+  expect(model.textContent).not.toContain('other_call');
+  const open = vi.fn();
+  const tool = show({ projection, events, output: { readable: true, text: 'retained', open } });
+  expect(tool.textContent).toContain('Request 1');
+  expect(tool.textContent).toContain('read_artifact');
+  expect(tool.textContent).toContain('result_a');
+  act(() => tool.querySelector<HTMLButtonElement>('[data-trace-open-output]')?.click());
+  expect(open).toHaveBeenCalledOnce();
+  const past = show({ projection, events: events.slice(0, -1), output: { readable: true, open } });
+  expect(past.textContent).not.toContain('read_artifact');
+  const repeats = events.slice(1).map((item) => ({
+    ...item,
+    payload: { ...item.payload, modelCallId: 'later' },
+  })) as RunEvent[];
+  const again = show({
+    projection,
+    events: [...events, ...repeats],
+    output: { readable: true, open },
+  });
+  expect(again.textContent).toContain('Request 1');
+  expect(again.textContent).not.toContain('Request 2');
+  const more = [...again.querySelectorAll('button')].find((button) =>
+    button.textContent.includes('1 more request'),
+  );
+  expect(more?.getAttribute('aria-expanded')).toBe('false');
+  act(() => more?.click());
+  expect(again.textContent).toContain('Request 2');
+  expect(again.textContent).toContain('4,000 B → 220 B');
 });
 
 it('keeps retained progress separate from the confirmed output of its own model call', () => {

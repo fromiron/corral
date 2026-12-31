@@ -65,7 +65,7 @@ pnpm release:check tests/live/.last-run.json
 | 대상과 아티팩트 | 확인하는 항목 |
 | --- | --- |
 | [Windows x64](../../.github/workflows/windows-distribution.yml) · `corral-windows-x64` | 미서명 portable EXE와 현재 사용자용 NSIS 설치형 EXE. 두 앱의 설정 화면과 정상 종료, 설치형 제거 뒤 파일과 제거 등록이 사라졌는지 확인한다. |
-| [Linux x64](../../.github/workflows/linux-distribution.yml) · `corral-linux-x64` | 미서명 `x86_64.AppImage`. 가상 디스플레이에서 새 프로필로 설정 화면과 정상 종료를 확인한다. |
+| [Linux x64](../../.github/workflows/linux-distribution.yml) · `corral-linux-x64` | 미서명 `x86_64.AppImage`. 가상 디스플레이에서 새 프로필로 다섯 번 실행해 설정 화면과 정상 종료를 확인한다. [모의 요청 20건과 용량 한도](../../apps/desktop/README.md#measure-the-packaged-app)를 검사하고 측정값은 `desktop-measurements-linux-x64`에 따로 보관한다. |
 | [macOS arm64](../../.github/workflows/macos-distribution.yml) · `corral-macos-arm64` | DMG 무결성, ZIP에서 푼 앱의 아키텍처와 서명, 번들 Node로 실행한 `check-runtime.mjs`를 확인한다. 실제 앱 실행은 대상 기기에서 별도로 확인한다. |
 
 PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에서 `CSC_LINK`가 없으면 ad hoc 서명을 쓰고 `signed=false`, `notarized=false`를 기록한다. Developer ID 서명에는 Base64 PKCS#12 형식의 인증서와 개인 키를 `CSC_LINK`에, 암호를 `CSC_KEY_PASSWORD`에 둔다. ZIP에서 푼 앱의 서명을 검사한다. `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`까지 모두 있으면 공증하고 티켓과 Gatekeeper 검사를 통과해야 한다.

@@ -12,7 +12,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
-import type { CriterionTarget } from './briefAnchor.ts';
+import type { BriefTarget } from './briefAnchor.ts';
 import type { ReviewSearch } from './panels/routes.ts';
 import { countsChangedFiles, RunResult, useRunResult } from './RunResult.tsx';
 import { bundleCheck, planFile, resultBundle, wholeCopyPlan } from './runResult.fixture.ts';
@@ -34,6 +34,7 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fixture.navigate,
 }));
 vi.mock('use-intl', () => ({
+  useLocale: () => 'en',
   useTranslations: (namespace: string) =>
     Object.assign(
       (key: string, values?: Record<string, unknown>) =>
@@ -63,6 +64,7 @@ function server(bundle: () => Promise<RunResultBundle>) {
 }
 
 function Ended({
+  edit,
   onOpenBrief,
   onOpenPanel,
   onOpenChanges,
@@ -72,7 +74,8 @@ function Ended({
   outcome,
 }: {
   outcome: WorkOutcome | null;
-  onOpenBrief: (criterion?: CriterionTarget | 'guide') => void;
+  edit: boolean;
+  onOpenBrief: (target?: BriefTarget) => void;
   onOpenPanel: (panel: 'checks' | 'changes') => void;
   onOpenChanges: (review: ReviewSearch) => void;
   onInspect: () => void;
@@ -83,6 +86,7 @@ function Ended({
   return (
     <div data-counts-files={String(countsChangedFiles(result))}>
       <RunResult
+        edit={edit ? 'edit' : null}
         outcome={outcome}
         checksAbove={!!outcome}
         result={result}
@@ -104,6 +108,7 @@ async function mount(
   workspaces: ReturnType<typeof server>,
   onOpenBrief = vi.fn(),
   {
+    edit = false,
     held = false,
     latest = false,
     outcome = null as WorkOutcome | null,
@@ -125,6 +130,7 @@ async function mount(
   await act(async () =>
     root.render(
       <Ended
+        edit={edit}
         onInspect={onInspect}
         onOpenBrief={onOpenBrief}
         onOpenPanel={onOpenPanel}
@@ -182,6 +188,125 @@ function reviewWorkspace() {
     })),
   };
 }
+
+it.each(['cancelled', 'interrupted'] as const)(
+  'opens saved changes from an earlier %s answer without implying it finished',
+  async (status) => {
+    const bundle = resultBundle({
+      status,
+      target: wholeCopyPlan([]).target,
+      verdict: { ...evaluated, runStatus: status },
+    });
+    if (bundle.changes.kind !== 'snapshot') throw new Error('Missing recorded comparison');
+    const { container, onOpenChanges, onOpenBrief } = await mount(server(async () => bundle));
+    const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+    if (!entry) throw new Error('Missing run evidence');
+    await act(async () => entry.click());
+    expect(onOpenChanges).toHaveBeenCalledExactlyOnceWith(
+      { scope: 'run', runId: bundle.runId },
+      expect.objectContaining({
+        evidence: true,
+        recorded: expect.objectContaining({ files: bundle.changes.files }),
+      }),
+    );
+    expect(onOpenBrief).not.toHaveBeenCalled();
+  },
+);
+
+it('checks the working copy before opening the latest answer’s Brief', async () => {
+  const api = reviewWorkspace();
+  const { container, onOpenBrief, onOpenChanges } = await mount(api, vi.fn(), { latest: true });
+  const brief = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+  if (!brief) throw new Error('Missing Brief action');
+  api.changes.mockResolvedValueOnce({
+    from: 'a'.repeat(40),
+    to: 'c'.repeat(40),
+    unavailable: null,
+  });
+  await act(async () => brief.click());
+  expect(api.runResultBundle).toHaveBeenLastCalledWith('session', 'run_2', { scope: 'run' });
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'run', runId: 'run_2' },
+    expect.objectContaining({
+      notice: 'changed',
+      evidence: true,
+      checks: [bundleCheck('lint', 'pass')],
+    }),
+  );
+  expect(onOpenBrief).not.toHaveBeenCalled();
+  const target = wholeCopyPlan([]).target;
+  api.worktree.mockResolvedValueOnce({
+    ...target,
+    missing: false,
+    copyGeneration: target.copyGeneration + 1,
+  });
+  await act(async () => brief.click());
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session' },
+    { sessionId: 'session', notice: 'replaced' },
+  );
+  expect(onOpenBrief).not.toHaveBeenCalled();
+  await act(async () => brief.click());
+  expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  expect(onOpenChanges).toHaveBeenCalledTimes(2);
+});
+
+it('hands the matching read-only comparison to the panel once and rechecks a changed copy on the next press', async () => {
+  const target = wholeCopyPlan([]).target;
+  const view = {
+    sessionId: 'session',
+    baseTree: 'a'.repeat(40),
+    headTree: 'b'.repeat(40),
+    details: {
+      target,
+      files: [{ path: 'src/app.ts' }],
+      presentation: {
+        provisional: false,
+        run: { runId: 'run_2', status: 'succeeded', matches: true },
+      },
+    },
+  };
+  const api = { ...reviewWorkspace(), proofBrief: vi.fn(async () => view) };
+  const { container, onOpenBrief, onOpenChanges } = await mount(api, vi.fn(), {
+    latest: true,
+    edit: true,
+    services: { mode: 'server' },
+  });
+  const press = async () =>
+    act(async () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]')?.click(),
+    );
+  expect(api.proofBrief).not.toHaveBeenCalled();
+  await press();
+  expect(api.proofBrief).toHaveBeenCalledExactlyOnceWith('session', 'en', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(api.changes).not.toHaveBeenCalled();
+  const prepared = onOpenBrief.mock.calls[0]?.[0]?.prepared;
+  expect(await prepared(api, 'session', 'en')).toBe(view);
+  expect(prepared(api, 'session', 'en')).toBeUndefined();
+  const replacement = { ...target, copyGeneration: target.copyGeneration + 1 };
+  api.proofBrief.mockResolvedValueOnce({
+    ...view,
+    details: { ...view.details, target: replacement },
+  });
+  api.worktree.mockResolvedValueOnce({ ...replacement, missing: false });
+  await press();
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'session' },
+    { sessionId: 'session', notice: 'replaced' },
+  );
+  const later = 'c'.repeat(40);
+  api.proofBrief.mockResolvedValueOnce({ ...view, headTree: later });
+  api.changes.mockResolvedValueOnce({ from: view.baseTree, to: later, unavailable: null });
+  await press();
+  expect(onOpenChanges).toHaveBeenLastCalledWith(
+    { scope: 'run', runId: 'run_2' },
+    expect.objectContaining({ notice: 'changed', evidence: true }),
+  );
+  expect(onOpenBrief).toHaveBeenCalledTimes(1);
+});
 
 it('compares the files on press, forgets a later edit once restored and names earlier changes separately', async () => {
   const api = reviewWorkspace();
@@ -903,8 +1028,8 @@ const fileRows = (view: HTMLElement) => [
   ...view.querySelectorAll<HTMLElement>('[data-testid="run-result-files"] [data-review-file]'),
 ];
 
-it('counts the changed lines beside the files and offers one way to them', async () => {
-  const { container } = await mount(
+it('offers Brief beside the file review without promising a guide for eligible files', async () => {
+  const { container, onOpenBrief, onOpenChanges } = await mount(
     server(async () =>
       resultBundle({
         verdict: evaluated,
@@ -916,7 +1041,13 @@ it('counts the changed lines beside the files and offers one way to them', async
   );
   expect(line(container)?.textContent).toContain('+42 −7');
   const beside = [...(line(container)?.parentElement?.querySelectorAll('button') ?? [])];
-  expect(beside.map((button) => button.textContent).slice(1)).toEqual(['RunVerdict.review']);
+  expect(beside.map((button) => button.textContent).slice(1)).toEqual([
+    'RunResult.briefLabel',
+    'RunVerdict.review',
+  ]);
+  await act(async () => beside[1]?.click());
+  expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  expect(onOpenChanges).not.toHaveBeenCalled();
 });
 
 const conditions: WorkOutcome = {
@@ -996,7 +1127,9 @@ it('says a finished run’s result in one line and reads no plan until the perso
       },
     }),
   );
-  const { container, onOpenBrief, onOpenChanges } = await mount(workspaces);
+  const { container, onOpenBrief, onOpenChanges } = await mount(workspaces, vi.fn(), {
+    latest: true,
+  });
   expect(line(container)?.textContent).toBe(
     'Workbench.changeCount{"count":2}+42 −7·RunResult.checks.fail{"count":1}·Criteria.last{"verdict":"Artifact.verdict.revise"}',
   );
@@ -1655,12 +1788,18 @@ it('marks private comparison images in the completed run result', async () => {
 });
 
 it.each(['worktree', 'pr_review'] as const)(
-  'leaves the full guide to the opened latest %s result, also after a no-change check',
+  'opens the full guide from the collapsed latest %s result, also after a no-change check',
   async (source) => {
     const bundle = resultBundle({
       source,
       changes: { kind: 'snapshot', from: 'a', to: 'a', files: [] },
-      sessionReview: { check: null, integration: null, pullRequest: null, guideFiles: 3 },
+      sessionReview: {
+        check: null,
+        integration: null,
+        pullRequest: null,
+        guideFiles: 3,
+        guide: true,
+      },
     });
     const { container, onOpenBrief } = await mount(
       server(async () => bundle),
@@ -1669,20 +1808,45 @@ it.each(['worktree', 'pr_review'] as const)(
     );
     const guide = () =>
       container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
-    expect(guide()).toBeNull();
-    await open(container);
-    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
-    expect(guide()?.textContent).toContain('3');
+    expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
+    expect(guide()?.closest('button button')).toBeNull();
+    expect(guide()?.textContent).toBe(
+      source === 'pr_review' ? 'RunResult.guidePr' : 'RunResult.guideSession',
+    );
     await act(async () => guide()?.click());
     expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith('guide');
+    await open(container);
+    expect(container.querySelectorAll('[data-testid="run-result-brief"]')).toHaveLength(1);
     const older = await mount(server(async () => bundle));
-    expect(older.container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
+    expect(
+      older.container.querySelector('[data-testid="run-result-brief"]')?.textContent,
+    ).toContain('RunResult.runEvidence');
     await open(older.container);
     expect(older.container.querySelector('[data-testid="run-result-brief"]')).not.toBeNull();
   },
 );
 
-it('keeps a plain expanded Brief action if the conversation has no guide comparison', async () => {
+it.each([0, 3])(
+  'opens the Brief itself when there are %i eligible files but no known saved guide',
+  async (guideFiles) => {
+    const { container, onOpenBrief } = await mount(
+      server(async () =>
+        resultBundle({
+          source: 'worktree',
+          sessionReview: { check: null, integration: null, pullRequest: null, guideFiles },
+        }),
+      ),
+      vi.fn(),
+      { latest: true },
+    );
+    const entry = container.querySelector<HTMLButtonElement>('[data-testid="run-result-brief"]');
+    expect(entry?.textContent).toBe('RunResult.briefLabel');
+    await act(async () => entry?.click());
+    expect(onOpenBrief).toHaveBeenCalledExactlyOnceWith();
+  },
+);
+
+it('keeps a plain Brief action outside the disclosure if the conversation has no guide comparison', async () => {
   const { container } = await mount(
     server(async () =>
       resultBundle({
@@ -1693,11 +1857,10 @@ it('keeps a plain expanded Brief action if the conversation has no guide compari
     vi.fn(),
     { latest: true },
   );
-  expect(container.querySelector('[data-testid="run-result-brief"]')).toBeNull();
-  await open(container);
   expect(container.querySelector('[data-testid="run-result-brief"]')?.textContent).toContain(
-    'RunResult.openBrief',
+    'RunResult.briefLabel',
   );
+  expect(line(container)?.getAttribute('aria-expanded')).toBe('false');
 });
 
 const ranCommand = (more: Partial<ObservedRunCommand> = {}): ObservedRunCommand => ({

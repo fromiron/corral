@@ -4,7 +4,7 @@
 // section label and empty state. Visual values come from the kit (type roles,
 // shape, surfaces). Section labels stay sentence case.
 
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { fontWeights } from '../../lib/font-weight.ts';
 import { shape } from '../../lib/shape.ts';
 import { useSize } from '../../lib/size-context.tsx';
@@ -72,11 +72,13 @@ export function PathBar({
  */
 export function Page({
   title,
+  titleRef,
   toolbar,
   children,
   width = 'wide',
 }: {
   title: string;
+  titleRef?: Ref<HTMLHeadingElement>;
   toolbar?: ReactNode;
   children: ReactNode;
   width?: 'wide' | 'narrow';
@@ -89,7 +91,12 @@ export function Page({
           width === 'narrow' ? 'mx-auto w-full max-w-[720px]' : 'mx-auto w-full max-w-5xl',
         )}
       >
-        <h1 data-slot="page-title" className="sr-only">
+        <h1
+          ref={titleRef}
+          tabIndex={titleRef ? -1 : undefined}
+          data-slot="page-title"
+          className="sr-only"
+        >
           {title}
         </h1>
         {toolbar}

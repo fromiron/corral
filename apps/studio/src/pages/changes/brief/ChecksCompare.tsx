@@ -1,4 +1,4 @@
-import type { VerificationResultView } from '@corral/client';
+import type { BriefReportView } from '@corral/client';
 import type { ChecksCompareBlock } from '@corral/contracts';
 import {
   Button,
@@ -18,6 +18,7 @@ import {
 } from '@corral/react/components';
 import { Fragment, type ReactNode, useId, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useInEvidenceRow } from '../EvidenceRow.tsx';
 import { BriefBlock, UnavailableNotice } from './BriefBlock.tsx';
 
 type Row = ChecksCompareBlock['rows'][number];
@@ -55,13 +56,14 @@ export function ChecksCompare({
   block: ChecksCompareBlock;
   baseTree: string;
   headTree: string;
-  reports?: ReadonlyMap<string, VerificationResultView>;
+  reports?: ReadonlyMap<string, BriefReportView>;
 }) {
   const t = useTranslations('ProofBrief.checks');
   const unavailable = useTranslations('ProofBrief.unavailable');
   const { next } = useUnconfirmedChecks();
   const id = useId();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const inRow = useInEvidenceRow();
   const rows = block.rows.toSorted((a, b) => RANK[a.change] - RANK[b.change]);
   const toggle = (commandId: string) =>
     setOpen((shown) => {
@@ -164,9 +166,16 @@ export function ChecksCompare({
       </div>
     );
   };
+  const structuralOnly = !!block.structural && !rows.length && !inRow;
   return (
-    <BriefBlock title={t('title')} provenance={block.provenance} testId="brief-checks">
-      {block.structural ? <StructuralChecks pair={block.structural} /> : null}
+    <BriefBlock
+      title={t(structuralOnly ? 'structural' : 'title')}
+      provenance={block.provenance}
+      testId="brief-checks"
+    >
+      {block.structural ? (
+        <StructuralChecks pair={block.structural} heading={!structuralOnly} />
+      ) : null}
       {block.provenance.kind === 'unavailable' && !block.structural ? (
         <UnavailableNotice provenance={block.provenance} block="checks" />
       ) : rows.length ? (
@@ -236,12 +245,21 @@ export function ChecksCompare({
   );
 }
 
-function StructuralChecks({ pair }: { pair: NonNullable<ChecksCompareBlock['structural']> }) {
+function StructuralChecks({
+  pair,
+  heading,
+}: {
+  pair: NonNullable<ChecksCompareBlock['structural']>;
+  heading: boolean;
+}) {
   const t = useTranslations('ProofBrief.checks');
   const { changes } = pair;
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label={t('structural')}>
-      <h4 className="m-0 text-body">{t('structural')}</h4>
+    <section
+      className="flex min-w-0 flex-col gap-3"
+      aria-label={heading ? t('structural') : undefined}
+    >
+      {heading ? <h4 className="m-0 text-body">{t('structural')}</h4> : null}
       <dl className="m-0 grid gap-3 @min-[36rem]/block:grid-cols-2">
         {(['base', 'head'] as const).map((side) => {
           const scan = pair[side];
@@ -310,7 +328,7 @@ function StructuralChecks({ pair }: { pair: NonNullable<ChecksCompareBlock['stru
   );
 }
 
-function SideCell({ side, report }: { side: Side; report: VerificationResultView | undefined }) {
+function SideCell({ side, report }: { side: Side; report: BriefReportView | undefined }) {
   const t = useTranslations('ProofBrief.checks');
   const { reason } = useUnconfirmedChecks();
   const format = useFormatter();

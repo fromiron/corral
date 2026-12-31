@@ -62,6 +62,7 @@ export function useComposerPaste({
   return {
     onKeyDown,
     onPaste,
+    refused: pasteStatus !== null && pasteStatus !== 'inline',
     inline: () => setPasteStatus('inline'),
     onEdit: () => {
       if (pasteStatus !== 'inline') setPasteStatus(null);

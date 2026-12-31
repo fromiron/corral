@@ -66,6 +66,7 @@ import {
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type ProofAuthProfile,
+  ProofCaptureOnceRequest,
   ProofCaptureRequest,
   type PullRequestDraft,
   PullRequestDraftRequest,
@@ -278,6 +279,7 @@ import {
 } from './prompt-suggestion.ts';
 import { ProofAuth } from './proof-brief/auth.ts';
 import { ProofAuthStore } from './proof-brief/auth-state.ts';
+import { comparedRun } from './proof-brief/presentation.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { PrBlockInputs } from './pull-requests/block-inputs.ts';
@@ -2041,6 +2043,7 @@ async function createCorralServer(
   resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
     auth: proofAuth,
+    compareRun: (run, trees) => comparedRun(bundles, run, trees),
     privateDirectory: privateProofRoot,
     db,
     files,
@@ -2123,13 +2126,10 @@ async function createCorralServer(
   });
   prBlockInputs = new PrBlockInputs({
     db,
-    bundle: (sessionId, runId) => bundles.read(sessionId, runId),
+    bundle: (sessionId, runId) => bundles.read(sessionId, runId, { scope: 'run' }),
     checks: pullRequestChecks,
     git: gitText,
-    proof: async (sessionId) => {
-      const session = await corrals.getSession(sessionId);
-      return session ? proofBriefs.view(sessionId, session.projectId) : null;
-    },
+    proof: (bundle) => proofBriefs.recordCompletion(bundle),
   });
   const prBlockSource = prBlockInputs;
   const bodySettings = (projectId: string) => readPrBodySettings(db, projectId);
@@ -4492,12 +4492,32 @@ async function createCorralServer(
     }
   });
   app.get<SessionParams>('/api/v1/sessions/:sessionId/proof-brief', async (request, reply) => {
-    const query = z.strictObject({ locale: ReviewGuideLocale.optional() }).safeParse(request.query);
-    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid guide locale.');
+    const query = z
+      .strictObject({
+        locale: ReviewGuideLocale.optional(),
+        readOnly: z.literal('true').optional(),
+        includeDetails: z.literal('true').optional(),
+        runId: Identifier.optional(),
+      })
+      .refine(({ readOnly, includeDetails }) => !includeDetails || readOnly === 'true')
+      .refine(({ runId, includeDetails }) => !runId || includeDetails === 'true')
+      .safeParse(request.query);
+    if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid proof brief query.');
     const session = await sessionOr404(reply, request.params.sessionId);
     if (!session) return reply;
     try {
       reply.header('cache-control', 'private, no-store');
+      if (query.data.runId) {
+        const saved = await bundles.read(session.sessionId, query.data.runId, { scope: 'run' });
+        return await proofBriefs.historical(saved);
+      }
+      if (query.data.readOnly)
+        return await proofBriefs.readOnly(
+          session.sessionId,
+          session.projectId,
+          query.data.locale,
+          query.data.includeDetails === 'true',
+        );
       return await proofBriefs.view(session.sessionId, session.projectId, query.data.locale);
     } catch (error) {
       return workspaceFail(reply, error);
@@ -4550,31 +4570,53 @@ async function createCorralServer(
       return reply.code(204).send();
     },
   );
-  app.post<SessionParams>(
-    '/api/v1/sessions/:sessionId/proof-brief/capture',
+  app.get<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/capture-options',
     async (request, reply) => {
-      const body = parse(ProofCaptureRequest, request, reply);
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      try {
+        reply.header('cache-control', 'private, no-store');
+        return await proofBriefs.captureOptions(session.sessionId, session.projectId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  const captureBrief =
+    (schema: z.ZodType<ProofCaptureRequest | ProofCaptureOnceRequest>) =>
+    async (request: FastifyRequest<SessionParams>, reply: FastifyReply) => {
+      const body = parse(schema, request, reply);
       if (!body) return reply;
       const session = await sessionOr404(reply, request.params.sessionId);
       if (!session) return reply;
+      if (session.archivedAt)
+        return fail(reply, 'TARGET_TERMINAL', 'This conversation is archived.');
       const controller = new AbortController();
       const cancel = () => controller.abort();
       reply.raw.once('close', cancel);
+      if (reply.raw.destroyed) cancel();
       try {
+        reply.header('cache-control', 'private, no-store');
         return await proofBriefs.capture(
           session.sessionId,
           session.projectId,
-          body.scenarioId,
+          body,
           controller.signal,
-          body.operationId,
-          body.authState,
         );
       } catch (error) {
         return workspaceFail(reply, error);
       } finally {
         reply.raw.off('close', cancel);
       }
-    },
+    };
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/capture',
+    captureBrief(ProofCaptureRequest),
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof-brief/capture-once',
+    captureBrief(ProofCaptureOnceRequest),
   );
   app.get<{ Params: { sessionId: string; captureId: string } }>(
     '/api/v1/sessions/:sessionId/proof-brief/captures/:captureId/image',
@@ -4827,8 +4869,18 @@ async function createCorralServer(
   );
   app.get<{ Params: { sessionId: string; runId: string } }>(
     '/api/v1/sessions/:sessionId/runs/:runId/result-bundle',
-    guarded(async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>) =>
-      bundles.read(request.params.sessionId, request.params.runId, { observedCommands: true }),
+    guarded(
+      async (request: FastifyRequest<{ Params: { sessionId: string; runId: string } }>, reply) => {
+        const query = z
+          .strictObject({ scope: z.literal('run').optional() })
+          .safeParse(request.query);
+        if (!query.success) return fail(reply, 'SCHEMA_INVALID', 'Invalid run evidence query.');
+        reply.header('cache-control', 'private, no-store');
+        return bundles.read(request.params.sessionId, request.params.runId, {
+          observedCommands: true,
+          ...(query.data.scope ? { scope: query.data.scope } : {}),
+        });
+      },
     ),
   );
   type CheckDiff = { Params: { sessionId: string; runId: string; verificationId: string } };
@@ -5142,7 +5194,7 @@ async function createCorralServer(
         await sessionTriage.refreshList(projectId);
         return reply
           .header('Cache-Control', 'private, no-store')
-          .send(signals.rows(projectId ?? null, null, true));
+          .send(signals.sidebar(projectId ?? null));
       }
       if (!projectId) return fail(reply, 'SCHEMA_INVALID', 'projectId is required');
       if (request.query.view === 'titles')

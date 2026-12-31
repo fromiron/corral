@@ -2,7 +2,7 @@ import { git } from '../files/git.ts';
 import { safeRelative } from '../files/service.ts';
 import { readGitBlob } from '../files/user-git.ts';
 
-export const proofGitEnvironment = { GIT_NO_REPLACE_OBJECTS: '1' };
+export const proofGitEnvironment = { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' };
 
 export async function treeText(directory: string, tree: string, path: string, runGit = git) {
   try {

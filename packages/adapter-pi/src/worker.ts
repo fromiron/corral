@@ -24,15 +24,10 @@ import {
 } from '@earendil-works/pi-ai';
 import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
-import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
 import { modelDispatch } from './model-dispatch.ts';
-import {
-  ContextMeter,
-  pruneToolResults,
-  selectCompactableRange,
-  summarizeRegion,
-} from './ported/dsh/context.ts';
+import { PayloadAccounting } from './payload-accounting.ts';
+import { ContextMeter, selectCompactableRange, summarizeRegion } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
   CORE_PROTOCOL_VERSION,
@@ -52,8 +47,11 @@ import {
   assertProtectedPayload,
   checkpointContext,
   conversationMessages,
+  inspectRequest,
+  projectSummaries,
   requestRecord,
   resumedMessages,
+  windowSummaryMessage,
   withProtectedContext,
   withRequiredAnswerAttachments,
   withRequiredImages,
@@ -256,13 +254,16 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       settle('failed', 'protected prompt limit exceeded');
       return;
     }
+    const project = protectedSections.find((section) => section.projectInstructions);
+    const summaries = projectSummaries(start);
     let completionAccepted = false;
     let invalidMeetingCall = false;
     let finalTextModelCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
+    const accounting = new PayloadAccounting();
     let lastPrepared: Context | undefined;
-    let measuredContext: ReturnType<typeof inspectContext> | null = null;
+    let measuredContext: ReturnType<typeof inspectRequest> | null = null;
     // The text the call in flight streams, counted from its permit.
     let text: ReturnType<typeof streamedText> | null = null;
     const textOfCall = (modelCallId: string) => {
@@ -386,13 +387,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const placed = new Set(directives.keys());
         const saved = await call({
           type: 'checkpoint_context',
-          ...checkpointContext(preparedContext, 'pi-core'),
+          ...checkpointContext(preparedContext, 'pi-core', project, summaries),
         });
         if (saved.type !== 'runtime_checkpoint') throw new Error('runtime checkpoint refused');
         const restoredHistory = sessionHistory.restore(
           normalizeContext({ messages: preparedContext.messages as Message[] }),
         );
-        preparedContext = pruneToolResults({
+        preparedContext = accounting.prune({
           ...preparedContext,
           messages: restoredHistory.messages,
         });
@@ -573,6 +574,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             });
             if (confirmation.type !== 'ack') throw new Error('compaction report refused');
             if (checkpoint) sessionHistory.accept(checkpoint);
+            summaries?.add(
+              'checkpoint' in compacted
+                ? compacted.checkpoint
+                : windowSummaryMessage(compacted.summary.text),
+            );
           }
         } catch (error) {
           if (!owner) throw error;
@@ -595,7 +601,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         // Directives that arrived during preparation (a summary call, say) still go in now.
         preparedContext = withDirectives(preparedContext, placed);
         lastPrepared = normalizeContext({ messages: preparedContext.messages as Message[] });
-        measuredContext = inspectContext(preparedContext);
+        measuredContext = inspectRequest(preparedContext, protectedSections);
         directivesInPrepared = new Set(directives.keys());
         return call({
           type: 'prepare_request',
@@ -684,7 +690,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       checkUserSources = true,
     ): ReturnType<StreamFn> {
       sessionHistory.assertFits(context, !checkUserSources);
-      const measured = inspectContext(context);
+      const measured = inspectRequest(context, protectedSections);
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
       const delivery = modelDispatch(
@@ -752,18 +758,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               start.model.auth,
             );
             if (active) {
-              const contextUsage = reconcileContextUsage(
-                measured.usage,
-                measured.probes,
-                serialized,
-              );
               const reply = await call({
                 type: 'request_record',
                 modelCallId: active.modelCallId,
                 payloadHash: createHash('sha256').update(serialized).digest('hex'),
                 payloadBytes: Buffer.byteLength(serialized),
                 skills: [],
-                ...(contextUsage ? { contextUsage } : {}),
+                ...accounting.record(active.modelCallId, measured, serialized, checkUserSources),
                 ...(wire ? { reasoning: wire } : {}),
               });
               if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
@@ -835,7 +836,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         tools,
         messages: [
           ...conversationMessages(start.conversation),
-          ...resumedMessages(start.resumeContext, Boolean(start.meeting)),
+          ...resumedMessages(start.resumeContext, Boolean(start.meeting), summaries?.scope),
         ],
       },
       // Each request carries the token and output cap from its own permit.
@@ -1031,7 +1032,12 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     if (!cancelled && !completionAccepted && last?.stopReason === 'stop' && lastPrepared)
       await call({
         type: 'checkpoint_context',
-        ...checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
+        ...checkpointContext(
+          { messages: [...lastPrepared.messages, last] },
+          'pi-core',
+          project,
+          summaries,
+        ),
       });
     if (pendingCompaction && !cancelled)
       await call({

@@ -58,6 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   document.head.replaceChildren();
   document.body.replaceChildren();
+  Reflect.deleteProperty(document, 'styleSheets');
   rects.clear();
   intersections.clear();
   vi.unstubAllGlobals();
@@ -293,6 +294,107 @@ it('the keys move on from what the pointer last moved onto, and a still pointer 
   // Onto nothing: no outline anywhere, so the next key starts at the centre (nothing there).
   call('frame', { pointer: { x: 5, y: 500 }, ids: [] });
   expect(call('walk', { direction: 'left' })).toBeNull();
+});
+
+it('hover detail reads only the current element and scans readable root tokens once per generation', () => {
+  page(
+    '<input type="password" value="secret-field" title="secret-title" data-key="secret-key" style="margin:0 16px; padding:8px 12px; border:1px solid; border-radius:8px; font-size:16px; line-height:24px; font-weight:500; color:#1a1a1a; background-color:rgb(255, 255, 255)">',
+    { input: [20, 20, 120, 40] },
+  );
+  const style = document.createElement('style');
+  style.textContent = `:root { --text-primary:#1a1a1a; --paper: #fff; --white:rgb(255, 255, 255);
+    --gap: 8px; --secret: url(https://secret.example); --긴이름:16px; --${'a'.repeat(99)}:24px }`;
+  document.head.append(style);
+  const readRules = vi.fn(() => style.sheet?.cssRules);
+  const denied = {
+    get cssRules() {
+      throw new DOMException('denied', 'SecurityError');
+    },
+  };
+  Object.defineProperty(document, 'styleSheets', {
+    configurable: true,
+    value: [
+      denied,
+      {
+        get cssRules() {
+          return readRules();
+        },
+      },
+    ],
+  });
+  const input = document.querySelector('input') as HTMLInputElement;
+  atPoint = () => input;
+  const frame = () => call('frame', { pointer: { x: 24, y: 24 }, ids: [] }).hover;
+  const first = frame();
+  expect(frame().hoverId).toEqual(first.hoverId);
+  expect(readRules).not.toHaveBeenCalled();
+  const attributes = vi.spyOn(input, 'getAttribute');
+  const value = vi.spyOn(input, 'value', 'get');
+  const detail = call('hoverDetail', { hoverId: first.hoverId, generation: 1 });
+  expect(attributes).not.toHaveBeenCalled();
+  expect(value).not.toHaveBeenCalled();
+  expect(detail).toEqual({
+    bands: true,
+    margin: [0, 16, 0, 16],
+    border: [1, 1, 1, 1],
+    padding: [8, 12, 8, 12],
+    radius: [8, 8, 8, 8],
+    fontSize: 16,
+    lineHeight: 24,
+    fontWeight: 500,
+    color: '#1a1a1a',
+    background: '#ffffff',
+    tokens: { '#1a1a1a': '--text-primary', '8px': '--gap' },
+  });
+  const next = input.cloneNode() as HTMLInputElement;
+  next.style.padding = '1px';
+  input.after(next);
+  rects.set(next, [20, 20, 120, 40]);
+  atPoint = () => next;
+  expect(call('hoverDetail', { hoverId: first.hoverId, generation: 1 })).toBeNull();
+  const other = frame();
+  expect(other.label).toBe(first.label);
+  expect(other.hoverId).not.toBe(first.hoverId);
+  expect(call('hoverDetail', { hoverId: first.hoverId, generation: 1 })).toBeNull();
+  expect(call('hoverDetail', { hoverId: other.hoverId, generation: 1 }).padding).toEqual([
+    1, 1, 1, 1,
+  ]);
+  expect(readRules).toHaveBeenCalledTimes(1);
+  call('clear');
+  expect(call('hoverDetail', { hoverId: other.hoverId, generation: 1 })).toBeNull();
+  const walked = call('walk', { direction: 'down' });
+  expect(call('hoverDetail', { hoverId: walked.hoverId, generation: 2 }).color).toBe('#1a1a1a');
+  expect(readRules).toHaveBeenCalledTimes(2);
+});
+
+it('the box model keeps numbers but suppresses misleading bands and rejects out-of-range lengths', () => {
+  page(
+    '<section><span style="padding:2px 4px; margin:-4px 0; display:inline">item</span></section>',
+    {
+      span: [10, 10, 100, 24],
+    },
+  );
+  const span = document.querySelector('span') as HTMLSpanElement;
+  atPoint = () => span;
+  const { hoverId } = call('frame', { pointer: { x: 15, y: 15 }, ids: [] }).hover;
+  const detail = () => call('hoverDetail', { hoverId, generation: 1 });
+  expect(detail()).toMatchObject({ bands: false, margin: [-4, 0, -4, 0], padding: [2, 4, 2, 4] });
+  span.style.margin = '0';
+  const rects = vi
+    .spyOn(span, 'getClientRects')
+    .mockReturnValue([new DOMRect(), new DOMRect()] as unknown as DOMRectList);
+  expect(detail().bands).toBe(false);
+  rects.mockRestore();
+  const parent = span.parentElement as HTMLElement;
+  parent.style.transform = 'rotate(15deg)';
+  expect(detail().bands).toBe(false);
+  parent.style.transform = 'none';
+  span.style.transform = 'scale(2)';
+  expect(detail().bands).toBe(false);
+  span.style.transform = 'none';
+  expect(detail().bands).toBe(true);
+  span.style.padding = '100001px';
+  expect(detail()).toBeNull();
 });
 
 it("the style view opens with the pick's values now and :root's colours and lengths from readable sheets, by name", async () => {

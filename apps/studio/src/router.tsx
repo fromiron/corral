@@ -8,10 +8,10 @@ import {
   redirect,
 } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
+import { loadBriefReview } from './briefReviewEntry.ts';
 import { compareSearch, loadCompareEntry } from './compareEntry.ts';
 import { takeDemoReturn } from './demo/navigation.ts';
 import { InboxPage, validateInboxSearch } from './pages/inbox/InboxPage.tsx';
-import { LibraryScreen, validateLibrarySearch } from './pages/library/LibraryPage.tsx';
 import { WorkspacePage } from './pages/projects/WorkspacePage.tsx';
 import { NoRunsPage, RunPage } from './pages/run/RunPage.tsx';
 import { ErrorView, NotFoundView, PageErrorView, RootLayout } from './pages/shell/RootLayout.tsx';
@@ -24,6 +24,7 @@ import {
   SETTINGS_SECTIONS,
   type SettingsSearch,
   type SettingsSection,
+  validateLibrarySearch,
   validateSettingsOverlay,
   validateSettingsSearch,
   workHref,
@@ -115,6 +116,10 @@ export const libraryRoute = createRoute({
     throw redirect({ to: '/library/skills', search, replace: true });
   },
 });
+const LibraryScreen = lazyRouteComponent(
+  () => import('./pages/library/LibraryPage.tsx'),
+  'LibraryScreen',
+);
 const libraryView = <Path extends `/library/${LibraryView}`>(path: Path) =>
   createRoute({
     getParentRoute: () => rootRoute,
@@ -219,9 +224,15 @@ export const reviewRoute = createRoute({
 export const briefReviewRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/review/$sessionId',
-  loader: async ({ context, params }) => {
-    const { loadBriefReview } = await import('./pages/review/BriefReviewPage.tsx');
-    return loadBriefReview(context.services, params.sessionId);
+  gcTime: 0,
+  loader: ({ context, params, cause }) => {
+    const locale =
+      cause === 'enter' && context.services.mode === 'server'
+        ? document.documentElement.lang === 'ko'
+          ? 'ko'
+          : 'en'
+        : undefined;
+    return loadBriefReview(context.services, params.sessionId, locale);
   },
   component: lazyRouteComponent(
     () => import('./pages/review/BriefReviewPage.tsx'),

@@ -181,7 +181,7 @@ export class ProofAuthStore {
         return null;
       const now = this.now();
       if (Date.parse(profile.expiresAt) <= now || !valid(stored, now)) {
-        rmSync(path, { force: true });
+        if (profileId) rmSync(path, { force: true });
         return null;
       }
       return stored;

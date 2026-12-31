@@ -223,3 +223,87 @@ it('refuses retired message checkpoints while original-request reruns remain exp
     coordinator.getRunSnapshot(initialBranch.runId!)?.branchedFrom?.artifactVersionId,
   ).toBeNull();
 });
+
+it('keeps the selected answer when branching but never replays the project compaction as a user message', async () => {
+  const revision = 'b'.repeat(64);
+  const ref = { source: 'AGENTS.md' as const, hash: 'a'.repeat(64), bytes: 16 };
+  const instructions = { text: 'Project guidance', ref };
+  const retained = { messages: [{ role: 'user', content: 'Original message', timestamp: 1 }] };
+  let approved = true;
+  let branchInput: AgentStartInput | undefined;
+  const coordinator = new Coordinator({
+    clock: new FakeClock(),
+    ids: new SequentialIdFactory(),
+    runtimeRecovery: { confirm: async () => {} },
+    evidence: { push: () => {}, admitTierB: () => true },
+    harnesses: {
+      resolve: () => null,
+      projectInstructions: () => (approved ? { revision, instructions } : null),
+    },
+    models: {
+      resolve: (profile) => ({
+        ok: true,
+        snapshot: { profile, provider: 'fixture', modelId: 'fixture', auth: 'api_key' },
+      }),
+    },
+    agents: {
+      start: async (input, host) => ({
+        cancel: async () => {},
+        waitForSettlement: async () => {
+          if (input.sessionId === 'branch') {
+            branchInput = input;
+            return finishReply(host, 'Continued answer.');
+          }
+          if (!host.checkpointContext) throw new Error('Missing checkpoint support');
+          await host.checkpointContext({
+            version: 1,
+            piVersion: '1.3.0',
+            runtime: 'pi-core',
+            context: retained,
+            contextHash: hash(retained),
+          });
+          await finishReply(host, 'Ordinary intermediate answer.');
+          await finishReply(host, 'Internal summary of project guidance.', {
+            runtime: 'pi-core',
+            purpose: 'compaction',
+            contextHash: hash(retained),
+            contextBytes: 128,
+            directiveIds: [],
+            sections: [
+              {
+                name: 'corral_project_instructions',
+                source: 'corral',
+                hash: ref.hash,
+                bytes: 64,
+                projectInstructions: ref,
+              },
+            ],
+          });
+          return finishReply(host, 'Selected result.');
+        },
+      }),
+    },
+  });
+  const transport = new InProcessTransport(coordinator);
+  const source = coordinator.startRun(runRequest({ mode: 'live', sessionId: 'source' }));
+  if (!source.runId) throw new Error(source.receipt.error?.message);
+  await waitForProjection(transport, source.runId, (p) => p.status === 'succeeded');
+  const artifactVersionId = coordinator.getSnapshot(source.runId).projection.output
+    ?.artifactVersionIds[0];
+  if (!artifactVersionId) throw new Error('Missing selected reply');
+  approved = false;
+  const point = { sourceRunId: source.runId, artifactVersionId };
+  const preview = coordinator.branchPreview(point);
+  expect(preview.checkpointId).toBeTruthy();
+  const branch = await coordinator.branchRun(
+    { ...point, commandId: 'branch', expectedHash: preview.hash },
+    async () => ({ sessionId: 'branch' }),
+  );
+  if (!branch.runId) throw new Error(branch.receipt.error?.message);
+  await waitForProjection(transport, branch.runId, (p) => p.status === 'succeeded');
+  const messages = JSON.stringify(branchInput?.resumeContext?.context.context.messages);
+  expect(messages).toContain('Original message');
+  expect(messages).toContain('Ordinary intermediate answer.');
+  expect(messages).toContain('Selected result.');
+  expect(messages).not.toContain('Internal summary of project guidance.');
+});

@@ -1322,6 +1322,9 @@ export class HarnessService {
   projectAgent(agent: AgentConfig, sessionId: string) {
     return this.projectMcp.leadRole(sessionId, agent);
   }
+  projectInstructions(sessionId: string, revision?: string) {
+    return this.mcp?.files.sharedConfig.instructions.forSession(sessionId, revision) ?? null;
+  }
   currentGrantPolicy(
     original: AgentConfig,
     sessionId: string,

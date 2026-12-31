@@ -13,6 +13,7 @@ import { createStore } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import { setCommands } from '../../commandRegistry.ts';
 import { beginAttachmentCapture, COMPOSER_ATTACH } from '../context/bridge.ts';
+import { permissionServer } from '../conversationPermission.testing.ts';
 import { memoryPromptStash } from '../promptStash.testing.ts';
 import { editRequest } from '../RefusalHelp.tsx';
 import { Composer } from './Composer.tsx';
@@ -406,6 +407,7 @@ it('deleting the pending duplicate token ignores late success and leaves the rem
 });
 
 it('rolls back a pending pin token if all attachment slots fill during its lookup', async () => {
+  permissionServer();
   const prAttachment = createTextAttachment('PR-12.md', 'text/markdown', '# Pull request #12', {
     kind: 'pull_request',
     repository: 'owner/repo',
@@ -447,17 +449,23 @@ it('rolls back a pending pin token if all attachment slots fill during its looku
         new CustomEvent(COMPOSER_ATTACH, {
           detail: {
             capture: beginAttachmentCapture({ hostId, projectId: 'project', sessionId: 'session' }),
-            attachment: createTextAttachment(`file-${i}.txt`, 'text/plain', `content-${i}`),
+            attachment: createTextAttachment(
+              `file-${i}.txt`,
+              'text/plain',
+              String(i).repeat(16_000),
+            ),
             quiet: true,
           },
         }),
       );
     }
   });
+  expect(container.querySelector('[data-testid="send-advice"]')).not.toBeNull();
   await act(async () => resolvePin({ attachment: prAttachment }));
   expect(input?.value).toBe('see ');
   expect(container.textContent).not.toContain('PR-12.md');
   expect(document.body.textContent).toContain(messages.Composer.pin.full);
+  expect(container.querySelector('[data-testid="send-advice"]')).toBeNull();
 });
 
 it('keeps the PR token after attachment replacement and preserves an extra literal #12 when stashing', async () => {
@@ -954,14 +962,18 @@ describe('the stash keeps whole drafts (transparent-context.md "프롬프트 보
   });
 
   it('refuses a restore that would pass five text attachments and changes nothing', async () => {
-    seedDraft({ text: 'now', attachments: [1, 2, 3, 4].map(note) });
+    permissionServer();
+    const large = createTextAttachment('large.txt', 'text/plain', '가'.repeat(14_000));
+    seedDraft({ text: 'now', attachments: [large, ...[2, 3, 4].map(note)] });
     await seedEntry({ text: 'later', textAttachments: [note(5), note(6)] });
     const { container } = await mount(null);
+    expect(container.querySelector('[data-testid="send-advice"]')).not.toBeNull();
     await openStash(container);
     await press(messages.Composer.stash.restore);
     expect(document.body.textContent).toContain(
       'Restoring would pass 5 text attachments. Remove some from the input, then restore.',
     );
+    expect(container.querySelector('[data-testid="send-advice"]')).toBeNull();
     expect(container.querySelector('textarea')?.value).toBe('now');
     expect(container.textContent).not.toContain('note-5.txt');
     expect(stashed()).toHaveLength(1);

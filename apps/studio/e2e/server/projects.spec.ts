@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { newConversation, projectTab, requestBox } from '../workbench.ts';
+import { createProjectFromList, newConversation, projectTab, requestBox } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 for (const locale of ['en', 'ko'] as const) {
@@ -85,11 +85,7 @@ test('a request stays in its project after reloading and switching projects', as
       .getByTestId('app-sidebar')
       .getByRole('button', { name: /Corral menu · Local · simulated/ }),
   ).toBeVisible();
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Client A');
-  await page.getByRole('button', { name: 'Create project' }).click();
-  await expect(page).toHaveURL(/\/projects\/project_[a-z0-9]+$/);
-  const projectPath = new URL(page.url()).pathname;
+  const projectPath = await createProjectFromList(page, 'Client A');
 
   await newConversation(page);
   await requestBox(page).fill('Investigate the problem.');

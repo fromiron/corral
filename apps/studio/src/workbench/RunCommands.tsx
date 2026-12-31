@@ -118,7 +118,12 @@ function Registration({
         size="inherit"
         className={cn('underline', touchTarget)}
         onClick={() => {
-          const reference = holdCheck({ projectId, bindingId, candidate });
+          const reference = holdCheck({
+            projectId,
+            bindingId,
+            checksRevision: binding.checksRevision,
+            candidates: [candidate],
+          });
           void navigate(navigation.link('project', projectId, 'row:checks', reference));
         }}
       >

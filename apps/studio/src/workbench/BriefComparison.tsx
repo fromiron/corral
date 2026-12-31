@@ -1,0 +1,470 @@
+import type { BriefPresentation, FileChangeView } from '@corral/client';
+import type { ProofBriefView } from '@corral/contracts';
+import {
+  AnswerHostContext,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  fontWeights,
+  LazyAnswerBlocks,
+} from '@corral/react/components';
+import { Bot, CircleAlert, FileDiff, GitMerge, History } from '@corral/react/icons';
+import { Link } from '@tanstack/react-router';
+import { type ReactNode, Suspense, useContext, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { BriefExcerpt, type BriefFileLink } from './BriefExcerpt.tsx';
+import { reviewSessionSearch } from './panels/routes.ts';
+import { reviewOpeningState } from './runReview.ts';
+
+const semibold = { fontVariationSettings: fontWeights.semibold };
+type Block = ProofBriefView['extraBlocks'][number];
+type Source = BriefPresentation['sources'][number];
+type Anchor = Pick<Source, 'path' | 'line' | 'side'>;
+
+export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentation) {
+  const { reviewGuide, reviewComparison, sessionId, baseTree, headTree, extraBlocks } = brief;
+  const guide =
+    reviewGuide?.status === 'current' &&
+    reviewGuide.comparison.sessionId === sessionId &&
+    reviewGuide.comparison.baseTree === baseTree &&
+    reviewGuide.comparison.headTree === headTree &&
+    (!brief.guideContext ||
+      brief.guideContext.copyGeneration === reviewGuide.comparison.copyGeneration) &&
+    (!reviewComparison || reviewComparison.workingTree === headTree)
+      ? reviewGuide
+      : null;
+  const captured = brief.visualCompare.pairs.some(
+    (pair) =>
+      pair.baseTree === baseTree &&
+      pair.headTree === headTree &&
+      pair.provenance.kind === 'observed' &&
+      pair.base.provenance.kind === 'observed' &&
+      pair.base.provenance.tree === baseTree &&
+      pair.head.provenance.kind === 'observed' &&
+      pair.head.provenance.tree === headTree,
+  );
+  const flow = extraBlocks.find(
+    (b) =>
+      b.kind === 'diagram_diff' &&
+      b.view &&
+      b.nodes.length &&
+      b.provenance.kind === 'agent_summary' &&
+      b.fileBindings.length > 0,
+  );
+  const measurement = extraBlocks.find(
+    (b) =>
+      b.kind === 'metric_compare' &&
+      b.metrics.some((m) => m.base !== null && m.head !== null) &&
+      b.provenance.kind === 'observed' &&
+      b.provenance.tree === headTree,
+  );
+  const diagram = flow?.kind === 'diagram_diff' ? flow : null;
+  const primary = captured
+    ? 'visual'
+    : guide?.diagram
+      ? 'guide'
+      : diagram || measurement
+        ? 'extra'
+        : presentation?.excerpts.length
+          ? 'text'
+          : null;
+  const block = primary === 'extra' ? (diagram ?? measurement) : undefined;
+  const paired =
+    primary === 'visual' &&
+    !guide &&
+    !brief.guideContext?.sinceRead &&
+    diagram?.explanation &&
+    !presentation?.provisional
+      ? diagram
+      : null;
+  const description = primary === 'extra' ? diagram : paired;
+  const answer =
+    presentation?.run?.matches &&
+    presentation.run.status === 'succeeded' &&
+    !presentation.provisional &&
+    !presentation.combined &&
+    !presentation.ownerUnconfirmed &&
+    baseTree !== headTree
+      ? presentation.explanation
+      : undefined;
+  const heading = description
+    ? (description.explanation ?? description.title)
+    : !brief.guideContext?.sinceRead
+      ? (guide?.summary ?? answer)
+      : undefined;
+  const remaining = extraBlocks
+    .filter((item) => item !== block)
+    .map((item) =>
+      item === paired ? { ...item, explanation: undefined, impact: undefined } : item,
+    );
+  const context = brief.guideContext;
+  const optionalGuide =
+    !!presentation &&
+    !reviewGuide &&
+    !reviewComparison &&
+    !context?.sinceRead &&
+    context?.totalFiles !== null &&
+    (brief.overallProvenance.kind !== 'stale' ||
+      brief.overallProvenance.sourceKind === 'verification_report') &&
+    baseTree !== headTree &&
+    (!!heading || context?.totalFiles === 1);
+  return { primary, block, heading, impact: description?.impact, remaining, optionalGuide };
+}
+
+export function AdditionalComparisons({
+  blocks,
+  presentation,
+  fileLink,
+  version,
+}: {
+  blocks: readonly Block[];
+  presentation?: BriefPresentation | undefined;
+  fileLink?: BriefFileLink | undefined;
+  version: string;
+}) {
+  const t = useTranslations('BriefChange');
+  return blocks.map((block, index) => {
+    const key = JSON.stringify([version, block.kind, index]);
+    const flow =
+      block.kind === 'diagram_diff' && block.view && block.provenance.kind === 'agent_summary';
+    const content = (
+      <BriefVisual
+        key={key}
+        block={block}
+        presentation={presentation}
+        fileLink={fileLink}
+        featured={!!presentation && !!flow}
+      />
+    );
+    return presentation ? (
+      <details key={key}>
+        <summary className="cursor-pointer py-2 text-body wrap-anywhere">
+          {block.title}
+          {flow ? (
+            <span className="ms-2 text-caption text-muted-foreground">{t('agent')}</span>
+          ) : null}
+        </summary>
+        {content}
+      </details>
+    ) : (
+      content
+    );
+  });
+}
+
+export function BriefVisual({
+  block,
+  presentation,
+  fileLink,
+  featured = false,
+}: {
+  block: Block;
+  presentation?: BriefPresentation | undefined;
+  fileLink?: BriefFileLink | undefined;
+  featured?: boolean;
+}) {
+  const t = useTranslations('BriefChange');
+  const tb = useTranslations('ProofBrief');
+  const { openFile } = useContext(AnswerHostContext);
+  const [current, setCurrent] = useState<Anchor | null>(null);
+  const button = useRef<HTMLElement | null>(null);
+  const find = (anchor: Anchor) =>
+    presentation?.sources.find(
+      (item) => item.path === anchor.path && item.line === anchor.line && item.side === anchor.side,
+    );
+  const source = current && find(current);
+  const excerptFor = (source: Source | undefined) =>
+    source &&
+    presentation?.excerpts.find(
+      (item) =>
+        item.path === source.path &&
+        item[source.side === 'head' ? 'after' : 'before'].some(
+          (line) => line.line === source.line && line.text === source.text,
+        ),
+    );
+  const excerpt = excerptFor(source || undefined);
+  const canCompareSources = (before: Anchor, after: Anchor) => {
+    const pair = excerptFor(find(before));
+    return !!pair && pair === excerptFor(find(after));
+  };
+  const flow = block.kind === 'diagram_diff' && !!block.view;
+  const pinned =
+    block.kind === 'diagram_diff' && presentation
+      ? {
+          ...block,
+          fileBindings: block.fileBindings.filter(
+            ({ path, line, side }) => line && find({ path, line, side: side ?? 'head' }),
+          ),
+        }
+      : block;
+  const openSource = (anchor: Anchor) => {
+    if (!find(anchor)) return;
+    button.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setCurrent(anchor);
+  };
+  return (
+    <section
+      aria-label={tb('region', { name: block.title })}
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a wide comparison scrolls inside its own keyboard region
+      tabIndex={flow ? undefined : 0}
+      className={flow ? 'min-w-0' : 'min-w-0 overflow-x-auto'}
+    >
+      <Suspense
+        fallback={
+          <p aria-live="polite" className="m-0 text-caption text-muted-foreground">
+            {tb('reading')}
+          </p>
+        }
+      >
+        <LazyAnswerBlocks
+          blocks={[pinned]}
+          featured={featured}
+          canCompareSources={presentation ? canCompareSources : undefined}
+          openSource={presentation ? openSource : undefined}
+          openFile={presentation ? undefined : openFile}
+        />
+      </Suspense>
+      {source ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setCurrent(null);
+          }}
+        >
+          <DialogContent
+            size="lg"
+            finalFocus={button}
+            className="flex min-w-0 flex-col gap-3 overflow-y-auto p-4"
+          >
+            <DialogTitle className="pr-7 font-mono wrap-anywhere">
+              {source.path}:{source.line}
+            </DialogTitle>
+            <DialogDescription>
+              {excerpt
+                ? t('sourcePair')
+                : t('source', { side: t(source.side === 'base' ? 'before' : 'after') })}
+            </DialogDescription>
+            {excerpt ? (
+              <BriefExcerpt excerpt={excerpt} inDialog />
+            ) : (
+              <pre
+                dir="auto"
+                className="m-0 max-h-[50dvh] overflow-auto rounded-lg bg-muted p-3 text-body whitespace-pre-wrap wrap-anywhere"
+              >
+                {source.text || t('blank')}
+              </pre>
+            )}
+            {fileLink ? (
+              <Button
+                variant="secondary"
+                className="self-end"
+                render={fileLink(source.path, source)}
+                onClick={() => setCurrent(null)}
+              >
+                {t('code')}
+              </Button>
+            ) : null}
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </section>
+  );
+}
+
+export function BriefComparison({
+  brief,
+  focus,
+  presentation,
+  files,
+  visual,
+  guide,
+  fileLink,
+  previous = false,
+}: {
+  brief: ProofBriefView;
+  focus: ReturnType<typeof briefFocus>;
+  presentation?: BriefPresentation | undefined;
+  files?: readonly FileChangeView[] | null | undefined;
+  visual?: ReactNode;
+  guide?: ReactNode;
+  fileLink?: BriefFileLink | undefined;
+  previous?: boolean;
+}) {
+  const t = useTranslations('BriefChange');
+  const [all, setAll] = useState(false);
+  const { primary, heading, impact, block } = focus;
+  const run = presentation?.run;
+  const incomplete = run?.matches && ['cancelled', 'failed', 'interrupted'].includes(run.status);
+  const combined = presentation?.combined && !presentation.provisional && !incomplete;
+  const examples = presentation?.excerpts ?? [];
+  const first = examples[0];
+  const extra = primary === 'text' ? examples.slice(1) : fileLink ? [] : examples;
+  const count = files?.length ?? brief.guideContext?.totalFiles;
+  const shown = all ? examples.length : 1;
+  const file =
+    primary === 'text' && first ? files?.find((item) => item.path === first.path) : files?.[0];
+  const hasChanges = brief.baseTree !== brief.headTree;
+  if (
+    !primary &&
+    !heading &&
+    !incomplete &&
+    !presentation?.provisional &&
+    !(presentation && hasChanges)
+  )
+    return null;
+  const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
+  const Icon = kind === 'agent' ? Bot : FileDiff;
+  return (
+    <section
+      aria-label={t('heading')}
+      data-testid="brief-comparison"
+      data-primary={primary ?? 'files'}
+      className="@container/comparison flex min-w-0 flex-col gap-3"
+    >
+      {previous || incomplete || presentation?.provisional ? (
+        <p className="m-0 flex items-start gap-1.5 text-caption text-warning">
+          {previous ? (
+            <History aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          ) : (
+            <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          )}
+          {previous
+            ? t('ago')
+            : incomplete
+              ? t('incomplete')
+              : presentation?.ownerUnconfirmed
+                ? t('unconfirmed')
+                : t('progress')}
+        </p>
+      ) : null}
+      {kind ||
+      combined ||
+      (run?.matches && !presentation?.provisional) ||
+      heading ||
+      (!primary && file) ? (
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+            {combined ? (
+              <span className="inline-flex items-center gap-1">
+                <GitMerge aria-hidden className="size-3.5" />
+                {t('combined')}
+              </span>
+            ) : null}
+            {combined && !previous && presentation?.recentEdits?.length ? (
+              <details data-testid="brief-runs" className="min-w-0 open:basis-full">
+                <summary className="cursor-pointer py-1 text-foreground">
+                  {t('recentEdits')}
+                </summary>
+                <div className="flex flex-wrap gap-1">
+                  {presentation.recentEdits.map(({ runId, number }) => (
+                    <Button
+                      key={runId}
+                      data-brief-run={runId}
+                      variant="secondary"
+                      render={
+                        <Link
+                          to="/sessions/$sessionId"
+                          params={{ sessionId: brief.sessionId }}
+                          search={reviewSessionSearch({ scope: 'run', runId })}
+                          state={reviewOpeningState(runId)}
+                        />
+                      }
+                    >
+                      {t('recordedEdit', { number })}
+                    </Button>
+                  ))}
+                </div>
+              </details>
+            ) : null}
+            {kind ? (
+              <span className="inline-flex items-center gap-1">
+                <Icon aria-hidden className="size-3.5" />
+                {t(kind)}
+              </span>
+            ) : null}
+            {primary === 'text' && count && count > shown ? (
+              <span>{t('sample', { shown, count })}</span>
+            ) : null}
+            {run?.matches && !presentation?.provisional ? (
+              <Button
+                variant="ghost"
+                className="ms-auto"
+                render={
+                  <Link
+                    to="/sessions/$sessionId"
+                    params={{ sessionId: brief.sessionId }}
+                    search={{ panel: 'run', run: run.runId, trace: true }}
+                  />
+                }
+              >
+                <History aria-hidden />
+                {t('run')}
+              </Button>
+            ) : null}
+          </div>
+          {heading ? (
+            <p
+              className="m-0 text-subtitle wrap-anywhere @min-[30rem]/comparison:text-title"
+              style={semibold}
+            >
+              {heading}
+            </p>
+          ) : !primary && file ? (
+            <p className="m-0 text-body wrap-anywhere" style={semibold}>
+              {t(file.status)} · <bdi>{file.path}</bdi>
+              {files && files.length > 1 ? ' ' + t('plusFiles', { count: files.length - 1 }) : null}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {primary === 'visual' ? (
+        visual
+      ) : primary === 'guide' ? (
+        guide
+      ) : block ? (
+        <BriefVisual
+          featured
+          fileLink={fileLink}
+          block={
+            block.kind === 'diagram_diff'
+              ? {
+                  ...block,
+                  explanation: heading === block.explanation ? undefined : block.explanation,
+                  impact: undefined,
+                }
+              : block
+          }
+          presentation={presentation}
+        />
+      ) : first ? (
+        <BriefExcerpt excerpt={first} fileLink={fileLink} />
+      ) : hasChanges && !heading ? (
+        <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
+      ) : null}
+      {impact && impact !== heading ? (
+        <dl className="m-0 flex min-w-0 flex-col gap-1">
+          <dt className="text-caption text-muted-foreground" style={semibold}>
+            {t('impacts')}
+          </dt>
+          <dd className="m-0 text-body wrap-anywhere">{impact}</dd>
+        </dl>
+      ) : null}
+      {extra.length ? (
+        <div className="flex flex-col items-start gap-2">
+          <Button variant="tertiary" aria-expanded={all} onClick={() => setAll(!all)}>
+            {t(primary === 'text' ? 'additional' : 'excerpts', { count: extra.length })}
+          </Button>
+          {all ? (
+            <div className="grid w-full min-w-0 gap-3">
+              {extra.map((item) => (
+                <BriefExcerpt key={item.path} excerpt={item} fileLink={fileLink} />
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  );
+}

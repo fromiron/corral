@@ -1,3 +1,4 @@
+export { contextTextTokens } from '@corral/pi-runtime-port/budget';
 export {
   type AdmissionConfig,
   type AdmissionGates,
@@ -47,6 +48,7 @@ export {
 export { isSecretName } from './credential-file.ts';
 export { reviewCriteriaHash, sha256Hex, specHash } from './definition-hash.ts';
 export * from './directive-carry.ts';
+export { editPreview, editSummary, hasVisualChanges } from './edit-summary.ts';
 export * from './evaluation.ts';
 export * from './execution.ts';
 export * from './fuzzy.ts';

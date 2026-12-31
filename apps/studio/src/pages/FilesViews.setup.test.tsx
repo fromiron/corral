@@ -454,6 +454,7 @@ it.each([
   ['the manifest is unavailable', found({ candidates: [], reason: 'manifest_unavailable' })],
   ['the manager is ambiguous', found({ candidates: [], reason: 'manager_ambiguous' })],
   ['another folder answered', found({ bindingId: 'binding_2' })],
+  ['an old revision answered', found({ checksRevision: 6 })],
   ['the read failed', null],
 ])('suggests nothing and reports nothing when %s', async (_why, answer) => {
   if (answer) fixture.candidates.mockResolvedValueOnce(answer);
@@ -488,6 +489,27 @@ it('keeps the draft through a revision conflict and saves it only after a choice
       expect.objectContaining({ name: unit.name, argv: unit.argv }),
       expect.objectContaining({ name: 'Lint' }),
     ],
+  });
+});
+
+it('keeps the draft’s installation opt-out when resolving a concurrent edit to the same checks', async () => {
+  const installing = { ...unit, preparation: 'pnpm_frozen' as const };
+  fixture.checks = [installing];
+  const { save } = await checksEditor();
+  expect(await toggle('Unit')).toBe('false');
+  fixture.configure.mockImplementationOnce(async () => {
+    fixture.checks = [installing, types];
+    fixture.checksRevision++;
+    throw new ApiError(409, 'REVISION_CONFLICT', 'changed');
+  });
+  await act(async () => save.click());
+  await act(async () => button(document.body, messages.Files.checkConflict.keep)?.click());
+  expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+  await act(async () => save.click());
+  expect(fixture.configure).toHaveBeenLastCalledWith('project', {
+    expectedBindingId: 'binding_1',
+    expectedChecksRevision: 8,
+    verifyCommands: [unit],
   });
 });
 

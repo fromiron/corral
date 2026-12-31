@@ -314,6 +314,7 @@ it('counts a direct conversation’s changed files, and shows none where nothing
   await mount(false);
   await settle(() => seen?.changeFiles === 1);
   expect(changes).toHaveBeenCalledWith('session_plan', { kind: 'run', runId: 'run_plan' });
+  expect(changes).toHaveBeenCalledTimes(1);
   expect(worktree).not.toHaveBeenCalled();
   expect(seen).toMatchObject({
     live: false,

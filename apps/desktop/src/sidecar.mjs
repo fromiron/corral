@@ -11,6 +11,7 @@ import {
   startupProblem,
 } from '@corral/server';
 import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
+import { watchPeer } from './diagnostic-watch.ts';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
 const [
@@ -91,6 +92,11 @@ try {
     () => true,
     () => false,
   );
+  const mainWatch = watchPeer(send, () => {
+    if (!stopping) send({ type: 'main-unresponsive', at: Date.now() });
+  });
+  process.on('message', mainWatch.receive);
+  process.once('disconnect', mainWatch.dispose);
   send({
     type: 'ready',
     url: server.url,

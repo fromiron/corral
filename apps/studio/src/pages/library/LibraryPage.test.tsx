@@ -22,8 +22,9 @@ import {
   type LibraryView,
   libraryLink,
   SettingsNavigationContext,
+  validateLibrarySearch,
 } from '../../workbench/navigation.ts';
-import { LibraryScreen, validateLibrarySearch } from './LibraryPage.tsx';
+import { LibraryScreen } from './LibraryPage.tsx';
 
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));

@@ -3,7 +3,7 @@ import { canonicalJson, type RunSummary, type SessionEntry } from '@corral/core'
 import { useRouter } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useServices } from '../services.tsx';
-import { type RunListMark, watchRunList } from './runList.ts';
+import { lastRunStates, type RunListMark, runStates, watchRunList } from './runList.ts';
 
 /** Discover remote requests even while this tab has no active run. */
 export function useSessionRuns(
@@ -15,7 +15,7 @@ export function useSessionRuns(
 ) {
   const { transport, repository } = useServices();
   const router = useRouter();
-  const [all, setAll] = useState<RunSummary[]>([]);
+  const [all, setAll] = useState<RunSummary[] | null>(null);
   const [lost, setLost] = useState(false);
   // The selection the last answered listing was asked for: a run requested after it may be too
   // new to be listed yet.
@@ -100,17 +100,22 @@ export function useSessionRuns(
   }, [transport, repository, router, sessionId, selectedRunId, persistedState, request]);
   const runs = useMemo(
     () =>
-      all
+      (all ?? [])
         .filter((run) => run.sessionId === sessionId)
         .reverse()
         .sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
     [all, sessionId],
+  );
+  const runVersion = useMemo(
+    () => (all ? runStates(runs) : lastRunStates(transport, sessionId)),
+    [all, runs, sessionId, transport],
   );
   const active = runs.findLast((run) => !TERMINAL_RUN_STATUSES.has(run.status)) ?? null;
   const read = shown.current;
   const sessionReads = useMemo(() => ({ read, started: readsStarted }), [read, readsStarted]);
   return {
     runs,
+    runVersion,
     active,
     refresh,
     lost,

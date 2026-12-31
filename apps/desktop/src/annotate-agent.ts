@@ -8,8 +8,12 @@
 // Coordinates and sizes are the page's CSS pixels from its viewport's top left.
 import type {
   AnnotateElement,
+  AnnotateHoverDetail,
+  AnnotateOutline,
   AnnotatePick,
+  AnnotatePoint,
   AnnotateRect,
+  AnnotateSides,
   AnnotateTarget,
   AnnotateTokens,
   StyleProperty,
@@ -40,10 +44,14 @@ export type AgentDirection = 'up' | 'down' | 'left' | 'right';
 
 export interface AgentCalls {
   hover: { args: { x: number; y: number }; result: AnnotateTarget | null };
+  hoverDetail: {
+    args: { hoverId: string; generation: number };
+    result: Omit<AnnotateHoverDetail, 'scale'> | null;
+  };
   frame: {
     args: { pointer: { x: number; y: number } | null; ids: string[] };
     result: {
-      hover: AnnotateTarget | null;
+      hover: AnnotateOutline | null;
       boxes: Record<string, AnnotateRect | null>;
       /** The scroll area without its scrollbars: the root's client size. */
       view: { width: number; height: number };
@@ -53,10 +61,10 @@ export interface AgentCalls {
     args: { x: number; y: number; pickId: string } | { outline: true; pickId: string };
     result: AnnotatePick | null;
   };
-  walk: { args: { direction: AgentDirection }; result: AnnotateTarget | null };
+  walk: { args: { direction: AgentDirection }; result: AnnotateOutline | null };
   /** What the style view opens with: the pick's computed values now and the page's tokens. */
   inspect: {
-    args: { pickId: string };
+    args: { pickId: string; generation?: number };
     result: { styles: Record<StyleProperty, string>; tokens: AnnotateTokens } | null;
   };
   /** The selector of a rule that matches the pick alone, or 'invalid' when the page refuses the value. */
@@ -99,15 +107,30 @@ export const RULE_SELECTOR = /^:root(?: > :nth-child\(\d{1,6}\)){1,256}$/;
 
 // Runs in the isolated world. Self-contained: no imports, no closures over this module.
 function agent(op: string, args: Record<string, unknown>): unknown {
+  type RootTokens = {
+    generation: number;
+    tokens: AnnotateTokens;
+    unique: Map<string, string | null>;
+  };
   type State = {
     picks: Map<string, Element>;
     outline: Element | null;
     hovered: Element | null;
+    current: { element: Element; hoverId: string; pointer: AnnotatePoint | null } | null;
+    serial: number;
+    root?: RootTokens;
+    paint?: OffscreenCanvasRenderingContext2D | null;
   };
   const host = window as unknown as { __corralAnnotate?: State };
   // Answers this call from now on, so later calls send only their arguments (agentCall).
   (window as unknown as { __corralAnnotateAgent?: typeof agent }).__corralAnnotateAgent = agent;
-  host.__corralAnnotate ??= { picks: new Map(), outline: null, hovered: null };
+  host.__corralAnnotate ??= {
+    picks: new Map(),
+    outline: null,
+    hovered: null,
+    current: null,
+    serial: 0,
+  };
   const state = host.__corralAnnotate;
   const FRAMES = new Set([
     'iframe',
@@ -370,7 +393,17 @@ function agent(op: string, args: Record<string, unknown>): unknown {
       state.hovered = element;
       state.outline = element;
     }
-    return element ? target(element) : null;
+    return element;
+  };
+  const follow = (element: Element | null, pointer: AnnotatePoint | null) => {
+    if (!element) {
+      state.current = null;
+      return null;
+    }
+    if (state.current?.element !== element || !!state.current.pointer !== !!pointer)
+      state.current = { element, hoverId: String(++state.serial), pointer };
+    else state.current.pointer = pointer;
+    return { ...target(element), hoverId: state.current.hoverId };
   };
   const step = (from: Element, direction: string) => {
     const next = (node: Element) =>
@@ -389,9 +422,207 @@ function agent(op: string, args: Record<string, unknown>): unknown {
     return null;
   };
 
+  function resolvedColor(value: string): string | null {
+    if (!value || value.length > 200) return null;
+    const hex = /^#([\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.exec(value)?.[1];
+    if (hex) {
+      const full = (hex.length < 5 ? hex.replace(/./g, '$&$&') : hex).toLowerCase();
+      if (full.length === 8 && full.endsWith('00')) return null;
+      return `#${full.length === 8 && full.endsWith('ff') ? full.slice(0, 6) : full}`;
+    }
+    const rgb =
+      /^rgba?\(\s*(\d{1,3})[,\s]+(\d{1,3})[,\s]+(\d{1,3})(?:[,/\s]+([\d.]+))?\s*\)$/i.exec(value);
+    const byte = (n: number) => n.toString(16).padStart(2, '0');
+    if (rgb) {
+      const channels = rgb.slice(1, 4).map(Number);
+      const alpha = Math.round(Number(rgb[4] ?? 1) * 255);
+      if (channels.some((n) => n > 255) || !(alpha > 0 && alpha <= 255)) return null;
+      return `#${channels.map(byte).join('')}${alpha < 255 ? byte(alpha) : ''}`;
+    }
+    if (
+      typeof OffscreenCanvas === 'undefined' ||
+      !/^(?:[a-z]+|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([a-z\d.,%+/\s-]+\))$/i.test(
+        value,
+      ) ||
+      /^(?:transparent|currentcolor|inherit|initial|unset|revert)$/i.test(value) ||
+      !CSS.supports('color', value)
+    )
+      return null;
+    if (state.paint === undefined)
+      state.paint = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    const paint = state.paint;
+    if (!paint) return null;
+    paint.clearRect(0, 0, 1, 1);
+    paint.fillStyle = 'transparent';
+    paint.fillStyle = value;
+    paint.fillRect(0, 0, 1, 1);
+    const pixel = paint.getImageData(0, 0, 1, 1).data;
+    if (!pixel[3]) return null;
+    return `#${Array.from(pixel.slice(0, pixel[3] === 255 ? 3 : 4), byte).join('')}`;
+  }
+
+  function rootTokens(): RootTokens {
+    const generation = args.generation as number;
+    if (state.root?.generation === generation) return state.root;
+    const names = new Set<string>();
+    let budget = 20000;
+    let declarations = 20000;
+    const visit = (rules: CSSRuleList | undefined) => {
+      if (!rules) return;
+      for (const rule of rules) {
+        if (budget-- <= 0 || declarations <= 0) return;
+        const style = (rule as CSSStyleRule).style;
+        const selector = (rule as CSSStyleRule).selectorText;
+        if (
+          style &&
+          typeof selector === 'string' &&
+          selector.split(',').some((one) => one.trim() === ':root')
+        )
+          for (let i = 0; i < style.length; i++) {
+            if (declarations-- <= 0) return;
+            const name = style.item(i);
+            if (name.startsWith('--') && name.length <= 100) names.add(name);
+          }
+        visit((rule as CSSGroupingRule).cssRules);
+      }
+    };
+    for (const sheets of [document.styleSheets, document.adoptedStyleSheets ?? []]) {
+      for (const sheet of sheets) {
+        if (budget <= 0 || declarations <= 0) break;
+        try {
+          visit(sheet.cssRules);
+        } catch {}
+      }
+    }
+    const root = getComputedStyle(document.documentElement);
+    const rem = Number.parseFloat(root.getPropertyValue('font-size'));
+    const tokens: AnnotateTokens = { colors: [], lengths: [] };
+    const unique = new Map<string, string | null>();
+    for (const name of [...names].sort()) {
+      const value = root.getPropertyValue(name).trim();
+      if (!value || value.length > 200) continue;
+      let key: string | null = null;
+      if (CSS.supports('color', value)) {
+        tokens.colors.push({ name, value });
+        key = resolvedColor(value);
+      } else if (!/^[a-z-]+$/i.test(value) && CSS.supports('width', value)) {
+        tokens.lengths.push({ name, value });
+        const length = /^(-?(?:\d+\.?\d*|\.\d+))(px|rem)$/i.exec(value);
+        if (length) {
+          const px = Number(length[1]) * (length[2]?.toLowerCase() === 'rem' ? rem : 1);
+          if (Math.abs(px) <= 100000 && px !== 0) key = `${px}px`;
+        }
+      }
+      if (key) unique.set(key, !unique.has(key) && /^--[\w-]{1,98}$/.test(name) ? name : null);
+      if (tokens.colors.length + tokens.lengths.length >= 1000) {
+        unique.clear();
+        break;
+      }
+    }
+    if (budget <= 0 || declarations <= 0) unique.clear();
+    state.root = { generation, tokens, unique };
+    return state.root;
+  }
+
+  function hoverDetail(element: Element): AgentCalls['hoverDetail']['result'] {
+    const style = getComputedStyle(element);
+    let valid = true;
+    const number = (raw: string, negative = false) => {
+      const n = raw.length > 200 ? Number.NaN : Number(raw);
+      if (!Number.isFinite(n) || Math.abs(n) > 100000 || (!negative && n < 0)) valid = false;
+      return n;
+    };
+    const sides = (kind: 'margin' | 'border' | 'padding') =>
+      ['top', 'right', 'bottom', 'left'].map((side) => {
+        const value = style.getPropertyValue(`${kind}-${side}${kind === 'border' ? '-width' : ''}`);
+        return number(value.replace(/px$/, ''), kind === 'margin');
+      }) as AnnotateSides;
+    const margin = sides('margin');
+    const border = sides('border');
+    const padding = sides('padding');
+    const px = (value: string) => (value?.endsWith('px') ? number(value.slice(0, -2)) : null);
+    const fontSize = px(style.fontSize);
+    const lineHeight = px(style.lineHeight);
+    const fontWeight =
+      style.fontWeight && style.fontWeight !== 'normal' ? number(style.fontWeight) : null;
+    let radius: AnnotateSides | null = null;
+    const corners = style.borderRadius;
+    if (
+      corners &&
+      corners.length <= 200 &&
+      /^\d+(?:\.\d+)?px(?: \d+(?:\.\d+)?px){0,3}$/.test(corners)
+    ) {
+      const [a = 0, b = a, c = a, d = b] = corners
+        .split(' ')
+        .map((value) => number(value.slice(0, -2)));
+      radius = [a, b, c, d];
+    }
+    if (!valid) return null;
+    let bands = !margin.some((v) => v < 0) && element.getClientRects().length <= 1;
+    let depth = 0;
+    for (let node: Element | null = element; node && bands; node = node.parentElement) {
+      const computed = node === element ? style : getComputedStyle(node);
+      bands =
+        ++depth <= 256 &&
+        ![
+          computed.transform,
+          computed.translate,
+          computed.rotate,
+          computed.scale,
+          computed.perspective,
+        ].some((value) => value && value !== 'none');
+    }
+    const color = resolvedColor(style.color);
+    const background = resolvedColor(style.backgroundColor);
+    const { unique } = rootTokens();
+    const tokens: Record<string, string> = {};
+    const match = (key: string | null) => {
+      if (!key) return;
+      const name = unique.get(key);
+      if (name) tokens[key] = name;
+    };
+    match(color);
+    match(background);
+    for (const length of [
+      ...margin,
+      ...padding,
+      ...border,
+      ...(radius ?? []),
+      fontSize,
+      lineHeight,
+    ])
+      if (length) match(`${length}px`);
+    return {
+      bands,
+      margin,
+      border,
+      padding,
+      radius,
+      fontSize,
+      lineHeight,
+      fontWeight,
+      color: color === '#000000' && !tokens[color] && !background ? null : color,
+      background,
+      tokens,
+    };
+  }
+
   switch (op) {
-    case 'hover':
-      return hover(args.x as number, args.y as number);
+    case 'hover': {
+      const element = hover(args.x as number, args.y as number);
+      return element ? target(element) : null;
+    }
+    case 'hoverDetail': {
+      const current = state.current;
+      if (!current || current.hoverId !== args.hoverId) return null;
+      const { element, pointer } = current;
+      if (
+        !pickable(element) ||
+        (pointer ? document.elementFromPoint(pointer.x, pointer.y) : state.outline) !== element
+      )
+        return null;
+      return hoverDetail(element);
+    }
     case 'frame': {
       const pointer = args.pointer as { x: number; y: number } | null;
       const boxes: Record<string, AnnotateRect | null> = {};
@@ -402,7 +633,7 @@ function agent(op: string, args: Record<string, unknown>): unknown {
       }
       const root = document.documentElement;
       return {
-        hover: pointer ? hover(pointer.x, pointer.y) : null,
+        hover: pointer ? follow(hover(pointer.x, pointer.y), pointer) : null,
         boxes,
         view: {
           width: Math.min(innerWidth, root.clientWidth || innerWidth),
@@ -428,12 +659,12 @@ function agent(op: string, args: Record<string, unknown>): unknown {
     case 'walk': {
       if (!pickable(state.outline)) {
         state.outline = pointed(innerWidth / 2, innerHeight / 2);
-        return state.outline ? target(state.outline) : null;
+        return follow(state.outline, null);
       }
       const next = step(state.outline, args.direction as string);
       if (!next) return null;
       state.outline = next;
-      return target(next);
+      return follow(next, null);
     }
     case 'inspect': {
       const picked = live(args.pickId as string);
@@ -441,51 +672,7 @@ function agent(op: string, args: Record<string, unknown>): unknown {
       const computed = getComputedStyle(picked);
       const styles: Record<string, string> = {};
       for (const name of PROPERTIES) styles[name] = computed.getPropertyValue(name).slice(0, 200);
-      const names = new Set<string>();
-      let budget = 20000;
-      const visit = (rules: CSSRuleList | undefined) => {
-        if (!rules) return;
-        for (const rule of rules) {
-          if (budget-- <= 0) return;
-          const style = (rule as CSSStyleRule).style;
-          const selector = (rule as CSSStyleRule).selectorText;
-          if (
-            style &&
-            typeof selector === 'string' &&
-            selector.split(',').some((one) => one.trim() === ':root')
-          )
-            for (let i = 0; i < style.length; i++) {
-              const name = style.item(i);
-              if (name.startsWith('--') && name.length <= 100) names.add(name);
-            }
-          visit((rule as CSSGroupingRule).cssRules);
-        }
-      };
-      const sheets = [
-        ...document.styleSheets,
-        ...((document as { adoptedStyleSheets?: CSSStyleSheet[] }).adoptedStyleSheets ?? []),
-      ];
-      for (const sheet of sheets) {
-        let rules: CSSRuleList | undefined;
-        try {
-          rules = sheet.cssRules;
-        } catch {
-          continue; // Another origin's sheet: it can't be read, and is skipped.
-        }
-        visit(rules);
-      }
-      const root = getComputedStyle(document.documentElement);
-      const colors: { name: string; value: string }[] = [];
-      const lengths: { name: string; value: string }[] = [];
-      for (const name of [...names].sort()) {
-        const value = root.getPropertyValue(name).trim().slice(0, 200);
-        if (!value) continue;
-        if (CSS.supports('color', value)) colors.push({ name, value });
-        else if (!/^[a-z-]+$/i.test(value) && CSS.supports('width', value))
-          lengths.push({ name, value });
-        if (colors.length + lengths.length >= 1000) break;
-      }
-      return { styles, tokens: { colors, lengths } };
+      return { styles, tokens: rootTokens().tokens };
     }
     case 'rule': {
       const element = live(args.pickId as string);
@@ -506,11 +693,14 @@ function agent(op: string, args: Record<string, unknown>): unknown {
       state.picks.delete(args.pickId as string);
       return true;
     case 'reset':
+      state.current = null;
       state.outline = null;
       state.hovered = null;
       return true;
     case 'clear':
       state.picks.clear();
+      state.current = null;
+      state.root = undefined;
       state.outline = null;
       state.hovered = null;
       return true;
@@ -554,6 +744,17 @@ function cleanArgs<Op extends AgentOp>(op: Op, args: AgentCalls[Op]['args']) {
   const input = args as Record<string, unknown>;
   let clean: Record<string, unknown>;
   switch (op as AgentOp) {
+    case 'hoverDetail':
+    case 'inspect': {
+      const generation = op === 'inspect' && input.generation === undefined ? 0 : input.generation;
+      if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0)
+        throw new Error('Invalid annotation generation');
+      clean =
+        op === 'inspect'
+          ? { pickId: pickId(input.pickId), generation }
+          : { hoverId: pickId(input.hoverId), generation };
+      break;
+    }
     case 'hover':
       clean = point(input);
       break;
@@ -585,7 +786,6 @@ function cleanArgs<Op extends AgentOp>(op: Op, args: AgentCalls[Op]['args']) {
       break;
     case 'shot':
     case 'release':
-    case 'inspect':
       clean = { pickId: pickId(input.pickId) };
       break;
     case 'reset':

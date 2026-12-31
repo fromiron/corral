@@ -2,6 +2,7 @@
 // reads with their limit, the preview rules, and a note's way to the app page.
 import { createHash } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { annotationBody } from '../../studio/src/workbench/browser/noteAttachment.ts';
 import { OVERLAY_CSP, OVERLAY_URL, overlayResource } from '../src/annotate-overlay.ts';
 import { movesGeneration } from '../src/browser-annotate.ts';
 import { FakeContents, type FakeSession, fakeImage, setup } from './browser-fakes.ts';
@@ -17,7 +18,7 @@ function agent(page: FakeContents, ops: Ops) {
       expect(world).toBe(1002);
       const code = scripts[0]?.code ?? '';
       const short = /\?__corralAnnotateAgent\((.*)\):"__corral/s.exec(code);
-      const full = /\)\(("[a-z]+",.*)\)$/s.exec(code);
+      const full = /\)\(("[a-zA-Z]+",.*)\)$/s.exec(code);
       const [op, args] = JSON.parse(`[${short?.[1] ?? full?.[1]}]`) as [
         string,
         Record<string, unknown>,
@@ -230,7 +231,12 @@ it('frame reads convert between the overlay and the page, both zooms counted', a
   const { page, call, calls } = await annotated({
     pick: () => found(),
     frame: () => ({
-      hover: { label: 'p 100×20', name: null, box: { x: 30, y: 60, width: 100, height: 20 } },
+      hover: {
+        hoverId: 'a',
+        label: 'p 100×20',
+        name: null,
+        box: { x: 30, y: 60, width: 100, height: 20 },
+      },
       boxes: { [pickId]: { x: 15, y: 45, width: 60, height: 30 } },
       view: { width: 500, height: 300 },
     }),
@@ -252,11 +258,144 @@ it('frame reads convert between the overlay and the page, both zooms counted', a
   const frame = await call('frame', { pointer: { x: 120, y: 60 }, track: [pickId, 'unknown'] });
   expect(calls.at(-1)).toEqual(['frame', { pointer: { x: 100, y: 50 }, ids: [pickId] }]);
   expect(frame).toEqual({
-    hover: { label: 'p 100×20', name: null, box: { x: 36, y: 72, width: 120, height: 24 } },
+    hover: {
+      hoverId: expect.any(String),
+      label: 'p 100×20',
+      name: null,
+      box: { x: 36, y: 72, width: 120, height: 24 },
+    },
     boxes: { [pickId]: { x: 18, y: 54, width: 72, height: 36 }, unknown: null },
     // The page's scroll area, without its scrollbars, in the overlay's pixels.
     view: { width: 600, height: 360 },
   });
+});
+
+const hoverInfo = {
+  bands: true,
+  margin: [0, 16, 0, 16],
+  padding: [8, 12, 8, 12],
+  border: [1, 1, 1, 1],
+  radius: [8, 8, 8, 8],
+  fontSize: 16,
+  lineHeight: 24,
+  fontWeight: 500,
+  color: '#1a1a1a',
+  background: null,
+  tokens: { '#1a1a1a': '--text-primary' },
+};
+const hoverFrame = (hoverId = 'a') => ({
+  hover: { ...found(), hoverId },
+  boxes: {},
+  view: { width: 500, height: 300 },
+});
+const pointAtButton = { pointer: { x: 28, y: 36 }, track: [] };
+
+it('hover detail stays in page pixels and is bound to the current target, zoom and document', async () => {
+  let target = 'a';
+  let finish!: (value: unknown) => void;
+  const { call, calls, page, f } = await annotated({
+    frame: () => hoverFrame(target),
+    hoverDetail: () =>
+      new Promise((done) => {
+        finish = done;
+      }),
+  });
+  page.zoomFactor = 1.5;
+  const hover = async () =>
+    ((await call('frame', pointAtButton)) as { hover: { hoverId: string } }).hover.hoverId;
+  const first = await hover();
+  expect(first).toEqual(expect.any(String));
+  expect(await hover()).toBe(first);
+  const reading = call('hover-detail', first);
+  await flush();
+  expect(calls.at(-1)).toEqual(['hoverDetail', { hoverId: 'a', generation: 1 }]);
+  expect(await call('hover-detail', first)).toBeNull();
+  finish(hoverInfo);
+  expect(await reading).toEqual({ ...hoverInfo, scale: 1.2 });
+  target = 'b';
+  const next = await hover();
+  expect(next).not.toBe(first);
+  expect(await call('hover-detail', first)).toBeNull();
+  const zooming = call('hover-detail', next);
+  await flush();
+  page.zoomFactor = 2;
+  finish(hoverInfo);
+  expect(await zooming).toBeNull();
+  expect(await call('hover-detail', next)).toBeNull();
+  const zoomed = await hover();
+  expect(zoomed).not.toBe(next);
+  const resizing = call('hover-detail', zoomed);
+  await flush();
+  f.ports.hostZoom = () => 1.5;
+  finish(hoverInfo);
+  expect(await resizing).toBeNull();
+  const last = await hover();
+  const moving = call('hover-detail', last);
+  await flush();
+  page.commit('https://example.com/next');
+  finish(hoverInfo);
+  expect(await moving).toBeNull();
+  expect(await call('hover-detail', last)).toBeNull();
+});
+
+it('changing the page zoom invalidates a stationary keyboard outline without another page read', async () => {
+  const { f, call, calls, told } = await annotated({ walk: () => hoverFrame().hover });
+  await call('walk', 'down');
+  f.tabs.zoom('tab-a', 'in');
+  expect(told().at(-1)).toEqual({ type: 'zoom-changed' });
+  expect(calls.map(([op]) => op)).toEqual(['walk']);
+});
+
+it('a late hover timeout from the old document never blocks details in the next one', async () => {
+  const { f, page, call } = await annotated({
+    walk: () => hoverFrame().hover,
+    hoverDetail: ({ generation }) => (generation === 1 ? new Promise(() => {}) : hoverInfo),
+  });
+  const walk = async () => ((await call('walk', 'down')) as { hoverId: string }).hoverId;
+  const first = call('hover-detail', await walk());
+  await flush();
+  page.commit('https://example.com/second');
+  f.advance(1000);
+  expect(await first).toBeNull();
+  expect(await call('hover-detail', await walk())).toMatchObject(hoverInfo);
+});
+
+it('hover detail fails silently for timeouts and malformed or unsafe page answers', async () => {
+  let answer: unknown;
+  const { call, f, told, calls } = await annotated({
+    walk: () => hoverFrame().hover,
+    hoverDetail: () => answer,
+  });
+  const { hoverId } = (await call('walk', 'up')) as { hoverId: string };
+  expect(hoverId).toEqual(expect.any(String));
+  await expect(call('hover-detail', { hoverId, selector: 'input' })).rejects.toThrow();
+  await expect(call('hover-detail', hoverId, 'extra')).rejects.toThrow();
+  expect(calls.map(([op]) => op)).toEqual(['walk']);
+  for (const change of [
+    { fontSize: Number.NaN },
+    { margin: [0, 0, -100001, 0] },
+    { padding: [0, 0, 0, 0, 0] },
+    { border: [0, 0, Infinity, 0] },
+    { radius: [1, 2, 3, -4] },
+    { color: 'var(--text)' },
+    { background: 'url(https://secret.example/)' },
+    { tokens: { '#1a1a1a': '--<script>' } },
+    { tokens: { '#1a1a1a': `--${'a'.repeat(99)}` } },
+    { tokens: { ['a'.repeat(201)]: '--secret' } },
+    { text: 'secret' },
+  ]) {
+    answer = { ...hoverInfo, ...change };
+    expect(await call('hover-detail', hoverId)).toBeNull();
+  }
+  answer = new Promise(() => {});
+  const reading = call('hover-detail', hoverId);
+  await flush();
+  f.advance(1000);
+  expect(await reading).toBeNull();
+  expect(told()).not.toContainEqual({ type: 'page-busy', busy: true });
+  answer = hoverInfo;
+  expect(await call('hover-detail', hoverId)).toBeNull();
+  expect(await call('walk', 'right')).toMatchObject({ label: 'button.pay 120×32' });
 });
 
 it('one read at a time: a frame read while another is out answers null at once', async () => {
@@ -271,7 +410,12 @@ it('one read at a time: a frame read while another is out answers null at once',
   await flush();
   expect(await call('frame', { pointer: null, track: [] })).toBeNull();
   expect(calls.filter(([op]) => op === 'frame')).toHaveLength(0);
-  finish({ label: 'div 10×10', name: null, box: { x: 0, y: 0, width: 10, height: 10 } });
+  finish({
+    hoverId: 'key',
+    label: 'div 10×10',
+    name: null,
+    box: { x: 0, y: 0, width: 10, height: 10 },
+  });
   expect(await walking).toMatchObject({ label: 'div 10×10' });
 });
 
@@ -496,6 +640,29 @@ const note = (pickId: string, overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+it('hover detail changes neither the submitted material nor the bytes of annotation.json', async () => {
+  const submit = async (showDetail: boolean) => {
+    const { call, app, f } = await annotated({
+      frame: () => hoverFrame(),
+      hoverDetail: () => hoverInfo,
+    });
+    const { hover } = (await call('frame', pointAtButton)) as { hover: { hoverId: string } };
+    if (showDetail) expect(await call('hover-detail', hover.hoverId)).toMatchObject(hoverInfo);
+    const { pick } = (await call('pick', pointAtButton.pointer)) as { pick: { pickId: string } };
+    const sending = call('submit', note(pick.pickId, { screenshot: false }));
+    await flush();
+    const submitted = app('annotate-submit')[0];
+    if (submitted?.type !== 'annotate-submit' || submitted.intent === 'retry')
+      throw new Error('No note');
+    f.tabs.answerAnnotate('tab-a', submitted.submitId, { kind: 'accepted' });
+    await sending;
+    const material = submitted.material;
+    return { material, bytes: Buffer.from(JSON.stringify(annotationBody(material), null, 2)) };
+  };
+  const plain = await submit(false);
+  expect(await submit(true)).toEqual(plain);
+});
+
 it("a send: re-checked, its screenshot taken, the material to the app page, and the app's answer back", async () => {
   const bounds = { x: 20.25, y: 30.25, width: 120, height: 32 };
   const { f, page, call, app } = await annotated({
@@ -678,6 +845,11 @@ it("a preview tab's send: the lease again, the address inside it, the console wh
   f.tabs.place('tab-p', { x: 0, y: 0, width: 800, height: 600 });
   agent(page, {
     pick: () => found({ element: { ...element, text: 'Open /key-path/admin with lease-token' } }),
+    walk: () => hoverFrame().hover,
+    hoverDetail: () => ({
+      ...hoverInfo,
+      tokens: { '#1a1a1a': '--lease-token', '8px': '--key-path', '16px': '--space' },
+    }),
     shot: () => ({ bounds: element.bounds, safe: true, selector: ':root > :nth-child(2)' }),
   });
   expect(f.tabs.annotate('tab-p', true)).toBe(true);
@@ -688,6 +860,12 @@ it("a preview tab's send: the lease again, the address inside it, the console wh
     f.tabs.fromOverlay(overlay as never, overlay.mainFrame as never, name, args);
   for (let i = 1; i <= 25; i++)
     page.emit('console-message', { level: 'warning', message: `line ${i} lease-token` });
+  const { hoverId } = (await call('walk', 'up')) as { hoverId: string };
+  expect(await call('hover-detail', hoverId)).toEqual({
+    ...hoverInfo,
+    scale: 0.8,
+    tokens: { '16px': '--space' },
+  });
   const { pick } = (await call('pick', { x: 1, y: 1 })) as {
     pick: { pickId: string; page: unknown; element: { text: string } };
   };

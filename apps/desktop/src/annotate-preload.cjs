@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld(
   'corralAnnotate',
   Object.freeze({
     frame: (input) => ipcRenderer.invoke('annotate:frame', input),
+    hoverDetail: (hoverId) => ipcRenderer.invoke('annotate:hover-detail', hoverId),
     pick: (at) => ipcRenderer.invoke('annotate:pick', at),
     walk: (direction) => ipcRenderer.invoke('annotate:walk', direction),
     wheel: (event) => {

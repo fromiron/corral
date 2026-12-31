@@ -1,7 +1,12 @@
 import type { RunStatus, SessionReadState } from '@corral/contracts';
 import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { patchSessionSearch, type SessionSearch, validateSessionSearch } from '../panels/routes.ts';
+import {
+  patchSessionSearch,
+  reviewedRun,
+  type SessionSearch,
+  validateSessionSearch,
+} from '../panels/routes.ts';
 import { useReading } from '../reading.ts';
 import {
   addressedTab,
@@ -55,7 +60,13 @@ const frameParams = (search: SessionSearch) => {
 
 interface LocationState {
   corralPanelWrite?: string;
+  corralReviewOpening?: string;
   corralEntry?: 'outside';
+}
+
+interface TabVisit {
+  search: SessionSearch;
+  reviewId?: string | undefined;
 }
 
 export interface PanelFrameInput {
@@ -82,6 +93,7 @@ export interface PanelFrameInput {
   leaseIds?: readonly string[] | null;
   /** Makes a browser tab's ID (features/browser-tab.md 계약: meaningless, made on opening). */
   browserId?: () => string;
+  onEvidenceAddress?: (state: PanelState, search: SessionSearch) => void;
   /**
    * An address the bottom dock opens arrived (entering or followed, never Back or Forward):
    * `panel=terminal` whose terminal has no tab in the panel. `focus`: it was a
@@ -114,11 +126,11 @@ export interface PanelFrame {
   retryOrigin(): void;
   /** The room is known and the conversation has been entered. */
   entered: boolean;
-  dispatch(event: PanelEvent, own?: SessionSearch): PanelResult;
+  dispatch(event: PanelEvent, own?: TabVisit): PanelResult;
   /** A change made inside the selected tab (its view, result, execution …), written whole. */
   writeTab(patch: Partial<SessionSearch>, options?: { replace?: boolean }): void;
-  /** The state the tab had in the address when it was last selected. */
-  tabSearch(key: TabKey): SessionSearch | undefined;
+  /** The tab's last search and the opening that distinguishes a Brief from an ordinary diff. */
+  tabVisit(key: TabKey): TabVisit | undefined;
   /** The window or view in front inside 파일 and 변경, as their address last named it. */
   fronts: PanelFronts;
   seenAtEntry: SeenMemory | null;
@@ -186,18 +198,24 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   };
 
   // What the handlers read: always the latest render's.
-  const latest = useRef({ sessionId, search, ctx, state, input });
-  latest.current = { sessionId, search, ctx, state, input };
+  const reviewId = useRouterState({
+    select: (s) => {
+      const id = (s.location.state as LocationState).corralReviewOpening;
+      return typeof id === 'string' ? id : undefined;
+    },
+  });
+  const latest = useRef({ sessionId, search, reviewId, ctx, state, input });
+  latest.current = { sessionId, search, reviewId, ctx, state, input };
   const heldRef = useRef(held);
   heldRef.current = held;
-  const tabStates = useRef(new Map<string, SessionSearch>());
+  const tabStates = useRef(new Map<TabKey, TabVisit>());
   // What the address says of the selected tab: its own state, and for 파일 and 변경 the front.
-  const note = useCallback((search: SessionSearch, state: PanelState) => {
+  const note = useCallback(({ search, reviewId }: TabVisit, state: PanelState) => {
     const selected = state.selected;
     if (!selected || state.presentation === 'closed' || !search.panel) return;
     const kind = PANEL_TAB_OF[search.panel];
     if (addressedTab(search) !== selected) return;
-    tabStates.current.set(selected, tabParams(search));
+    tabStates.current.set(selected, { search: tabParams(search), reviewId });
     if (kind === 'files' || kind === 'changes')
       fronts.current = { ...fronts.current, [kind]: search.panel };
   }, []);
@@ -209,8 +227,13 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const lastWritten = useRef<{ written: string; token: string } | null>(null);
 
   const write = useCallback(
-    (next: SessionSearch, mode: 'push' | 'replace') => {
-      const written = JSON.stringify(validateSessionSearch({ ...next }));
+    (next: SessionSearch, mode: 'push' | 'replace', source: TabVisit = latest.current) => {
+      const target = validateSessionSearch({ ...next });
+      const runId = reviewedRun(target);
+      const marker = runId && runId === reviewedRun(source.search) ? source.reviewId : undefined;
+      if ((!runId || marker === latest.current.reviewId) && same(target, latest.current.search))
+        return;
+      const written = JSON.stringify([target, marker]);
       // Written already: the router is on its way to it, or it is there. A write refused on the
       // way (settings with unsaved changes the person stays in) is neither, and is
       // written again (features/session-panel.md 주소와 기억: the frame's address always says
@@ -238,6 +261,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         state: ((previous: Record<string, unknown>) => ({
           ...previous,
           corralEntry: undefined,
+          corralReviewOpening: marker,
           corralPanelWrite: token,
         })) as never,
         resetScroll: false,
@@ -247,7 +271,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   );
 
   const dispatch = useCallback(
-    (event: PanelEvent, own?: SessionSearch): PanelResult => {
+    (event: PanelEvent, own?: TabVisit): PanelResult => {
       const now = latest.current;
       const entered = heldRef.current?.sessionId === now.sessionId;
       const before = entered && heldRef.current ? heldRef.current.state : EMPTY_PANEL;
@@ -262,7 +286,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         now.input.onEnter?.(now.sessionId);
         const previous = now.input.readState;
         setVisit({ sessionId: now.sessionId, seen: previous?.openedAt ? previous : null });
-      } else note(now.search, before);
+      } else note(now, before);
       const result = reducePanel(before, event, {
         ...now.ctx,
         front: fronts.current,
@@ -293,9 +317,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
           ? tabStates.current.get(result.state.selected)
           : undefined);
       if (result.history) {
-        const target = nextSearch(now.search, result, ownState);
-        const current = validateSessionSearch({ ...now.search });
-        if (!same(validateSessionSearch({ ...target }), current)) write(target, result.history);
+        write(nextSearch(now.search, result, ownState?.search), result.history, ownState);
       }
       if (result.bringForward)
         now.input.onBringForward?.(event.type === 'bringForward' ? {} : now.search);
@@ -318,7 +340,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
   const outside = useRouterState({
     select: (s) => (s.location.state as LocationState).corralEntry === 'outside',
   });
-  const seen = useRef<{ key: string | null; sessionId: string | null; search: SessionSearch }>({
+  const seen = useRef<TabVisit & { key: string | null; sessionId: string | null }>({
     key: null,
     sessionId: null,
     search: {},
@@ -332,9 +354,14 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     // The address has moved on before the page's conversation did: wait for it.
     if (!here) return;
     if (previous.key === locationKey && previous.sessionId === sessionId) return;
-    seen.current = { key: locationKey, sessionId, search };
+    seen.current = { key: locationKey, sessionId, search, reviewId };
     lastWritten.current = null;
     const action = historyActionOf(router.history, locationKey);
+    const held = search.review && reviewId !== undefined;
+    const evidence = (state: PanelState) => {
+      if (search.brief || search.prView === 'brief' || held)
+        latest.current.input.onEvidenceAddress?.(state, search);
+    };
     const back = travelled(action);
     const before = heldRef.current?.sessionId === sessionId ? heldRef.current.state : EMPTY_PANEL;
     // Only a panel address opens a way to a tab: a request to respond, or an address without
@@ -364,6 +391,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
         memory: readPanelMemory(deviceStorage(), sessionId),
         via,
       });
+      if (via !== 'history') evidence(result.state);
       if (via === 'link') linked(result.state);
       if (via !== 'history') docked(result.state, via === 'link');
       return;
@@ -379,9 +407,14 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     else if (!outside && ownMark?.startsWith(`${nonce}:`)) return;
     // The address shown already (or a change only to what the frame does not read): no way
     // opened anything, so no focus moves and no opener changes, whoever navigated.
-    else if (same(frameParams(previous.search), frameParams(search))) return;
+    else if (
+      previous.reviewId === reviewId &&
+      same(frameParams(previous.search), frameParams(search))
+    )
+      return;
     else {
       const result = dispatch({ type: 'follow', search, source: outside ? 'outside' : 'in-app' });
+      evidence(result.state);
       if (!outside) linked(result.state);
       docked(result.state, !outside);
     }
@@ -390,6 +423,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     here,
     search,
     ownMark,
+    reviewId,
     outside,
     sessionId,
     room,
@@ -439,16 +473,15 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
 
   // The selected tab's own state (and front), as the address carries it.
   useEffect(() => {
-    if (entered) note(search, state);
-  }, [entered, search, state, note]);
+    if (entered) note({ search, reviewId }, state);
+  }, [entered, search, state, note, reviewId]);
 
   const writeTab = useCallback(
     (patch: Partial<SessionSearch>, options?: { replace?: boolean }) => {
       const current = latest.current.search;
       if (patch.atSeq !== undefined) dispatch({ type: 'pinRun' });
       const next = patchSessionSearch(current, patch);
-      if (!same(next, validateSessionSearch({ ...current })))
-        write(next, options?.replace ? 'replace' : 'push');
+      write(next, options?.replace ? 'replace' : 'push');
     },
     [dispatch, write],
   );
@@ -462,7 +495,7 @@ export function usePanelFrame(input: PanelFrameInput): PanelFrame {
     writeTab,
     originFailed: origin.state === 'failed',
     retryOrigin: () => retryOrigin((n) => n + 1),
-    tabSearch: (key) => tabStates.current.get(key),
+    tabVisit: (key) => tabStates.current.get(key),
     fronts: fronts.current,
     seenAtEntry: visit?.sessionId === sessionId ? visit.seen : null,
   };

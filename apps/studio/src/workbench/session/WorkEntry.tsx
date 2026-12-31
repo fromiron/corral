@@ -4,6 +4,7 @@ import { FileDiff, GitBranch, GitPullRequest } from '@corral/react/icons';
 import { type ReactNode, useEffect, useEffectEvent, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
+import type { BriefTarget } from '../briefAnchor.ts';
 import { usePullRequestDialog } from '../PullRequestDialog.tsx';
 import { PullRequestFacts, PullRequestHeadMark } from '../PullRequestRow.tsx';
 import { useSessionPullRequest } from '../pullRequestData.ts';
@@ -18,47 +19,26 @@ export type DetailsTarget =
   | { panel: 'pr'; repository: string; pr: number; prView?: 'brief' };
 
 type Linked = Extract<DetailsTarget, { panel: 'pr' }>;
-export type BriefAction = {
-  state: 'idle' | 'checking' | 'failed';
-  open: () => void;
-};
-
-export function SessionWork({
-  sessionId,
-  version,
-  origin,
-  active,
-  shown,
-  copy,
-  open,
-  children,
-}: {
-  sessionId: string;
-  version: string;
-  origin: ReviewPrOrigin | null | undefined;
-  active: boolean;
-  shown: boolean;
-  copy: boolean;
-  open: (target: DetailsTarget) => void;
-  children: (git: ReactNode, brief: BriefAction) => ReactNode;
-}) {
+export function useSessionLinks(
+  sessionId: string,
+  version: string,
+  origin?: ReviewPrOrigin | null,
+  enabled = true,
+) {
   const { workspaces } = useServices();
+  const [attempt, retry] = useState(0);
   const read = useSessionPullRequest(
-    workspaces?.pullRequestPassive ? sessionId : null,
+    enabled && workspaces?.pullRequestPassive ? sessionId : null,
     'passive',
-    version,
+    JSON.stringify([version, attempt]),
   );
   const view: PullRequestView | null | undefined =
     read.state === 'failed' ? { kind: 'read_failed' } : read.value;
-  const dialog = usePullRequestDialog(sessionId, readWorkspaceAgain);
   const summary = view?.kind === 'open' ? view.pr : view?.kind === 'none' ? view.previous : null;
   const repository = origin?.repository ?? (summary && pullRepository(summary.url, summary.number));
   const number = origin?.number ?? summary?.number;
   const linked: Linked | null =
     repository && number ? { panel: 'pr', repository, pr: number } : null;
-  const [requested, setRequested] = useState<string | null>(null);
-  const waiting = shown && requested === sessionId;
-  if (requested && !waiting) setRequested(null);
   const checking = !origin && !!workspaces?.pullRequestPassive && read.state === 'loading';
   const failed =
     !origin &&
@@ -68,24 +48,138 @@ export function SessionWork({
       view.kind === 'gh_missing' ||
       view.kind === 'gh_signed_out' ||
       (!!summary && !linked));
-  const openBrief = () =>
-    open(linked ? { ...linked, prView: 'brief' } : { panel: 'changes', brief: true });
+  return { sessionId, view, linked, checking, failed, retry: () => retry((n) => n + 1) };
+}
+
+export type SessionLinks = ReturnType<typeof useSessionLinks>;
+export type BriefAction = ReturnType<typeof useBriefAction>;
+
+export function useBriefAction(
+  { sessionId, linked, checking, failed, retry }: SessionLinks,
+  shown: boolean,
+  open: (where: DetailsTarget, target?: BriefTarget) => void,
+) {
+  const [pending, setPending] = useState<{
+    sessionId: string;
+    target?: BriefTarget | undefined;
+    failed: boolean;
+    from: Element | null;
+  } | null>(null);
+  const requested = shown && pending?.sessionId === sessionId ? pending : null;
+  if (pending && !requested) setPending(null);
+  const waiting = !!requested && !requested.failed;
+  const go = (target?: BriefTarget, local = false) => {
+    setPending(null);
+    const where: DetailsTarget =
+      linked && !local ? { ...linked, prView: 'brief' } : { panel: 'changes', brief: true };
+    if (target) open(where, target);
+    else open(where);
+  };
   const resume = useEffectEvent(() => {
-    setRequested(null);
-    if (!failed) openBrief();
+    if (!requested) return;
+    const active = document.activeElement;
+    if (
+      requested.from !== document.body &&
+      active &&
+      active !== document.body &&
+      active !== requested.from
+    )
+      return setPending(null);
+    if (failed) setPending({ ...requested, failed: true });
+    else go(requested.target);
   });
   useEffect(() => {
     if (waiting && !checking) resume();
   }, [waiting, checking]);
-  const brief: BriefAction = {
-    state: failed ? 'failed' : waiting ? 'checking' : 'idle',
-    open: () => {
-      if (waiting) return;
-      if (!checking && !failed) return openBrief();
-      setRequested(sessionId);
-      if (failed) readWorkspaceAgain();
-    },
+  const request = (target?: BriefTarget) => {
+    if ((linked || checking || failed) && target && target !== 'guide' && 'prepared' in target)
+      target = target.guide ? 'guide' : undefined;
+    if (!checking && !failed) return go(target);
+    setPending({ sessionId, target, failed, from: document.activeElement });
   };
+  return {
+    state: waiting ? 'checking' : failed ? 'failed' : 'idle',
+    requested: !!requested,
+    request,
+    local: () => go(requested?.target, true),
+    dismiss: () => setPending(null),
+    open: () => {
+      if (!waiting) request();
+    },
+    retry: () => {
+      if (waiting) return;
+      if (!failed) return request(requested?.target);
+      setPending({
+        sessionId,
+        target: requested?.target,
+        failed: false,
+        from: document.activeElement,
+      });
+      retry();
+    },
+  } as const;
+}
+
+export function BriefFeedback({
+  action,
+  dismissible = false,
+}: {
+  action: BriefAction;
+  dismissible?: boolean;
+}) {
+  const t = useTranslations('SessionDetails');
+  const tf = useTranslations('Sessions');
+  if (action.state === 'idle' || (dismissible && !action.requested)) return null;
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 text-caption"
+      role={action.state === 'failed' ? 'alert' : 'status'}
+    >
+      {action.state === 'checking' ? (
+        t('checkingPr')
+      ) : (
+        <>
+          {t('linkFailed')}
+          <Button variant="tertiary" onClick={action.retry}>
+            {t('retryBrief')}
+          </Button>
+          <Button variant="tertiary" onClick={action.local}>
+            {t('localBrief')}
+          </Button>
+        </>
+      )}
+      {dismissible ? (
+        <Button variant="tertiary" onClick={action.dismiss}>
+          {tf('cancel')}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export function SessionWork({
+  sessionId,
+  version,
+  links,
+  active,
+  shown,
+  copy,
+  open,
+  children,
+}: {
+  sessionId: string;
+  version: string;
+  links: SessionLinks;
+  active: boolean;
+  shown: boolean;
+  copy: boolean;
+  open: (target: DetailsTarget) => void;
+  children: (git: ReactNode, brief: BriefAction) => ReactNode;
+}) {
+  const { workspaces } = useServices();
+  const { view, linked } = links;
+  const brief = useBriefAction(links, shown, open);
+  const dialog = usePullRequestDialog(sessionId, readWorkspaceAgain);
   const canShip =
     active &&
     copy &&

@@ -77,10 +77,6 @@ async function render(content: ReactNode) {
     );
     await router.load();
   });
-  for (let i = 0; i < 5; i++)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
   return container;
 }
 

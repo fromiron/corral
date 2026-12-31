@@ -16,10 +16,12 @@ import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
-import { INSTALL, touchTarget } from './CheckPreparation.tsx';
-import { CheckDetails, CheckOutcome, checkFailed } from './CheckRecord.tsx';
+import { INSTALL, isolationAdvice, touchTarget } from './CheckPreparation.tsx';
+import { CheckDetails, CheckOutcome, checkFailed, checkIsolation } from './CheckRecord.tsx';
+import { suggestedChecks } from './CheckSetup.tsx';
 import { useCheckCandidates } from './checkCandidates.ts';
 import { fixRequestName, fixRequestText } from './checkFixRequest.ts';
+import { checkReference, holdCheck } from './checkHandoff.ts';
 import { checkTime } from './checkTime.ts';
 import { type AttachmentCapture, beginAttachmentCapture } from './context/bridge.ts';
 import { useCheckVerdict } from './handoffOutcome.tsx';
@@ -125,10 +127,11 @@ export function Checks({
   }, []);
   const snapshots = useSnapshotChecks(sessionId, visible);
   const candidates = useCheckCandidates(projectId, visible ? binding : null);
+  const [suggestionRef] = useState(checkReference);
   const explain = (failure: unknown) => {
     const refused = refusedPreparation(failure);
     return refused === 'preparation_isolation_unsupported'
-      ? t('preparation.isolated')
+      ? isolationAdvice(t).join(' ')
       : refused
         ? t(`preparation.refused.${refused}`, INSTALL)
         : failureText(failure);
@@ -276,16 +279,19 @@ export function Checks({
       if (mounted.current) setAttaching(false);
     }
   };
-  // A check runs from its newest row once it has one; the bar above keeps the others.
+  // Keep manual launches in the bar when the newest record points to a settings conflict.
   const runnable = snapshots.known && !snapshots.target;
-  const rowOf = new Map<string, string>();
-  for (const r of results)
+  const records = results.map(
+    (result) => ({ result, isolation: checkIsolation(result, binding) }) as const,
+  );
+  const rowOf = new Map<string, string | null>();
+  for (const { result: r, isolation } of records)
     if (
       runnable &&
       !rowOf.has(r.commandId) &&
       commands.some((command) => command.id === r.commandId)
     )
-      rowOf.set(r.commandId, r.verificationId);
+      rowOf.set(r.commandId, isolation === 'conflict' ? null : r.verificationId);
   const runButton = (command: { id: string; name: string }, onRow: boolean) => (
     <Button
       variant="tertiary"
@@ -407,7 +413,24 @@ export function Checks({
                     label: candidates.length
                       ? tk('reviewSuggested', { count: candidates.length })
                       : tk('openProjectTools'),
-                    render: tools,
+                    render:
+                      candidates.length && binding && projectId ? (
+                        <Link
+                          {...navigation.link('project', projectId, 'row:checks', suggestionRef)}
+                          onClick={(event) => {
+                            if (
+                              event.button === 0 &&
+                              !event.metaKey &&
+                              !event.ctrlKey &&
+                              !event.shiftKey &&
+                              !event.altKey
+                            )
+                              holdCheck(suggestedChecks({ binding, candidates }), suggestionRef);
+                          }}
+                        />
+                      ) : (
+                        tools
+                      ),
                   }
                 : undefined
             }
@@ -416,7 +439,7 @@ export function Checks({
       ) : snapshots.target && commands.length ? null : (
         <div className="flex flex-wrap items-center gap-1">
           {commands
-            .filter((command) => runnable && !rowOf.has(command.id))
+            .filter((command) => runnable && !rowOf.get(command.id))
             .map((command) => runButton(command, false))}
           {controls}
         </div>
@@ -432,7 +455,7 @@ export function Checks({
         explain={explain}
       />
       <ul className="flex flex-col gap-1">
-        {results.map((r) => {
+        {records.map(({ result: r, isolation }) => {
           return (
             <li
               key={r.verificationId}
@@ -448,6 +471,7 @@ export function Checks({
                 </span>
                 <CheckOutcome
                   result={r}
+                  isolation={isolation}
                   missingCommand={missing.get(r.verificationId)}
                   advisory={advised.get(r.verificationId)}
                 />
@@ -481,7 +505,7 @@ export function Checks({
                   <span className="text-muted-foreground">{tk('current')}</span>
                 ) : null}
                 {rowOf.get(r.commandId) === r.verificationId ||
-                (onAttach && workspaceId && projectId) ? (
+                (isolation !== 'conflict' && onAttach && workspaceId && projectId) ? (
                   <span className="ml-auto flex flex-wrap gap-1">
                     {rowOf.get(r.commandId) === r.verificationId
                       ? runButton(
@@ -518,14 +542,7 @@ export function Checks({
                 ) : null}
                 {attached === r.verificationId ? <span role="status">{tc('attached')}</span> : null}
               </div>
-              <CheckDetails
-                sessionId={sessionId}
-                result={r}
-                preparing={Boolean(
-                  commands.find((command) => command.id === r.commandId)?.preparation,
-                )}
-                tools={tools}
-              />
+              <CheckDetails sessionId={sessionId} result={r} isolation={isolation} tools={tools} />
             </li>
           );
         })}

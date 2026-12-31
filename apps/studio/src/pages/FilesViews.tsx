@@ -12,12 +12,14 @@ import {
 import { Link } from '@tanstack/react-router';
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { EXAMPLE_FOLDER_PATH } from '../demo/examples.ts';
 import { desktop } from '../desktop.tsx';
 import { useServices } from '../services.tsx';
 import { shortHash } from '../workbench/automation.ts';
 import { CopyRemovalDialog } from '../workbench/CopyRemovalDialog.tsx';
 import { useCheckCandidates } from '../workbench/checkCandidates.ts';
 import { useWorktreeCleanupReceipts } from '../workbench/cleanupData.ts';
+import { readFolderBinding } from '../workbench/folderReads.ts';
 import { useFolderRefusal } from '../workbench/folderRefusal.ts';
 import { GitBranchPicker } from '../workbench/GitBranchPicker.tsx';
 import {
@@ -56,24 +58,27 @@ export function useBinding(projectId: string | null) {
   } | null>(null);
   const latest = useRef(0);
   const pending = useRef<Promise<void> | null>(null);
-  const reload = useCallback(async () => {
-    const request = ++latest.current;
-    let binding: WorkspaceBindingView | null | undefined = null;
-    let failed: string | null = null;
-    if (workspaces && projectId) {
-      try {
-        binding = await workspaces.binding(projectId);
-      } catch (cause) {
-        binding = undefined;
-        failed = cause instanceof Error ? cause.message : String(cause);
+  const reload = useCallback(
+    async (event?: Event) => {
+      const request = ++latest.current;
+      let binding: WorkspaceBindingView | null | undefined = null;
+      let failed: string | null = null;
+      if (workspaces && projectId) {
+        try {
+          binding = await readFolderBinding(workspaces, projectId, event);
+        } catch (cause) {
+          binding = undefined;
+          failed = cause instanceof Error ? cause.message : String(cause);
+        }
       }
-    }
-    if (request === latest.current) setRead({ projectId, binding, failed });
-  }, [workspaces, projectId]);
+      if (request === latest.current) setRead({ projectId, binding, failed });
+    },
+    [workspaces, projectId],
+  );
   useEffect(() => {
     // Linking, unlinking or trusting elsewhere (settings overlay) changes what this shows.
-    const changed = () => {
-      pending.current = reload();
+    const changed = (event?: Event) => {
+      pending.current = reload(event);
     };
     changed();
     window.addEventListener(WORKSPACE_CHANGED, changed);
@@ -154,7 +159,9 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
 
   return (
     <fieldset disabled={pending} className="flex min-w-0 flex-col gap-6">
-      {mode === 'browser' ? <p className="text-body text-warning">{t('demoFolder')}</p> : null}
+      {mode === 'browser' ? (
+        <p className="text-body text-warning">{t('demoFolder', { folder: EXAMPLE_FOLDER_PATH })}</p>
+      ) : null}
       {!binding ? (
         <SettingsGroup {...target('folder')} title={t('folder')}>
           <form onSubmit={link} className="settings-row">
@@ -241,6 +248,8 @@ export function WorkFolderSection({ projectId }: { projectId: string }) {
             </div>
           </SettingsGroup>
           <ChecksEditor
+            key={checks?.binding.bindingId ?? binding.bindingId}
+            checksRevision={binding.checksRevision}
             projectId={projectId}
             bindingId={binding.bindingId}
             candidates={candidates}

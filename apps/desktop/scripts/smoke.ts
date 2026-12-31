@@ -23,6 +23,10 @@ import {
   runGoing,
   slash,
 } from '../../studio/e2e/workbench.ts';
+import type {
+  DesktopDiagnosticEvent,
+  DesktopDiagnosticsBridge,
+} from '../src/diagnostics-bridge.ts';
 
 // An isolated app-data directory: this test never opens a person's Corral workspace.
 const desktop = resolve(import.meta.dirname, '..');
@@ -192,6 +196,17 @@ try {
     )
     .toBe(initialWorkspace);
   await expect(page.getByTestId('app-sidebar')).toBeVisible();
+  const diagnosticPreview = (tab: Page) =>
+    tab.evaluate(() =>
+      (
+        window as unknown as { corralDesktop: { diagnostics: DesktopDiagnosticsBridge } }
+      ).corralDesktop.diagnostics.preview(),
+    );
+  assert.deepEqual(
+    await diagnosticPreview(page),
+    [],
+    'Normal workspace switches are not incidents',
+  );
   console.log('Idle workspace switch confirmation, cancel and reopen passed');
   // Double-clicking the empty top bar maximizes, as a system title bar does.
   await page.getByRole('banner').dispatchEvent('dblclick');
@@ -379,6 +394,11 @@ try {
     .getByText('The local server restarted', { exact: true });
   await expect(ended).toHaveCount(1);
   await expect(ended).toBeVisible();
+  const serverEvents = await diagnosticPreview(restored);
+  assert.deepEqual(
+    serverEvents.map(({ process, reason }) => [process, reason]),
+    [['server', 'killed']],
+  );
   console.log('Interrupted turn notice passed');
   await expect(runGoing(restored)).toHaveCount(0);
   await restored.getByRole('textbox', { name: 'Request', exact: true }).fill('Quit while paused');
@@ -475,6 +495,36 @@ try {
       { timeout: 30000 },
     )
     .toBe(true);
+  const report = join(data, 'diagnostic-export.json');
+  const incidents: DesktopDiagnosticEvent[] = await application.evaluate(
+    async ({ BrowserWindow, dialog }, path) => {
+      const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+      if (!contents) throw new Error('Missing recovered renderer');
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+      return contents.executeJavaScript(`(async () => {
+      const api = window.corralDesktop.diagnostics;
+      const preview = await api.preview();
+      if (await api.export(preview) !== 'saved') throw new Error('Diagnostic export failed');
+      return preview;
+    })()`);
+    },
+    report,
+  );
+  assert.equal(incidents.length, 2);
+  assert.equal(incidents[0]?.process, 'renderer');
+  assert(['killed', 'crashed', 'unexpected-exit'].includes(incidents[0].reason));
+  assert.deepEqual(incidents.slice(1), serverEvents);
+  assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), incidents);
+  for (const incident of incidents) {
+    assert.deepEqual(Object.keys(incident).sort(), [
+      'lastStep',
+      'process',
+      'reason',
+      'timestamp',
+      'version',
+    ]);
+    assert.equal(incident.lastStep, 'open-conversation');
+  }
   assert.deepEqual(errors, []);
   console.log(
     'Smoke passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit while runs go, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',

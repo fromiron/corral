@@ -5,8 +5,10 @@ import { FileCode, Link } from '../../icons.ts';
 import { focusRing } from '../../lib/focus.ts';
 import { cn } from '../../lib/utils.ts';
 import { ChartFrame } from '../charts/ChartFrame.tsx';
-import { type VisualBlockLabels, visualBlockLabels } from '../charts/labels.ts';
+import { defaultFlowLabels, type VisualBlockLabels, visualBlockLabels } from '../charts/labels.ts';
 import { type DiagramPlan, diagramPlan, type FileTarget } from './definition.ts';
+import { FlowComparison } from './FlowComparison.tsx';
+import { hasComparison, type SourceAnchor } from './flow.ts';
 import { currentDiagramConfig, type DiagramRenderer, renderWithMermaid } from './render.ts';
 import { measureTargets, type PreparedSvg, prepareSvg, sameBoxes, type TargetBox } from './svg.ts';
 import { useThemeKey } from './theme.ts';
@@ -16,6 +18,7 @@ export type OpenFile = (path: string, line?: number) => void;
 export interface DiagramDiffProps {
   block: DiagramDiffBlock;
   onOpenFile: OpenFile;
+  onOpenSource?: ((anchor: SourceAnchor) => void) | undefined;
   labels?: Partial<VisualBlockLabels>;
   renderDiagram?: DiagramRenderer;
 }
@@ -231,22 +234,54 @@ function DiagramBody({
 export function DiagramDiff({
   block,
   onOpenFile,
+  onOpenSource,
   labels: partial,
   renderDiagram = renderWithMermaid,
 }: DiagramDiffProps) {
   const labels = visualBlockLabels(partial);
-  const plan = useMemo(() => diagramPlan(block), [block]);
+  const flow = labels.flow ?? defaultFlowLabels;
+  const source = block.provenance.kind === 'stale' ? undefined : onOpenSource;
+  const pinned = Boolean(onOpenSource);
+  const plan = useMemo(() => {
+    if (hasComparison(block)) return null;
+    const fileBindings =
+      block.provenance.kind === 'stale'
+        ? []
+        : pinned
+          ? block.fileBindings.filter((binding) => binding.line)
+          : block.fileBindings;
+    return diagramPlan({ ...block, fileBindings });
+  }, [block, pinned]);
   const empty = block.nodes.length === 0;
   return (
-    <ChartFrame title={block.title} provenance={block.provenance} labels={labels} empty={empty}>
-      {empty || block.provenance.kind === 'unavailable' ? null : (
-        <DiagramBody
-          block={block}
-          plan={plan}
-          labels={labels}
-          onOpenFile={onOpenFile}
-          renderDiagram={renderDiagram}
-        />
+    <ChartFrame
+      title={block.title}
+      wrapTitle
+      provenance={block.provenance}
+      labels={labels}
+      empty={empty}
+    >
+      {empty || block.provenance.kind === 'unavailable' ? null : plan ? (
+        <>
+          <DiagramBody
+            block={block}
+            plan={plan}
+            labels={labels}
+            onOpenFile={
+              source
+                ? (path, line) => {
+                    if (line) source({ path, line, side: 'head' });
+                  }
+                : onOpenFile
+            }
+            renderDiagram={renderDiagram}
+          />
+          {!plan.files.length ? (
+            <p className="m-0 text-caption text-muted-foreground">{flow.unlinked}</p>
+          ) : null}
+        </>
+      ) : (
+        <FlowComparison block={block} labels={flow} open={source} />
       )}
     </ChartFrame>
   );

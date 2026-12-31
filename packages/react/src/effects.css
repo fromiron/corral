@@ -13,12 +13,14 @@
     stroke-dasharray: 40 60;
   }
 }
-/* The arc that travels a loading button's outline. */
-.spinner-arc {
-  stroke-dasharray: 15 85;
-  animation:
-    spinner-move 2s linear infinite,
-    spinner-dash 4s ease-in-out infinite;
+/* The loading button traces an infinity sign and shows the whole path at rest. */
+@media (prefers-reduced-motion: no-preference) {
+  .spinner-arc {
+    stroke-dasharray: 15 85;
+    animation:
+      spinner-move 2s linear infinite,
+      spinner-dash 4s ease-in-out infinite;
+  }
 }
 .scrollbar-hide {
   -ms-overflow-style: none;
@@ -54,7 +56,7 @@
 }
 /* ─── Loop tokens: ambient motion for live things
    .sheen     a light band sweeping across a bar or chip (live progress)
-   .flow-dash a dashed SVG stroke flowing along its path (live connections)
+   .flow-dash a dashed SVG stroke moving 20 steps per second (live connections)
    .pulse-soft a slow opacity breath (waiting, live dots)
    All stop under prefers-reduced-motion (below). */
 @keyframes sheen {
@@ -91,7 +93,7 @@
 }
 .flow-dash {
   stroke-dasharray: 4 4;
-  animation: flow-dash 0.9s linear infinite;
+  animation: flow-dash 0.9s steps(18) infinite;
 }
 @keyframes pulse-soft {
   0%,
@@ -106,13 +108,15 @@
   animation: pulse-soft 1.8s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .shimmer-text,
   .sheen::after,
   .flow-dash,
   .pulse-soft {
     animation: none;
   }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
   .shimmer-text {
+    animation: none;
     color: var(--muted-foreground);
     background: none;
   }

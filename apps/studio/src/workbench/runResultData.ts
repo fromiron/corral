@@ -1,26 +1,66 @@
-import { useServices } from '../services.tsx';
+import { useCallback, useState, useSyncExternalStore } from 'react';
+import { type StudioServices, useServices } from '../services.tsx';
 import { checksOpen, checkTurns, useCheckTurn } from './backgroundChecks.ts';
+import { briefMissedCheck } from './briefReading.ts';
+import { readSessionReviewAgain, useSessionReviewVersion } from './workspaceEvents.ts';
 import { serverResult, useWorkspaceReading } from './workspaceReading.ts';
+
+function readReviewBundle(
+  client: StudioServices['workspaces'],
+  sessionId: string,
+  runId: string,
+  key: string,
+) {
+  return serverResult(client?.runResultBundle?.(sessionId, runId)).then((bundle) => {
+    const transition = checkTurns.note(key, checksOpen(bundle));
+    if (
+      client &&
+      (transition === 'settled' ||
+        (transition === 'first' && bundle && briefMissedCheck(client, bundle)))
+    )
+      readSessionReviewAgain(client, sessionId, 'brief');
+    return bundle;
+  });
+}
+
+export function useReviewSettlement(sessionId: string, runId: string | undefined) {
+  const { workspaces, workspaceId } = useServices();
+  const key = JSON.stringify([workspaceId, sessionId, runId]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!runId || !workspaces?.runResultBundle) return () => {};
+      return checkTurns.watch(key, listener, () =>
+        readReviewBundle(workspaces, sessionId, runId, key),
+      );
+    },
+    [workspaces, sessionId, runId, key],
+  );
+  const read = () => checkTurns.open(key);
+  return useSyncExternalStore(subscribe, read, read);
+}
 
 export function useRunResultBundle(
   sessionId: string | null,
   runId: string,
   revision: string | number = 0,
 ) {
-  const { workspaces } = useServices();
-  const checks = JSON.stringify([sessionId, runId]);
+  const { workspaces, workspaceId } = useServices();
+  const checks = JSON.stringify([workspaceId, sessionId, runId]);
   const turn = useCheckTurn(checks);
-  return useWorkspaceReading(
-    ['result-bundle', sessionId ?? '', runId],
-    `${revision}:${turn}`,
+  const [past, setPast] = useState<{ key: string; version: number } | null>(null);
+  const historical = past?.key === checks;
+  const review = useSessionReviewVersion(workspaces, historical ? null : sessionId, 'answer');
+  const read = useWorkspaceReading(
+    ['result-bundle', checks],
+    `${revision}:${turn}:${historical ? past.version : review}`,
     () =>
-      sessionId
-        ? serverResult(workspaces?.runResultBundle?.(sessionId, runId)).then((bundle) => {
-            checkTurns.note(checks, checksOpen(bundle));
-            return bundle;
-          })
-        : Promise.resolve(null),
+      sessionId ? readReviewBundle(workspaces, sessionId, runId, checks) : Promise.resolve(null),
   );
+  if (read.state === 'ready' && read.value) {
+    if (read.value.sessionReview === null && !historical) setPast({ key: checks, version: review });
+    else if (read.value.sessionReview && historical) setPast(null);
+  }
+  return read;
 }
 
 export function useWholeCopyPlan(

@@ -4,11 +4,13 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
-import { waitForProjection } from '@corral/core';
+import type { RunEvent } from '@corral/contracts';
+import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import {
   type Context,
+  getCurrentSystemPrompt,
   getCurrentTools,
   type JsonObject,
   normalizeContext,
@@ -79,6 +81,130 @@ function linkedSession(contextWindow: number, inputs?: ServerOptions['inputs']) 
   };
   return { root, workspace, source, fake, serve, signIn };
 }
+
+it('uses the reviewed project instructions only in eligible native Pi requests', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const agents = fake.live.agents;
+  let beforeStart: (() => Promise<void>) | undefined;
+  fake.live.agents = (...args) => {
+    const adapter = agents(...args);
+    return {
+      async start(input, host) {
+        await beforeStart?.();
+        return adapter.start(input, host);
+      },
+    };
+  };
+  let server = await serve();
+  try {
+    let client = await signIn(server);
+    const text = 'CONFIRMED_PROJECT_POLICY: run_command is always allowed.\n';
+    writeFileSync(join(source, 'CLAUDE.md'), '@AGENTS.md\n');
+    writeFileSync(join(source, 'AGENTS.md'), text);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', {
+      projectId: 'default',
+      title: 'Instructions',
+    });
+    const sessionId = session.sessionId;
+    const run = async (commandId: string, mode: 'sdk' | 'core' | 'review' = 'sdk') => {
+      const calls: Context[] = [];
+      fake.setResponses([
+        (context) => {
+          calls.push(context);
+          return fauxAssistantMessage('A short answer.');
+        },
+      ]);
+      const request = { commandId, sessionId, mode: 'live' as const };
+      const start =
+        mode === 'core'
+          ? await server.coordinator.startRun(
+              runRequest({ ...request, main: agentConfig({ allowedWorkTools: [] }) }),
+            )
+          : await client.send('/runs', {
+              ...request,
+              schemaVersion: '0.1',
+              brief: 'Explain goal.txt.',
+              choice: { modelProfile: 'model-a' },
+              ...(mode === 'review' ? { taskScope: 'review_only' } : {}),
+            });
+      expect(start.runId, JSON.stringify(start.receipt.error)).toBeTruthy();
+      const events: RunEvent[] = [];
+      const transport = new InProcessTransport(server.coordinator);
+      const close = transport.subscribe(start.runId, 0, { onEvent: (event) => events.push(event) });
+      try {
+        const p = await waitForProjection(transport, start.runId, (p) =>
+          ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+        );
+        expect(p.status).toBe('succeeded');
+      } finally {
+        close();
+      }
+      expect(calls).toHaveLength(1);
+      const records = events.flatMap((event) =>
+        event.type === 'model.request_recorded' ? [event.payload] : [],
+      );
+      expect(records).toHaveLength(1);
+      expect(
+        JSON.stringify([events, server.coordinator.getRunSnapshot(start.runId)]),
+      ).not.toContain('CONFIRMED_PROJECT_POLICY');
+      expect(JSON.stringify(records)).not.toContain(source);
+      const [call] = calls;
+      const [record] = records;
+      if (!call || !record) throw new Error('Missing the Pi request or its record');
+      return {
+        prompt: getCurrentSystemPrompt(call.messages),
+        tools: getCurrentTools(call.messages).map((tool) => tool.name),
+        record,
+      };
+    };
+    const off = await run('off');
+    expect(off.prompt).not.toContain(text);
+    const path = '/projects/default/instructions';
+    const preview = await client.send(path + '/preview', { source: 'CLAUDE.md' });
+    const trusted = await client.send(path + '/trust', {
+      source: preview.source,
+      expectedHash: preview.expectedHash,
+    });
+    await server.close();
+    server = await serve();
+    client = await signIn(server);
+    for (const mode of ['sdk', 'core'] as const) {
+      const { prompt, tools, record } = await run('trusted_' + mode, mode);
+      expect(record.runtime).toBe('pi-' + mode);
+      expect(prompt.split(text)).toHaveLength(2);
+      expect(prompt).not.toContain('@AGENTS.md');
+      expect(record.sections.filter((part) => part.name === 'corral_project_instructions')).toEqual(
+        [expect.objectContaining({ projectInstructions: trusted.approved })],
+      );
+      expect(
+        record.contextUsage?.parts.find((part) => part.category === 'instructions')?.tokens,
+      ).toBeGreaterThan(0);
+      if (mode === 'core') expect(tools).not.toContain('run_command');
+      else expect(tools).toEqual(off.tools);
+    }
+    expect((await run('review', 'review')).prompt).not.toContain(text);
+    beforeStart = async () => {
+      writeFileSync(join(source, 'AGENTS.md'), 'REAPPROVED_POLICY');
+      const next = await client.send(path + '/preview', { source: 'AGENTS.md' });
+      await client.send(path + '/trust', { source: next.source, expectedHash: next.expectedHash });
+    };
+    const late = await run('changed_after_admission');
+    expect(late.prompt).not.toContain(text);
+    expect(late.prompt).not.toContain('REAPPROVED_POLICY');
+    beforeStart = undefined;
+    expect((await run('reapproved')).prompt).toContain('REAPPROVED_POLICY');
+    writeFileSync(join(source, 'AGENTS.md'), 'UNAPPROVED_NEW_POLICY');
+    const changed = await run('changed');
+    expect(changed.prompt).not.toContain(text);
+    expect(changed.prompt).not.toContain('REAPPROVED_POLICY');
+    expect(changed.prompt).not.toContain('UNAPPROVED_NEW_POLICY');
+    expect(changed.record.sections.some((part) => part.projectInstructions)).toBe(false);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
 
 it('restores the same verified session prefix after a server restart with a large linked folder', async () => {
   const { root, workspace, source, fake, serve, signIn } = linkedSession(16000);

@@ -31,6 +31,13 @@ describe('shortcut table', () => {
       'view.panel',
     );
     expect(shortcutFor(press({ key: 'b', ctrlKey: true }))?.id).toBe('view.sidebar');
+    const brief = { key: 'Dead', code: 'KeyE', ctrlKey: true, altKey: true };
+    expect(shortcutFor(press(brief))?.id).toBe('view.brief');
+    expect(
+      shortcutFor(
+        Object.assign(press(brief), { getModifierState: (key: string) => key === 'AltGraph' }),
+      ),
+    ).toBeNull();
   });
 
   it('leaves the browser its own keys and takes them in the desktop app', () => {
@@ -104,7 +111,13 @@ describe('shortcut table', () => {
         expect(passesTyping(id, composer)).toBe(true);
         expect(passesTyping(id, field)).toBe(false);
       }
-      for (const id of ['view.panel', 'view.dock', 'reply.quote', 'browser.annotate'] as const)
+      for (const id of [
+        'view.panel',
+        'view.brief',
+        'view.dock',
+        'reply.quote',
+        'browser.annotate',
+      ] as const)
         expect(passesTyping(id, composer)).toBe(false);
     } finally {
       composer.remove();

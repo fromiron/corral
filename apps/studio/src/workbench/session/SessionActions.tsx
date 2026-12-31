@@ -1,7 +1,7 @@
 import { ApiError, type FileChangeView } from '@corral/client';
 import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
-import { Button, MenuItem, MenuSeparator, Tooltip } from '@corral/react/components';
+import { Button, MenuItem, MenuSeparator, MenuShortcut, Tooltip } from '@corral/react/components';
 import {
   Copy,
   FileDiff,
@@ -26,6 +26,8 @@ import { newCommandId } from '../../sessionActions.ts';
 import { useShortcutBindings } from '../../shortcutBindings.ts';
 import { shortcutLabel } from '../../shortcuts.ts';
 import { SessionMenu } from '../Breadcrumbs.tsx';
+import { useHeldBrief } from '../briefReading.ts';
+import { checkStanding, useStandingLabel } from '../briefStanding.ts';
 import { useChatDensityRow } from '../ChatView.tsx';
 import { OUTLINE_COMMAND } from '../ConversationOutline.tsx';
 import { useRegenerateTitle } from '../conversationToolsData.ts';
@@ -44,6 +46,43 @@ import { useModelProfiles } from '../useModels.ts';
 import { type CriteriaSave, SessionCriteriaDialog } from './SessionCriteriaDialog.tsx';
 import { DETAILS_COMMAND } from './SessionDetailsCard.tsx';
 
+function BriefButton({
+  sessionId,
+  revision,
+  busy,
+  onOpen,
+}: {
+  sessionId: string;
+  revision: string | undefined;
+  busy: boolean;
+  onOpen: () => void;
+}) {
+  const brief = useHeldBrief(sessionId, revision);
+  const status = useStandingLabel(brief ? checkStanding(brief) : null);
+  const t = useTranslations('Commands');
+  const source = useTranslations('Provenance');
+  const title = t('brief');
+  const stale = brief?.overallProvenance.kind === 'stale';
+  return (
+    <Tooltip content={title} shortcut={shortcutLabel('view.brief')}>
+      <Button
+        variant="ghost"
+        size="icon-compact"
+        data-session-brief=""
+        aria-busy={busy || undefined}
+        aria-label={
+          status
+            ? t('briefStatus', { status: stale ? status + ', ' + source('stale') : status })
+            : title
+        }
+        onClick={onOpen}
+      >
+        <ScanEye aria-hidden />
+      </Button>
+    </Tooltip>
+  );
+}
+
 const sameLines = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((line, index) => line === b[index]);
 
@@ -57,6 +96,9 @@ export function SessionActions({
   changes,
   panel,
   onPanel,
+  onOpenBrief,
+  briefRevision,
+  briefBusy = false,
   panelToggle,
   dockToggle,
   traceToggle = null,
@@ -71,6 +113,9 @@ export function SessionActions({
   activeCopy?: CopyIdentity | null;
   changes: FileChangeView[] | null;
   panel: SessionPanel | undefined;
+  onOpenBrief?: (() => void) | undefined;
+  briefRevision?: string;
+  briefBusy?: boolean;
   onPanel: (panel: SessionPanel | undefined) => void;
   /**
    * The panel beside the conversation: pressed while it is on screen. Null when the
@@ -340,11 +385,24 @@ export function SessionActions({
       },
     },
     {
+      id: 'session:brief',
+      title: tcmd('brief'),
+      group: sessionGroup,
+      slash: 'brief',
+      keywords: ['브리프', '근거', '검증', 'proof', 'brief', 'evidence'],
+      shortcutId: 'view.brief',
+      shortcut: shortcutLabel('view.brief'),
+      icon: ScanEye,
+      disabled: !onOpenBrief,
+      hint: onOpenBrief ? undefined : workspaces ? t('subSessionNeedsPaddock') : tw('serverOnly'),
+      run: () => onOpenBrief?.(),
+    },
+    {
       id: 'session:review',
       title: tcmd('review'),
       group: sessionGroup,
       slash: 'review',
-      icon: ScanEye,
+      icon: FileDiff,
       disabled: !workspaces,
       hint: workspaces ? undefined : tw('serverOnly'),
       run: () =>
@@ -478,6 +536,12 @@ export function SessionActions({
   const actions = (
     <>
       {details ? <MenuItem onClick={() => void details.run()}>{details.title}</MenuItem> : null}
+      {onOpenBrief && !withAssistant ? (
+        <MenuItem icon={ScanEye} onClick={onOpenBrief}>
+          {tcmd('brief')}
+          <MenuShortcut>{shortcutLabel('view.brief')}</MenuShortcut>
+        </MenuItem>
+      ) : null}
       {withAssistant ? null : <MenuItem onClick={editCriteria}>{t('criteria.label')}</MenuItem>}
       {outline ? <MenuItem onClick={() => void outline.run()}>{outline.title}</MenuItem> : null}
       {chatDensityRow()}
@@ -569,6 +633,14 @@ export function SessionActions({
             <FileDiff />
             {tw('sessionChangeCount', { count: changeCount })}
           </Button>
+        ) : null}
+        {onOpenBrief && !withAssistant ? (
+          <BriefButton
+            sessionId={session.sessionId}
+            revision={briefRevision}
+            busy={briefBusy}
+            onOpen={onOpenBrief}
+          />
         ) : null}
         {traceToggle ? (
           <Button

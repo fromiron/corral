@@ -208,3 +208,53 @@ it('leaves the Chromium sandbox decision to AppRun instead of fixing --no-sandbo
   const desktop = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   expect(desktop.build.linux.executableArgs).toEqual([]);
 });
+
+it('accounts for every runtime file once, without exposing its name in the size report', () => {
+  const root = mkdtempSync(join(tmpdir(), 'corral-runtime-inventory-'));
+  try {
+    for (const [file, bytes] of [
+      ['node.exe', 11],
+      ['apps/studio/dist/private-name.js', 13],
+      ['server/src/main.js', 17],
+      ['server/node_modules/example/package.json', 19],
+      ['server/node_modules/@corral/code-intelligence/bin/helper', 23],
+      ['corresponding-source/manifest.json', 29],
+      ['THIRD-PARTY-NOTICES/Node-LICENSE', 31],
+      ['icon.png', 37],
+    ] as const) {
+      mkdirSync(join(root, file, '..'), { recursive: true });
+      writeFileSync(join(root, file), Buffer.alloc(bytes));
+    }
+    expect(assertRelocatableRuntime(root)).toMatchObject({
+      files: 8,
+      bytes: 180,
+      componentBytes: {
+        node: 11,
+        studio: 13,
+        server: 17,
+        dependencies: 19,
+        nativeHelpers: 23,
+        correspondingSource: 29,
+        notices: 31,
+        other: 37,
+      },
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('refuses performance evidence from an unpacked runtime belonging to a different candidate', () => {
+  const runtime = {
+    version: readFileSync(new URL('../../../.node-version', import.meta.url), 'utf8').trim(),
+    platform: process.platform,
+    arch: process.arch,
+    sourceCandidate: 'a'.repeat(64),
+  };
+  expect(() =>
+    assertRuntimeIdentity(runtime, process.platform, process.arch, 'b'.repeat(64)),
+  ).toThrow('candidate');
+  expect(() =>
+    assertRuntimeIdentity(runtime, process.platform, process.arch, runtime.sourceCandidate),
+  ).not.toThrow();
+});

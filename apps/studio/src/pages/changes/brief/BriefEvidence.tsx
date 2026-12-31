@@ -1,30 +1,33 @@
 import type { ProofBriefView, ProofProvenance } from '@corral/contracts';
 import {
-  AnswerHostContext,
   Button,
   CopyTextButton,
+  cn,
   ExternalTurns,
   Provenance,
   shortTree,
 } from '@corral/react/components';
 import {
   Bot,
-  CircleAlert,
-  CircleCheck,
   FileText,
   GitCommitHorizontal,
   ImageIcon,
   ListChecks,
   Sparkles,
+  TriangleAlert,
 } from '@corral/react/icons';
-import { lazy, type ReactNode, Suspense, useContext } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { BriefComparison, BriefVisual, briefFocus } from '../../../workbench/BriefComparison.tsx';
+import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
+import { CHECK_TONES, checkStanding, standingIcon } from '../../../workbench/briefStanding.ts';
+import { BriefSetup } from '../../../workbench/CheckSetup.tsx';
 import {
   CriterionHarnessActions,
   useHarnessActionsShown,
 } from '../../../workbench/HarnessActions.tsx';
 import { shownCriteria } from '../../../workbench/runResult.ts';
-import { EvidenceRow, type EvidenceTone } from '../EvidenceRow.tsx';
+import { EvidenceRow } from '../EvidenceRow.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
 import {
@@ -32,80 +35,22 @@ import {
   ReviewGuideSection,
   useGuideTranslations,
 } from './ReviewGuideSection.tsx';
-import { type ProofBriefReading, useBriefSelection } from './useProofBrief.tsx';
+import { noVisual, type ProofBriefReading, useBriefSelection } from './useProofBrief.tsx';
 import { VisualCompare } from './VisualCompare.tsx';
-
-const AnswerBlocks = lazy(() =>
-  import('@corral/react/artifacts').then((module) => ({ default: module.AnswerBlocks })),
-);
 
 const missing = (
   provenance: ProofProvenance,
   reason: Extract<ProofProvenance, { kind: 'unavailable' }>['reason'],
 ) => provenance.kind === 'unavailable' && provenance.reason === reason;
 
+export const noChecks = ({ checksCompare }: Pick<ProofBriefView, 'checksCompare'>) =>
+  !checksCompare.rows.length &&
+  (!!checksCompare.structural || missing(checksCompare.provenance, 'not_run'));
 export const noCriteria = ({ criteriaMatrix }: Pick<ProofBriefView, 'criteriaMatrix'>) =>
   !shownCriteria(criteriaMatrix.rows).length &&
   !criteriaMatrix.latestVerdict &&
   (criteriaMatrix.rows.length > 0 ||
     (!criteriaMatrix.unlinkedChecks.length && missing(criteriaMatrix.provenance, 'not_run')));
-const noVisual = ({ visualCompare }: ProofBriefView) =>
-  !visualCompare.pairs.length && missing(visualCompare.provenance, 'scenario_not_configured');
-
-export interface CheckStanding {
-  state: 'none' | 'stale' | 'fail' | 'added' | 'open' | 'uncompared' | 'partial' | 'pass';
-  names: string[];
-  total?: number;
-  before?: 'new' | 'old' | undefined;
-}
-
-export function checkStanding(brief: ProofBriefView): CheckStanding {
-  const { rows, structural } = brief.checksCompare;
-  const heads = rows.map(({ name, head }) => ({
-    name,
-    verdict: head.verdict,
-    stale: head.provenance.kind === 'stale',
-  }));
-  const current = heads.filter((check) => !check.stale && check.verdict !== 'not_run');
-  const named = (verdict: string) =>
-    current.filter((check) => check.verdict === verdict).map((check) => check.name);
-  const failed = named('fail');
-  if (failed.length) {
-    const failing = rows.filter((row) => failed.includes(row.name) && row.head.verdict === 'fail');
-    return {
-      state: 'fail',
-      names: failed,
-      before: failing.some((row) => row.change === 'newly_failing')
-        ? 'new'
-        : failing.every((row) => row.change === 'unchanged')
-          ? 'old'
-          : undefined,
-    };
-  }
-  if (structural?.changes?.added.length)
-    return { state: 'added', names: structural.changes.added.map(() => '') };
-  const open = named('inconclusive');
-  if (open.length) return { state: 'open', names: open };
-  const passed = named('pass');
-  if (rows.some((row) => row.change === 'comparison_unavailable'))
-    return { state: 'uncompared', names: passed, total: heads.length };
-  if (passed.length)
-    return passed.length < heads.length
-      ? { state: 'partial', names: passed, total: heads.length }
-      : { state: 'pass', names: passed };
-  return { state: heads.some((check) => check.stale) ? 'stale' : 'none', names: [] };
-}
-
-const CHECK_TONES: Record<CheckStanding['state'], EvidenceTone> = {
-  none: 'quiet',
-  stale: 'warn',
-  fail: 'fail',
-  added: 'warn',
-  open: 'warn',
-  uncompared: 'warn',
-  partial: 'warn',
-  pass: 'pass',
-};
 
 export function BriefEvidence({
   sessionId,
@@ -113,7 +58,9 @@ export function BriefEvidence({
   shown,
   criteriaUnavailable,
   guideInNavigation = false,
+  checksAtDecision = false,
   onOpenChecks,
+  fileLink,
   children,
 }: {
   sessionId: string;
@@ -121,7 +68,9 @@ export function BriefEvidence({
   shown: boolean;
   criteriaUnavailable?: boolean | undefined;
   guideInNavigation?: boolean;
+  checksAtDecision?: boolean;
   onOpenChecks?: (() => void) | undefined;
+  fileLink?: BriefFileLink | undefined;
   children?: ReactNode;
 }) {
   const t = useTranslations('ReviewEvidence');
@@ -134,53 +83,96 @@ export function BriefEvidence({
     <>
       {read.state === 'failed' && !absent ? (
         <div
-          role="alert"
+          role={brief ? 'status' : 'alert'}
           data-evidence="failed"
-          className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-caption text-destructive"
+          className={cn(
+            'flex flex-wrap items-center gap-2 px-3 py-1.5 text-caption',
+            brief ? 'text-muted-foreground' : 'text-destructive',
+          )}
         >
-          {t('readFailed', { message: read.message })}
-          <Button variant="tertiary" size="compact" onClick={again}>
+          {brief ? (
+            <>
+              <TriangleAlert aria-hidden className="size-3.5" />
+              {t('previous')}
+            </>
+          ) : (
+            t('readFailed', { message: read.message })
+          )}
+          <Button variant="tertiary" size="compact" aria-label={t('retryBrief')} onClick={again}>
             {tf('retry')}
           </Button>
         </div>
       ) : null}
-      {brief ? (
-        <BriefRows
-          brief={brief}
-          reading={reading}
-          selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
-          guideInNavigation={guideInNavigation}
-          onOpenChecks={onOpenChecks}
-        />
-      ) : read.state === 'loading' ? (
-        <p
-          data-evidence="reading"
-          className="m-0 flex min-h-9 items-center px-3 text-caption text-muted-foreground"
-        >
-          {t('reading')}
-        </p>
-      ) : criteriaUnavailable ? (
-        <CriteriaUnavailable />
-      ) : null}
-      {children}
-      {brief ? <AbsentEvidence brief={brief} setupAction={reading.setupAction} /> : null}
+      <BriefRows
+        reading={reading}
+        selection={criteriaUnavailable ? { ...selection, unavailable: true } : selection}
+        guideInNavigation={guideInNavigation}
+        checksAtDecision={checksAtDecision}
+        onOpenChecks={onOpenChecks}
+        fileLink={fileLink}
+      >
+        {children}
+      </BriefRows>
     </>
   );
 }
 
-function AbsentEvidence({ brief, setupAction }: { brief: ProofBriefView; setupAction: ReactNode }) {
+function AbsentEvidence({
+  brief,
+  setupAction,
+  guideSetup,
+  keepCapture,
+  compact,
+  current,
+  onOpenChecks,
+}: {
+  brief: ProofBriefView;
+  setupAction: ReactNode;
+  guideSetup?: ReactNode;
+  keepCapture: boolean;
+  compact: boolean;
+  current: boolean;
+  onOpenChecks?: (() => void) | undefined;
+}) {
   const verdict = useTranslations('RunVerdict');
+  const review = useTranslations('ReviewEvidence');
+  const t = useTranslations('BriefChange');
   const visual = noVisual(brief);
-  const groups = [noCriteria(brief) && verdict('criteria'), visual && verdict('visual')].filter(
-    Boolean,
-  );
-  return groups.length ? (
+  const checks = noChecks(brief);
+  const criteria = noCriteria(brief);
+  const groups = [criteria && verdict('criteria'), visual && verdict('visual')].filter(Boolean);
+  if (compact)
+    return guideSetup || ((current || keepCapture) && (setupAction || (checks && onOpenChecks))) ? (
+      <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
+        <summary className="cursor-pointer">{t('setup')}</summary>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-foreground [&>a]:px-0 [&>button]:px-0">
+          {current && (checks || criteria) ? (
+            <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
+          ) : null}
+          {setupAction}
+          {current && checks && !brief.checksCompare.structural && onOpenChecks ? (
+            <Button variant="ghost" className="text-foreground" onClick={onOpenChecks}>
+              {review('openChecks')}
+            </Button>
+          ) : null}
+        </div>
+        {guideSetup ? <div className="mt-3">{guideSetup}</div> : null}
+      </details>
+    ) : null;
+  return groups.length || (current && checks) ? (
     <div
       data-evidence="absent"
-      className="flex flex-wrap items-center gap-x-2 px-3 py-1 text-caption text-muted-foreground"
+      className="flex flex-col gap-1 px-3 py-1.5 text-caption text-muted-foreground has-[>div:only-child:empty]:hidden"
     >
-      {verdict('unconfiguredGroups', { groups: groups.join(' · ') })}
-      {visual ? setupAction : null}
+      {groups.length ? (
+        <span>{verdict('unconfiguredGroups', { groups: groups.join(' · ') })}</span>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground empty:hidden">
+        {current && (checks || criteria) ? (
+          <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
+        ) : null}
+        {visual && setupAction ? <span className="-ml-3">{setupAction}</span> : null}
+      </div>
     </div>
   ) : null;
 }
@@ -199,10 +191,12 @@ export function CriteriaUnavailable({ current = false }: { current?: boolean }) 
 }
 
 export function CriteriaEvidence({
+  current = true,
   brief,
   selection,
 }: {
   brief: Pick<ProofBriefView, 'sessionId' | 'criteriaMatrix' | 'criteriaSource' | 'latestVerdict'>;
+  current?: boolean;
   selection: Omit<ReturnType<typeof useBriefSelection>, 'brief'>;
 }) {
   const t = useTranslations('ReviewEvidence');
@@ -247,7 +241,7 @@ export function CriteriaEvidence({
               sessionId={brief.sessionId}
               source={brief.criteriaSource}
               criterionActions={
-                harnessShown && !historical
+                current && harnessShown && !historical
                   ? (row: CriterionRow) => (
                       <CriterionHarnessActions sessionId={brief.sessionId} row={row} />
                     )
@@ -263,28 +257,57 @@ export function CriteriaEvidence({
 }
 
 function BriefRows({
-  brief,
+  children,
   reading,
   selection,
   guideInNavigation,
+  checksAtDecision,
   onOpenChecks,
+  fileLink,
 }: {
+  children?: ReactNode;
   guideInNavigation: boolean;
-  brief: ProofBriefView;
+  checksAtDecision: boolean;
   reading: ProofBriefReading;
   selection: ReturnType<typeof useBriefSelection>;
   onOpenChecks?: (() => void) | undefined;
+  fileLink?: BriefFileLink | undefined;
 }) {
   const t = useTranslations('ReviewEvidence');
-  const { anchor } = selection;
+  const { anchor, brief } = selection;
+  const change = useTranslations('BriefChange');
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
-  const { openFile } = useContext(AnswerHostContext);
-  const { loaded, guideActions, setupAction } = reading;
+  const records = <Fragment key="records">{children}</Fragment>;
+  if (!brief)
+    return (
+      <>
+        {reading.read.state === 'loading' ? (
+          <p
+            data-evidence="reading"
+            className="m-0 flex min-h-9 items-center px-3 text-caption text-muted-foreground"
+          >
+            {t('reading')}
+          </p>
+        ) : selection.unavailable ? (
+          <CriteriaUnavailable />
+        ) : null}
+        {records}
+      </>
+    );
+  const presentation = reading.brief?.details?.presentation;
+  const focus = briefFocus(brief, presentation);
+  const { loaded, guideActions, setupAction, captureInSettings: quietCapture } = reading;
+  const guideInSettings =
+    focus.optionalGuide &&
+    !!guideActions &&
+    !(anchor && 'guide' in anchor) &&
+    !selection.historical;
   const workingHead = loaded?.workingHead;
   const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
   const standing = checkStanding(brief);
+  const CheckIcon = checksAtDecision ? ListChecks : standingIcon(standing.state);
   const [name = ''] = standing.names;
   const count = standing.names.length;
   const passedText = () =>
@@ -293,28 +316,46 @@ function BriefRows({
       : count === 1
         ? t('checkPassed', { name })
         : t('checksPassed', { count });
+  const structureResult = (label: string) =>
+    !presentation && !checksCompare.rows.length ? `${t('unconfigured')} · ${label}` : label;
   const checkResult =
-    standing.state === 'none'
-      ? t('checksNone')
-      : standing.state === 'stale'
-        ? t('checksStale')
-        : standing.state === 'fail'
-          ? [
-              count === 1 ? t('checkFailed', { name }) : t('checksFailed', { count }),
-              standing.before ? t(`failed.${standing.before}`) : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          : standing.state === 'added'
-            ? `${tb('checks.added')} ${count}`
-            : standing.state === 'open'
-              ? t('checksOpen', { count })
-              : standing.state === 'uncompared'
-                ? [count ? passedText() : null, tb('unavailable.title')].filter(Boolean).join(' · ')
-                : passedText();
+    standing.state === 'unconfigured'
+      ? !checksCompare.structural
+        ? t('unconfigured')
+        : structureResult(t('newFindings', { count: 0 }))
+      : standing.state === 'incomplete'
+        ? structureResult(t('structuralIncomplete'))
+        : standing.state === 'none'
+          ? t('checksNone')
+          : standing.state === 'stale'
+            ? t('checksStale')
+            : standing.state === 'fail'
+              ? [
+                  count === 1 ? t('checkFailed', { name }) : t('checksFailed', { count }),
+                  standing.before ? t(`failed.${standing.before}`) : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : standing.state === 'added'
+                ? structureResult(t('newFindings', { count }))
+                : standing.state === 'open'
+                  ? t('checksOpen', { count })
+                  : standing.state === 'uncompared'
+                    ? [count ? passedText() : null, tb('unavailable.title')]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : passedText();
   const checksEmpty = !checksCompare.rows.length && !checksCompare.structural;
 
   const visualEmpty = noVisual(brief);
+  const staleCapture =
+    visualCompare.provenance.kind === 'stale' ||
+    visualCompare.pairs.some(
+      (pair) =>
+        pair.provenance.kind === 'stale' ||
+        pair.baseTree !== brief.baseTree ||
+        pair.headTree !== brief.headTree,
+    );
 
   const changed = brief.baseTree !== brief.headTree;
   const guided =
@@ -339,59 +380,75 @@ function BriefRows({
   ).flatMap(([key, sha]) => (sha ? [{ key, sha }] : []));
   const moved = Boolean(workingHead && commits.some(({ sha }) => sha !== workingHead));
 
+  const visual = (
+    <VisualCompare
+      expandable
+      block={visualCompare}
+      imageUrl={reading.imageUrl}
+      onCapture={reading.onCapture}
+      profiles={brief.reviewComparison ? undefined : brief.authProfiles}
+      onForget={reading.onForget}
+      setupAction={setupAction}
+      {...(loaded ? { scenarios: loaded.scenarios } : {})}
+    />
+  );
+  const guideBlock = (
+    <ReviewGuideSection
+      key={brief.sessionId}
+      brief={brief}
+      actions={guideActions}
+      stopsElsewhere={guideInNavigation}
+      featured={focus.primary === 'guide'}
+      focusRequest={anchor && 'guide' in anchor ? anchor.reveal : undefined}
+    />
+  );
   return (
     <>
-      <EvidenceRow
-        name="checks"
-        icon={
-          ['fail', 'added', 'open'].includes(standing.state) ? <CircleAlert /> : <CircleCheck />
-        }
-        title={tb('checks.title')}
-        tone={CHECK_TONES[standing.state]}
-        result={checkResult}
-      >
-        <div className="flex min-w-0 flex-col items-start gap-3 [&>section]:self-stretch">
-          {checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
-            <ChecksCompare
-              block={checksCompare}
-              baseTree={brief.baseTree}
-              headTree={brief.headTree}
-              {...(loaded ? { reports: loaded.reports } : {})}
-            />
-          )}
-          {onOpenChecks ? (
-            <Button variant="tertiary" size="compact" onClick={onOpenChecks}>
-              {t('openChecks')}
-            </Button>
-          ) : null}
+      <div className="min-w-0 px-3 py-2 empty:hidden" data-evidence="presentation">
+        <BriefComparison
+          key={JSON.stringify([brief.sessionId, brief.baseTree, brief.headTree])}
+          brief={brief}
+          focus={focus}
+          presentation={presentation}
+          previous={reading.read.state === 'failed'}
+          files={loaded?.files}
+          visual={visual}
+          guide={guideBlock}
+          fileLink={fileLink}
+        />
+      </div>
+      {quietCapture && !reading.needsPreview ? null : (
+        <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">
+          {reading.needsPreview ? setupAction : reading.captureSetup}
         </div>
-      </EvidenceRow>
-      <CriteriaEvidence brief={brief} selection={selection} />
-      {visualEmpty ? null : (
+      )}
+      {visualEmpty || focus.primary === 'visual' ? null : (
         <EvidenceRow
           name="visual"
+          tone={staleCapture ? 'warn' : 'quiet'}
+          opened={
+            reading.onCapture &&
+            loaded?.scenarios.length &&
+            (!visualCompare.pairs.length || staleCapture)
+              ? 0
+              : undefined
+          }
           icon={<ImageIcon />}
           title={tb('visual.title')}
           result={
-            visualCompare.pairs.length
-              ? t('captures', { count: visualCompare.pairs.length })
-              : missing(visualCompare.provenance, 'not_run')
-                ? t('capturesNone')
-                : tb('unavailable.title')
+            staleCapture
+              ? t('guideStale')
+              : visualCompare.pairs.length
+                ? t('captures', { count: visualCompare.pairs.length })
+                : missing(visualCompare.provenance, 'not_run')
+                  ? t('capturesNone')
+                  : tb('unavailable.title')
           }
         >
-          <VisualCompare
-            block={visualCompare}
-            imageUrl={reading.imageUrl}
-            onCapture={reading.onCapture}
-            profiles={brief.authProfiles}
-            onForget={reading.onForget}
-            setupAction={setupAction}
-            {...(loaded ? { scenarios: loaded.scenarios } : {})}
-          />
+          {visual}
         </EvidenceRow>
       )}
-      {guided ? (
+      {guided && !guideInSettings && focus.primary !== 'guide' ? (
         <EvidenceRow
           name="guide"
           icon={<Sparkles />}
@@ -409,15 +466,52 @@ function BriefRows({
                   })
           }
         >
-          <ReviewGuideSection
-            key={brief.sessionId}
-            brief={brief}
-            actions={guideActions}
-            stopsElsewhere={guideInNavigation}
-            focusRequest={anchor && 'guide' in anchor ? anchor.at : undefined}
-          />
+          {guideBlock}
         </EvidenceRow>
       ) : null}
+      {focus.remaining.map((block, index) => (
+        <EvidenceRow
+          key={JSON.stringify([brief.baseTree, brief.headTree, block.kind, index])}
+          name={`extra:${index}`}
+          icon={<FileText />}
+          title={block.title}
+          result={
+            block.provenance.kind === 'agent_summary' ? (
+              change('agent')
+            ) : (
+              <Provenance provenance={block.provenance} />
+            )
+          }
+        >
+          <BriefVisual fileLink={fileLink} block={block} presentation={presentation} />
+        </EvidenceRow>
+      ))}
+      {presentation && checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
+        <EvidenceRow
+          name="checks"
+          icon={<CheckIcon />}
+          title={tb('checks.title')}
+          tone={checksAtDecision ? 'quiet' : CHECK_TONES[standing.state]}
+          result={checksAtDecision ? null : checkResult}
+        >
+          <div className="flex min-w-0 flex-col items-start gap-3 [&>section]:self-stretch">
+            {checksEmpty && missing(checksCompare.provenance, 'not_run') ? null : (
+              <ChecksCompare
+                block={checksCompare}
+                baseTree={brief.baseTree}
+                headTree={brief.headTree}
+                {...(loaded ? { reports: loaded.reports } : {})}
+              />
+            )}
+            {onOpenChecks ? (
+              <Button variant="tertiary" size="compact" onClick={onOpenChecks}>
+                {t('openChecks')}
+              </Button>
+            ) : null}
+          </div>
+        </EvidenceRow>
+      )}
+      <CriteriaEvidence brief={brief} selection={selection} current={!!reading.current} />
       {workingHead || commits.length ? (
         <EvidenceRow
           name="commits"
@@ -451,27 +545,6 @@ function BriefRows({
           </div>
         </EvidenceRow>
       ) : null}
-      {brief.extraBlocks.map((block, index) => (
-        <EvidenceRow
-          // biome-ignore lint/suspicious/noArrayIndexKey: a brief's extra blocks never reorder within one read.
-          key={`${block.kind}:${index}`}
-          name={`extra:${index}`}
-          icon={<FileText />}
-          title={block.title}
-          result={null}
-        >
-          <section
-            aria-label={tb('region', { name: block.title })}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: a wide block scrolls inside itself and must be reachable by keyboard
-            tabIndex={0}
-            className="min-w-0 overflow-x-auto"
-          >
-            <Suspense fallback={null}>
-              <AnswerBlocks blocks={[block]} openFile={openFile} />
-            </Suspense>
-          </section>
-        </EvidenceRow>
-      ))}
       {brief.externalTurns?.length ? (
         <EvidenceRow
           name="external"
@@ -484,6 +557,25 @@ function BriefRows({
           </div>
         </EvidenceRow>
       ) : null}
+      {records}
+      <AbsentEvidence
+        brief={brief}
+        setupAction={
+          quietCapture && reading.captureSetup ? (
+            <>
+              {reading.captureSetup}
+              {reading.needsPreview ? null : setupAction}
+            </>
+          ) : (
+            setupAction
+          )
+        }
+        guideSetup={guideInSettings ? guideBlock : null}
+        keepCapture={quietCapture && reading.keepCapture}
+        onOpenChecks={onOpenChecks}
+        current={!!reading.current && !selection.historical}
+        compact={!!presentation}
+      />
     </>
   );
 }

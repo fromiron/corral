@@ -220,7 +220,7 @@ export class AgentRegistry {
       observed: observedOf(agent, this.catalog.read(launch.catalogKey)),
     };
   }
-  async list(): Promise<ExternalAgentList> {
+  async list(includePath = false): Promise<ExternalAgentList> {
     const rows = this.db
       .prepare<[], { agent_json: string }>('SELECT agent_json FROM external_agents ORDER BY rowid')
       .all();
@@ -228,7 +228,16 @@ export class AgentRegistry {
       agents: await Promise.all(
         rows.map((r) => this.view(ExternalAgent.parse(JSON.parse(r.agent_json)))),
       ),
-      presets,
+      presets: includePath
+        ? await Promise.all(
+            presets.map(async (item) => ({
+              ...item,
+              onPath: Boolean(
+                await resolveAcpExecutable(ACP_PRESETS[item.preset].command).catch(() => null),
+              ),
+            })),
+          )
+        : presets,
     };
   }
   private find(id: string) {

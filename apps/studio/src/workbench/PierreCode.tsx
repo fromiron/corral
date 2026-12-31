@@ -296,6 +296,7 @@ function DiffView({
   const gutterPicked = useRef(false);
   const revealAt = reveal?.at;
   const revealing = useRef(reveal);
+  const awaitingRows = useRef<number | null>(null);
   revealing.current = reveal;
   const attach = useCallback(
     (view: CodeViewHandle<ReviewCommentView, undefined> | null) => {
@@ -309,9 +310,11 @@ function DiffView({
         align: 'center',
         behavior: 'instant',
       });
-      target.onShown();
+      if (viewport.current && !viewport.current.querySelector('diffs-container'))
+        awaitingRows.current = revealAt;
+      else target.onShown();
     },
-    [revealAt],
+    [revealAt, viewport],
   );
   const annotations = useMemo(
     () =>
@@ -404,6 +407,13 @@ function DiffView({
         onPostRender: (node: HTMLElement, _diff: unknown, phase: string) => {
           if (phase !== 'unmount' && labels.current)
             localizeDiffLabels(node.shadowRoot ?? node, labels.current);
+          if (phase === 'mount' && awaitingRows.current !== null) {
+            const at = awaitingRows.current;
+            awaitingRows.current = null;
+            requestAnimationFrame(() => {
+              if (node.isConnected && revealing.current?.at === at) revealing.current.onShown();
+            });
+          }
           node.onpointerdown = onPick ? keepTapFocus : null;
         },
         ...(onPick

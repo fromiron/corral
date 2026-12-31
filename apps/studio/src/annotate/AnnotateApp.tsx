@@ -54,6 +54,7 @@ export function AnnotateApp({
   const [ending, setEnding] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
   const [navigation, setNavigation] = useState(0);
+  const [zoomChange, setZoomChange] = useState(0);
   const drawn = useRef(false);
   const ended = useRef(false);
   const tokens = useRef<ReadonlySet<string>>(new Set());
@@ -75,6 +76,9 @@ export function AnnotateApp({
           break;
         case 'navigated':
           setNavigation((n) => n + 1);
+          break;
+        case 'zoom-changed':
+          setZoomChange((n) => n + 1);
           break;
         case 'page-busy':
           setBusy(event.busy);
@@ -113,6 +117,7 @@ export function AnnotateApp({
             busy={busy}
             ending={ending}
             navigation={navigation}
+            zoomChange={zoomChange}
             focusRequest={focusRequest}
             onExited={() => {
               if (ended.current) return;

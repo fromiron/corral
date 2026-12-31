@@ -35,15 +35,7 @@ const listed = `WITH listed AS (
 type WorkResult = NonNullable<WorkRow['result']>;
 type RecordedResult = Omit<WorkResult, 'unapplied'> & { runId: string; unapplied: number | null };
 
-function finishedResults(db: Db, rows: WorkRow[]) {
-  const ids = rows.flatMap(({ runId }) => (runId ? [runId] : []));
-  if (!ids.length) return rows;
-  const results = db
-    .prepare<[string], RecordedResult>(`
-    WITH targets AS (
-      SELECT t.* FROM json_each(?) selected JOIN result_run_targets t ON t.run_id=selected.value
-      WHERE t.end_confirmed=1 AND t.source<>'none'
-    ), ${endCheckQueue}, ${endCheckReports}, checks AS (
+const checkStandings = `${endCheckQueue}, ${endCheckReports}, checks AS (
       SELECT run_id, CASE
           WHEN advisory='already_failing' THEN NULL
           WHEN advisory IN ('baseline_unavailable','unavailable') THEN 'partial'
@@ -66,7 +58,29 @@ function finishedResults(db: Db, rows: WorkRow[]) {
         WHEN max(standing='partial') THEN 'partial'
         WHEN max(standing='pass') THEN 'pass'
       END checks FROM checks GROUP BY run_id
+    )`;
+
+export const sidebarCheckFailures = `
+  WITH targets AS MATERIALIZED (
+    SELECT t.run_id, t.session_id, t.end_tree
+    FROM json_each(?) selected CROSS JOIN result_run_targets t ON t.run_id=selected.value
+    WHERE t.end_confirmed=1 AND t.source<>'none' AND EXISTS (
+      SELECT 1 FROM verifications v
+      WHERE v.session_id=t.session_id AND v.tree=t.end_tree AND v.state='failed'
     )
+  ), ${checkStandings}
+  SELECT t.session_id sessionId, t.run_id runId
+  FROM targets t JOIN standing s ON s.run_id=t.run_id WHERE s.checks='fail'`;
+
+function finishedResults(db: Db, rows: WorkRow[]) {
+  const ids = rows.flatMap(({ runId }) => (runId ? [runId] : []));
+  if (!ids.length) return rows;
+  const results = db
+    .prepare<[string], RecordedResult>(`
+    WITH targets AS (
+      SELECT t.* FROM json_each(?) selected JOIN result_run_targets t ON t.run_id=selected.value
+      WHERE t.end_confirmed=1 AND t.source<>'none'
+    ), ${checkStandings}
     SELECT t.run_id runId, standing.checks,
       CASE WHEN t.source='direct' AND json_extract(t.direct_json,'$.incomplete')=0
         AND json_array_length(t.direct_json,'$.files')>0 THEN json_array_length(t.direct_json,'$.files')

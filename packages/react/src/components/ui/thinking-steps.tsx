@@ -141,31 +141,22 @@ function CollapsePanel({ open, settledOnMount = false, children }: CollapsePanel
   // Animate to a measured offsetHeight, not "auto": framer resolves "auto"
   // from the transformed size and overshoots under a scaled ancestor.
   const innerRef = useRef<HTMLDivElement | null>(null);
-  const roRef = useRef<ResizeObserver | null>(null);
   const [contentHeight, setContentHeight] = useState<number | null>(null);
   // Panels open at mount start at "auto"; the hand-off to the first measured
   // height must snap, not spring.
   const [needsSnap, setNeedsSnap] = useState(open);
 
-  const measureRef = useCallback((el: HTMLDivElement | null) => {
-    roRef.current?.disconnect();
-    roRef.current = null;
-    innerRef.current = el;
-    if (!el) return;
-    if (el.offsetHeight > 0) setContentHeight(el.offsetHeight);
-    const ro = new ResizeObserver(() => {
-      // Ignore the 0 that fires while the panel is display:none.
-      if (el.offsetHeight > 0) setContentHeight(el.offsetHeight);
-    });
-    ro.observe(el);
-    roRef.current = ro;
-  }, []);
-
-  // Re-measure before paint on open so the spring targets the fresh height.
   useIsoLayoutEffect(() => {
-    if (open && innerRef.current && innerRef.current.offsetHeight > 0) {
-      setContentHeight(innerRef.current.offsetHeight);
-    }
+    const inner = innerRef.current;
+    if (!open || !inner) return;
+    const measure = () => {
+      const height = inner.offsetHeight;
+      if (height > 0) setContentHeight(height);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(inner);
+    return () => observer.disconnect();
   }, [open]);
 
   // Cleared a frame after the first measured height commits.
@@ -204,7 +195,7 @@ function CollapsePanel({ open, settledOnMount = false, children }: CollapsePanel
               }}
             >
               <div
-                ref={measureRef}
+                ref={innerRef}
                 className={cn(
                   'px-3 pb-3 pt-1 text-muted-foreground',
                   typeClass('body', compactStep ? 'compact' : 'default'),

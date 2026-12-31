@@ -10,7 +10,16 @@ import type { WorkspacesClient } from '../../demo/workspaces-client.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { DiagnosticsSettings } from './DiagnosticsSettings.tsx';
 
-const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
+const fixture = vi.hoisted(() => ({
+  services: {} as Record<string, unknown>,
+  desktop: undefined as unknown,
+}));
+vi.mock('../../desktop.tsx', () => ({
+  get desktop() {
+    return fixture.desktop;
+  },
+}));
+Element.prototype.getAnimations ??= () => [];
 vi.mock('../../services.tsx', () => ({ useServices: () => fixture.services }));
 vi.mock('./SettingsPage.tsx', () => ({
   SettingsLayout: ({ children }: { children: ReactNode }) => children,
@@ -28,10 +37,19 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   vi.unstubAllGlobals();
+  fixture.desktop = undefined;
 });
 
 async function mount(projectId?: string, locale: 'en' | 'ko' = 'en') {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: false,
     media: query,
@@ -391,4 +409,75 @@ it("does not keep showing the previous project's folder while the new one is che
   await show('b');
   expect(folder()).toContain('Checking');
   expect(folder()).not.toContain('project-a');
+});
+
+const crash = {
+  timestamp: '2026-12-01T00:01:02.000Z',
+  process: 'renderer',
+  reason: 'oom',
+  version: '0.0.1',
+};
+const desktopButton = (text: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === text);
+const clickDesktop = async (text: string) => {
+  const button = desktopButton(text);
+  expect(button).toBeDefined();
+  await act(async () => button?.click());
+};
+it('previews diagnostics only on request and requires a second review after the history changes', async () => {
+  fixture.services = browserDemo();
+  const next = {
+    ...crash,
+    process: 'server',
+    reason: 'unexpected-exit',
+    version: '0.0.2',
+    lastStep: 'open-brief',
+  };
+  const preview = vi.fn().mockResolvedValueOnce([crash]).mockResolvedValue([next, crash]);
+  const save = vi
+    .fn()
+    .mockResolvedValueOnce('cancelled')
+    .mockResolvedValueOnce('changed')
+    .mockResolvedValue('saved');
+  fixture.desktop = { diagnostics: { preview, export: save } };
+  const container = await render('p');
+  expect(preview).not.toHaveBeenCalled();
+  await clickDesktop('Review records');
+  const dialog = () => document.querySelector('[role="dialog"]');
+  expect(dialog()?.textContent).toContain('Out of memory');
+  expect(dialog()?.textContent).toContain('Window');
+  expect(dialog()?.querySelector('time')?.dateTime).toBe(crash.timestamp);
+  expect(save).not.toHaveBeenCalled();
+  await clickDesktop('Save file');
+  expect(save).toHaveBeenCalledWith([crash]);
+  expect(dialog()).not.toBeNull();
+  await clickDesktop('Save file');
+  expect(dialog()?.textContent).toContain('New records');
+  expect(dialog()?.textContent).toContain('Exited unexpectedly');
+  expect(dialog()?.textContent).toContain('Last recorded step: Open Brief');
+  expect(dialog()?.querySelectorAll('li')[1]?.textContent).not.toContain('Last recorded step');
+  expect(save).toHaveBeenCalledTimes(2);
+  await clickDesktop('Save file');
+  expect(save).toHaveBeenLastCalledWith([next, crash]);
+  expect(dialog()).toBeNull();
+  expect(container.textContent).toContain('Saved');
+});
+
+it('keeps desktop failures private, recovers locally and never exports an empty preview', async () => {
+  fixture.services = browserDemo();
+  const preview = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('/private/history/profile'))
+    .mockResolvedValue([]);
+  const save = vi.fn();
+  fixture.desktop = { diagnostics: { preview, export: save } };
+  await render('p');
+  await clickDesktop('Review records');
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).not.toContain(
+    'private',
+  );
+  await clickDesktop('Try again');
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('No crash records');
+  expect(desktopButton('Save file')?.disabled).toBe(true);
+  expect(save).not.toHaveBeenCalled();
 });

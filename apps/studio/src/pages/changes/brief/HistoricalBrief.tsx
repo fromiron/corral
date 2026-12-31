@@ -1,0 +1,117 @@
+import { hasVisualChanges } from '@corral/core';
+import { Button } from '@corral/react/components';
+import { useState } from 'react';
+import { useLocale, useTranslations } from 'use-intl';
+import { useServices } from '../../../services.tsx';
+import {
+  AdditionalComparisons,
+  BriefComparison,
+  briefFocus,
+} from '../../../workbench/BriefComparison.tsx';
+import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
+import { useReading } from '../../../workbench/reading.ts';
+import type { ReviewOpening } from '../../../workbench/runReview.ts';
+import { PreviewSettings } from './useProofBrief.tsx';
+import { VisualCompare } from './VisualCompare.tsx';
+
+type Recorded = Extract<ReviewOpening, { runId: string }>;
+
+export function useHistoricalBrief(past: Recorded | null) {
+  const { workspaces, workspaceId, mode } = useServices();
+  const locale = useLocale() === 'ko' ? 'ko' : 'en';
+  const [attempt, retry] = useState(0);
+  const read = useReading(
+    JSON.stringify([mode, workspaceId, past?.sessionId, past?.runId, past?.from, past?.to, locale]),
+    String(attempt),
+    async () => {
+      if (!past) return null;
+      const { sessionId, runId, from, to } = past;
+      const brief = await workspaces?.proofBrief?.(sessionId, locale, {
+        readOnly: true,
+        includeDetails: true,
+        runId,
+      });
+      const recorded = brief?.details?.presentation?.run;
+      return brief?.sessionId === sessionId &&
+        brief.baseTree === from &&
+        brief.headTree === to &&
+        recorded?.runId === runId &&
+        (recorded.matches || brief.details?.presentation?.ownerUnconfirmed)
+        ? brief
+        : null;
+    },
+  );
+  return { read, retry: () => retry(attempt + 1) };
+}
+
+export function HistoricalBrief({
+  history: { read, retry },
+  fileLink,
+  previewProjectId,
+}: {
+  history: ReturnType<typeof useHistoricalBrief>;
+  fileLink: BriefFileLink;
+  previewProjectId?: string | undefined;
+}) {
+  const { workspaces } = useServices();
+  const t = useTranslations('BriefChange');
+  const tb = useTranslations('ProofBrief');
+  const capture = useTranslations('BriefCapture');
+  const tf = useTranslations('Files');
+  const brief = read.value;
+  if (!brief)
+    return (
+      <div
+        data-evidence="history"
+        role="status"
+        className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-caption text-muted-foreground"
+      >
+        {read.state === 'loading' ? tb('reading') : t('noRun')}
+        {read.state !== 'loading' ? (
+          <Button variant="tertiary" onClick={retry}>
+            {tf('retry')}
+          </Button>
+        ) : null}
+      </div>
+    );
+  const presentation = brief.details?.presentation;
+  const { sessionId } = brief;
+  const runId = presentation?.run?.runId;
+  const focus = briefFocus(brief, presentation);
+  const visual = brief.visualCompare.pairs.length ? (
+    <VisualCompare
+      expandable
+      block={brief.visualCompare}
+      scenarios={brief.details?.scenarios ?? []}
+      imageUrl={(id) => workspaces?.proofCaptureImageUrl(sessionId, id) ?? ''}
+    />
+  ) : null;
+  return (
+    <div data-evidence="history" className="flex min-w-0 flex-col gap-3 px-3 py-2">
+      <BriefComparison
+        key={runId}
+        brief={brief}
+        presentation={presentation}
+        focus={focus}
+        visual={visual}
+        files={brief.details?.files}
+        fileLink={fileLink}
+      />
+      {focus.primary !== 'visual' ? visual : null}
+      {previewProjectId &&
+      !visual &&
+      hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
+          <span>{capture('wholeOnly')}</span>
+          <PreviewSettings projectId={previewProjectId} />
+        </div>
+      ) : null}
+      <AdditionalComparisons
+        blocks={focus.remaining}
+        version={JSON.stringify([brief.sessionId, brief.baseTree, brief.headTree])}
+        presentation={presentation}
+        fileLink={fileLink}
+      />
+    </div>
+  );
+}

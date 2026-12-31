@@ -269,7 +269,7 @@ export {
   RunView,
 } from './RunView.tsx';
 export { nextResponseTarget } from './responseFocus.ts';
-export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
+export { LazyAnswerBlocks, OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
 export { SwapLabel } from './SwapLabel.tsx';

@@ -1,3 +1,4 @@
+import { foldedAnswer } from '../briefChat.ts';
 import { placeChatRow } from '../ChatView.tsx';
 
 interface Part {
@@ -106,7 +107,11 @@ function collect(timeline: HTMLElement, rows: readonly FindRow[], query: string)
         ).filter((node) => !node.parentElement?.closest('[data-reply-body]'))
       : [];
     if (replies.length) {
-      for (const [i, body] of replies.entries()) add(`reply:${i}`, '', body);
+      for (const [i, body] of replies.entries()) {
+        const fold = foldedAnswer(body);
+        const original = fold && row.replies.at(-1);
+        add(`reply:${i}`, original ?? '', original ? undefined : body, fold);
+      }
     } else {
       for (const [i, text] of row.replies.entries()) add(`reply:${i}`, text);
     }

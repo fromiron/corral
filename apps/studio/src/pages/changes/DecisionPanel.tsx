@@ -5,7 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../../services.tsx';
-import { LatestRunApply, type RunNumber, WorktreeApply } from '../../workbench/RunApply.tsx';
+import {
+  type ApplyVariant,
+  LatestRunApply,
+  type RunNumber,
+  WorktreeApply,
+} from '../../workbench/RunApply.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 
 const pinnedActions =
@@ -189,11 +194,11 @@ export function DecisionPanel({
   const { latest, earlier, settled, answered, busy, error, readFailed, focusState } = decision;
   const pinned = barSlot !== undefined;
   const [applySlot, setApplySlot] = useState<HTMLElement | null>(null);
-  const [applyAction, setApplyAction] = useState<HTMLElement | null>(null);
+  const [applyVariant, setApplyVariant] = useState<ApplyVariant | null>(null);
   const tone = {
     quiet: judged && !settled && !primary,
     silent: !judged,
-    actionRef: setApplyAction,
+    onActionVariant: setApplyVariant,
     ...(pinned && judged ? { actionSlot: applySlot } : {}),
   };
 
@@ -240,7 +245,7 @@ export function DecisionPanel({
           </Button>
           {settled ? null : (
             <Button
-              variant={primary && !applyAction ? 'primary' : 'tertiary'}
+              variant={primary && !applyVariant ? 'primary' : 'tertiary'}
               type="button"
               disabled={busy}
               onClick={() => void decision.decide('approved')}

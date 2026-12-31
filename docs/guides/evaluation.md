@@ -114,6 +114,42 @@ pnpm corral eval examples/eval/suite.json --demo --out report.json
 - 모델 요청 재시도, 실행 재시작, 보완 회차와 사용자 개입은 따로 본다. `metricsComplete`와 `null` 값을 확인한다. 누락된 계측을 0으로 간주하지 않는다.
 - 그룹 이름만으로 스킬 사용을 판단할 수 없다. 하네스 해시와 실행한 도구를 확인한다. `brief.skillExpectation`에 `required`와 `forbidden` 목록을 넣으면 모델에 전달된 스킬에서 누락과 금지 항목을 집계한다. 전달 여부만으로 지시를 따랐는지 알 수 없다.
 
+## 검증 통과 1건당 비용·토큰·시간
+
+저장소 루트에서 [집계 도구](../../tools/evaluation/verified-cost.ts)를 실행한다. [합성 예제](../../tools/evaluation/verified-cost.fixture.ts)는 메모리 안에 평가 기록을 만들며 네트워크와 모델을 사용하지 않는다. 금액, 토큰, 시간, 커밋과 모델은 모두 예시다. 실제 성능이나 청구액을 나타내지 않는다.
+
+```sh
+node tools/evaluation/verified-cost.ts --fixture
+node --test tools/evaluation/verified-cost.test.ts
+```
+
+`source: "synthetic"`인 예제의 holdout은 4건이다. 한 건은 재시도 후, 다른 한 건은 보완 후 통과했다. 나머지 두 건 중 하나는 오답을 제출했고 하나는 실행에 실패했다. **모델 시도 6회의 비용과 토큰, 사례 4건의 경과 시간을 각각 합산해 통과한 2건으로 나눈다.**
+
+| holdout | 모델 비용(USD) | 입력 + 출력 토큰 | 경과 시간 |
+| --- | ---: | ---: | ---: |
+| 전체 `totals` | 0.21 | 2,310 | 14,000 ms |
+| 통과 1건당 `perVerified` | 0.105 | 1,155 | 7,000 ms |
+
+별도 calibration의 취소 1건은 0.07달러, 770토큰, 9,000ms다. 통과가 0건이면 합계는 남기고 `perVerified`의 세 값은 모두 `null`로 둔다.
+
+### 저장된 평가 집계하기
+
+1. [비교 조건](#비교-조건-고정하기)에 따라 `workspace`에 평가할 프로젝트와 전체 `baseCommit`을 지정한다. 모든 조건에 같은 관리형 모델과 고정 추론 수준을 쓴다. 예를 들어 `"choice": {"modelProfile":"model-a","reasoning":{"mode":"fixed","level":"high"}}`로 맞춘다. 정답은 실행 전에 `brief.expected`에 정한다.
+2. [기존 평가 명령](#조건-비교하기)의 `--out` 보고서, 실행에 쓴 suite 원본과 해당 작업공간을 보관한다. 실제 모델은 승인받은 공급자에 한해 사람이 시작하거나 명시적으로 승인하고 끝까지 지켜본다. **실모델 실행은 CI에서 제외한다.**
+3. 작업 사본과 실행 기록을 정리하기 전에 아래 명령에 suite 파일, 원본 보고서, Corral 작업공간 루트 순서로 경로를 준다. 저장소 루트에서 평가했다면 마지막 인수는 `.`이다. 평가 시 `--workspace`를 지정했다면 같은 경로를 쓴다. 집계는 작업공간의 `.corral-state/corral.db`를 읽기 전용으로 열며 모델을 호출하지 않는다.
+
+```sh
+node tools/evaluation/verified-cost.ts suite.json report.json .
+```
+
+각 행은 suite 순서의 조건 번호(`variant`, 1부터 시작)와 `phase`별 집계다. 지시문·조건·반복 번호 조합이 누락되거나 중복되면 중단한다. 모든 회차의 기준 커밋, 모델과 추론 수준, 권한과 실행 한도를 확인하고 조건별 도구와 하네스를 고정한다. 같은 실험을 재현할 때는 `baseCommit`, `suiteSha256`, `modelSha256`(공급자와 모델 ID), `effort`, `runtimeSha256`, `conditionsSha256`을 대조한다.
+
+- `verified`는 사용자 개입 없이 `succeeded`로 끝나고 전달한 최종 답이 `expected`와 일치하며 `quality.finalCorrect`가 참인 사례 수다. 한 사례는 한 번만 센다. 후보 답변, 정답 미지정, 오답과 실패는 분모에 넣지 않는다. 파일 변경이나 외부 검사 통과 여부는 별도로 확인한다.
+- `attempts`는 각 요청의 첫 회차부터 마지막 보완까지 저장된 모델 시도 수다. 실패, 취소, 재시도를 포함한다. 비용은 시도별 `costUsd`의 합이며 추정 가격을 사용한 건수는 `estimatedCosts`다. 정액제나 가격 미상인 시도가 하나라도 있으면 비용은 `null`이다. 토큰은 보고된 입력과 출력의 합이다. 캐시와 추론 토큰을 다시 더하지 않는다. 시간은 대기와 보완을 포함한 사례별 `wallMs`를 한 번씩 더한다.
+- 시도 기록이 빠지거나 계측이 불완전하면 `incompleteCases`와 `modelCalls`를 확인한다. 이때 비용과 토큰은 `null`이다. 입력·출력 토큰이나 시간이 누락되면 해당 지표도 `null`이다. `--demo`로 실행해 공급자와 모델 ID가 없으면 `modelSha256`도 `null`이다.
+
+원본 보고서와 DB에는 비공개 내용이 남을 수 있다. 공유할 때는 집계 JSON과 공개 가능한 suite, 모델명, 실행 조건, Corral 소스 커밋을 검토해 함께 제공한다. `source: "recorded"`는 저장된 실행 기록을 읽었다는 뜻이다. 로컬 고정 응답을 쓴 경우 이를 따로 밝힌다.
+
 ## 로컬 하네스 평가
 
 검증 스킬을 평가할 때 [사례 다섯 건](../../tools/evaluation/verification-cases.json)을 평가 요청의 `fixtures`에 넣을 수 있다. 필요한 호출과 불필요한 호출은 calibration에서, 일부 검사 누락·이전 버전의 통과·근거 없는 완료 보고는 holdout에서 확인한다. [고정 응답 테스트](../../apps/server/test/skill-quality.test.ts)는 스킬 전달 여부와 답변의 정확성을 따로 집계하는지 확인한다. 실제 모델이 스킬을 적절히 선택하고 따르는지는 별도로 평가한다.

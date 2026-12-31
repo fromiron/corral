@@ -5,25 +5,49 @@ export const CHECK_TURN_MS = 3000;
 
 interface Row {
   listeners: Set<() => void>;
-  open: boolean;
+  watchers: Map<() => void, () => Promise<unknown>>;
+  polling?: boolean;
+  open?: boolean;
   turn: number;
 }
 
 const rows = new Map<string, Row>();
 let timer: ReturnType<typeof setInterval> | undefined;
 
-const watched = (row: Row) => row.open && row.listeners.size > 0;
+function rowFor(key: string) {
+  const row: Row = rows.get(key) ?? { listeners: new Set(), watchers: new Map(), turn: 0 };
+  rows.set(key, row);
+  return row;
+}
+
+function release(key: string, row: Row) {
+  if (!row.listeners.size && !row.watchers.size) rows.delete(key);
+  schedule();
+}
+
+function poll(row: Row) {
+  const read = row.watchers.values().next().value;
+  if (!read || row.listeners.size || row.polling) return;
+  row.polling = true;
+  void read()
+    .catch(() => {})
+    .finally(() => {
+      row.polling = false;
+    });
+}
 
 function turn() {
   for (const row of rows.values()) {
-    if (!watched(row)) continue;
+    if (!row.open) continue;
     row.turn += 1;
-    for (const listener of [...row.listeners]) listener();
+    if (row.listeners.size) {
+      for (const listener of [...row.listeners]) listener();
+    } else poll(row);
   }
 }
 
 function schedule() {
-  const open = [...rows.values()].some(watched);
+  const open = [...rows.values()].some((row) => row.open);
   if (open && !timer) timer = setInterval(turn, CHECK_TURN_MS);
   else if (!open && timer) {
     clearInterval(timer);
@@ -33,21 +57,32 @@ function schedule() {
 
 export const checkTurns = {
   subscribe(key: string, listener: () => void) {
-    const row = rows.get(key) ?? { listeners: new Set(), open: false, turn: 0 };
-    rows.set(key, row);
+    const row = rowFor(key);
     row.listeners.add(listener);
     return () => {
       row.listeners.delete(listener);
-      if (!row.listeners.size) rows.delete(key);
-      schedule();
+      release(key, row);
+    };
+  },
+  watch(key: string, listener: () => void, read: () => Promise<unknown>) {
+    const row = rowFor(key);
+    row.watchers.set(listener, read);
+    if (row.watchers.size === 1 && row.open === undefined) queueMicrotask(() => poll(row));
+    return () => {
+      row.watchers.delete(listener);
+      release(key, row);
     };
   },
   note(key: string, open: boolean) {
     const row = rows.get(key);
-    if (!row) return;
+    if (!row || row.open === open) return;
+    const previous = row.open;
     row.open = open;
     schedule();
+    for (const listener of row.watchers.keys()) listener();
+    if (!open) return previous ? 'settled' : 'first';
   },
+  open: (key: string) => rows.get(key)?.open,
   read: (key: string) => rows.get(key)?.turn ?? 0,
 };
 

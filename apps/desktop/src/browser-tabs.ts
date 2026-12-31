@@ -795,7 +795,10 @@ export class BrowserTabs {
   zoom(tabId: string, zoom: 'in' | 'out' | 'reset') {
     const tab = this.tabs.get(tabId);
     const contents = tab && this.canInteract(tab) ? tab.contents : null;
-    if (contents) contents.setZoomLevel(zoomLevel(contents.getZoomLevel(), zoom));
+    if (contents) {
+      contents.setZoomLevel(zoomLevel(contents.getZoomLevel(), zoom));
+      tab?.annotation.zoomChanged();
+    }
   }
 
   /** The app chords taken from pages (already validated by browser-ipc's pageShortcuts). */

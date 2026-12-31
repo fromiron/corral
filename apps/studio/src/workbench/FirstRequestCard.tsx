@@ -32,6 +32,7 @@ import { prepareSessionScreen } from '../sessionPageEntry.ts';
 import { AutoModelMenu } from './AutoModelMenu.tsx';
 import { useExternalAgents } from './automation.ts';
 import { ComposerSurface } from './ComposerSurface.tsx';
+import { FirstRequestSetup } from './FirstRequestSetup.tsx';
 import {
   beginFirstSend,
   firstChoice,
@@ -122,9 +123,15 @@ export function FirstRequest({
       : (permission.value.permissionMode ?? permission.value.inherited.mode)
     : null;
   const runMode = sessionRunMode(mode, live);
-  const external = useExternalAgents();
-  const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const managed = !profiles || profiles.some((entry) => entry.available);
+  const needsModel =
+    !assistant &&
+    runMode === 'live' &&
+    !managed &&
+    !(selected ?? implicit.choice)?.externalAgent &&
+    (selected !== null || implicit.state === 'ready');
+  const external = useExternalAgents(needsModel);
+  const agents = mode === 'server' ? (external.value?.agents ?? []) : [];
   const spare = useFirstExternalChoice(assistant && !managed ? agents : []);
   const chosen = selected ?? implicit.choice ?? (implicit.state === 'ready' ? spare : null);
   const reads = { live: runMode === 'live', explicit: selected, implicit, profileRead };
@@ -397,6 +404,7 @@ export function FirstRequest({
                 <AutoModelMenu
                   limitShortcut
                   readOnly={Boolean(assistant)}
+                  showEnvironmentCredential={!assistant}
                   value={unread ? NO_MODEL : choice}
                   profiles={profiles ?? []}
                   agents={agents}
@@ -485,6 +493,20 @@ export function FirstRequest({
       ) : (
         said
       )}
+      {!assistant && !busy ? (
+        <FirstRequestSetup
+          projectId={projectId}
+          binding={binding}
+          needsModel={needsModel}
+          presets={external.state === 'ready' ? external.value.presets : []}
+          agents={agents}
+          input={input}
+          onChoose={(next) => {
+            fail(null);
+            choose(next);
+          }}
+        />
+      ) : null}
       {binding && !binding.missing ? (
         <div className="text-center text-caption text-muted-foreground">
           {t('solo')} · {t(binding.isGit ? 'worktree' : 'source')}

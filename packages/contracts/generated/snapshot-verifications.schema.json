@@ -75,6 +75,10 @@
                 "type": "string",
                 "const": "linux-bwrap"
               },
+              "preparationRefusal": {
+                "type": "string",
+                "const": "preparation_isolation_unsupported"
+              },
               "reason": {
                 "type": "string",
                 "enum": [

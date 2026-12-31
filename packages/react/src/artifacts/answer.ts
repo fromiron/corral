@@ -4,6 +4,7 @@ import type { VisualBlock } from './charts/VisualBlocks.tsx';
 export type AnswerPart =
   | { kind: 'markdown'; text: string }
   | { kind: 'visual'; blocks: VisualBlock[] }
+  | { kind: 'unsupportedVisual'; source: string }
   | { kind: 'canvas'; html: string; source: string };
 
 const VISUAL = 'corral-visual';
@@ -25,7 +26,7 @@ const closes = (fence: Fence, line: string) => {
   );
 };
 
-function visualBlocks(body: string): VisualBlock[] | null {
+function visualPart(body: string, lines: string[]): AnswerPart | null {
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -33,17 +34,20 @@ function visualBlocks(body: string): VisualBlock[] | null {
     return null;
   }
   const parsed = Blocks.safeParse(Array.isArray(value) ? value : [value]);
-  if (!parsed.success || parsed.data.length === 0) return null;
-  return parsed.data.map((block) => ({ ...block, provenance: { kind: 'agent_summary' } }));
+  if (!parsed.success || parsed.data.length === 0)
+    return value && typeof value === 'object'
+      ? { kind: 'unsupportedVisual', source: lines.join('\n') }
+      : null;
+  return {
+    kind: 'visual',
+    blocks: parsed.data.map((block) => ({ ...block, provenance: { kind: 'agent_summary' } })),
+  };
 }
 
 function special(fence: Fence): AnswerPart | null {
   if (fence.indented) return null;
   const body = fence.lines.slice(1, -1).join('\n');
-  if (fence.info === VISUAL) {
-    const blocks = visualBlocks(body);
-    return blocks ? { kind: 'visual', blocks } : null;
-  }
+  if (fence.info === VISUAL) return visualPart(body, fence.lines);
   if (fence.info === CANVAS && body.trim())
     return { kind: 'canvas', html: body, source: fence.lines.join('\n') };
   return null;

@@ -13,6 +13,12 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, vi } from 'vitest';
 import messages from '../../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 
+import {
+  BriefAnchorContext,
+  type BriefTarget,
+  briefAnchor,
+} from '../../../workbench/briefAnchor.ts';
+
 export { messages };
 
 export const BASE = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
@@ -127,7 +133,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-export async function render(node: ReactNode) {
+export async function render(node: ReactNode, target?: BriefTarget) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -150,17 +156,27 @@ export async function render(node: ReactNode) {
     await act(async () => root.unmount());
     container.remove();
   });
+  let at = 0;
+  let opening = target ? { sessionId: 'session', anchor: briefAnchor(++at, target) } : null;
   const draw = (next: ReactNode) =>
-    act(async () =>
+    act(async () => {
+      node = next;
       root.render(
         <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          {next}
+          <BriefAnchorContext value={opening}>{next}</BriefAnchorContext>
         </IntlProvider>,
-      ),
-    );
+      );
+    });
   await draw(node);
   for (let i = 0; i < 3; i++) await act(async () => {});
-  return { container, rerender: draw };
+  return {
+    container,
+    rerender: draw,
+    anchorBrief: (sessionId: string, target?: BriefTarget) => {
+      opening = target ? { sessionId, anchor: briefAnchor(++at, target) } : null;
+      return draw(node);
+    },
+  };
 }
 
 export const textOf = (element: Element | null | undefined) =>

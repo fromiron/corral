@@ -66,6 +66,7 @@ import {
   type Recipients,
   toggleRecipient,
 } from './RecipientMenu.tsx';
+import { useSendAdvice } from './SendAdvice.tsx';
 import { useFileReference } from './useComposerDraft.ts';
 import { useComposerPaste } from './useComposerPaste.tsx';
 
@@ -362,6 +363,7 @@ export function MeetingSend({
     },
   });
   const sources = attachments.filter((item) => item.provenance);
+  const advice = useSendAdvice({ attachments });
   const imageFiles = useRef<HTMLInputElement>(null);
   const textFiles = useRef<HTMLInputElement>(null);
   // One stop at a time: pressed again while it is on its way, it sends nothing.
@@ -628,6 +630,7 @@ export function MeetingSend({
                 onAttachments={setAttachments}
                 onImagesBusy={setImagesBusy}
                 onAttachmentsBusy={setFilesLoading}
+                advice={notice || error || paste.refused || over > 0 ? null : advice}
               />
             </>
           }

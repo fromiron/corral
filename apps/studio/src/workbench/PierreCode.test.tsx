@@ -256,24 +256,37 @@ it('opens the unchanged lines a search jumps into and keeps them folded otherwis
   expect(shown.views.at(-1)?.options.expandUnchanged).toBe(true);
 });
 
-it('scrolls a jump to its whole range, then tells the page it is laid out', async () => {
-  const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
-  const range = { start: 12, end: 15, side: 'additions' as const };
-  const order: string[] = [];
-  const scrollTo = vi.fn(() => void order.push('range'));
-  await render(
-    <DiffCode
-      diff={diff}
-      layout="unified"
-      comments={[]}
-      reveal={{ range, at: 1, onShown: () => void order.push('page') }}
-    />,
-  );
-  const attach = shown.views.at(-1)?.ref as (view: { scrollTo: () => void }) => void;
-  attach({ scrollTo });
-  expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ type: 'range', range }));
-  expect(order).toEqual(['range', 'page']);
-});
+it.each(['already visible', 'rendered later'])(
+  'scrolls a jump to its whole range and notifies the page when rows are %s',
+  async (rows) => {
+    const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;
+    const range = { start: 12, end: 15, side: 'additions' as const };
+    const order: string[] = [];
+    const scrollTo = vi.fn(() => void order.push('range'));
+    const { container } = await render(
+      <DiffCode
+        diff={diff}
+        layout="unified"
+        comments={[]}
+        reveal={{ range, at: 1, onShown: () => void order.push('page') }}
+      />,
+    );
+    const host = document.createElement('diffs-container');
+    const viewport = container.querySelector('[data-testid="code"]');
+    if (rows === 'already visible') viewport?.append(host);
+    const view = shown.views.at(-1);
+    const attach = view?.ref as (view: { scrollTo: () => void }) => void;
+    attach({ scrollTo });
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ type: 'range', range }));
+    if (rows === 'rendered later') {
+      expect(order).toEqual(['range']);
+      viewport?.append(host);
+      view?.options.onPostRender?.(host, diff, 'mount');
+      await new Promise(requestAnimationFrame);
+    }
+    expect(order).toEqual(['range', 'page']);
+  },
+);
 
 it('marks selected lines with system colors where forced colors drop the tint', async () => {
   const diff = { name: 'a.ts', hunks: [] } as unknown as FileDiffMetadata;

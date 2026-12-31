@@ -85,6 +85,9 @@ import type {
   ProfileContextPolicy,
   ProfileContextResolution,
   ProjectGitAuthor,
+  ProjectInstructionSource,
+  ProjectInstructionsPreview,
+  ProjectInstructionsStatus,
   ProjectPullRequestFilter,
   ProjectPullRequestList,
   PullRequestDraft,
@@ -2853,6 +2856,52 @@ export interface VerificationResultView {
   report?: VerificationReport | null;
 }
 
+export type BriefReportView = Pick<
+  VerificationResultView,
+  'verificationId' | 'durationMs' | 'output'
+> & {
+  report?: Pick<VerificationReport, 'sourceHead'> | null;
+};
+
+export type BriefScenarioView = Pick<
+  import('@corral/contracts').VisualScenarioConfig,
+  'scenarioId' | 'revision' | 'name'
+>;
+
+export interface BriefLine {
+  line: number;
+  text: string;
+}
+
+export interface BriefExcerpt {
+  path: string;
+  before: BriefLine[];
+  after: BriefLine[];
+  partial: boolean;
+}
+
+export interface BriefPresentation {
+  excerpts: BriefExcerpt[];
+  explanation?: string;
+  sources: (BriefLine & { path: string; side: 'base' | 'head' })[];
+  provisional: boolean;
+  combined?: true;
+  recentEdits?: { runId: string; number: number }[];
+  ownerUnconfirmed?: true;
+  run?: { runId: string; status: import('@corral/contracts').RunStatus; matches: boolean };
+}
+
+export interface ProofBriefDetails {
+  target?: WorkspaceTarget;
+  worktree?: WorktreeView;
+  presentation?: BriefPresentation;
+  captureCandidateAvailable?: boolean;
+  workingHead: string | null;
+  reports: BriefReportView[];
+  scenarios: BriefScenarioView[];
+  files?: FileChangeView[];
+}
+
 export interface FileOperationView {
   id: string;
   run_id: string;
@@ -3216,6 +3265,35 @@ export class ProjectAutomationApi {
   savePrBody(projectId: string, settings: PrBodySettings): Promise<PrBodySettingsView> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/pr-body`, 'PUT', settings);
   }
+  projectInstructions(projectId: string): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions`);
+  }
+  previewProjectInstructions(
+    projectId: string,
+    source: ProjectInstructionSource,
+  ): Promise<ProjectInstructionsPreview> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/preview`, 'POST', {
+      source,
+    });
+  }
+  trustProjectInstructions(
+    projectId: string,
+    source: ProjectInstructionSource,
+    expectedHash: string,
+  ): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/trust`, 'POST', {
+      source,
+      expectedHash,
+    });
+  }
+  revokeProjectInstructions(
+    projectId: string,
+    revision: string,
+  ): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/revoke`, 'POST', {
+      revision,
+    });
+  }
   sharedConfig(projectId: string): Promise<SharedConfigStatus> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
   }
@@ -3290,8 +3368,8 @@ export class ProjectAutomationApi {
   createRegressionEval(sessionId: string, input: CreateRegressionEval): Promise<RegressionEval> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`, 'POST', input);
   }
-  externalAgents(): Promise<ExternalAgentList> {
-    return this.send(`/external-agents`);
+  externalAgents(includePath = false): Promise<ExternalAgentList> {
+    return this.send(`/external-agents${includePath ? '?onPath=1' : ''}`);
   }
   externalAgentRegistry(): Promise<AcpRegistryCatalog> {
     return this.send(`/external-agents/registry`);
@@ -3379,9 +3457,14 @@ export class WorkspacesApi {
   proofBrief(
     sessionId: string,
     locale?: import('@corral/contracts').ReviewGuideLocale,
-  ): Promise<import('@corral/contracts').ProofBriefView> {
-    const query = locale ? `?locale=${locale}` : '';
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief${query}`);
+    options?: { readOnly: true; includeDetails?: true; runId?: string },
+  ): Promise<import('@corral/contracts').ProofBriefView & { details?: ProofBriefDetails }> {
+    const query = new URLSearchParams();
+    if (locale) query.set('locale', locale);
+    if (options?.readOnly) query.set('readOnly', 'true');
+    if (options?.includeDetails) query.set('includeDetails', 'true');
+    if (options?.runId !== undefined) query.set('runId', options.runId);
+    return this.send(`${this.s(sessionId)}/proof-brief` + (query.size ? '?' + query : ''));
   }
   generateReviewGuide(
     sessionId: string,
@@ -3404,16 +3487,34 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide/file?${query}`,
     );
   }
+  proofCaptureOptions(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').ProofCaptureOptions> {
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-options`, { signal });
+  }
+  captureProofBriefOnce(
+    sessionId: string,
+    input: import('@corral/contracts').ProofCaptureOnceRequest,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').VisualCompareBlock> {
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-once`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,
     operationId?: string,
     authState?: import('@corral/contracts').ProofCaptureRequest['authState'],
+    signal?: AbortSignal,
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
-      scenarioId,
-      operationId,
-      authState,
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture`, {
+      method: 'POST',
+      body: JSON.stringify({ scenarioId, operationId, authState }),
+      signal,
     });
   }
   forgetProofSignIn(sessionId: string, scenarioId: string, profileId: string): Promise<void> {
@@ -4412,8 +4513,12 @@ export class WorkspacesApi {
   runResultBundle?(
     sessionId: string,
     runId: string,
+    options?: { scope: 'run' },
   ): Promise<import('@corral/contracts').RunResultBundle> {
-    return this.send(`${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle`);
+    const query = options?.scope === 'run' ? '?scope=run' : '';
+    return this.send(
+      `${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle${query}`,
+    );
   }
   changesSinceCheck?(
     sessionId: string,

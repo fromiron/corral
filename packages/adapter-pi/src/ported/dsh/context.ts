@@ -229,7 +229,15 @@ function currentPreview(tool: string, text: string, id: string) {
   return chars.slice(0, 512).join('') + marker + chars.slice(-512).join('');
 }
 
-export function pruneToolResults<T extends { messages: AgentMessage[] }>(context: T): T {
+export function pruneToolResults<T extends { messages: AgentMessage[] }>(
+  context: T,
+  onProjection?: (
+    id: string,
+    kind: 'summary' | 'excerpt' | 'duplicate',
+    before: string,
+    after: string,
+  ) => void,
+): T {
   let changed = false;
   const messages = context.messages.slice();
   const lastAssistant = messages.findLastIndex((message) => message.role === 'assistant');
@@ -252,6 +260,7 @@ export function pruneToolResults<T extends { messages: AgentMessage[] }>(context
       const compact = projectShell(details, text, source.toolCallId);
       if (compact) {
         if (compact !== message.content[0].text) {
+          onProjection?.(source.toolCallId, 'summary', message.content[0].text, compact);
           messages[index] = { ...message, content: [{ type: 'text', text: compact }] };
           changed = true;
         }
@@ -268,6 +277,7 @@ export function pruneToolResults<T extends { messages: AgentMessage[] }>(context
       if (message.content.length !== 1 || block?.type !== 'text') continue;
       const preview = currentPreview(message.toolName, block.text, source.toolCallId);
       if (preview) {
+        onProjection?.(source.toolCallId, 'excerpt', block.text, preview);
         messages[index] = { ...message, content: [{ type: 'text', text: preview }] };
         changed = true;
       }
@@ -281,6 +291,18 @@ export function pruneToolResults<T extends { messages: AgentMessage[] }>(context
           `\n[Excerpt only. Read the original with read_artifact ${JSON.stringify({ toolCallId: source.toolCallId, offset: 0, limit: 8192 })}; follow nextOffset for more.]\n`,
         );
     if (!content) continue;
+    if (
+      message.content.length === 1 &&
+      message.content[0]?.type === 'text' &&
+      content.length === 1 &&
+      content[0]?.type === 'text'
+    )
+      onProjection?.(
+        source.toolCallId,
+        duplicate ? 'duplicate' : 'excerpt',
+        message.content[0].text,
+        content[0].text,
+      );
     messages[index] = { ...message, content };
     changed = true;
   }
@@ -389,6 +411,7 @@ export async function summarizeRegion(
     throw new Error('compaction source changed');
   return {
     summary,
+    checkpoint,
     usage: result.usage,
     context: {
       ...context,

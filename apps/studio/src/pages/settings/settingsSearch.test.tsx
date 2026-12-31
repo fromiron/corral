@@ -470,7 +470,13 @@ it('writes a handed-over command into the check draft once, never again from his
       await vi.waitFor(() => expect(field()).toBeInstanceOf(HTMLTextAreaElement));
   };
   const candidate = { name: 'test', argv: ['pnpm', 'run', 'test'] };
-  const offer = (bindingId: string) => holdCheck({ projectId: 'default', bindingId, candidate });
+  const offer = (bindingId: string) =>
+    holdCheck({
+      projectId: 'default',
+      bindingId,
+      checksRevision: binding.checksRevision,
+      candidates: [candidate],
+    });
   const leave = async () => {
     await act(async () => history.back());
     const discard = [...document.querySelectorAll('button')].find(
@@ -491,6 +497,17 @@ it('writes a handed-over command into the check draft once, never again from his
     expect(field()?.value).toBe('');
     await leave();
     await open(offer('another_binding'));
+    expect(field()?.value).toBe('');
+    await leave();
+    await open(
+      holdCheck({
+        projectId: 'default',
+        bindingId: binding.bindingId,
+        checksRevision: binding.checksRevision + 1,
+        candidates: [candidate],
+        manifest: true,
+      }),
+    );
     expect(field()?.value).toBe('');
     await leave();
     const unread = offer(binding.bindingId);

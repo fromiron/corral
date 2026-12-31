@@ -1,59 +1,65 @@
 import type { WorkSession } from '@corral/core';
 import { Button, EmptyView, Page } from '@corral/react/components';
-import { Link, notFound, useLoaderData } from '@tanstack/react-router';
+import { ChevronLeft } from '@corral/react/icons';
+import { Link, useLoaderData } from '@tanstack/react-router';
 import { useTranslations } from 'use-intl';
-import type { StudioServices } from '../../services.tsx';
+import type { PreparedReader } from '../../workbench/briefReading.ts';
 import { TopbarActions, TopbarCrumb } from '../../workbench/TopbarSlot.tsx';
 import { ProofBriefPanel } from '../changes/ReviewPage.tsx';
 
-export async function loadBriefReview(
-  services: Pick<StudioServices, 'repository' | 'workspaces'>,
-  sessionId: string,
-) {
-  const session = await services.repository.getSession(sessionId);
-  if (!session) throw notFound();
-  const worktree = services.workspaces
-    ? await services.workspaces.worktree(sessionId).then(
-        (copy) => Boolean(copy && !copy.missing),
-        () => true,
-      )
-    : false;
-  return { session, worktree };
-}
+const focusTitle = (heading: HTMLHeadingElement | null) => heading?.focus({ preventScroll: true });
 
-export function BriefReview({ session, worktree }: { session: WorkSession; worktree: boolean }) {
+export function BriefReview({
+  session,
+  worktree,
+  prepared,
+}: {
+  session: WorkSession;
+  worktree: boolean;
+  prepared?: PreparedReader | undefined;
+}) {
   const t = useTranslations('ProofBrief');
   const conversationLink = (
-    <Link to="/sessions/$sessionId" params={{ sessionId: session.sessionId }} />
+    <Link
+      to="/sessions/$sessionId"
+      params={{ sessionId: session.sessionId }}
+      search={worktree ? { panel: 'changes', brief: true } : {}}
+    />
   );
   return (
-    <Page title={t('tab')} width="narrow">
-      <TopbarCrumb>
-        <span aria-hidden="true" className="text-muted-foreground">
-          /
-        </span>
-        <span data-testid="review-session-title" className="min-w-0 truncate px-2 text-foreground">
-          {session.title}
-        </span>
-      </TopbarCrumb>
-      <TopbarActions>
-        <Button variant="ghost" size="compact" render={conversationLink}>
-          {t('openConversation')}
-        </Button>
-      </TopbarActions>
-      {worktree ? (
-        <ProofBriefPanel session={session} frame="page" />
-      ) : (
-        <EmptyView
-          title={t('noWorktree')}
-          action={{ label: t('openConversation'), render: conversationLink }}
-        />
-      )}
-    </Page>
+    <main className="brief-reader flex h-full min-h-0 flex-col">
+      <Page title={t('tab')} titleRef={focusTitle} width="narrow">
+        <TopbarCrumb>
+          <span aria-hidden="true" className="text-muted-foreground">
+            /
+          </span>
+          <span
+            data-testid="review-session-title"
+            className="min-w-0 truncate px-2 text-foreground"
+          >
+            {session.title}
+          </span>
+        </TopbarCrumb>
+        <TopbarActions>
+          <Button variant="ghost" size="compact" render={conversationLink}>
+            <ChevronLeft aria-hidden />
+            {t(worktree ? 'backToChanges' : 'openConversation')}
+          </Button>
+        </TopbarActions>
+        {worktree ? (
+          <ProofBriefPanel session={session} frame="page" prepared={prepared} />
+        ) : (
+          <EmptyView
+            title={t('noWorktree')}
+            action={{ label: t('openConversation'), render: conversationLink }}
+          />
+        )}
+      </Page>
+    </main>
   );
 }
 
 export function BriefReviewPage() {
-  const { session, worktree } = useLoaderData({ from: '/review/$sessionId' });
-  return <BriefReview session={session} worktree={worktree} />;
+  const reading = useLoaderData({ from: '/review/$sessionId' });
+  return <BriefReview {...reading} />;
 }
