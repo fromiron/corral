@@ -298,7 +298,11 @@ async function resolvePart(
   }
 }
 
-async function resolveSection(section: BriefPlan['sections'][number], evidence: BriefEvidence) {
+async function resolveSection(
+  section: BriefPlan['sections'][number],
+  evidence: BriefEvidence,
+  mode: 'all' | 'lead',
+) {
   const { columns, cells } = briefGrid(section);
   const blocks = new Map(section.blocks.map((block) => [block.id, block]));
   const spare = new Map(
@@ -306,15 +310,29 @@ async function resolveSection(section: BriefPlan['sections'][number], evidence: 
       cells.some((cell) => cell.id === block.id) ? [] : [[block.id, block] as const],
     ),
   );
+  const code = new Map<string, BriefPart>();
+  if (mode === 'all') {
+    await Promise.all(
+      cells.map(async ({ id }) => {
+        const block = blocks.get(id);
+        if (block?.kind !== 'code') return;
+        const part = await resolvePart(block, undefined, evidence);
+        if (part) code.set(id, part);
+      }),
+    );
+  }
   const parts: BriefComposition['sections'][number]['cells'] = [];
   for (const { id, column, row } of cells) {
     const block = blocks.get(id);
     if (!block) continue;
     const name = block.kind === 'screen' ? block.fallback : undefined;
-    const part = await resolvePart(block, name ? spare.get(name) : undefined, evidence);
+    const part =
+      code.get(id) ?? (await resolvePart(block, name ? spare.get(name) : undefined, evidence));
     if (!part) continue;
     if (name && part.kind === 'screen' && part.fallback) spare.delete(name);
+    if (mode === 'lead' && !hasBriefEvidence(part)) continue;
     parts.push({ column, row, part });
+    if (mode === 'lead') break;
   }
   return { columns, cells: parts };
 }
@@ -330,7 +348,7 @@ export async function resolveBrief(
       sections.map(async (section) => ({
         ...(section.title ? { title: section.title } : {}),
         ...(section.text ? { text: section.text } : {}),
-        ...(await resolveSection(section, evidence)),
+        ...(await resolveSection(section, evidence, 'all')),
       })),
     ),
   };
@@ -338,9 +356,8 @@ export async function resolveBrief(
 
 export async function leadPart({ sections }: BriefPlan, evidence: BriefEvidence) {
   for (const section of sections) {
-    const { cells } = await resolveSection(section, evidence);
-    const lead = cells.find(({ part }) => hasBriefEvidence(part));
-    if (lead) return lead.part;
+    const { cells } = await resolveSection(section, evidence, 'lead');
+    if (cells[0]) return cells[0].part;
   }
 }
 

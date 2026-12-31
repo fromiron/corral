@@ -87,6 +87,12 @@ import { visualArtifacts } from './visual-artifacts.ts';
 import { visualHistory } from './visual-continuity.ts';
 import { VisualSnapshots } from './visual-snapshots.ts';
 
+function changedPaths(files: readonly { path: string }[]) {
+  return files.some(({ path }) => path.includes('\uFFFD'))
+    ? null
+    : new Set(files.map(({ path }) => path));
+}
+
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
   auth?: ProofAuth;
@@ -485,13 +491,7 @@ export class ProofBriefService {
     const detailed = {
       ...trees,
       workingRefs,
-      changedPaths: changes.then(
-        (files) =>
-          files.some((file) => file.path.includes('\uFFFD'))
-            ? null
-            : new Set(files.map((file) => file.path)),
-        () => null,
-      ),
+      changedPaths: changes.then(changedPaths, () => null),
     };
     const diff = briefDiff(detailed, runGit, briefBlobs);
     const project = this.project(sessionId, projectId, detailed, run, {
@@ -656,7 +656,7 @@ export class ProofBriefService {
             .catch(() => null);
     if (!listed)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
-    const diff = briefDiff(trees);
+    const diff = briefDiff({ ...trees, changedPaths: Promise.resolve(changedPaths(listed)) });
     const { view, scenarios, comparison, explanation } = await this.project(
       sessionId,
       target.projectId,

@@ -3292,21 +3292,36 @@ it('shows the closest changed code when the proposed line names the enclosing fu
   enableScreenProposals();
   const source = (name: string, limit: number) =>
     `const name = "${name}";\n\nexport function check(n) {\n  return n <= ${limit};\n}\n`;
-  const s = await setup({ 'limit.ts': source('old', 10) });
-  await reportedRun(
+  const s = await setup({ 'limit.ts': source('old', 10), 'fixed.ts': 'const fixed = 10;' });
+  const run = await reportedRun(
     s,
-    { 'limit.ts': source('new', 20) },
+    { 'limit.ts': source('new', 20), 'default.ts': 'const limit = 20;' },
     {
       brief: {
         title: 'Raised limit',
-        sections: [{ blocks: [{ id: 'limit', kind: 'code', path: 'limit.ts', line: 3 }] }],
+        sections: [
+          {
+            grid: ['limit note', 'fixed initial'],
+            blocks: [
+              { id: 'initial', kind: 'code', path: 'default.ts' },
+              { id: 'note', kind: 'text', text: 'The initial value matches the limit.' },
+              { id: 'fixed', kind: 'code', path: 'fixed.ts' },
+              { id: 'limit', kind: 'code', path: 'limit.ts', line: 3 },
+            ],
+          },
+        ],
       },
     },
   );
   const result = await readBrief(s);
-  expect(result?.composition?.sections[0]?.cells[0]?.part).toMatchObject({
-    excerpt: { after: [{ line: 4, text: '  return n <= 20;' }] },
-  });
+  const cells = result?.composition?.sections[0]?.cells;
+  expect(cells?.map(({ part }) => part)).toMatchObject([
+    { id: 'limit', excerpt: { after: [{ line: 4, text: '  return n <= 20;' }] } },
+    { id: 'note' },
+    { id: 'fixed', excerpt: null },
+    { id: 'initial', excerpt: { after: [{ line: 1, text: 'const limit = 20;' }] } },
+  ]);
+  expect((await readBrief(s, run))?.composition?.sections[0]?.cells).toEqual(cells);
   expect(result?.uncovered).toBeUndefined();
 });
 
