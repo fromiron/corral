@@ -164,6 +164,58 @@ it('does not publish an adapter settlement that skipped a delegated result', asy
   );
 });
 
+it('collects only the outstanding result without entering a wait for finished tasks', async () => {
+  const s = controlled(investigationRequest());
+  await drain();
+  const parentId = required(s.projection().executionOrder[0]);
+  const parent = required(s.hosts.get(parentId));
+  await parent.invokeTool({
+    name: 'spawn_subagents',
+    args: { tasks: [{ brief: 'First' }, { brief: 'Second' }] },
+  });
+  await drain();
+  const [first, second] = s
+    .projection()
+    .executionOrder.slice(1)
+    .map((id) => required(s.projection().executions[id]));
+  if (!first || !second) throw new Error('Missing children');
+  for (const child of [first, second]) {
+    const worker = required(s.hosts.get(child.executionId));
+    required(s.exits.get(child.executionId))(
+      await finishReply(worker, 'Private investigation body'),
+    );
+  }
+  await drain();
+  const seen = await parent.invokeTool({ name: 'await_tasks', args: { taskIds: [first.taskId] } });
+  expect(seen).toMatchObject({ ok: true, result: { tasks: [{ status: 'completed' }] } });
+  const attempt = await completeRequest(parent);
+  const wait = required(parent.awaitDelegations);
+  await expect(wait('wrong_call')).rejects.toThrow();
+  await wait(attempt.modelCallId);
+  await expect(wait(attempt.modelCallId)).rejects.toThrow();
+  const reply = await finishReply(parent, 'Both received');
+  const state = required(parent.protectedContext?.()).text;
+  expect(JSON.parse(state).delegatedTasks).toEqual([
+    {
+      taskId: second.taskId,
+      status: 'completed',
+      artifactVersionIds: s.projection().tasks[second.taskId]?.submittedArtifactVersionIds,
+    },
+  ]);
+  expect(state).not.toContain('Private investigation body');
+  required(s.exits.get(parentId))(reply);
+  await drain();
+  expect(s.projection().status).toBe('succeeded');
+  expect(
+    s.store
+      .readEvents(s.runId, 0)
+      .filter(
+        (event) =>
+          event.type === 'execution.state_changed' && event.payload.to === 'waiting_children',
+      ),
+  ).toEqual([]);
+});
+
 it('a confirmed cancelled child stays terminal across pause and resume', async () => {
   const s = controlled(investigationRequest());
   await drain();

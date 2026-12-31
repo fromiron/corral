@@ -2277,6 +2277,44 @@ describe('Coordinator harness boundary (H2)', () => {
     s.done.open();
   });
 
+  it.each(['ask', 'deny'] as const)(
+    'parallel spawn cannot silently collect results when await_tasks requires %s',
+    async (action) => {
+      const spawn: ToolDescriptor = { ...descriptor, name: 'spawn_subagents', source: 'corral' };
+      const wait: ToolDescriptor = { ...spawn, name: 'await_tasks' };
+      const s = harnessFixture(true, {
+        ...snapshot,
+        allowedTools: [spawn.name, wait.name],
+        permissionPolicies: [
+          {
+            default: 'deny',
+            rules: [
+              { tool: spawn.name, action: 'allow', descriptorHash: hash(spawn) },
+              { tool: wait.name, action },
+            ],
+          },
+        ],
+      });
+      s.request.main.allowedCollaborationTools.push('spawn_subagents', 'await_tasks');
+      s.coordinator.startRun(s.request);
+      await s.started.wait();
+      await s.host().reportHarness?.({
+        ok: true,
+        snapshotHash: snapshot.snapshotHash,
+        tools: [spawn, wait],
+        diagnostics: [],
+      });
+      const tasks = [{ brief: 'Read notes.' }];
+      const combined = await s
+        .host()
+        .authorizeTool({ name: spawn.name, args: { mode: 'wait', tasks } });
+      const background = await s.host().authorizeTool({ name: spawn.name, args: { tasks } });
+      s.done.open();
+      expect(combined).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
+      expect(background.ok).toBe(action === 'ask');
+    },
+  );
+
   it('the harness allowlist also restricts Corral tools the agent normally allows', async () => {
     const s = setup();
     await s.started.wait();
