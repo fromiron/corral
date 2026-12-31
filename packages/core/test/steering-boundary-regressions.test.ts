@@ -1,5 +1,6 @@
 import type { AgentHost, AgentSettlement, RunCommand } from '@corral/contracts';
 import { FakeClock, runRequest, SequentialIdFactory } from '@corral/testkit';
+import { utf8ToBytes } from '@noble/hashes/utils.js';
 import { expect, it } from 'vitest';
 import type { AdmissionConfig } from '../src/index.ts';
 import {
@@ -81,7 +82,7 @@ async function completeRequest(host: AgentHost) {
 
 async function replyWithState(host: AgentHost, text: string) {
   const { text: state, hash } = required(host.protectedContext?.());
-  const bytes = new TextEncoder().encode(state).length;
+  const bytes = utf8ToBytes(state).length;
   const reply = await finishReply(host, text, {
     purpose: 'turn',
     runtime: 'pi-core',
