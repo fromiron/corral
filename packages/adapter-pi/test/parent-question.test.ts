@@ -124,7 +124,11 @@ function currentState({ messages }: TranscriptContext) {
   };
 }
 
-async function investigation(sdk: boolean, respond: FauxResponseStep) {
+async function investigation(
+  sdk: boolean,
+  respond: FauxResponseStep,
+  brief = 'Investigate the two table questions.',
+) {
   const coordinator = new Coordinator({
     clock: new FakeClock(),
     ids: new SequentialIdFactory(),
@@ -136,7 +140,7 @@ async function investigation(sdk: boolean, respond: FauxResponseStep) {
   const { runId, receipt } = await transport.startRun({
     schemaVersion: '0.1',
     commandId: 'cmd_parent_question',
-    brief: 'Investigate the two table questions.',
+    brief,
     choice: { modelProfile: 'model-a' },
     ...(sdk ? { harness: harness.binding } : {}),
     mode: 'live',
@@ -310,6 +314,111 @@ it.each([false, true])(
       'cancelled',
     ]);
     expect(Object.keys(final.modelCalls)).toEqual(Object.keys(waiting.modelCalls));
+  },
+);
+
+it.each([
+  { sdk: false, queued: 'directive' },
+  { sdk: true, queued: 'directive' },
+  { sdk: true, queued: 'compaction' },
+])('a refused wait ends once despite a queued $queued (SDK=$sdk)', async ({ sdk, queued }) => {
+  const waiting = new Gate();
+  const release = new Gate();
+  const compactions: string[] = [];
+  const { host, calls } = recordingHost({
+    ...sdkHost,
+    reportCompaction: async (report) => {
+      compactions.push(report.phase);
+    },
+    awaitDelegations: async () => {
+      waiting.open();
+      await release.wait();
+      throw new Error('Wait refused');
+    },
+  });
+  const prepare = host.prepareModelRequest;
+  host.prepareModelRequest = async () => ({ ...(await prepare()), pendingDelegations: true });
+  const runtime = adapter([
+    fauxAssistantMessage('Early draft.'),
+    fauxAssistantMessage('Unexpected continuation.'),
+  ]);
+  const handle = await runtime.start(startInput(sdk), host);
+  await waiting.wait();
+  if (queued === 'compaction') handle.requestCompaction?.('compact_wait');
+  else
+    handle.pushDirective?.({ directiveId: 'next', origin: 'user', text: 'Another instruction.' });
+  release.open();
+  const result = await handle.waitForSettlement();
+  expect(result.outcome).toBe('failed');
+  expect(calls.filter((entry) => entry === 'prepare')).toHaveLength(1);
+  expect(calls.filter((entry) => entry.startsWith('observe'))).toEqual(['observe call_1']);
+  expect(compactions).toEqual(queued === 'compaction' ? ['skipped'] : []);
+});
+
+it.each([
+  { sdk: false, mode: 'wait' },
+  { sdk: true, mode: 'wait' },
+  { sdk: false, mode: 'parallel' },
+  { sdk: true, mode: 'parallel' },
+])(
+  'collected versions survive a summary without IDs (SDK=$sdk, mode=$mode)',
+  async ({ sdk, mode }) => {
+    let stage: 'delegate' | 'summary' | 'retry' = 'delegate';
+    let submitted: ReturnType<typeof currentState>['delegatedTasks'];
+    let retained: typeof submitted;
+    const { transport, runId } = await investigation(
+      sdk,
+      (context) => {
+        if (stage === 'summary') {
+          stage = 'retry';
+          return fauxAssistantMessage('The independent check is complete. Review its evidence.');
+        }
+        if (stage === 'retry') {
+          retained = currentState(context).delegatedTasks;
+          return fauxAssistantMessage('Checked.');
+        }
+        if (JSON.stringify(context.messages).includes('Another agent delegated a task'))
+          return fauxAssistantMessage('Check complete.');
+        if (!getCurrentTools(context.messages).some((entry) => entry.name === 'spawn_subagents'))
+          return tool('load_tools', { names: ['spawn_subagents', 'await_tasks'] });
+        const latest = context.messages.findLast(
+          (m) =>
+            m.role === 'toolResult' &&
+            (m.toolName === 'spawn_subagents' || m.toolName === 'await_tasks'),
+        );
+        if (!latest)
+          return tool('spawn_subagents', {
+            ...(mode === 'wait' ? { mode } : {}),
+            tasks: [{ brief: 'Inspect the table.' }],
+          });
+        if (latest.role !== 'toolResult' || latest.content[0]?.type !== 'text')
+          throw new Error('Missing tool result');
+        const result = JSON.parse(latest.content[0].text);
+        if (!result.tasks) return tool('await_tasks', { taskIds: result.taskIds });
+        submitted = result.tasks;
+        stage = 'summary';
+        return {
+          ...fauxAssistantMessage(''),
+          stopReason: 'error',
+          errorMessage: JSON.stringify({
+            code: 'CONTEXT_OVERFLOW',
+            status: 400,
+            retryAfterMs: null,
+            requestId: null,
+          }),
+        };
+      },
+      'Reference context. '.repeat(900),
+    );
+    const final = await waitForProjection(transport, runId, (p) =>
+      ['succeeded', 'failed', 'cancelled'].includes(p.status),
+    );
+    expect(final.status).toBe('succeeded');
+    expect(Object.values(final.compactions ?? {}).map((c) => c.phase)).toEqual(['completed']);
+    expect(submitted).toEqual([
+      { taskId: expect.any(String), status: 'completed', artifactVersionIds: [expect.any(String)] },
+    ]);
+    expect(retained).toEqual(submitted);
   },
 );
 

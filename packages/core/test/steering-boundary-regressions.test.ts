@@ -268,12 +268,24 @@ it('collects only the outstanding result without entering a wait for finished ta
   await wait(attempt.modelCallId);
   await expect(wait(attempt.modelCallId)).rejects.toThrow();
   const { reply, state } = await replyWithState(parent, 'Both received');
-  expect(JSON.parse(state).delegatedTasks).toEqual([
-    {
-      taskId: second.taskId,
+  expect(JSON.parse(state).delegatedTasks).toEqual(
+    [first, second].map(({ taskId }) => ({
+      taskId,
       status: 'completed',
-      artifactVersionIds: s.projection().tasks[second.taskId]?.submittedArtifactVersionIds,
-    },
+      artifactVersionIds: s.projection().tasks[taskId]?.submittedArtifactVersionIds,
+    })),
+  );
+  expect(
+    s.store
+      .readEvents(s.runId, 0)
+      .flatMap((event) =>
+        event.type === 'tool.requested' && event.payload.name === 'await_tasks'
+          ? [{ actor: event.actor.kind, taskIds: event.payload.validatedArgs.taskIds }]
+          : [],
+      ),
+  ).toEqual([
+    { actor: 'agent', taskIds: [first.taskId] },
+    { actor: 'runtime', taskIds: [second.taskId] },
   ]);
   expect(state).not.toContain('Private investigation body');
   required(s.exits.get(parentId))(reply);
