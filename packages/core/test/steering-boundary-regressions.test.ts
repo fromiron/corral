@@ -269,6 +269,43 @@ it('collects only the outstanding result without entering a wait for finished ta
   ).toEqual([]);
 });
 
+it('keeps both stopped investigations in the parent context across separate wakes', async () => {
+  const s = controlled(investigationRequest());
+  await drain();
+  const parentId = required(s.projection().executionOrder[0]);
+  const parent = required(s.hosts.get(parentId));
+  const stopped = [];
+  for (const brief of ['First', 'Second']) {
+    await parent.invokeTool({ name: 'spawn_subagents', args: { tasks: [{ brief }] } });
+    await drain();
+    const child = required(
+      s.projection().executions[required(s.projection().executionOrder.at(-1))],
+    );
+    const { executionId, taskId, attemptNo } = child;
+    stopped.push({ executionId, taskId, attemptNo });
+    const candidate = await completeRequest(parent);
+    const waiting = required(parent.awaitDelegations)(candidate.modelCallId);
+    await drain();
+    required(s.exits.get(executionId))({
+      outcome: 'failed',
+      interruption: { kind: 'adapter_worker_lost' },
+    });
+    await waiting;
+  }
+  const state = JSON.parse(required(parent.protectedContext?.()).text);
+  expect(state.delegatedTasks).toEqual(
+    stopped.map(({ taskId }) => ({
+      taskId,
+      status: 'failed',
+      artifactVersionIds: [],
+    })),
+  );
+  expect(state.background_stopped.children).toEqual(stopped);
+  required(s.exits.get(parentId))(await finishReply(parent, 'Neither check finished.'));
+  await drain();
+  expect(s.projection().status).toBe('succeeded');
+});
+
 it('a confirmed cancelled child stays terminal across pause and resume', async () => {
   const s = controlled(investigationRequest());
   await drain();
