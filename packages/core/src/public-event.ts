@@ -121,16 +121,19 @@ function clean(schema: Field, value: unknown): unknown {
 }
 export function shareableVisuals(block: VisualCompareBlock): VisualCompareBlock {
   const pairs = block.private ? [] : block.pairs.filter((pair) => !pair.private);
+  const sharedPairs = pairs.some((pair) => pair.screen)
+    ? pairs.map(({ screen, ...pair }) => pair)
+    : pairs;
   const statuses = block.private ? [] : block.scenarioStatuses?.filter((item) => !item.private);
   if (
     !block.private &&
     pairs.length === block.pairs.length &&
     statuses?.length === block.scenarioStatuses?.length
   )
-    return block;
+    return sharedPairs === pairs ? block : { ...block, pairs: sharedPairs };
   return {
     kind: 'visual_compare',
-    pairs,
+    pairs: sharedPairs,
     ...(statuses?.length ? { scenarioStatuses: statuses } : {}),
     provenance: statuses?.find((item) => item.provenance.kind !== 'observed')?.provenance ??
       pairs[0]?.provenance ??
@@ -140,9 +143,14 @@ export function shareableVisuals(block: VisualCompareBlock): VisualCompareBlock 
 export function publicProof(view: ProofBriefView) {
   const schema = z.toJSONSchema(PublicProofBriefView, { io: 'input' }) as Field;
   const visualCompare = shareableVisuals(view.visualCompare);
+  const removedPrivate =
+    view.visualCompare.private ||
+    visualCompare.pairs.length !== view.visualCompare.pairs.length ||
+    (visualCompare.scenarioStatuses?.length ?? 0) !==
+      (view.visualCompare.scenarioStatuses?.length ?? 0);
   const owner = view.overallProvenance;
   const overallProvenance =
-    visualCompare !== view.visualCompare &&
+    removedPrivate &&
     (((owner.kind === 'observed' || owner.kind === 'stale') && owner.sourceKind === 'capture') ||
       (owner.kind === 'unavailable' && owner.reason.startsWith('auth_')))
       ? visualCompare.provenance

@@ -86,7 +86,7 @@ PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에
 node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storage_min" "$storage_max"
 ```
 
-`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. v6의 [지원 범위](../../packages/storage-sqlite/src/schema-version.ts)는 양 끝을 포함해 1~6이다. v1, v2, v3, v4, v5에서 v6로 올리는 경로를 모두 검증했으면 `1 6`, 이미 v6인 작업 공간에만 배포하려면 `6 6`를 쓴다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 범위를 벗어난 값, 정수가 아닌 값, 최솟값이 최댓값보다 큰 범위를 거부한다. `corralSchemaVersions`의 통신 형식은 `0.1`로 유지한다.
+`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. v7의 [지원 범위](../../packages/storage-sqlite/src/schema-version.ts)는 양 끝을 포함해 1~7이다. v1, v2, v3, v4, v5, v6에서 v7로 올리는 경로를 모두 검증했으면 `1 7`, 이미 v7인 작업 공간에만 배포하려면 `7 7`을 쓴다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 범위를 벗어난 값, 정수가 아닌 값, 최솟값이 최댓값보다 큰 범위를 거부한다. `corralSchemaVersions`의 통신 형식은 `0.1`로 유지한다.
 
 마지막 인자로 시간대가 포함된 ISO 8601 시각을 추가할 수 있다. 생성기는 SHA-512와 파일 크기를 계산해 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`과 `update-channel.json`을 같은 디렉터리에 쓴다. 다른 채널을 선택하면 `latest` 자리에 채널명이 들어간다. 세 다운로드 파일을 먼저 올리고 YML을 게시한다. 채널 기록은 패키징 설정과 대조한다.
 

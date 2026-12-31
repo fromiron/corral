@@ -3,6 +3,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { DesktopProofCapture } from '@corral/server';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import {
+  runScreen,
+  ScreenSession,
+  sameScreenPath,
+} from '../../server/src/proof-brief/browser-screen.ts';
+import {
   bounded,
   ProofRequests,
   settleProofFrame,
@@ -12,6 +17,7 @@ type Capture = Parameters<DesktopProofCapture['capture']>[0];
 type Result = Awaited<ReturnType<DesktopProofCapture['capture']>>;
 type Preflight = Awaited<ReturnType<DesktopProofCapture['preflight']>>;
 type Variant = Capture['variants'][number];
+type Screen = NonNullable<Capture['screens']>[number];
 type Image = Result['images'][number] & { blockedExternalRequests: number };
 type Frame = Omit<Image, 'blockedExternalRequests'>;
 type Request =
@@ -67,15 +73,18 @@ function restrictSession(
   origin: string,
   requestId: string,
   requests?: ProofRequests<number>,
+  screen?: ScreenSession,
 ) {
   const counts = { blockedExternalRequests: 0 };
   ephemeral.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   ephemeral.setPermissionCheckHandler(() => false);
   ephemeral.on('will-download', (event) => event.preventDefault());
-  ephemeral.webRequest.onBeforeRequest(({ url, resourceType }, callback) => {
+  ephemeral.webRequest.onBeforeRequest(({ url, resourceType, method }, callback) => {
     const policy = proofRequestPolicy(origin, url, resourceType);
     if (policy === 'block-external') counts.blockedExternalRequests++;
-    callback({ cancel: policy !== 'allow' });
+    if (screen && policy !== 'allow' && resourceType === 'mainFrame')
+      screen.navigationFailed = true;
+    callback({ cancel: !!screen?.blockWrite(method) || policy !== 'allow' });
   });
   if (requests) {
     const finish = ({ id }: { id: number }) => requests.finish(id);
@@ -94,8 +103,12 @@ function restrictSession(
     });
   }
   ephemeral.webRequest.onBeforeSendHeaders(
-    ({ id, url, resourceType, requestHeaders }, callback) => {
-      if (!proofRequestAllowed(origin, url, resourceType) || !proofHeadersAllowed(requestHeaders))
+    ({ id, url, resourceType, requestHeaders, method }, callback) => {
+      if (
+        screen?.blockWrite(method) ||
+        !proofRequestAllowed(origin, url, resourceType) ||
+        !proofHeadersAllowed(requestHeaders)
+      )
         return callback({ cancel: true });
       if (url !== 'about:blank') {
         for (const name of Object.keys(requestHeaders))
@@ -141,18 +154,19 @@ async function teardown(ephemeral: Session, window?: BrowserWindow) {
 async function openCapture(
   requestId: string,
   signal: AbortSignal,
-  run?: { capture: Capture; variant: Variant },
+  run?: { capture: Capture; variant: Variant; screen?: Screen },
 ) {
-  const { session, BrowserWindow } = await import('electron');
+  const { session: electronSession, BrowserWindow } = await import('electron');
   signal.throwIfAborted();
-  const ephemeral = session.fromPartition(`proof-capture-${randomUUID()}`);
+  const ephemeral = electronSession.fromPartition(`proof-capture-${randomUUID()}`);
   if (ephemeral.isPersistent() !== false || ephemeral.getStoragePath() !== null)
     throw new Error('Persistent capture session');
   let window: BrowserWindow | undefined;
   try {
     const origin = run?.capture.allowedOrigin ?? '';
     const requests = run?.capture.stabilize ? new ProofRequests<number>() : undefined;
-    const counts = restrictSession(ephemeral, origin, requestId, requests);
+    const session = run?.screen && new ScreenSession();
+    const counts = restrictSession(ephemeral, origin, requestId, requests, session);
     if (run)
       await bounded(
         ephemeral.setProxy({ proxyRules: run.capture.proxyUrl, proxyBypassRules: '<-loopback>' }),
@@ -178,13 +192,32 @@ async function openCapture(
     });
     const wc = window.webContents;
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
-    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
-    wc.on('will-frame-navigate', (event) => {
-      if (!proofRequestAllowed(origin, event.url, 'subFrame')) event.preventDefault();
+    wc.setWindowOpenHandler(({ url }) => {
+      if (session && !proofRequestAllowed(origin, url, 'mainFrame'))
+        session.navigationFailed = true;
+      return { action: 'deny' };
     });
-    wc.on('will-redirect', (event) => {
-      if (!proofRequestAllowed(origin, event.url, 'mainFrame')) event.preventDefault();
-    });
+    const preventExternal = (
+      event: Electron.Event<Electron.WebContentsWillFrameNavigateEventParams>,
+    ) => {
+      if (proofRequestAllowed(origin, event.url, 'subFrame')) return;
+      if (session && event.isMainFrame) session.navigationFailed = true;
+      event.preventDefault();
+    };
+    wc.on('will-frame-navigate', preventExternal);
+    wc.on('will-redirect', preventExternal);
+    if (session) {
+      wc.on('did-navigate', (_event, url, status) => {
+        if (
+          url !== 'about:blank' &&
+          (status >= 400 || !proofRequestAllowed(origin, url, 'mainFrame'))
+        )
+          session.navigationFailed = true;
+      });
+      wc.on('did-fail-load', (_event, _code, _message, _url, mainFrame) => {
+        if (mainFrame) session.navigationFailed = true;
+      });
+    }
     await bounded(wc.loadURL('about:blank'), 5000, signal);
     wc.debugger.attach('1.3');
     await bounded(wc.debugger.sendCommand('Page.enable'), 5000, signal);
@@ -192,15 +225,33 @@ async function openCapture(
     await bounded(configure(wc, run.variant, run.capture.clock), 5000, signal);
     try {
       await bounded(preparePage(wc, run.capture, signal), run.capture.ready.timeoutMs, signal);
-      const frame = await snapshot(wc, run.capture, signal, requests);
+      const settle = () => snapshot(wc, run.capture, signal, requests);
+      if (session && run.screen) {
+        if (!sameScreenPath(wc.getURL(), run.capture.url))
+          return { ...emptyFrame, observation: session.observation('navigation'), ...counts };
+        const { frame, observation } = await runScreen(
+          session,
+          run.screen,
+          (method, params) => wc.debugger.sendCommand(method, params),
+          settle,
+          run.capture.ready.timeoutMs,
+          signal,
+        );
+        return { ...(frame ?? emptyFrame), observation, ...counts };
+      }
+      const frame = await settle();
       return { ...frame, ...counts };
     } catch {
+      if (session && !signal.aborted)
+        return { ...emptyFrame, observation: session.observation('ready'), ...counts };
       throw new ReadinessFailure();
     }
   } finally {
     await teardown(ephemeral, window);
   }
 }
+
+const emptyFrame: Frame = { pngBase64: '', width: 0, height: 0, stability: 'unstable' };
 
 function installPageDefaults(time: number | null) {
   if (navigator.serviceWorker)
@@ -407,11 +458,24 @@ async function execute(
     platform !== 'linux' ||
     !proofCaptureTargetAllowed(capture) ||
     !capture.variants.length ||
-    capture.variants.length > 8
+    capture.variants.length > 8 ||
+    (capture.screens &&
+      (capture.allowedOrigin !== 'http://proof.localhost' ||
+        !capture.stabilize ||
+        capture.component ||
+        !capture.screens.length ||
+        capture.screens.length > 3 ||
+        capture.screens.some(
+          (screen) => !screen.route.startsWith('/') || (screen.actions?.length ?? 0) > 5,
+        )))
   )
     throw new Error('Invalid capture');
   const images: Image[] = [];
-  for (const variant of capture.variants) {
+  const variants = (capture.screens ?? [undefined]).flatMap((screen) =>
+    capture.variants.map((variant) => ({ screen, variant })),
+  );
+  for (const [index, { screen, variant }] of variants.entries()) {
+    if (capture.variantIndices && !capture.variantIndices.includes(index)) continue;
     const { width, height } = variant.viewport;
     if (
       !Number.isInteger(width) ||
@@ -422,10 +486,12 @@ async function execute(
       height > 2160
     )
       throw new Error('Invalid viewport');
-    const options = images.some((frame) => frame.stability === 'unstable')
-      ? { ...capture, shortWait: true }
-      : capture;
-    const image = await openCapture(requestId, signal, { capture: options, variant });
+    const options = screen
+      ? { ...capture, url: capture.allowedOrigin + screen.route }
+      : images.some((frame) => frame.stability === 'unstable')
+        ? { ...capture, shortWait: true }
+        : capture;
+    const image = await openCapture(requestId, signal, { capture: options, variant, screen });
     signal.throwIfAborted();
     if (!image) throw new ReadinessFailure();
     images.push(image);

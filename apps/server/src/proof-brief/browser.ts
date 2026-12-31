@@ -8,6 +8,8 @@ import {
   PROOF_ORIGIN,
   type ProjectToolConfig,
   type Scheduler,
+  type ScreenProposal,
+  ShowScreensArgs,
   type VisualScenarioConfig,
 } from '@corral/contracts';
 import type { BrowserServer, Page, Request } from 'playwright';
@@ -23,6 +25,7 @@ import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
 import { matchesLogin } from './auth-state.ts';
+import { runScreen, ScreenSession, sameScreenPath } from './browser-screen.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
 import { ProofRequests, settleProofFrame } from './stability.ts';
@@ -62,18 +65,45 @@ export type BrowserIdentity = {
   version: string;
 };
 export type Stability = 'stable' | 'unstable';
+const screenFailures = [
+  'missing',
+  'ambiguous',
+  'unsafe',
+  'action',
+  'ready',
+  'navigation',
+  'unstable',
+] as const;
+export type ScreenObservation = {
+  blockedWriteRequests?: number;
+  failure?: (typeof screenFailures)[number];
+};
 export function browserKind(path: string): BrowserIdentity['kind'] {
   if (/msedge|microsoft[ -]edge/i.test(path)) return 'edge';
   if (/chromium(?:_headless_shell)?-\d+[/\\]/i.test(path)) return 'playwright-chromium';
   return /chromium/i.test(path) ? 'chromium' : 'chrome';
 }
 export type AutomaticBrowser = {
+  screens?: ScreenProposal[];
+  variantIndices?: number[];
+  previous?: boolean;
+  observations?: ScreenObservation[];
   longWait?: boolean;
   shortWait?: boolean;
   clock: SessionClock;
   stability: Stability[];
   launched: (identity: BrowserIdentity) => void;
 };
+
+function mainNavigation(request: Request) {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return !request.frame().parentFrame();
+  } catch {
+    return true;
+  }
+}
+
 function trackRequests(page: Page, origin: string) {
   const requests = new ProofRequests<Request>();
   page.on('request', (request) => {
@@ -96,7 +126,7 @@ async function stabilized(
   requests: ProofRequests<Request>,
   signal?: AbortSignal,
 ) {
-  const { image, stability } = await settleProofFrame(
+  return settleProofFrame(
     async () => {
       const image = await screenshot(page, scenario, 'allow');
       const { width, height, data } = PNG.sync.read(image);
@@ -105,12 +135,11 @@ async function stabilized(
     requests,
     {
       longWait: automatic.longWait,
-      shortWait: automatic.shortWait || automatic.stability.includes('unstable'),
+      shortWait:
+        automatic.shortWait || (!automatic.screens && automatic.stability.includes('unstable')),
     },
     signal,
   );
-  automatic.stability.push(stability);
-  return image;
 }
 
 type DesktopBrowser = { desktop: DesktopProofCapture; identity: BrowserIdentity };
@@ -179,6 +208,9 @@ async function captureDesktop(
         allowedOrigin: origin,
         variants,
         ready: scenario.readiness,
+        ...(automatic?.screens
+          ? { screens: automatic.screens, variantIndices: automatic.variantIndices }
+          : {}),
         ...(scenario.component ? { component: scenario.component } : {}),
         ...(automatic ? { clock: automatic.clock, stabilize: true } : {}),
         ...(automatic?.longWait ? { longWait: true } : {}),
@@ -201,7 +233,11 @@ async function captureDesktop(
     result.browserVersion !== backend.identity.version
   )
     throw new CaptureFailure('browser_unavailable');
-  if (!Array.isArray(result.images) || result.images.length !== variants.length)
+  if (
+    !Array.isArray(result.images) ||
+    result.images.length !==
+      (automatic?.variantIndices?.length ?? variants.length * (automatic?.screens?.length ?? 1))
+  )
     throw new CaptureFailure('fixture_mismatch');
   automatic?.launched(backend.identity);
   return result.images.map((image) => {
@@ -209,6 +245,20 @@ async function captureDesktop(
       throw new CaptureFailure('fixture_mismatch');
     const blocked = image.blockedExternalRequests ?? 0;
     if (!Number.isSafeInteger(blocked) || blocked < 0) throw new CaptureFailure('fixture_mismatch');
+    if (automatic?.screens) {
+      const observation = image.observation;
+      const writes = observation?.blockedWriteRequests ?? 0;
+      if (
+        !observation ||
+        typeof observation !== 'object' ||
+        Array.isArray(observation) ||
+        !Number.isSafeInteger(writes) ||
+        writes < 0 ||
+        (observation.failure !== undefined && !screenFailures.includes(observation.failure))
+      )
+        throw new CaptureFailure('fixture_mismatch');
+      automatic.observations?.push(observation);
+    }
     blockedExternalRequests.push(blocked);
     automatic?.stability.push(image.stability);
     return Buffer.from(image.pngBase64, 'base64');
@@ -237,6 +287,11 @@ export function browserCapture(
   }) => {
     if ((automatic || typeof backend !== 'string') && authState)
       throw new CaptureFailure('auth_unavailable');
+    if (
+      automatic?.screens &&
+      (scenario.component || !ShowScreensArgs.safeParse({ screens: automatic.screens }).success)
+    )
+      throw new CaptureFailure('fixture_mismatch');
     const env = commandEnvironment(home);
     let child: ReturnType<typeof spawnOwnedProcess> | undefined;
     let failed = false;
@@ -284,6 +339,7 @@ export function browserCapture(
     const attest = (_: string, listener: number, peer: number) =>
       child ? attestProcessConnection(child, listener, peer) : Promise.resolve(false);
     let revoked = false;
+    let activeScreen: ScreenSession | undefined;
     const beforeWrite = () => {
       if (signal?.aborted) throw new CaptureFailure('not_run');
       if (authState)
@@ -299,6 +355,7 @@ export function browserCapture(
         const url = assertOwnedBrowserOrigin(request.url ?? '', { origin });
         if (request.headers['x-corral-preview'] !== secret || request.headers.host !== url.host)
           throw new Error();
+        if (activeScreen?.blockWrite(request.method ?? '')) throw new Error();
         if (readStatic) {
           beforeWrite();
           const raw = request.url ?? '';
@@ -414,96 +471,146 @@ export function browserCapture(
       });
       automatic?.launched({ kind: browserKind(backend), version: client.version() });
       const screenshots: Buffer[] = [];
-      for (const viewport of scenario.viewports)
-        for (const theme of scenario.themes) {
-          if (signal?.aborted) throw new CaptureFailure('not_run');
-          beforeWrite();
-          const context = await client.newContext({
-            viewport: { width: viewport.width, height: viewport.height },
-            colorScheme: theme,
-            deviceScaleFactor: 1,
-            ...(automatic
-              ? { locale: automatic.clock.locale, timezoneId: automatic.clock.timezone }
-              : {}),
-            ...(authState ? { storageState: structuredClone(authState.storageState) } : {}),
-            serviceWorkers: 'block',
-            acceptDownloads: false,
-            extraHTTPHeaders: { 'x-corral-preview': secret },
+      const variants = (automatic?.screens ?? [undefined]).flatMap((screen) =>
+        scenario.viewports.flatMap((viewport) =>
+          scenario.themes.map((theme) => ({ screen, viewport, theme })),
+        ),
+      );
+      for (const [index, { screen, viewport, theme }] of variants.entries()) {
+        if (automatic?.variantIndices && !automatic.variantIndices.includes(index)) continue;
+        if (signal?.aborted) throw new CaptureFailure('not_run');
+        beforeWrite();
+        const context = await client.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          colorScheme: theme,
+          deviceScaleFactor: 1,
+          ...(automatic
+            ? { locale: automatic.clock.locale, timezoneId: automatic.clock.timezone }
+            : {}),
+          ...(authState ? { storageState: structuredClone(authState.storageState) } : {}),
+          serviceWorkers: 'block',
+          acceptDownloads: false,
+          extraHTTPHeaders: { 'x-corral-preview': secret },
+        });
+        const session = screen && new ScreenSession();
+        activeScreen = session;
+        let blocked = 0;
+        let failure: ScreenObservation['failure'] = 'navigation';
+        try {
+          await context.route('**/*', async (route) => {
+            const pending = route.request();
+            const url = pending.url();
+            const write = session?.blockWrite(pending.method());
+            try {
+              assertOwnedBrowserOrigin(url, { origin });
+            } catch {
+              const request = URL.parse(url);
+              if (
+                request &&
+                ['http:', 'https:'].includes(request.protocol) &&
+                request.origin !== origin
+              )
+                blocked++;
+              if (session && mainNavigation(pending)) session.navigationFailed = true;
+              await route.abort('blockedbyclient').catch(() => {});
+              return;
+            }
+            if (write) return route.abort('blockedbyclient').catch(() => {});
+            await route.continue().catch(() => {});
           });
-          try {
-            let blocked = 0;
-            await context.route('**/*', async (route) => {
-              const url = route.request().url();
-              try {
-                assertOwnedBrowserOrigin(url, { origin });
-              } catch {
-                const request = URL.parse(url);
-                if (
-                  request &&
-                  ['http:', 'https:'].includes(request.protocol) &&
-                  request.origin !== origin
-                )
-                  blocked++;
-                await route.abort('blockedbyclient').catch(() => {});
-                return;
-              }
-              await route.continue().catch(() => {});
+          await context.routeWebSocket('**/*', (socket) => socket.close());
+          let refused = false;
+          if (authState)
+            context.on('response', (response) => {
+              const code = response.status();
+              if (code === 401 || code === 403 || (code >= 300 && code < 400 && code !== 304))
+                refused = true;
             });
-            await context.routeWebSocket('**/*', (socket) => socket.close());
-            let refused = false;
-            if (authState)
-              context.on('response', (response) => {
-                const code = response.status();
-                if (code === 401 || code === 403 || (code >= 300 && code < 400 && code !== 304))
-                  refused = true;
-              });
-            if (automatic) await context.clock.setFixedTime(new Date(automatic.clock.fixedTime));
-            const page = await context.newPage();
-            const requests = automatic && trackRequests(page, origin);
-            page.on('popup', (popup) => void popup.close().catch(() => {}));
-            page.on('download', (download) => void download.cancel().catch(() => {}));
-            const target = new URL(origin + scenario.route).href;
-            const authenticated = async () => {
-              if (!authState) return;
-              beforeWrite();
-              if (refused || page.url() !== target) throw new CaptureFailure('auth_failed');
-              await page
-                .getByText(authState.signedInText, { exact: true })
-                .first()
-                .waitFor({ state: 'visible', timeout: scenario.readiness.timeoutMs });
-              const actual = await context.storageState({ indexedDB: true });
-              if (refused || page.url() !== target || !matchesLogin(authState, actual))
-                throw new CaptureFailure('auth_failed');
-            };
-            const response = await page.goto(target, {
-              timeout: scenario.readiness.timeoutMs,
-              waitUntil: automatic?.longWait ? 'load' : 'domcontentloaded',
+          if (automatic) await context.clock.setFixedTime(new Date(automatic.clock.fixedTime));
+          const page = await context.newPage();
+          const requests = automatic && trackRequests(page, origin);
+          page.on('popup', (popup) => void popup.close().catch(() => {}));
+          page.on('download', (download) => void download.cancel().catch(() => {}));
+          if (session) {
+            page.on('response', (response) => {
+              if (response.status() >= 400 && mainNavigation(response.request()))
+                session.navigationFailed = true;
             });
-            if (!response?.ok() || new URL(page.url()).origin !== origin) throw new Error();
-            const ready = scenario.readiness;
-            const locator =
-              ready.kind === 'text'
-                ? page.getByText(ready.value, { exact: true })
-                : page.locator(ready.value);
-            await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
-            await authenticated();
-            screenshots.push(
-              automatic && requests
-                ? await stabilized(page, scenario, automatic, requests, signal)
-                : await screenshot(page, scenario),
-            );
-            await authenticated();
-            blockedExternalRequests.push(blocked);
-          } catch (error) {
-            if (revoked) throw new CaptureFailure('auth_unavailable');
-            if (error instanceof CaptureFailure) throw error;
-            throw new CaptureFailure(
-              signal?.aborted ? 'not_run' : authState ? 'auth_failed' : 'readiness_failed',
-            );
-          } finally {
-            await context.close();
+            page.on('framenavigated', (frame) => {
+              if (frame === page.mainFrame() && URL.parse(frame.url())?.origin !== origin)
+                session.navigationFailed = true;
+            });
+            page.on('requestfailed', (request) => {
+              if (mainNavigation(request)) session.navigationFailed = true;
+            });
           }
+          const target = new URL(origin + (screen?.route ?? scenario.route)).href;
+          const authenticated = async () => {
+            if (!authState) return;
+            beforeWrite();
+            if (refused || page.url() !== target) throw new CaptureFailure('auth_failed');
+            await page
+              .getByText(authState.signedInText, { exact: true })
+              .first()
+              .waitFor({ state: 'visible', timeout: scenario.readiness.timeoutMs });
+            const actual = await context.storageState({ indexedDB: true });
+            if (refused || page.url() !== target || !matchesLogin(authState, actual))
+              throw new CaptureFailure('auth_failed');
+          };
+          const response = await page.goto(target, {
+            timeout: scenario.readiness.timeoutMs,
+            waitUntil: automatic?.longWait ? 'load' : 'domcontentloaded',
+          });
+          if (!response?.ok() || new URL(page.url()).origin !== origin) throw new Error();
+          if (screen && !sameScreenPath(page.url(), target)) throw new Error();
+          failure = 'ready';
+          const ready = scenario.readiness;
+          const locator =
+            ready.kind === 'text'
+              ? page.getByText(ready.value, { exact: true })
+              : page.locator(ready.value);
+          await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
+          await authenticated();
+          if (automatic && requests) {
+            const settle = () => stabilized(page, scenario, automatic, requests, signal);
+            if (screen && session) {
+              const cdp = await context.newCDPSession(page);
+              const { frame, observation } = await runScreen(
+                session,
+                screen,
+                cdp.send.bind(cdp),
+                settle,
+                ready.timeoutMs,
+                signal,
+              );
+              automatic.observations?.push(observation);
+              automatic.stability.push(frame?.stability ?? 'unstable');
+              screenshots.push(frame?.image ?? Buffer.alloc(0));
+            } else {
+              const frame = await settle();
+              automatic.stability.push(frame.stability);
+              screenshots.push(frame.image);
+            }
+          } else screenshots.push(await screenshot(page, scenario));
+          await authenticated();
+          blockedExternalRequests.push(blocked);
+        } catch (error) {
+          if (revoked) throw new CaptureFailure('auth_unavailable');
+          if (error instanceof CaptureFailure) throw error;
+          if (session && automatic && !signal?.aborted) {
+            blockedExternalRequests.push(blocked);
+            automatic.observations?.push(session.observation(failure));
+            automatic.stability.push('unstable');
+            screenshots.push(Buffer.alloc(0));
+            continue;
+          }
+          throw new CaptureFailure(
+            signal?.aborted ? 'not_run' : authState ? 'auth_failed' : 'readiness_failed',
+          );
+        } finally {
+          await context.close();
         }
+      }
       return screenshots;
     } catch (error) {
       if (signal?.aborted && typeof backend === 'string') throw new CaptureFailure('not_run');

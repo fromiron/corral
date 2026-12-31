@@ -9,8 +9,10 @@ import {
   EditTextResult,
   HarnessCommand,
   type HarnessReport,
+  isReportTool,
   MCP_SEARCH_SOURCE,
   type ModelRequestRecord,
+  reportToolOffers,
   type ToolDescriptor,
   usesOnDemandTools,
 } from '@corral/contracts';
@@ -366,7 +368,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         (name === 'load_tools' && deferred.length > 0) ||
         (name === 'tool_search' && deferredMcp.size > 0) ||
         start.harness.allowedTools.includes(name) ||
-        (name === 'report_claims' && start.tools.includes(name));
+        (isReportTool(name) && start.tools.includes(name));
       let purpose: ModelRequestRecord['purpose'] = 'turn';
       let nativeDepth = 0;
       const skillBodies = new Map(
@@ -622,11 +624,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                         protectedSections.find((section) => section.name === 'corral_state')?.text,
                       ),
                     }),
-                ...(getCurrentTools(requestContext.messages).some(
-                  (tool) => tool.name === 'report_claims',
-                )
-                  ? { claimReportOffered: true }
-                  : {}),
+                ...reportToolOffers(getCurrentTools(requestContext.messages)),
                 ...record,
               });
             };

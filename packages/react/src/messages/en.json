@@ -6914,6 +6914,7 @@
       "extension": "Extension",
       "meeting_judge": "Meeting speaker selection",
       "meeting_notes_judge": "Live notes decision",
+      "screen_retry": "Screen re-selection",
       "chooser": "Routing",
       "draft": "Draft",
       "image": "Image"

@@ -6,9 +6,23 @@ import {
 } from './definition.ts';
 import type { AgentStartInput } from './ports.ts';
 
-type BrokerTool =
-  WorkTool | CollaborationTool | 'report_claims' | 'read_hashline' | 'edit_hashline';
+type ReportTool = 'report_claims' | 'show_screens';
+type BrokerTool = WorkTool | CollaborationTool | ReportTool | 'read_hashline' | 'edit_hashline';
 type PiTool = BrokerTool | 'read' | 'write' | 'edit' | 'run_check' | 'lsp_query';
+
+export const isReportTool = (name: string): name is ReportTool =>
+  name === 'report_claims' || name === 'show_screens';
+
+export function reportToolOffers(tools: readonly { name: string }[]) {
+  return {
+    ...(tools.some(({ name }) => name === 'report_claims')
+      ? { claimReportOffered: true as const }
+      : {}),
+    ...(tools.some(({ name }) => name === 'show_screens')
+      ? { screenReportOffered: true as const }
+      : {}),
+  };
+}
 
 export const WEB_RESEARCH_TOOLS = ['search', 'read_document'] as const;
 export const isWebTool = (name: string) => name === 'search' || name === 'read_document';
@@ -74,7 +88,10 @@ function agentTools(input: AgentStartInput): BrokerTool[] {
     tools.push('read_hashline');
     if (agent.allowedWorkTools.includes('write_file') && writable) tools.push('edit_hashline');
   }
-  if (assignment.kind !== 'advisor') tools.push('report_claims');
+  if (assignment.kind !== 'advisor') {
+    tools.push('report_claims');
+    if (input.screenProposals) tools.push('show_screens');
+  }
   if (
     !input.meeting &&
     (input.purpose === 'main' || input.purpose === 'inspect') &&
@@ -98,7 +115,7 @@ export function piExecutionTools(input: AgentStartInput): PiTool[] {
   const offered = agentTools(input);
   if (!harness || input.meeting) return offered;
   const may = (name: string) => harness.allowedTools.includes(name);
-  const tools: PiTool[] = offered.filter((name) => name === 'report_claims' || may(name));
+  const tools: PiTool[] = offered.filter((name) => isReportTool(name) || may(name));
   const reads = agent.allowedWorkTools.includes('read_file');
   if (may('read') && (reads || harness.resources.some((resource) => resource.kind === 'skill')))
     tools.push('read');
@@ -140,6 +157,12 @@ export function deferredPiTools(start: PiExecution & { tools: readonly string[] 
     start.tools.includes(name),
   );
   return start.tools
-    .filter((name) => name !== primary && name !== 'update_plan' && name !== 'ask_advisor')
+    .filter(
+      (name) =>
+        name !== primary &&
+        name !== 'show_screens' &&
+        name !== 'update_plan' &&
+        name !== 'ask_advisor',
+    )
     .sort();
 }

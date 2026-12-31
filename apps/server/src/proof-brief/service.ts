@@ -72,6 +72,7 @@ import {
 import { briefReportDetails, proofReports } from './reports.ts';
 import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts';
 import { routeHistory } from './route-discovery.ts';
+import type { ScreenRetry } from './screen-retry.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
 import { previousVisualComparisons } from './visual-continuity.ts';
@@ -80,6 +81,7 @@ import { VisualSnapshots } from './visual-snapshots.ts';
 type Dependencies = {
   compareRun: (run: StoredRun, trees: ProofComparisonTrees) => Promise<RunComparison>;
   auth?: ProofAuth;
+  screenRetry?: ScreenRetry;
   desktopProofCapture?: DesktopProofCapture;
   privateDirectory?: string;
   db: Db;

@@ -18,7 +18,12 @@ import type {
   ExternalToolUpdate,
   PermissionMode,
 } from '@corral/contracts';
-import { isAcpModelOption, isAcpReasoningCategory, isAssistant } from '@corral/contracts';
+import {
+  isAcpModelOption,
+  isAcpReasoningCategory,
+  isAssistant,
+  reportToolOffers,
+} from '@corral/contracts';
 import {
   antigravityPermissionCommand,
   antigravityPermissionPolicy,
@@ -992,17 +997,20 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           active.guarded && !handoffDue ? input.meetingAcp?.previous?.brief : undefined;
         const handoff = handoffDue ? await options.handoff?.() : undefined;
         await host.beforeExternalPrompt?.(first);
-        const claimReportOffered =
-          canUseMcp && active.mcp?.tools.some(({ name }) => name === 'report_claims');
-        const permit = claimReportOffered
-          ? await host.prepareModelRequest(undefined, { claimReportOffered })
-          : await host.prepareModelRequest();
+        const reports = reportToolOffers(canUseMcp ? (active.mcp?.tools ?? []) : []);
+        const permit =
+          reports.claimReportOffered || reports.screenReportOffered
+            ? await host.prepareModelRequest(undefined, reports)
+            : await host.prepareModelRequest();
         const directives = permit.directives.length > 0 ? permit.directives : queued;
         const instruct =
           first && continuedBrief === undefined && lastInstruction !== input.agent.prompt;
         const text = [
           handoff ?? '',
           first ? requestText(input, instruct, continuedBrief) : '',
+          first && reports.screenReportOffered
+            ? 'After a visible UI edit, call Corral’s show_screens MCP tool once before your final reply. Propose local paths, changed files and the exact role and name actions needed to reveal the change. Use a readiness signal only when it is visible on both versions after the actions. Omit credentials. The host handles capture. Send a final reply separately.'
+            : '',
           ...directives.map(externalDirectiveText),
         ]
           .filter((part) => part.trim().length > 0)

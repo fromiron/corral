@@ -66,32 +66,46 @@ export function routeHistory(
   const published = db
     .prepare<
       [string, string, string | null, string | null],
-      { plan_json: string; head_id: string }
+      {
+        plan_json: string;
+        head_id: string;
+        proposal: string | null;
+        source: string | null;
+        recipe: string;
+      }
     >(`
- SELECT r.plan_json,v.head_id FROM proof_auto_runs r
+ SELECT r.plan_json,v.head_id, o.screen_json proposal, o.route_source source,c.recipe_json recipe FROM proof_auto_runs r
  JOIN session_worktrees w ON w.session_id=r.session_id AND w.removed_at IS NULL
    AND w.binding_id=r.binding_id AND w.copy_generation=r.copy_generation
- JOIN proof_visual_run_variants v ON v.run_id=r.run_id AND v.ordinal=0
-   AND v.scenario_id=json_extract(r.plan_json,'$.definition.scenario.scenarioId')
+ JOIN proof_visual_run_variants v ON v.run_id=r.run_id
    AND v.scenario_revision=json_extract(r.plan_json,'$.definition.scenario.revision')
+ LEFT JOIN proof_visual_run_route_sources o ON o.run_id=v.run_id AND o.scenario_id=v.scenario_id
  JOIN proof_visual_snapshots h ON h.id=v.head_id AND h.tree=r.run_end_tree
  JOIN proof_visual_conditions c ON c.id=h.condition_id AND c.session_id=r.session_id
    AND c.binding_id=r.binding_id AND c.copy_generation=r.copy_generation
-   AND json_extract(c.recipe_json,'$.route','$.readiness.kind','$.readiness.value','$.readiness.timeoutMs')
-     = json_extract(r.plan_json,'$.definition.scenario.route','$.definition.scenario.readiness.kind',
-        '$.definition.scenario.readiness.value','$.definition.scenario.readiness.timeoutMs')
+   AND ((o.screen_json IS NULL AND v.ordinal=0
+      AND v.scenario_id=json_extract(r.plan_json,'$.definition.scenario.scenarioId')
+      AND json_extract(c.recipe_json,'$.route','$.readiness.kind','$.readiness.value','$.readiness.timeoutMs')
+        = json_extract(r.plan_json,'$.definition.scenario.route','$.definition.scenario.readiness.kind',
+          '$.definition.scenario.readiness.value','$.definition.scenario.readiness.timeoutMs'))
+    OR (o.screen_json IS NOT NULL AND json_extract(c.recipe_json,'$.route')=json_extract(o.screen_json,'$.route')))
  WHERE r.project_id=? AND r.session_id=? AND r.state='completed'
    AND r.original_id=coalesce(?,r.original_id) AND r.copy_identity=coalesce(?,r.copy_identity)
- ORDER BY r.finished_at DESC,r.rowid DESC`)
+ ORDER BY r.finished_at DESC,r.rowid DESC,o.rowid,v.ordinal`)
     .iterate(projectId, sessionId, active?.original_id ?? null, active?.copy_identity ?? null);
   const recent: RecentScreen[] = [];
   const heads = new Set<string>();
-  for (const { plan_json, head_id } of published) {
+  for (const { plan_json, head_id, proposal, source: recordedSource, recipe } of published) {
     if (heads.has(head_id)) continue;
     const plan = JSON.parse(plan_json) as Plan;
-    const source = RouteDiscoverySourceSchema.safeParse(plan.routeSource);
+    const source = RouteDiscoverySourceSchema.safeParse(recordedSource ?? plan.routeSource);
     if (!source.success || source.data === 'home_fallback' || plan.needsRoutePrompt) continue;
-    const scenario = VisualScenarioConfig.safeParse(plan.definition.scenario);
+    const target = plan.definition.scenario;
+    const scenario = VisualScenarioConfig.safeParse(
+      proposal
+        ? { ...target, route: JSON.parse(proposal).route, readiness: JSON.parse(recipe).readiness }
+        : target,
+    );
     const { service } = plan.definition;
     if (!scenario.success || !service || !plan.recipe?.cwd) continue;
     const { route, readiness } = scenario.data;

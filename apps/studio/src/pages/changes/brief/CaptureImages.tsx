@@ -21,7 +21,7 @@ import {
 import { Maximize2, Minus, Plus } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
-import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import { screenSequence, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
@@ -70,6 +70,7 @@ function ImageFrame({
   label,
   children,
   curtain = false,
+  thumbnail = false,
 }: {
   shot: Shot;
   zoom: number;
@@ -78,8 +79,10 @@ function ImageFrame({
   label: string;
   children: ReactNode;
   curtain?: boolean;
+  thumbnail?: boolean;
 }) {
   const scale = zoom / 100;
+  const fitHeight = thumbnail ? 40 : 70;
   const restored = useRef<{ left: number; top: number } | null>(null);
   const position = useCallback(
     (frame: HTMLElement | null) => {
@@ -127,7 +130,7 @@ function ImageFrame({
       <div
         className="relative isolate mx-auto overflow-hidden transition-none *:transition-none"
         style={{
-          width: `min(${zoom}%, ${shot.width * scale}px, ${(70 * scale * shot.width) / shot.height}dvh)`,
+          width: `min(${zoom}%, ${shot.width * scale}px, ${(fitHeight * scale * shot.width) / shot.height}dvh)`,
           aspectRatio: `${shot.width} / ${shot.height}`,
         }}
       >
@@ -158,7 +161,11 @@ export function CaptureImages({
   const auto = useCaptureText();
   const moving = classifyVisualPair(pair) === 'uncertain';
   const format = useFormatter();
-  const aligned = pair.head.width === pair.base.width && pair.head.height === pair.base.height;
+  const { previousStateUnavailable } = pair;
+  const aligned =
+    !previousStateUnavailable &&
+    pair.head.width === pair.base.width &&
+    pair.head.height === pair.base.height;
   const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
   const [mode, setMode] = useState('side');
   const [zoom, setZoom] = useState(100);
@@ -188,13 +195,15 @@ export function CaptureImages({
   const clipped = zoom === 100 ? `${100 - split}%` : `calc(100% - ${divider})`;
   const tree = (side: (typeof SIDES)[number]) =>
     shortTree(side === 'base' ? pair.baseTree : pair.headTree);
+  const sideLabel = (side: (typeof SIDES)[number]) =>
+    side === 'base' && previousStateUnavailable ? `${t(side)} · ${auto('reached')}` : t(side);
   const image = (side: (typeof SIDES)[number], overlay?: 'curtain' | 'diff') => {
     const shot = pair[side];
     return (
       <img
         src={imageUrl(shot.captureId)}
         alt={t('alt', {
-          side: t(side),
+          side: sideLabel(side),
           sha: tree(side),
           width: shot.width,
           height: shot.height,
@@ -215,7 +224,7 @@ export function CaptureImages({
   };
   const label = (side: (typeof SIDES)[number]) => (
     <span>
-      {t(side)} · <span className="font-mono">{tree(side)}</span>
+      {sideLabel(side)} · <span className="font-mono">{tree(side)}</span>
     </span>
   );
   const fitted = (content: ReactNode, name: string, expanded: boolean) =>
@@ -235,16 +244,27 @@ export function CaptureImages({
     ) : (
       content
     );
-  const figure = (side: (typeof SIDES)[number], expanded: boolean) => (
-    <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
-      <figcaption className="text-caption text-muted-foreground wrap-anywhere">
-        {label(side)}
-      </figcaption>
-      <ImageFrame shot={pair[side]} {...frameProps(expanded)} label={t(side)}>
-        {fitted(image(side), t(side), expanded)}
-      </ImageFrame>
-    </figure>
-  );
+  const figure = (side: (typeof SIDES)[number], expanded: boolean) => {
+    const thumbnail = side === 'base' && previousStateUnavailable && mode === 'side';
+    return (
+      <figure
+        key={side}
+        className={cn('m-0 flex min-w-0 flex-col gap-1', thumbnail && '@max-[36rem]/block:w-2/3')}
+      >
+        <figcaption className="text-caption text-muted-foreground wrap-anywhere">
+          {label(side)}
+        </figcaption>
+        <ImageFrame
+          shot={pair[side]}
+          {...frameProps(expanded)}
+          label={sideLabel(side)}
+          thumbnail={thumbnail}
+        >
+          {fitted(image(side), sideLabel(side), expanded)}
+        </ImageFrame>
+      </figure>
+    );
+  };
   const changed = aligned ? pair.pixelDiffRatio : undefined;
   const size = (shot: Pick<Shot, 'width' | 'height'>) =>
     `${format.number(shot.width)}×${format.number(shot.height)}`;
@@ -260,12 +280,26 @@ export function CaptureImages({
   };
   const render = (expanded: boolean): ReactNode => (
     <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
+      {pair.screen ? (
+        <p className="m-0 text-caption whitespace-pre-wrap wrap-anywhere">
+          {previousStateUnavailable ? `${t('head')} · ` : null}
+          {screenSequence(auto, pair.screen)}
+        </p>
+      ) : null}
       {pair.reusedFrom ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {capture('reused', { number: pair.reusedFrom.runNumber })}
         </p>
       ) : null}
       {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
+      {previousStateUnavailable ? (
+        <p className="m-0 text-body">{auto('previousUnavailable')}</p>
+      ) : null}
+      {pair.blockedWriteRequests ? (
+        <p className="m-0 text-caption text-warning">
+          {auto('blockedWrites', { count: pair.blockedWriteRequests })}
+        </p>
+      ) : null}
       {pair.blockedExternalRequests && pair.blockedExternalRequests > 0 ? (
         <p className="m-0 text-caption text-warning">
           {auto('blocked', { count: pair.blockedExternalRequests })}
@@ -393,7 +427,10 @@ export function CaptureImages({
         <div
           data-testid="side-by-side"
           className={cn(
-            'grid min-w-0 gap-3 @min-[36rem]/block:grid-cols-2',
+            'grid min-w-0 gap-3',
+            previousStateUnavailable
+              ? '@min-[36rem]/block:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+              : '@min-[36rem]/block:grid-cols-2',
             pair.componentState &&
               expandable &&
               !expanded &&
@@ -401,7 +438,9 @@ export function CaptureImages({
               'grid-cols-2 @max-[36rem]/block:gap-2',
           )}
         >
-          {SIDES.map((side) => figure(side, expanded))}
+          {(previousStateUnavailable ? (['head', 'base'] as const) : SIDES).map((side) =>
+            figure(side, expanded),
+          )}
         </div>
       </TabPanel>
       <TabPanel value="before" hidden={mode !== 'before'}>
@@ -440,7 +479,7 @@ export function CaptureImages({
             )}
           </div>
         </TabPanel>
-      ) : (
+      ) : previousStateUnavailable ? null : (
         <p data-testid="pixel-share" className="m-0 text-caption text-muted-foreground">
           {size(pair.base)} → {size(pair.head)} · {t('sizesDiffer')}
         </p>

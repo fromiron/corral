@@ -3,10 +3,11 @@ import {
   type AutoCaptureOffer,
   isStorybookCaptureRoute,
   ProofAutoCaptureRetryRequestSchema,
+  type ProofBriefAutoCapture,
   type ProofBriefView,
 } from '@corral/contracts';
 import { Button, Input } from '@corral/react/components';
-import { X } from '@corral/react/icons';
+import { Bot, X } from '@corral/react/icons';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
@@ -76,6 +77,7 @@ export function AutoCaptureNotice({
   const [error, setError] = useState('');
   const [route, setRoute] = useState<string>();
   const routeHint = useId();
+  const manualHint = useId();
   const pending = useRef(false);
   const editable = !!projectId && !!workspaces;
   const showOffer =
@@ -208,11 +210,10 @@ export function AutoCaptureNotice({
   ) : null;
   const path = auto?.route?.split(/[?#]/)[0];
   const omitted = auto?.omitted;
-  const unselected = auto?.unselectedScreens;
   const reused = screens.preferred?.reusedFrom;
   const routeSource = auto?.routeSource;
   const showRouteSource =
-    (!showOffer || !offer.routeSource) &&
+    (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
     (!prompt || auto.status !== 'skipped') &&
     (!screens.featured || screens.preferred?.routeSource !== routeSource);
   return (
@@ -233,6 +234,11 @@ export function AutoCaptureNotice({
           >
             <X aria-hidden />
           </Button>
+          {offer.screens?.length && !auto.needsRoutePrompt ? (
+            <p id={manualHint} className="m-0 text-caption text-muted-foreground wrap-anywhere">
+              {t('manualOnce', { route: offer.route })}
+            </p>
+          ) : null}
           <div className="flex min-w-0 flex-wrap gap-2">
             <Button
               size="row"
@@ -249,6 +255,7 @@ export function AutoCaptureNotice({
                 size="row"
                 className="justify-center px-3"
                 loading={busy === 'once'}
+                aria-describedby={offer.screens?.length ? manualHint : undefined}
                 disabled={!!busy}
                 onClick={() => void submit('once')}
               >
@@ -298,22 +305,7 @@ export function AutoCaptureNotice({
             );
           })
         : null}
-      {unselected?.length ? (
-        <div className="min-w-0 text-caption text-muted-foreground wrap-anywhere">
-          {unselected.length > 3 ? (
-            <details>
-              <summary className="cursor-pointer py-2">
-                {t('unselected')} ({unselected.length})
-              </summary>
-              {unselected.join(', ')}
-            </details>
-          ) : (
-            <>
-              {t('unselected')} · {unselected.join(', ')}
-            </>
-          )}
-        </div>
-      ) : null}
+      {auto ? <ScreenSelection auto={auto} /> : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {path ? (
@@ -387,6 +379,69 @@ export function AutoCaptureNotice({
         <p role="alert" className="m-0 text-caption text-destructive wrap-anywhere">
           {error}
         </p>
+      ) : null}
+    </>
+  );
+}
+
+function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
+  const t = useCaptureText();
+  const { screenFailure, screenReport, screenRetried, unselectedDetails, unselectedScreens } = auto;
+  const agentSelected = auto.routeSource === 'agent_proposal' || auto.routeSource === 'agent_retry';
+  const usedRules =
+    !agentSelected &&
+    !auto.needsRoutePrompt &&
+    (auto.status === 'completed' || auto.status === 'failed');
+  const reason = screenFailure
+    ? t(`screenFailure.${screenFailure}`)
+    : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
+      ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
+      : null;
+  const count = unselectedDetails?.length || unselectedScreens?.length;
+  const heading = t(unselectedDetails?.length ? 'missingScreens' : 'unselected');
+  const items = unselectedDetails?.length ? (
+    <ul className="mt-1 grid min-w-0 gap-1 p-0">
+      {unselectedDetails.map(({ name, reason, claimed }) => (
+        <li key={name} className="min-w-0">
+          <code className="text-foreground">{name}</code> · {t(`unselectedReason.${reason}`)}
+          {claimed ? (
+            <span className="flex items-start gap-1">
+              <Bot aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+              {t('claimed')}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : (
+    unselectedScreens?.join(', ')
+  );
+  return (
+    <>
+      {screenRetried || reason ? (
+        <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
+          {[screenRetried && t('retried'), reason, reason && usedRules && t('fallback')]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
+      ) : null}
+      {count ? (
+        <div className="min-w-0 text-caption text-muted-foreground wrap-anywhere">
+          {count > 3 ? (
+            <details>
+              <summary className="cursor-pointer py-2">
+                {heading} ({count})
+              </summary>
+              {items}
+            </details>
+          ) : (
+            <>
+              {heading}
+              {unselectedDetails?.length ? null : ' · '}
+              {items}
+            </>
+          )}
+        </div>
       ) : null}
     </>
   );

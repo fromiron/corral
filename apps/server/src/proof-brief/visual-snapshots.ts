@@ -5,6 +5,7 @@ import {
   canonicalJson,
   PROOF_ORIGIN,
   type RouteDiscoverySource,
+  type ScreenProposal,
   type VisualCapturePair,
   type VisualScenarioConfig,
 } from '@corral/contracts';
@@ -32,12 +33,19 @@ type Snapshot = {
   is_baseline: number;
   condition_id: number;
 };
-export type Frame = { bytes: Buffer; stability: Stability; blockedExternalRequests?: number };
+export type Frame = {
+  bytes: Buffer;
+  stability: Stability;
+  blockedExternalRequests?: number;
+  blockedWriteRequests?: number;
+  stopped?: boolean;
+};
 export type CaptureConditions = SnapshotScope & { browser: BrowserIdentity; recipes: string[] };
 export function captureRecipes(
   scenario: VisualScenarioConfig,
   scopeHash: string,
   clock: SessionClock,
+  screen?: ScreenProposal,
 ) {
   const { route, component, readiness } = scenario;
   return scenario.viewports.flatMap((viewport) =>
@@ -46,7 +54,8 @@ export function captureRecipes(
         scopeHash,
         origin: PROOF_ORIGIN,
         stabilityVersion: PROOF_STABILITY_VERSION,
-        route,
+        route: screen?.route ?? route,
+        ...(screen ? { actions: screen.actions ?? [], ready: screen.ready ?? null } : {}),
         readiness,
         component: component ?? null,
         viewport,
@@ -57,7 +66,12 @@ export function captureRecipes(
   );
 }
 export function relatedScreen(source?: RouteDiscoverySource | null) {
-  return source === 'direct_file' || source === 'component_import';
+  return (
+    source === 'direct_file' ||
+    source === 'component_import' ||
+    source === 'agent_proposal' ||
+    source === 'agent_retry'
+  );
 }
 export function identicalScreens(before: Frame[], after: Frame[]) {
   return (
@@ -65,6 +79,8 @@ export function identicalScreens(before: Frame[], after: Frame[]) {
     before.every((frame, i) => {
       const other = after[i]!;
       return (
+        !frame.stopped &&
+        !other.stopped &&
         frame.stability === 'stable' &&
         other.stability === 'stable' &&
         (frame.bytes.equals(other.bytes) || pixels(frame.bytes, other.bytes).changed === 0)
@@ -192,7 +208,8 @@ export class VisualSnapshots {
       unknown[],
       Snapshot
     >(`SELECT s.* FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
- WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND c.browser_kind=? AND c.browser_version=? AND c.recipe_json=? AND s.tree=?`);
+ LEFT JOIN proof_visual_snapshot_signals b ON b.snapshot_id=s.id
+ WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND c.browser_kind=? AND c.browser_version=? AND c.recipe_json=? AND s.tree=? AND coalesce(b.stopped_before_action,0)=0`);
     const images = new Map<string, (Snapshot & Frame)[]>();
     for (const tree of trees) {
       const frames: (Snapshot & Frame)[] = [];
@@ -217,7 +234,9 @@ export class VisualSnapshots {
   }
 
   async publish(
-    scope: CaptureConditions & { routeSource?: RouteDiscoverySource },
+    scope: CaptureConditions & {
+      groups: { screen?: ScreenProposal; source?: RouteDiscoverySource; ordinal: number }[];
+    },
     runId: string,
     scenario: VisualScenarioConfig,
     base: string,
@@ -248,6 +267,8 @@ export class VisualSnapshots {
           result.push({
             bytes,
             blockedExternalRequests: frame.blockedExternalRequests,
+            blockedWriteRequests: frame.blockedWriteRequests,
+            stopped: frame.stopped,
             id,
             tree,
             stability,
@@ -265,11 +286,17 @@ export class VisualSnapshots {
       const diffs = [...new Set([base, start])].flatMap((tree) => {
         const before = byTree.get(tree);
         if (!before || !heads || tree === end) return [];
-        return heads.map((head, i) => ({
-          head,
-          prior: before[i]!,
-          diff: pixels(before[i]!.bytes, head.bytes),
-        }));
+        return heads.flatMap((head, i) =>
+          before[i]!.stopped
+            ? []
+            : [
+                {
+                  head,
+                  prior: before[i]!,
+                  diff: pixels(before[i]!.bytes, head.bytes),
+                },
+              ],
+        );
       });
       db.transaction(() => {
         authorize();
@@ -331,8 +358,13 @@ export class VisualSnapshots {
               at,
             );
             db.prepare(
-              'INSERT INTO proof_visual_snapshot_signals(snapshot_id,blocked_external_requests) VALUES(?,?)',
-            ).run(frame.id, frame.blockedExternalRequests ?? 0);
+              'INSERT INTO proof_visual_snapshot_signals(snapshot_id,blocked_external_requests,blocked_write_requests,stopped_before_action) VALUES(?,?,?,?)',
+            ).run(
+              frame.id,
+              frame.blockedExternalRequests ?? 0,
+              frame.blockedWriteRequests ?? 0,
+              Number(!!frame.stopped),
+            );
             for (const ref of refs)
               db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
                 ref.run_id,
@@ -347,18 +379,32 @@ export class VisualSnapshots {
         if (heads) {
           db.prepare('DELETE FROM proof_visual_run_variants WHERE run_id=?').run(runId);
           db.prepare('DELETE FROM proof_visual_run_route_sources WHERE run_id=?').run(runId);
-          if (scope.routeSource)
-            db.prepare(
-              'INSERT INTO proof_visual_run_route_sources(run_id,scenario_id,route_source) VALUES(?,?,?)',
-            ).run(runId, scenario.scenarioId, scope.routeSource);
+          const sources = new Set<string>();
           for (const [i, frame] of heads.entries()) {
+            const { screen, source, ordinal } = scope.groups[i]!;
+            const scenarioId = screen
+              ? 'screen_' +
+                digest(
+                  canonicalJson({
+                    route: screen.route,
+                    actions: screen.actions ?? [],
+                    ready: screen.ready ?? null,
+                  }),
+                ).slice(0, 24)
+              : scenario.scenarioId;
+            if (source && !sources.has(scenarioId)) {
+              sources.add(scenarioId);
+              db.prepare(
+                'INSERT INTO proof_visual_run_route_sources(run_id,scenario_id,route_source,screen_json) VALUES(?,?,?,?)',
+              ).run(runId, scenarioId, source, screen ? JSON.stringify(screen) : null);
+            }
             const recipe: Recipe = JSON.parse(recipes[i]!);
             db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
               runId,
-              scenario.scenarioId,
+              scenarioId,
               scenario.revision,
-              scenario.name,
-              i,
+              screen?.route.slice(0, 120) ?? scenario.name,
+              ordinal,
               recipe.viewport.label,
               frame.id,
             );
@@ -400,10 +446,15 @@ export class VisualSnapshots {
           route_source: RouteDiscoverySource | null;
           related: number | null;
           blocked: number;
+          writes: number;
+          stopped: number;
+          screen_json: string | null;
         }
       >(`
  SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
- json_extract(a.plan_json,'$.relatedScreen') related,
+ json_extract(a.plan_json,'$.relatedScreen') related, r.screen_json,
+ coalesce(bs.stopped_before_action,0) stopped,
+ coalesce(bs.blocked_write_requests,0) + coalesce(hs.blocked_write_requests,0) writes,
  max(coalesce(bs.blocked_external_requests,0),coalesce(hs.blocked_external_requests,0)) blocked
  FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND h.tree=?
  JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND (? IS NOT NULL OR b.is_baseline=1)
@@ -414,8 +465,8 @@ export class VisualSnapshots {
  LEFT JOIN proof_visual_snapshot_signals hs ON hs.snapshot_id=h.id
  LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
  JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
- WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND (? IS NULL OR v.run_id=?)
- ORDER BY v.rowid-v.ordinal DESC,v.ordinal`)
+ WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND (? IS NULL OR v.run_id=?) AND coalesce(hs.stopped_before_action,0)=0
+ ORDER BY a.rowid DESC, r.rowid, v.ordinal`)
       .all(
         headTree,
         baseTree,
@@ -452,7 +503,7 @@ export class VisualSnapshots {
       ]);
       if (!left || !right) continue;
       let ratio = head.pixel_diff_ratio;
-      if (head.dimension_mismatch === null) {
+      if (!head.stopped && head.dimension_mismatch === null) {
         const diff = pixels(left, right);
         ratio = diff.ratio;
         cache(this.db, head.condition_id, base.id, head.id, diff, this.now());
@@ -465,6 +516,9 @@ export class VisualSnapshots {
         scenarioId: head.scenario_id,
         scenarioRevision: head.scenario_revision,
         ...(head.route_source ? { routeSource: head.route_source } : {}),
+        ...(head.screen_json ? { screen: JSON.parse(head.screen_json) as ScreenProposal } : {}),
+        ...(head.writes ? { blockedWriteRequests: head.writes } : {}),
+        ...(head.stopped ? { previousStateUnavailable: true } : {}),
         ...(head.related || relatedScreen(head.route_source) ? { relatedScreen: true } : {}),
         ...(head.blocked ? { blockedExternalRequests: head.blocked } : {}),
         viewport: recipe.viewport,
@@ -475,7 +529,7 @@ export class VisualSnapshots {
         provenance: side(head).provenance,
         stability:
           base.stability === 'unstable' || head.stability === 'unstable' ? 'unstable' : 'stable',
-        ...(ratio !== null ? { pixelDiffRatio: ratio } : {}),
+        ...(!head.stopped && ratio !== null ? { pixelDiffRatio: ratio } : {}),
       });
     }
     return pairs;

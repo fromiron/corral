@@ -1601,5 +1601,33 @@ DROP TABLE proof_visual_run_route_sources;
 ALTER TABLE proof_visual_run_route_sources_v6 RENAME TO proof_visual_run_route_sources;
 `;
 
+export const V7_ADDITIONS = `
+CREATE TABLE proof_screen_retries (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  operation_id TEXT NOT NULL UNIQUE,
+  dispatched_at TEXT NOT NULL
+) STRICT;
+
+ALTER TABLE proof_visual_snapshot_signals ADD COLUMN blocked_write_requests INTEGER NOT NULL DEFAULT 0 CHECK(blocked_write_requests >= 0);
+ALTER TABLE proof_visual_snapshot_signals ADD COLUMN stopped_before_action INTEGER NOT NULL DEFAULT 0 CHECK(stopped_before_action IN (0,1));
+
+CREATE TABLE proof_visual_run_route_sources_v7 (
+  run_id TEXT NOT NULL REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL,
+  route_source TEXT NOT NULL CHECK(route_source IN ('direct_file', 'agent_navigation', 'component_import', 'recent_capture', 'saved_route', 'home_fallback', 'configured', 'agent_proposal', 'agent_retry')),
+  screen_json TEXT CHECK(screen_json IS NULL OR (json_valid(screen_json) AND json_type(screen_json)='object')),
+  PRIMARY KEY(run_id, scenario_id)
+) STRICT;
+INSERT INTO proof_visual_run_route_sources_v7(run_id, scenario_id, route_source) SELECT run_id, scenario_id, route_source FROM proof_visual_run_route_sources;
+DROP TABLE proof_visual_run_route_sources;
+ALTER TABLE proof_visual_run_route_sources_v7 RENAME TO proof_visual_run_route_sources;
+`;
+
 export const SCHEMA =
-  V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS + V6_ADDITIONS;
+  V1_SCHEMA +
+  V2_ADDITIONS +
+  V3_ADDITIONS +
+  V4_ADDITIONS +
+  V5_ADDITIONS +
+  V6_ADDITIONS +
+  V7_ADDITIONS;

@@ -5,6 +5,7 @@ import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
+import { ScreenProposal } from './screens.ts';
 import {
   CheckComparisonChange,
   CheckComparisonReason,
@@ -117,6 +118,8 @@ export type VisualScenarioConfig = z.infer<typeof VisualScenarioConfig>;
 export const RouteDiscoverySourceSchema = z.enum([
   'direct_file',
   'agent_navigation',
+  'agent_proposal',
+  'agent_retry',
   'component_import',
   'recent_capture',
   'saved_route',
@@ -184,6 +187,8 @@ export const AutoCaptureOfferSchema = z.strictObject({
   scopeHash: ContentHash,
   changedReasons: z.array(AutoCaptureChangeReasonSchema).min(1).optional(),
   previousRecipe: AutoCaptureRecipeSummarySchema.optional(),
+  screens: z.array(ScreenProposal).min(1).max(3).optional(),
+  mayRetryScreens: z.boolean().optional(),
 });
 export type AutoCaptureOffer = z.infer<typeof AutoCaptureOfferSchema>;
 
@@ -237,6 +242,31 @@ export const ProofBriefAutoCaptureSchema = z
     routeSource: RouteDiscoverySourceSchema.optional(),
     storybook: z.boolean().optional(),
     needsRoutePrompt: z.boolean().optional(),
+    screenReport: z.enum(['present', 'missing', 'unavailable', 'not_offered']).optional(),
+    screenRetried: z.boolean().optional(),
+    screenFailure: z
+      .enum([
+        'missing',
+        'ambiguous',
+        'unsafe',
+        'action',
+        'ready',
+        'navigation',
+        'identical',
+        'incompatible',
+        'unstable',
+      ])
+      .optional(),
+    unselectedDetails: z
+      .array(
+        z.strictObject({
+          name: z.string().min(1).max(2048),
+          reason: z.enum(['not_captured', 'not_verified', 'failed']),
+          claimed: z.boolean().optional(),
+        }),
+      )
+      .max(256)
+      .optional(),
     unselectedScreens: z.array(z.string().min(1).max(2048)).max(32).optional(),
     omitted: z
       .strictObject({
@@ -326,6 +356,9 @@ export const VisualCapturePair = z.strictObject({
   pixelDiffRatio: z.number().min(0).max(1).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
   relatedScreen: z.literal(true).optional(),
+  screen: ScreenProposal.optional(),
+  previousStateUnavailable: z.literal(true).optional(),
+  blockedWriteRequests: z.int().nonnegative().optional(),
   reusedFrom: z
     .strictObject({ runId: Identifier, runNumber: z.int().positive(), forTree: TreeHash })
     .optional(),
@@ -709,6 +742,6 @@ export const PublicProofBriefView = ProofBriefView.omit({
 }).refine(
   ({ visualCompare }) =>
     !visualCompare.private &&
-    !visualCompare.pairs.some((pair) => pair.private) &&
+    !visualCompare.pairs.some((pair) => pair.private || pair.screen) &&
     !visualCompare.scenarioStatuses?.some((status) => status.private),
 );

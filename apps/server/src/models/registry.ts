@@ -1097,6 +1097,7 @@ export class ModelRegistry implements ModelResolver {
       reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
+      screenRetryRunId?: string;
       pinned?: ModelProfileSnapshot;
       review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
@@ -1112,7 +1113,14 @@ export class ModelRegistry implements ModelResolver {
       reviewSubmission?: unknown;
     }>
   > {
-    const { systemPrompt, operationId, review } = request;
+    const { systemPrompt, operationId, review, goalRunId, screenRetryRunId } = request;
+    const run = review
+      ? ({ runId: review.runId, kind: 'work_review', purpose: 'independent_review' } as const)
+      : goalRunId
+        ? ({ runId: goalRunId, kind: 'goal_judge', purpose: 'goal_judgement' } as const)
+        : screenRetryRunId
+          ? ({ runId: screenRetryRunId, kind: 'screen_retry', purpose: 'screen_retry' } as const)
+          : undefined;
     const profile = this.textProfile(request.profileId, request.exactProfile);
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
@@ -1129,6 +1137,14 @@ export class ModelRegistry implements ModelResolver {
         message: 'The selected model changed after the request started.',
       };
     const { provider, modelId } = resolution.snapshot;
+    const onDispatch = screenRetryRunId
+      ? () => {
+          const current = this.resolve(resolution.snapshot.profile, 'live');
+          if (!current.ok || canonicalJson(current.snapshot) !== canonicalJson(resolution.snapshot))
+            return null;
+          return request.onDispatch?.() ?? null;
+        }
+      : request.onDispatch;
     const model = this.models.getModel(provider, modelId);
     if (!model) return { ok: false, code: 'CAPABILITY_DENIED', message: 'no such model' };
     const unavailable = (message: string, uncertain = false) =>
@@ -1149,7 +1165,7 @@ export class ModelRegistry implements ModelResolver {
         maxTokens: Math.min(request.maxTokens ?? Infinity, TEXT_MAX_OUTPUT_TOKENS),
         ...(request.maxRetries === 0 ? { maxRetries: 0 } : {}),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
-        ...(request.goalRunId || review
+        ...(run
           ? { signal, sessionId: operationId }
           : {
               signal: signal
@@ -1189,23 +1205,18 @@ export class ModelRegistry implements ModelResolver {
         {
           requestId: operationId,
           owner: {
-            kind: review ? 'work_review' : request.goalRunId ? 'goal_judge' : 'draft',
-            ...(review ? { runId: review.runId, modelCallId: operationId } : {}),
-            ...(request.goalRunId ? { runId: request.goalRunId, modelCallId: operationId } : {}),
+            kind: run?.kind ?? 'draft',
+            ...(run ? { runId: run.runId, modelCallId: operationId } : {}),
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: review
-            ? 'independent_review'
-            : request.goalRunId
-              ? 'goal_judgement'
-              : (request.meetingJudge ?? 'draft'),
+          purpose: run?.purpose ?? request.meetingJudge ?? 'draft',
           revision: review?.round ?? 0,
         },
         false,
         resolution.snapshot,
         undefined,
-        request.onDispatch,
+        onDispatch,
       ).result();
       if (answer.stopReason === 'error' || answer.stopReason === 'aborted') {
         const failure = providerFailure(answer.errorMessage ?? '');

@@ -31,6 +31,7 @@ export function visualScenarios(block: VisualCompareBlock, configured: readonly 
 
 export function classifyVisualPair(pair: VisualCapturePair): VisualPairDifference {
   if (pair.stability === 'unstable') return 'uncertain';
+  if (pair.previousStateUnavailable) return 'unknown';
   if (pair.base.width !== pair.head.width || pair.base.height !== pair.head.height)
     return 'changed';
   if (pair.pixelDiffRatio == null) return 'unknown';
@@ -77,6 +78,7 @@ export function runCaptures({ captures, changes }: RunResultBundle) {
 
 export function visualFocus(brief: ProofBriefView) {
   const block = briefVisualBlock(brief);
+  const source = brief.autoCapture?.routeSource;
   const current = block.pairs.filter((pair) =>
     currentVisualPair(pair, brief.baseTree, brief.headTree),
   );
@@ -90,7 +92,13 @@ export function visualFocus(brief: ProofBriefView) {
     unchanged: secondary && current.some((pair) => classifyVisualPair(pair) === 'unchanged'),
     related:
       secondary &&
-      current.some((pair) => pair.relatedScreen && classifyVisualPair(pair) === 'unchanged'),
+      !brief.autoCapture?.needsRoutePrompt &&
+      current.some(
+        (pair) =>
+          (pair.relatedScreen || pair.screen) &&
+          (!source || pair.routeSource === source) &&
+          classifyVisualPair(pair) === 'unchanged',
+      ),
     uncertain: secondary && current.some((pair) => classifyVisualPair(pair) === 'uncertain'),
   };
 }

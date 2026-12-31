@@ -4,6 +4,7 @@ import {
   type ReviewGuideView,
   type RunResultBundle,
   TERMINAL_RUN_STATUSES,
+  type VisualCapturePair,
 } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Button } from '@corral/react/components';
@@ -22,7 +23,7 @@ import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useReviewSettlement } from '../../../workbench/runResultData.ts';
-import { briefVisualBlock } from '../../../workbench/visualPairs.ts';
+import { briefVisualBlock, currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain, readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { CaptureSetup } from './CaptureSetup.tsx';
 import type { GuideActions } from './ReviewGuideSection.tsx';
@@ -454,6 +455,7 @@ export function useProofBrief({
     imageUrl: (captureId: string) =>
       workspaces?.proofCaptureImageUrl(session.sessionId, captureId) ?? '',
     autoRetry:
+      current &&
       captureProjectId &&
       workspaces?.retryProofAutoCapture &&
       auto?.status === 'completed' &&
@@ -462,7 +464,13 @@ export function useProofBrief({
       auto.candidateId &&
       auto.runId
         ? {
-            scenarioId: `auto_${auto.candidateId}`,
+            matches: (pair: VisualCapturePair) =>
+              pair.screen
+                ? !pair.reusedFrom &&
+                  !!auto.routeSource &&
+                  pair.routeSource === auto.routeSource &&
+                  currentVisualPair(pair, current.baseTree, current.headTree)
+                : pair.scenarioId === `auto_${auto.candidateId}`,
             retry: async () => {
               try {
                 await workspaces.retryProofAutoCapture?.(session.sessionId, {

@@ -4,6 +4,7 @@ import type {
   ProjectAutoCaptureStatus,
   ProofBriefAutoCapture,
   RouteDiscoverySource,
+  ScreenProposal,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
 import {
@@ -28,6 +29,13 @@ export type Plan = {
   needsRoutePrompt?: boolean;
   unselectedScreens?: string[];
   relatedScreen?: true;
+  inventory?: { file: string; name: string; route?: string; pattern?: string }[];
+  screenReport?: ProofBriefAutoCapture['screenReport'];
+  screens?: ScreenProposal[];
+  screenFailure?: ProofBriefAutoCapture['screenFailure'];
+  unselectedDetails?: ProofBriefAutoCapture['unselectedDetails'];
+  mayRetryScreens?: true;
+  fallbackNeedsPrompt?: true;
   omitted?: ProofBriefAutoCapture['omitted'];
   longWait?: true;
 };
@@ -125,6 +133,8 @@ export function projectStatus(
     candidateId,
     scopeHash,
     routeSource,
+    screens,
+    mayRetryScreens,
     recipe,
   } = JSON.parse(run.plan_json) as Plan;
   if (scopeHash === row?.scope_hash) return current;
@@ -135,7 +145,9 @@ export function projectStatus(
     scopeHash,
     recipe: recipeSummary(recipe),
     route: scenario.route,
-    routeSource,
+    screens,
+    mayRetryScreens,
+    routeSource: screens ? 'agent_proposal' : routeSource,
     scenarioName: scenario.name,
     viewports: scenario.viewports.map((v) => v.label),
   };
@@ -205,7 +217,13 @@ export function captureStatus(
       ? {
           candidateId: plan.candidateId,
           ...(plan.storybook ? { storybook: true } : {}),
-          route: row.route_override ?? plan.definition.scenario.route,
+          route: row.route_override ?? plan.screens?.[0]?.route ?? plan.definition.scenario.route,
+          ...(plan.screenReport ? { screenReport: plan.screenReport } : {}),
+          ...(plan.screenFailure ? { screenFailure: plan.screenFailure } : {}),
+          ...(plan.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
+          ...(db.prepare('SELECT 1 FROM proof_screen_retries WHERE run_id=?').get(row.run_id)
+            ? { screenRetried: true }
+            : {}),
           routeSource: row.route_override ? ('saved_route' as const) : plan.routeSource,
           ...(plan.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
           ...(plan.omitted ? { omitted: plan.omitted } : {}),

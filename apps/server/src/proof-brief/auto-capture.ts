@@ -8,10 +8,12 @@ import {
   type ProofAutoCaptureRetryRequest,
   type ProofBriefAutoCapture,
   type Scheduler,
+  type ScreenProposal,
   VisualScenarioConfig,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
+import { readScreenReport } from '../evidence/screens.ts';
 import { preparationInputs, readNpmPreparationInputs } from '../files/check-preparation.ts';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import type { WorkspaceService } from '../files/service.ts';
@@ -36,6 +38,7 @@ import {
   type BrowserIdentity,
   browserCapture,
   checkExternalBrowser,
+  type ScreenObservation,
   type Stability,
   selectProofBrowser,
 } from './browser.ts';
@@ -44,6 +47,8 @@ import { planPreparation, prepareCapture } from './capture-preparation.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, captureTree } from './pair-capture.ts';
 import { isStoryRoute, routeHistory } from './route-discovery.ts';
+import { compatibleScreens, observedFrames, sameProposals, unselected } from './screen-plan.ts';
+import { canRetryScreens, mayOfferScreenRetry, type ScreenRetry } from './screen-retry.ts';
 import {
   captureRecipes,
   checkedFrames,
@@ -55,6 +60,7 @@ import {
 } from './visual-snapshots.ts';
 
 type Deps = {
+  screenRetry?: ScreenRetry;
   desktopProofCapture?: DesktopProofCapture;
   db: Db;
   files: WorkspaceService;
@@ -86,6 +92,7 @@ function scriptChanged(directory: string, tree: string, plan: Plan) {
 export class AutomaticCapture {
   private readonly db: Db;
   private readonly desktopProofCapture?: DesktopProofCapture;
+  private readonly screenRetry?: ScreenRetry;
   private readonly files: WorkspaceService;
   readonly copies: string;
   readonly snapshots: VisualSnapshots;
@@ -98,6 +105,7 @@ export class AutomaticCapture {
   private closed = false;
   constructor(deps: Deps, snapshots: VisualSnapshots, active: Set<string>) {
     this.db = deps.db;
+    this.screenRetry = deps.screenRetry;
     this.desktopProofCapture = deps.desktopProofCapture;
     this.files = deps.files;
     this.copies = join(deps.directory, 'auto-copies');
@@ -246,7 +254,9 @@ export class AutomaticCapture {
       status: 'idle',
       runId: offer.runId,
       candidateId: offer.candidateId,
-      route: offer.route,
+      route: offer.screens?.[0]?.route ?? offer.route,
+      ...(plan?.screenReport ? { screenReport: plan.screenReport } : {}),
+      ...(plan?.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
       routeSource: offer.routeSource,
       ...(plan?.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
       ...(plan?.storybook ? { storybook: true } : {}),
@@ -286,14 +296,15 @@ export class AutomaticCapture {
       scope,
       this.files.projectTools.latest(scope.projectId),
     );
-    const { withStaticFallback, unsupported, visual } = await discoverCaptures(
-      { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
-      scope,
-      config,
-      undefined,
-      true,
-      routeHistory(this.db, row.project_id, row.session_id, row.run_id),
-    );
+    const { withStaticFallback, unsupported, visual, changed, screenInventory } =
+      await discoverCaptures(
+        { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
+        scope,
+        config,
+        undefined,
+        true,
+        routeHistory(this.db, row.project_id, row.session_id, row.run_id),
+      );
     if (!visual) return { skip: 'no_visual_changes' };
     const prior: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
     for await (const {
@@ -350,21 +361,39 @@ export class AutomaticCapture {
         }
         const { recipe, digest } = captureContent(directory, definition, row.run_end_tree);
         const scopeHash = captureScope({ ...scope, originalId: row.original_id }, recipe);
-        return {
-          plan: {
-            ...(prior?.manual ? { manual: prior.manual } : {}),
-            definition,
-            recipe,
-            candidateId: candidate.id,
-            ...(unselectedScreens?.length ? { unselectedScreens } : {}),
-            ...(related ? { relatedScreen: true } : {}),
-            ...(candidate.framework === 'Storybook' ? { storybook: true } : {}),
-            routeSource: row.route_override ? 'saved_route' : candidate.routeSource,
-            ...(needsRoutePrompt && !row.route_override ? { needsRoutePrompt: true } : {}),
-            scopeHash,
-            digests: { [row.run_end_tree]: digest },
-          },
+        const plan: Plan = {
+          ...(prior?.manual ? { manual: prior.manual } : {}),
+          definition,
+          recipe,
+          candidateId: candidate.id,
+          ...(unselectedScreens?.length ? { unselectedScreens } : {}),
+          ...(related ? { relatedScreen: true } : {}),
+          ...(candidate.framework === 'Storybook' ? { storybook: true } : {}),
+          routeSource: row.route_override ? 'saved_route' : candidate.routeSource,
+          ...(needsRoutePrompt && !row.route_override ? { needsRoutePrompt: true } : {}),
+          scopeHash,
+          digests: { [row.run_end_tree]: digest },
         };
+        if (this.screenRetry) {
+          plan.inventory = screenInventory();
+          const report = readScreenReport(this.db, row.run_id, new Set(changed));
+          plan.screenReport = report.status;
+          if (!row.route_override) {
+            if (mayOfferScreenRetry(this.db, row.run_id)) plan.mayRetryScreens = true;
+            plan.screens = compatibleScreens(plan, report.screens);
+            if (report.screens.length && !plan.screens) plan.screenFailure = 'incompatible';
+            if (plan.screens && plan.needsRoutePrompt) {
+              plan.fallbackNeedsPrompt = true;
+              delete plan.needsRoutePrompt;
+            }
+          }
+          unselected(
+            plan,
+            plan.screens?.map((s) => s.route) ?? (plan.needsRoutePrompt ? [] : [scenario.route]),
+            report.screens,
+          );
+        }
+        return { plan };
       } catch {}
     }
     return { skip: unsupported ? `unsupported_manager_${unsupported}` : 'no_preview_candidate' };
@@ -610,7 +639,7 @@ export class AutomaticCapture {
         .prepare(
           "UPDATE proof_auto_attempts SET state=?,failure_stage=?,reason=?,finished_at=? WHERE run_id=? AND state='running'",
         )
-        .run(state, stage, reason, at, row.run_id);
+        .run(state === 'skipped' ? 'cancelled' : state, stage, reason, at, row.run_id);
       this.db
         .prepare(
           "UPDATE proof_auto_runs SET state=?,failure_stage=?,reason=?,skip_code=?,finished_at=?,updated_at=? WHERE run_id=? AND state='running'",
@@ -703,19 +732,11 @@ export class AutomaticCapture {
           : undefined;
     live();
     const clock = this.snapshots.clock(sessionId);
-    const recipes = captureRecipes(scenario, scopeHash, clock);
-    const conditions = { sessionId, bindingId, copyGeneration, recipes };
-    const existing =
-      browser && !plan.manual
-        ? await this.snapshots.existing({ ...conditions, browser }, trees)
-        : new Map<string, Frame[]>();
     const preflight = async () => {
       if (!('path' in backend)) return;
       live();
       await checkExternalBrowser(join(this.copies, 'browser'), backend);
     };
-    if (existing.size < trees.length) await preflight();
-    const images = new Map<string, Frame[]>(existing);
     const savePlan = () =>
       db
         .prepare("UPDATE proof_auto_runs SET plan_json=? WHERE run_id=? AND state='running'")
@@ -723,181 +744,376 @@ export class AutomaticCapture {
     live();
     savePlan();
     const checks: (() => void)[] = [];
-    let failure: CaptureFailure | undefined;
-    let moving = [...images.values()].some((frames) =>
-      frames.some((frame) => frame.stability === 'unstable'),
-    );
-    const photograph = async (tree: string, recheck = false) => {
-      live();
-      const operationId = 'capture_' + randomUUID();
-      const claimed = db
-        .prepare(`INSERT INTO proof_auto_attempts(operation_id,run_id,session_id,binding_id,copy_generation,tree,conditions_hash,is_manual,state,started_at)
+    const variantCount = scenario.viewports.length * scenario.themes.length;
+    const captureBatch = async (screens?: ScreenProposal[]) => {
+      const render: VisualScenarioConfig = screens
+        ? {
+            ...scenario,
+            component: undefined,
+            readiness: {
+              kind: 'selector',
+              value: plan.storybook ? '#storybook-root > *' : 'body',
+              timeoutMs: scenario.readiness.timeoutMs,
+            },
+          }
+        : scenario;
+      const recipes = screens
+        ? screens.flatMap((screen) => captureRecipes(render, scopeHash, clock, screen))
+        : captureRecipes(render, scopeHash, clock);
+      const conditions = { sessionId, bindingId, copyGeneration, recipes };
+      let indices = recipes.map((_, i) => i);
+      const failedRoutes = new Set<string>();
+      const existing =
+        browser && !plan.manual
+          ? await this.snapshots.existing({ ...conditions, browser }, trees)
+          : new Map<string, Frame[]>();
+      if (existing.size < trees.length) await preflight();
+      const images = new Map<string, Frame[]>(existing);
+      const omissions = { ...omitted };
+      let rejected: ScreenObservation['failure'];
+      let rejectedHead = false;
+      let longWait = false;
+      let failure: CaptureFailure | undefined;
+      let moving = [...images.values()].some((frames) =>
+        frames.some((frame) => frame.stability === 'unstable'),
+      );
+      const photograph = async (tree: string, recheck = false) => {
+        live();
+        const operationId = 'capture_' + randomUUID();
+        const claimed = db
+          .prepare(`INSERT INTO proof_auto_attempts(operation_id,run_id,session_id,binding_id,copy_generation,tree,conditions_hash,is_manual,state,started_at)
  VALUES(?,?,?,?,?,?,?,?,'running',?) ON CONFLICT DO NOTHING`)
-        .run(
-          operationId,
-          runId,
-          sessionId,
-          bindingId,
-          copyGeneration,
-          tree,
-          hashValue({ ...conditions, executableHash, recheck }),
-          Number(!!plan.manual),
-          this.now(),
-        );
-      if (!claimed.changes) throw new CaptureFailure('not_run');
-      const authorize = (checkout?: string) => {
-        if (signal.aborted) throw new CaptureFailure('not_run');
-        const digest = plan.digests[tree];
-        if (!digest)
-          throw new CaptureFailure('source_drift', scenario.preparation ? 'install' : 'start');
-        files.sharedConfig.execution(
-          scope,
-          'scenario',
-          scenario.scenarioId,
-          definition,
-          service.command,
-          {
-            automatic: true,
-            autoCapture: {
-              runId,
-              revision: row.approval_revision,
-              approvalRef: row.approval_ref,
-              authenticated: false,
-              digest,
-            },
+          .run(
+            operationId,
+            runId,
+            sessionId,
+            bindingId,
+            copyGeneration,
             tree,
-            sideTree: tree,
-            launchRoot: checkout ?? directory,
-            readTree: !checkout,
-            cwd: service.cwd,
-            owner: { operationId },
-          },
-        );
-      };
-      let stage: Failure = scenario.preparation ? 'install' : 'start';
-      try {
-        authorize();
-        const preparation = scenario.preparation
-          ? await planPreparation(
-              directory,
+            hashValue({ ...conditions, executableHash, recheck }),
+            Number(!!plan.manual),
+            this.now(),
+          );
+        if (!claimed.changes) throw new CaptureFailure('not_run');
+        const authorize = (checkout?: string) => {
+          if (signal.aborted) throw new CaptureFailure('not_run');
+          const digest = plan.digests[tree];
+          if (!digest)
+            throw new CaptureFailure('source_drift', scenario.preparation ? 'install' : 'start');
+          files.sharedConfig.execution(
+            scope,
+            'scenario',
+            scenario.scenarioId,
+            definition,
+            service.command,
+            {
+              automatic: true,
+              autoCapture: {
+                runId,
+                revision: row.approval_revision,
+                approvalRef: row.approval_ref,
+                authenticated: false,
+                digest,
+              },
               tree,
-              scenario.preparation,
-              files.sharedConfig.projectScope(row.project_id)?.root,
-            )
-          : undefined;
-        const stability: Stability[] = [];
-        const blocked: number[] = [];
-        const bytes = await captureTree(
-          {
-            staticTree: definition.source === 'static',
-            sourceDirectory: directory,
-            copyRoot: this.copies,
-            now: this.now,
-            signal,
-            current: async () => {
-              authorize();
-              return true;
+              sideTree: tree,
+              launchRoot: checkout ?? directory,
+              readTree: !checkout,
+              cwd: service.cwd,
+              owner: { operationId },
             },
-            capture: async (input) => {
-              const dispatch = () => authorize(input.staticTree ? undefined : input.directory);
-              if (preparation)
-                await prepareCapture(
-                  input,
-                  preparation,
-                  { sessionId, operationId },
+          );
+        };
+        let stage: Failure = scenario.preparation ? 'install' : 'start';
+        try {
+          authorize();
+          const preparation = scenario.preparation
+            ? await planPreparation(
+                directory,
+                tree,
+                scenario.preparation,
+                files.sharedConfig.projectScope(row.project_id)?.root,
+              )
+            : undefined;
+          const stability: Stability[] = [];
+          const blocked: number[] = [];
+          const observations: ScreenObservation[] = [];
+          const bytes = await captureTree(
+            {
+              staticTree: definition.source === 'static',
+              sourceDirectory: directory,
+              copyRoot: this.copies,
+              now: this.now,
+              signal,
+              current: async () => {
+                authorize();
+                return true;
+              },
+              capture: async (input) => {
+                const dispatch = () => authorize(input.staticTree ? undefined : input.directory);
+                if (preparation)
+                  await prepareCapture(
+                    input,
+                    preparation,
+                    { sessionId, operationId },
+                    dispatch,
+                    signal,
+                  );
+                stage = 'start';
+                return browserCapture(
+                  service,
+                  'path' in backend ? backend.path : backend,
+                  this.timers,
                   dispatch,
                   signal,
-                );
-              stage = 'start';
-              return browserCapture(
-                service,
-                'path' in backend ? backend.path : backend,
-                this.timers,
-                dispatch,
-                signal,
-                undefined,
-                undefined,
-                {
-                  clock,
-                  stability,
-                  longWait: !!plan.longWait,
-                  shortWait: moving,
-                  launched: (identity) => {
-                    if (
-                      browser &&
-                      (browser.kind !== identity.kind || browser.version !== identity.version)
-                    )
-                      throw new CaptureFailure('browser_unavailable');
-                    browser = identity;
-                    savePlan();
+                  undefined,
+                  undefined,
+                  {
+                    clock,
+                    stability,
+                    screens,
+                    observations,
+                    variantIndices:
+                      screens && indices.length !== recipes.length ? indices : undefined,
+                    previous: tree !== end,
+                    longWait,
+                    shortWait: moving,
+                    launched: (identity) => {
+                      if (
+                        browser &&
+                        (browser.kind !== identity.kind || browser.version !== identity.version)
+                      )
+                        throw new CaptureFailure('browser_unavailable');
+                      browser = identity;
+                      savePlan();
+                    },
                   },
-                },
-              )(input);
+                )(input);
+              },
             },
-          },
-          scenario,
-          tree,
-          blocked,
-        );
-        authorize();
-        images.set(tree, checkedFrames(scenario, bytes, stability, blocked));
-        moving ||= stability.includes('unstable');
-        checks.push(() => authorize());
-      } catch (error) {
-        if (
-          signal.aborted ||
-          (error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed')
-        )
-          throw error;
-        failure =
-          error instanceof CaptureFailure ? error : new CaptureFailure('build_failed', stage);
-        omit(tree, 'unavailable');
-        db.prepare(
-          "UPDATE proof_auto_attempts SET state='failed',failure_stage=?,reason=?,finished_at=? WHERE operation_id=? AND state='running'",
-        ).run(failure.stage, failure.detail ?? failure.reason, this.now(), operationId);
-      }
-    };
-    if (
-      existing.has(start) &&
-      db
-        .prepare(`
+            render,
+            tree,
+            blocked,
+          );
+          authorize();
+          if (screens) {
+            const result = observedFrames(
+              render,
+              bytes,
+              stability,
+              blocked,
+              observations,
+              indices,
+              tree !== end,
+            );
+            for (const [index, reason] of result.failed) {
+              failedRoutes.add(screens[Math.floor(index / variantCount)]!.route);
+              if (!rejected || (tree === end && rejected === 'unstable')) rejected = reason;
+              rejectedHead ||= tree === end;
+            }
+            if (result.failed.size) {
+              for (const [key, frames] of images)
+                images.set(
+                  key,
+                  frames.filter((_, i) => !result.failed.has(indices[i]!)),
+                );
+              indices = indices.filter((index) => !result.failed.has(index));
+            }
+            if (!indices.length) {
+              images.clear();
+              db.prepare(
+                "UPDATE proof_auto_attempts SET state='failed',failure_stage='readiness',reason=?,finished_at=? WHERE operation_id=? AND state='running'",
+              ).run(rejected, this.now(), operationId);
+              return;
+            }
+            images.set(tree, result.frames);
+          } else images.set(tree, checkedFrames(render, bytes, stability, blocked));
+          moving ||= stability.includes('unstable');
+          checks.push(() => authorize());
+        } catch (error) {
+          if (
+            signal.aborted ||
+            (error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed')
+          )
+            throw error;
+          failure =
+            error instanceof CaptureFailure ? error : new CaptureFailure('build_failed', stage);
+          if (tree === base && tree !== end) omissions.sessionBase = 'unavailable';
+          if (tree === start && tree !== end) omissions.runStart = 'unavailable';
+          db.prepare(
+            "UPDATE proof_auto_attempts SET state='failed',failure_stage=?,reason=?,finished_at=? WHERE operation_id=? AND state='running'",
+          ).run(failure.stage, failure.detail ?? failure.reason, this.now(), operationId);
+        }
+      };
+      if (
+        existing.has(start) &&
+        db
+          .prepare(`
       SELECT 1 FROM proof_auto_runs WHERE session_id=? AND binding_id=? AND copy_generation=?
       AND run_end_tree=? AND state='completed' AND json_extract(plan_json,'$.longWait')=1
-      AND json_extract(plan_json,'$.scopeHash')=? AND json_extract(plan_json,'$.definition.scenario.route')=? LIMIT 1
+      AND json_extract(plan_json,'$.scopeHash')=? AND coalesce(json_extract(plan_json,'$.screens[0].route'),json_extract(plan_json,'$.definition.scenario.route'))=? LIMIT 1
     `)
-        .get(sessionId, bindingId, copyGeneration, start, scopeHash, scenario.route)
-    )
-      plan.longWait = true;
-    for (const tree of trees) {
-      if (!existing.has(tree)) await photograph(tree);
-    }
-    const after = images.get(end);
-    const identical =
-      after && (plan.relatedScreen || relatedScreen(plan.routeSource))
-        ? trees.filter((tree) => {
-            const before = images.get(tree);
-            return tree !== end && before && identicalScreens(before, after);
-          })
-        : [];
-    if (identical.length) {
-      if (existing.size === trees.length) await preflight();
-      plan.longWait = true;
-      moving = false;
-      for (const tree of [...identical, end]) {
-        images.delete(tree);
-        await photograph(tree, true);
+          .get(
+            sessionId,
+            bindingId,
+            copyGeneration,
+            start,
+            scopeHash,
+            screens?.[0]?.route ?? scenario.route,
+          )
+      )
+        longWait = true;
+      const shoot = async (targets: string[], recheck = false) => {
+        const order = screens ? [end, ...targets.filter((tree) => tree !== end)] : targets;
+        for (const tree of order) {
+          if (!recheck && existing.has(tree)) continue;
+          images.delete(tree);
+          await photograph(tree, recheck);
+          if (!indices.length || (screens && tree === end && !images.has(end))) break;
+        }
+      };
+      await shoot(trees);
+      const same = () => {
+        const after = images.get(end);
+        return !after
+          ? []
+          : trees.filter((tree) => {
+              const before = images.get(tree);
+              return tree !== end && before && identicalScreens(before, after);
+            });
+      };
+      const identical =
+        !rejected &&
+        (screens || plan.mayRetryScreens || plan.relatedScreen || relatedScreen(plan.routeSource))
+          ? same()
+          : [];
+      if (identical.length) {
+        if (existing.size === trees.length) await preflight();
+        longWait = true;
+        moving = false;
+        await shoot([...identical, end], true);
+      }
+      const unchanged =
+        !!identical.length &&
+        !failure &&
+        !rejected &&
+        !moving &&
+        same().length === trees.length - 1;
+      if (images.has(end) && [base, start].some((tree) => tree !== end && images.has(tree))) {
+        failure = undefined;
+      } else if (
+        images.has(end) &&
+        (omissions.sessionBase === 'unavailable' || omissions.runStart === 'unavailable')
+      ) {
+        failure ??= new CaptureFailure('source_drift');
+      }
+      return {
+        conditions: { ...conditions, recipes: indices.map((index) => recipes[index]!) },
+        variants: indices.map((index) => ({
+          screen: screens?.[Math.floor(index / variantCount)],
+          ordinal: index % variantCount,
+        })),
+        failedRoutes,
+        images,
+        omissions,
+        longWait,
+        rejected,
+        rejectedHead,
+        unchanged,
+        failure,
+        screens,
+      };
+    };
+    const declared = plan.screens;
+    const first = await captureBatch(declared);
+    let chosen = first;
+    const batches = [first];
+    const fallbackSource = plan.routeSource;
+    const failed: string[] = [];
+    const proposals = [...(declared ?? [])];
+    const reason = first.rejected ?? (first.unchanged ? 'identical' : undefined);
+    if (declared) plan.routeSource = 'agent_proposal';
+    if (reason) {
+      failed.push(...first.failedRoutes);
+      let retry: ScreenProposal[] | undefined;
+      if (
+        this.screenRetry &&
+        !row.route_override &&
+        (first.rejectedHead || first.unchanged) &&
+        reason !== 'unstable' &&
+        canRetryScreens(db, runId)
+      ) {
+        retry = await this.screenRetry({
+          sessionId,
+          runId,
+          previous: declared ?? [],
+          reason,
+          signal,
+          authorize: live,
+        });
+        live();
+      }
+      const revised = retry && compatibleScreens(plan, retry);
+      if (revised && !sameProposals(declared, revised)) {
+        proposals.push(...revised);
+        const next = await captureBatch(revised);
+        batches.push(next);
+        if (!next.rejected && !next.unchanged && !next.failure) {
+          chosen = next;
+          plan.routeSource = 'agent_retry';
+          delete plan.screenFailure;
+        } else {
+          failed.push(...next.failedRoutes);
+          plan.screenFailure = next.rejected ?? (next.unchanged ? 'identical' : 'action');
+        }
+      }
+      if (chosen === first && (declared || retry || (plan.mayRetryScreens && first.unchanged))) {
+        plan.screenFailure ??= reason;
+        if (declared && plan.fallbackNeedsPrompt) {
+          if (first.rejected && !first.images.has(end)) {
+            plan.needsRoutePrompt = true;
+            delete plan.screens;
+            plan.routeSource = fallbackSource;
+            unselected(plan, [], proposals, failed);
+            savePlan();
+            this.finish(row, 'skipped', null, null);
+            return;
+          }
+        } else if (declared) {
+          const fallback = await captureBatch();
+          if (!first.images.has(end) || !fallback.failure) {
+            chosen = fallback;
+            plan.routeSource = fallbackSource;
+          }
+        }
       }
     }
-    if (Object.keys(omitted).length) plan.omitted = omitted;
-    savePlan();
-    if (images.has(end) && [base, start].some((tree) => tree !== end && images.has(tree))) {
-      failure = undefined;
-    } else if (
-      images.has(end) &&
-      (omitted.sessionBase === 'unavailable' || omitted.runStart === 'unavailable')
-    ) {
-      failure ??= new CaptureFailure('source_drift');
+    const { conditions, images, omissions, failure } = chosen;
+    plan.screens = chosen.screens;
+    if (chosen.longWait) plan.longWait = true;
+    if (Object.keys(omissions).length) plan.omitted = omissions;
+    const groups = chosen.variants.map((variant) => ({ ...variant, source: plan.routeSource }));
+    for (const batch of batches) {
+      if (
+        batch === chosen ||
+        !batch.screens ||
+        !images.has(end) ||
+        [...images.keys()].some((tree) => !batch.images.has(tree))
+      )
+        continue;
+      for (const [i, variant] of batch.variants.entries()) {
+        const recipe = batch.conditions.recipes[i]!;
+        if (conditions.recipes.includes(recipe)) continue;
+        for (const [tree, frames] of images) frames.push(batch.images.get(tree)![i]!);
+        conditions.recipes.push(recipe);
+        groups.push({ ...variant, source: batch === first ? 'agent_proposal' : 'agent_retry' });
+      }
     }
+    const observed = images.has(end)
+      ? groups.map(({ screen }) => screen?.route ?? scenario.route)
+      : [];
+    if (plan.inventory) unselected(plan, observed, proposals, failed);
+    savePlan();
     if (!browser || !images.size) throw failure ?? new CaptureFailure('browser_unavailable');
     const publish = () => {
       live();
@@ -905,7 +1121,7 @@ export class AutomaticCapture {
     };
     live();
     await this.snapshots.publish(
-      { ...conditions, browser, routeSource: plan.routeSource },
+      { ...conditions, browser, groups },
       runId,
       scenario,
       base,

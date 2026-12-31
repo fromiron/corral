@@ -710,6 +710,7 @@ export const ModelRequestPrepared = event(
     directiveIds: Ids,
     inputArtifactVersionIds: Ids,
     claimReportOffered: z.literal(true).optional(),
+    screenReportOffered: z.literal(true).optional(),
   }),
 );
 export const ModelFinished = event(

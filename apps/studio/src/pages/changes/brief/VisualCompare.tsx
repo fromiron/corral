@@ -3,8 +3,13 @@ import type { ProofAuthProfile, VisualCapturePair, VisualCompareBlock } from '@c
 import { Button, fontWeights, Select, useNow } from '@corral/react/components';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
-import { missingNpm, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import {
+  missingNpm,
+  screenSequence,
+  useCaptureText,
+} from '../../../workbench/autoCaptureMessages.ts';
+import {
+  classifyVisualPair,
   preferredVisualPair,
   visualScenarioKey,
   visualScenarios,
@@ -13,15 +18,71 @@ import { BriefBlock, UnavailableNotice } from './BriefBlock.tsx';
 import { CaptureImages } from './CaptureImages.tsx';
 
 type CaptureAction = 'anonymous' | 'signed' | 'forget';
+type ScenarioChoice = ReturnType<typeof visualScenarios>[number] & { pairs: VisualCapturePair[] };
 
 const unique = <T,>(values: T[]) => [...new Set(values)];
 const viewportLabel = (view: VisualCapturePair['viewport']) =>
   `${view.label} · ${view.width}×${view.height}`;
 
-export function VisualCompare({
+type VisualCompareProps = {
+  block: VisualCompareBlock;
+  preferred?: VisualCapturePair | undefined;
+  scenarios?: readonly BriefScenarioView[];
+  imageUrl: (captureId: string) => string;
+  autoRetry?:
+    | { matches: (pair: VisualCapturePair) => boolean; retry: () => Promise<void> }
+    | undefined;
+  onCapture?: ((scenarioId: string, profileId?: string) => Promise<unknown>) | undefined;
+  onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
+  profiles?: readonly ProofAuthProfile[] | undefined;
+  setupAction?: ReactNode;
+  framed?: boolean;
+  expandable?: boolean;
+};
+
+export function VisualCompare(props: VisualCompareProps) {
+  const t = useCaptureText();
+  const { block, preferred = preferredVisualPair(block.pairs) } = props;
+  const preferredKey = preferred && visualScenarioKey(preferred);
+  const groups = Map.groupBy(block.pairs, visualScenarioKey);
+  const choices = visualScenarios(block, props.onCapture ? (props.scenarios ?? []) : []).map(
+    (choice) => ({ ...choice, pairs: groups.get(choice.key) ?? [] }),
+  );
+  const identical = choices.flatMap((choice) => {
+    const { pairs } = choice;
+    const first = pairs[0];
+    if (!first?.screen || choice.key === preferredKey) return [];
+    if (
+      !pairs.every(
+        (pair) => pair.provenance.kind === 'observed' && classifyVisualPair(pair) === 'unchanged',
+      )
+    )
+      return [];
+    return [{ choice, first, route: screenSequence(t, first.screen) }];
+  });
+  const main = choices.filter((choice) => !identical.some((item) => item.choice === choice));
+  return (
+    <>
+      <Comparison {...props} choices={main} preferred={preferred} />
+      {identical.map(({ choice, first, route }) => (
+        <details key={choice.key} className="min-w-0">
+          <summary className="cursor-pointer py-2 text-body wrap-anywhere">
+            {t('identical', { route })}
+          </summary>
+          <div className="flex min-w-0 flex-col gap-3">
+            <Comparison {...props} choices={[choice]} preferred={first} />
+          </div>
+        </details>
+      ))}
+    </>
+  );
+}
+
+function Comparison({
   block,
+  choices,
   scenarios = [],
-  preferred = preferredVisualPair(block.pairs),
+  preferred,
   imageUrl,
   autoRetry,
   onCapture,
@@ -30,19 +91,7 @@ export function VisualCompare({
   setupAction,
   framed = true,
   expandable = false,
-}: {
-  block: VisualCompareBlock;
-  preferred?: VisualCapturePair | undefined;
-  scenarios?: readonly BriefScenarioView[];
-  imageUrl: (captureId: string) => string;
-  autoRetry?: { scenarioId: string; retry: () => Promise<void> } | undefined;
-  onCapture?: ((scenarioId: string, profileId?: string) => Promise<unknown>) | undefined;
-  onForget?: ((scenarioId: string, profileId: string) => Promise<unknown>) | undefined;
-  profiles?: readonly ProofAuthProfile[] | undefined;
-  setupAction?: ReactNode;
-  framed?: boolean;
-  expandable?: boolean;
-}) {
+}: VisualCompareProps & { choices: ScenarioChoice[] }) {
   const t = useTranslations('ProofBrief.visual');
   const tc = useTranslations('BriefCapture');
   const capture = useCaptureText();
@@ -54,7 +103,6 @@ export function VisualCompare({
   const [busy, setBusy] = useState<CaptureAction | null>(null);
   const [failure, setFailure] = useState<{ id: string; text: string }>();
   const pending = useRef(false);
-  const choices = visualScenarios(block, onCapture ? scenarios : []);
   const preferredKey = preferred && visualScenarioKey(preferred);
   const selected =
     choices.find((item) => item.key === chosen.scenario) ??
@@ -62,7 +110,7 @@ export function VisualCompare({
     choices[0];
   const scenarioId = selected?.scenarioId;
   const scenario = scenarios.find((item) => item.scenarioId === scenarioId);
-  const pairs = block.pairs.filter((pair) => visualScenarioKey(pair) === selected?.key);
+  const pairs = selected?.pairs ?? [];
   const suggested = preferredKey === selected?.key ? preferred : preferredVisualPair(pairs);
   const viewports = unique(pairs.map((pair) => pair.viewport.label));
   const viewport =
@@ -85,9 +133,19 @@ export function VisualCompare({
     ? tc('componentTitle', { state: tc(pair.componentState) })
     : null;
   const scenarioOptions = choices.map((choice, index) => {
-    const name =
-      scenarios.find((item) => item.scenarioId === choice.scenarioId)?.name ??
-      tc('captureNumber', { number: index + 1 });
+    const screen = choice.pairs[0]?.screen;
+    const number = tc('captureNumber', { number: index + 1 });
+    if (screen)
+      return {
+        value: choice.key,
+        label: number,
+        hint: (
+          <span className="whitespace-pre-wrap wrap-anywhere">
+            {screenSequence(capture, screen, true)}
+          </span>
+        ),
+      };
+    const name = scenarios.find((item) => item.scenarioId === choice.scenarioId)?.name ?? number;
     return {
       value: choice.key,
       label: choice.mixed
@@ -97,9 +155,8 @@ export function VisualCompare({
   });
   const status = block.scenarioStatuses ? record?.provenance : block.provenance;
   const revision = pair?.scenarioRevision ?? record?.scenarioRevision;
-  const synthetic = scenarioId?.startsWith('auto_option_');
-  const retry =
-    synthetic && pair && autoRetry?.scenarioId === pair.scenarioId ? autoRetry.retry : undefined;
+  const synthetic = !!pair?.screen || scenarioId?.startsWith('auto_option_');
+  const retry = synthetic && pair && autoRetry?.matches(pair) ? autoRetry.retry : undefined;
   const configured =
     scenario &&
     !synthetic &&
@@ -183,7 +240,7 @@ export function VisualCompare({
 
   const choice = (
     key: 'scenario' | 'viewport' | 'theme',
-    options: { value: string; label: string }[],
+    options: { value: string; label: string; hint?: ReactNode }[],
     value: string | undefined,
   ) =>
     options.length > 1 && value ? (
@@ -221,16 +278,22 @@ export function VisualCompare({
             : t('capture')}
       </Button>
     ) : null;
-  return (
+  const comparison = (
     <BriefBlock
       framed={framed}
-      title={pair?.provenance.kind === 'observed' ? change('observed') : t('title')}
+      title={
+        pair?.provenance.kind === 'observed'
+          ? pair.screen
+            ? capture('observed')
+            : change('observed')
+          : t('title')
+      }
       provenance={pair?.provenance ?? status ?? block.provenance}
       testId="brief-visual"
     >
       {choices.length || pair ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {scenario || choices.length > 1
+          {(scenario && !pair?.screen) || choices.length > 1
             ? choice('scenario', scenarioOptions, selected?.key)
             : null}
           {choice(
@@ -267,7 +330,9 @@ export function VisualCompare({
           key={`${pair.base.captureId}:${pair.head.captureId}`}
           pair={pair}
           description={[
-            scenarioOptions.find((item) => item.value === selected?.key)?.label,
+            pair.screen
+              ? null
+              : scenarioOptions.find((item) => item.value === selected?.key)?.label,
             viewportLabel(pair.viewport),
             t(`themes.${pair.theme}`),
             component,
@@ -338,5 +403,19 @@ export function VisualCompare({
         </p>
       ) : null}
     </BriefBlock>
+  );
+  return (
+    <>
+      {pair?.screen ? (
+        <section aria-label={change('agent')} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+          <h3 className="m-0 text-caption text-muted-foreground">{change('agent')}</h3>
+          <p className="m-0 text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
+            {pair.screen.focus}
+          </p>
+          <p className="m-0 text-body">{pair.screen.reason}</p>
+        </section>
+      ) : null}
+      {comparison}
+    </>
   );
 }

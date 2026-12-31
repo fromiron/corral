@@ -57,6 +57,8 @@
           "enum": [
             "direct_file",
             "agent_navigation",
+            "agent_proposal",
+            "agent_retry",
             "component_import",
             "recent_capture",
             "saved_route",
@@ -216,6 +218,260 @@
             "cwd"
           ],
           "additionalProperties": false
+        },
+        "screens": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "route": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "actions": {
+                "maxItems": 5,
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "click",
+                            "hover"
+                          ]
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "button",
+                            "link",
+                            "checkbox",
+                            "radio",
+                            "tab",
+                            "textbox",
+                            "searchbox",
+                            "combobox",
+                            "option",
+                            "menuitem",
+                            "switch",
+                            "spinbutton",
+                            "slider",
+                            "dialog",
+                            "heading"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "role",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "fill",
+                            "select"
+                          ]
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "button",
+                            "link",
+                            "checkbox",
+                            "radio",
+                            "tab",
+                            "textbox",
+                            "searchbox",
+                            "combobox",
+                            "option",
+                            "menuitem",
+                            "switch",
+                            "spinbutton",
+                            "slider",
+                            "dialog",
+                            "heading"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "value": {
+                          "type": "string",
+                          "maxLength": 80
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "role",
+                        "name",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "press"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "button",
+                            "link",
+                            "checkbox",
+                            "radio",
+                            "tab",
+                            "textbox",
+                            "searchbox",
+                            "combobox",
+                            "option",
+                            "menuitem",
+                            "switch",
+                            "spinbutton",
+                            "slider",
+                            "dialog",
+                            "heading"
+                          ]
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 160
+                        },
+                        "key": {
+                          "type": "string",
+                          "enum": [
+                            "Enter",
+                            "Escape",
+                            "Tab",
+                            "Space",
+                            "ArrowUp",
+                            "ArrowDown",
+                            "ArrowLeft",
+                            "ArrowRight",
+                            "Home",
+                            "End",
+                            "PageUp",
+                            "PageDown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "role",
+                        "name",
+                        "key"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "ready": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "button",
+                          "link",
+                          "checkbox",
+                          "radio",
+                          "tab",
+                          "textbox",
+                          "searchbox",
+                          "combobox",
+                          "option",
+                          "menuitem",
+                          "switch",
+                          "spinbutton",
+                          "slider",
+                          "dialog",
+                          "heading"
+                        ]
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "focus": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                }
+              }
+            },
+            "required": [
+              "route",
+              "focus",
+              "reason",
+              "files"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "mayRetryScreens": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -284,6 +540,8 @@
       "enum": [
         "direct_file",
         "agent_navigation",
+        "agent_proposal",
+        "agent_retry",
         "component_import",
         "recent_capture",
         "saved_route",
@@ -296,6 +554,62 @@
     },
     "needsRoutePrompt": {
       "type": "boolean"
+    },
+    "screenReport": {
+      "type": "string",
+      "enum": [
+        "present",
+        "missing",
+        "unavailable",
+        "not_offered"
+      ]
+    },
+    "screenRetried": {
+      "type": "boolean"
+    },
+    "screenFailure": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "ambiguous",
+        "unsafe",
+        "action",
+        "ready",
+        "navigation",
+        "identical",
+        "incompatible",
+        "unstable"
+      ]
+    },
+    "unselectedDetails": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_captured",
+              "not_verified",
+              "failed"
+            ]
+          },
+          "claimed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
     },
     "unselectedScreens": {
       "maxItems": 32,

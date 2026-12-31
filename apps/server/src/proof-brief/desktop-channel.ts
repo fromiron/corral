@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { VisualScenarioConfig } from '@corral/contracts';
-import type { SessionClock, Stability } from './browser.ts';
+import type { ScreenProposal, VisualScenarioConfig } from '@corral/contracts';
+import type { ScreenObservation, SessionClock, Stability } from './browser.ts';
 
 type Identity = { browserKind: 'electron-chromium'; browserVersion: string };
 type Preflight =
@@ -16,6 +16,8 @@ type Request = {
   }[];
   ready: VisualScenarioConfig['readiness'];
   component?: VisualScenarioConfig['component'];
+  screens?: ScreenProposal[];
+  variantIndices?: number[];
   clock?: SessionClock;
   stabilize?: boolean;
   longWait?: boolean;
@@ -27,6 +29,7 @@ type Result = Identity & {
     width: number;
     height: number;
     stability: Stability;
+    observation?: ScreenObservation;
     blockedExternalRequests?: number;
   }[];
   cleanupConfirmed: boolean;
@@ -91,11 +94,15 @@ export function createDesktopProofCaptureChannel(post: (message: object) => void
       if (!connected) return finish();
       if (signal?.aborted)
         return finish({ error: { stage: 'other', code: 'aborted', cleanupConfirmed: true } });
+      const steps =
+        capture?.screens?.reduce(
+          (sum, screen) => sum + 1 + (screen.actions?.length ?? 0) + Number(!!screen.ready),
+          0,
+        ) ?? 1;
       timer = setTimeout(
         abort,
-        capture
-          ? 15_000 + capture.variants.length * (capture.ready.timeoutMs * 3 + 10_000)
-          : 15_000,
+        15_000 +
+          (capture ? capture.variants.length * steps * (capture.ready.timeoutMs * 3 + 10_000) : 0),
       );
       signal?.addEventListener('abort', abort, { once: true });
       replies.set(requestId, finish);

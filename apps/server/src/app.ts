@@ -284,6 +284,7 @@ import { ProofAuthStore } from './proof-brief/auth-state.ts';
 import type { DesktopProofCapture } from './proof-brief/desktop-channel.ts';
 import { comparedRun } from './proof-brief/presentation.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
+import { createScreenRetry } from './proof-brief/screen-retry.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
 import { PrBlockInputs } from './pull-requests/block-inputs.ts';
 import { type PrBlockFunctions, PrBodyWriter } from './pull-requests/body.ts';
@@ -959,7 +960,9 @@ async function createCorralServer(
   );
   const recall = new SessionRecall(db, local?.engine, options.timers ?? systemTimers);
   evidence.start();
+  const screenProposals = process.env.CORRAL_SCREEN_PROPOSALS !== '0';
   const coordinator = new Coordinator({
+    screenProposals,
     recall: recall.search.bind(recall),
     workspaceStatus: (request) =>
       statusForModel(workStatus(request), openProjects.all(ASSISTANT_PROJECT_ID), bots.list().bots),
@@ -2055,6 +2058,17 @@ async function createCorralServer(
   });
   resources.defer(() => reviewGuides.close());
   const proofBriefs = new ProofBriefService({
+    screenRetry: screenProposals
+      ? createScreenRetry({
+          db,
+          registry,
+          coordinator,
+          files,
+          clock,
+          ids,
+          timers: options.timers ?? systemTimers,
+        })
+      : undefined,
     desktopProofCapture: options.desktopProofCapture,
     auth: proofAuth,
     compareRun: (run, trees) => comparedRun(bundles, run, trees),

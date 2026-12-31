@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { DeliveredDirective } from '@corral/contracts';
-import { canonicalJson, deferredPiTools, type ReasoningResolution } from '@corral/contracts';
+import {
+  canonicalJson,
+  deferredPiTools,
+  isReportTool,
+  type ReasoningResolution,
+  reportToolOffers,
+} from '@corral/contracts';
 import { accountModelStream } from '@corral/pi-runtime-port';
 import {
   automaticCompactionThresholdFor,
@@ -410,26 +416,26 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           !commandId &&
           !forceCompaction &&
           inputTokens > threshold &&
-          getCurrentTools(preparedContext.messages).some((tool) => tool.name === 'report_claims')
+          getCurrentTools(preparedContext.messages).some((tool) => isReportTool(tool.name))
         ) {
-          const withoutClaimTool = {
+          const withoutReports = {
             ...preparedContext,
             ...(preparedContext.tools
-              ? { tools: preparedContext.tools.filter((tool) => tool.name !== 'report_claims') }
+              ? { tools: preparedContext.tools.filter((tool) => !isReportTool(tool.name)) }
               : {}),
             messages: preparedContext.messages.map((message) =>
               message.role === 'system' && message.toolsAdded
                 ? {
                     ...message,
-                    toolsAdded: message.toolsAdded.filter((tool) => tool.name !== 'report_claims'),
+                    toolsAdded: message.toolsAdded.filter((tool) => !isReportTool(tool.name)),
                   }
                 : message,
             ),
           };
-          const withoutClaimToolTokens = meter.measure(withoutClaimTool, model).tokens;
-          if (withoutClaimToolTokens <= threshold) {
-            preparedContext = withoutClaimTool;
-            inputTokens = withoutClaimToolTokens;
+          const withoutReportTokens = meter.measure(withoutReports, model).tokens;
+          if (withoutReportTokens <= threshold) {
+            preparedContext = withoutReports;
+            inputTokens = withoutReportTokens;
           }
         }
         const beforeHash = createHash('sha256')
@@ -607,11 +613,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
-          ...(getCurrentTools(preparedContext.messages).some(
-            (tool) => tool.name === 'report_claims',
-          )
-            ? { claimReportOffered: true }
-            : {}),
+          ...reportToolOffers(getCurrentTools(preparedContext.messages)),
           presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),

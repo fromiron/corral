@@ -118,6 +118,7 @@ export * from './redact.ts';
 export * from './repository/index.ts';
 export type { InterruptedWork, RestartContinuations } from './restart-continuation.ts';
 export * from './run-verdict.ts';
+export { validatedScreenReport } from './screens.ts';
 export * from './session-runs.ts';
 export * from './store/run-store.ts';
 export {

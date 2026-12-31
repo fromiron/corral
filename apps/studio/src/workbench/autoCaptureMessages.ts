@@ -1,4 +1,4 @@
-import type { VisualCapturePreparation } from '@corral/contracts';
+import type { ScreenProposal, VisualCapturePreparation } from '@corral/contracts';
 import { FROZEN_INSTALL_COMMAND } from '@corral/react';
 import { createTranslator, useLocale } from 'use-intl';
 
@@ -47,7 +47,49 @@ const en = {
   staticDetails: 'Static preview details',
   blocked:
     'Blocked {count, plural, one {# external request} other {# external requests}}. External CDN assets may be missing.',
+  blockedWrites:
+    'Corral blocked {count, plural, one {# write request} other {# write requests}} during capture.',
+  proposed: 'Screens and actions for automatic capture',
+  mayRetry: 'Corral may call the model one more time to choose screens again.',
+  manualOnce:
+    '“Compare this time only” runs a manual comparison of {route} without the proposed actions.',
+  action: {
+    click: 'Click {target}',
+    hover: 'Hover over {target}',
+    fill: 'Enter “{value}” in {target}',
+    select: 'Select “{value}” in {target}',
+    press: 'Press {key} on {target}',
+    ready: 'Wait for {target}',
+  },
+  observed: 'Observed',
+  previousUnavailable: 'The previous version could not open this state.',
+  reached: 'Last state reached',
+  identical: '{route} · No visible difference',
+  retried: 'Corral called the model one more time to choose screens again.',
+  fallback: 'Corral used its route selection rules.',
+  reportMissing: 'The agent did not suggest a screen.',
+  reportUnavailable: 'Corral could not read the agent’s screen suggestions.',
+  screenFailure: {
+    missing: 'Corral could not find the requested element.',
+    ambiguous: 'Several elements matched the same target.',
+    unsafe: 'Corral blocked an unsafe screen action.',
+    action: 'Corral could not complete the proposed action.',
+    ready: 'The proposed screen did not reach the requested state.',
+    unstable: 'The proposed screen kept changing.',
+    navigation: 'The browser could not open the requested page.',
+    identical: 'The proposed screens showed no visible difference.',
+    incompatible: 'The preview does not support the proposed screens.',
+  },
+  missingScreens: 'Changed pages and files without verified screenshots',
+  unselectedReason: {
+    not_captured: 'Not captured',
+    not_verified: 'Could not verify inclusion',
+    failed: 'Capture failed',
+  },
+  claimed: 'The agent said this was included',
   source: {
+    agent_proposal: 'Screen chosen by the agent',
+    agent_retry: 'Screen chosen again by the agent',
     direct_file: 'Found from changed file',
     agent_navigation: 'Opened in preview during this run',
     component_import: 'Page importing changed component',
@@ -172,7 +214,48 @@ const ko: typeof en = {
   method: '미리보기 방식',
   staticDetails: '정적 파일 미리보기 정보',
   blocked: '외부 요청 {count, number}건을 차단했습니다. 외부 CDN 자원이 빠졌을 수 있습니다.',
+  blockedWrites: '보내는 요청 {count, number}건을 막고 찍었습니다.',
+  proposed: '자동 캡처할 화면과 동작',
+  mayRetry: '화면을 다시 고르기 위해 모델을 1번 더 부를 수 있습니다.',
+  manualOnce:
+    '‘이번만 비교’를 누르면 {route} 경로를 수동으로 비교합니다. 제안한 동작은 실행하지 않습니다.',
+  action: {
+    click: '{target} 클릭',
+    hover: '{target} 위에 마우스 올리기',
+    fill: '{target}에 “{value}” 입력',
+    select: '{target}에서 “{value}” 선택',
+    press: '{target}에서 {key} 누르기',
+    ready: '{target} 표시 대기',
+  },
+  observed: '관측',
+  previousUnavailable: '이전 버전에서는 이 상태를 열 수 없습니다.',
+  reached: '여기까지 열림',
+  identical: '{route} · 차이를 확인하지 못했습니다',
+  retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
+  fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
+  reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
+  reportUnavailable: '에이전트가 제안한 화면을 확인하지 못했습니다.',
+  screenFailure: {
+    missing: '지정한 요소를 찾지 못했습니다.',
+    ambiguous: '같은 조건에 맞는 요소가 여러 개였습니다.',
+    unsafe: '안전하지 않은 동작을 차단했습니다.',
+    action: '제안한 동작을 완료하지 못했습니다.',
+    ready: '제안한 화면이 지정한 상태에 도달하지 못했습니다.',
+    unstable: '제안한 화면이 계속 바뀌었습니다.',
+    navigation: '브라우저에서 요청한 페이지를 열지 못했습니다.',
+    identical: '제안한 화면에서 차이를 확인하지 못했습니다.',
+    incompatible: '이 미리보기에서는 제안한 화면을 열 수 없습니다.',
+  },
+  missingScreens: '캡처로 확인하지 못한 변경 페이지와 파일',
+  unselectedReason: {
+    not_captured: '촬영하지 않음',
+    not_verified: '포함 여부를 확인하지 못함',
+    failed: '촬영 실패',
+  },
+  claimed: '에이전트가 포함됐다고 설명함',
   source: {
+    agent_proposal: '에이전트가 고른 화면',
+    agent_retry: '에이전트가 다시 고른 화면',
     direct_file: '바뀐 파일에서 찾음',
     agent_navigation: '실행 중 연 미리보기 경로',
     component_import: '바뀐 컴포넌트를 쓰는 화면',
@@ -278,4 +361,22 @@ const ko: typeof en = {
 export function useCaptureText() {
   const locale = useLocale();
   return createTranslator({ locale, messages: locale === 'ko' ? ko : en });
+}
+
+export function screenSequence(
+  t: ReturnType<typeof useCaptureText>,
+  screen: ScreenProposal,
+  detailed = false,
+) {
+  const steps = [screen.route];
+  for (const action of screen.actions ?? []) {
+    const target = detailed ? `${action.name} (${action.role})` : action.name;
+    steps.push(t(`action.${action.kind}`, { ...action, target }));
+  }
+  const { ready } = screen;
+  if (detailed && ready) {
+    const target = 'text' in ready ? `“${ready.text}”` : `${ready.name} (${ready.role})`;
+    steps.push(t('action.ready', { target }));
+  }
+  return steps.join(' → ');
 }

@@ -1,0 +1,96 @@
+import {
+  canonicalJson,
+  isStorybookCaptureRoute,
+  type ScreenProposal,
+  type VisualScenarioConfig,
+} from '@corral/contracts';
+import type { Plan } from './auto-queue.ts';
+import type { ScreenObservation, Stability } from './browser.ts';
+import { screenPath } from './capture-options.ts';
+import { CaptureFailure } from './pair-capture.ts';
+import { matchesRoute } from './route-discovery.ts';
+import { checkedFrames, type Frame } from './visual-snapshots.ts';
+
+const screenKey = ({ route, actions, ready }: ScreenProposal) =>
+  canonicalJson({ route, actions: actions ?? [], ready: ready ?? null });
+export function sameProposals(a: ScreenProposal[] | undefined, b: ScreenProposal[]) {
+  return a?.length === b.length && a.every((screen, i) => screenKey(screen) === screenKey(b[i]!));
+}
+
+export function compatibleScreens(plan: Plan, proposals: ScreenProposal[]) {
+  const unique = new Map<string, ScreenProposal>();
+  for (const screen of proposals) {
+    if (Boolean(plan.storybook) !== isStorybookCaptureRoute(screen.route)) return;
+    unique.set(screenKey(screen), screen);
+  }
+  return unique.size ? [...unique.values()] : undefined;
+}
+
+export function unselected(
+  plan: Plan,
+  observed: string[],
+  proposals: ScreenProposal[],
+  failed: string[] = [],
+) {
+  const claimed = new Set(proposals.flatMap((screen) => screen.files));
+  const paths = observed.map((route) =>
+    plan.definition.source === 'static' && route === '/' ? '/index.html' : screenPath(route),
+  );
+  const literalRoutes = new Set(plan.inventory?.map((entry) => entry.route));
+  const dynamicPaths = paths.filter((path) => !literalRoutes.has(path));
+  const details: NonNullable<Plan['unselectedDetails']> = [];
+  for (const { name, file, route, pattern } of plan.inventory ?? []) {
+    if (
+      route
+        ? paths.includes(route)
+        : pattern && dynamicPaths.some((path) => matchesRoute([new RegExp(pattern)], path, false))
+    )
+      continue;
+    details.push({
+      name,
+      reason: failed.includes(name) ? 'failed' : route || pattern ? 'not_captured' : 'not_verified',
+      ...(claimed.has(file) ? { claimed: true } : {}),
+    });
+  }
+  for (const name of new Set(failed))
+    if (!details.some((item) => item.name === name)) details.push({ name, reason: 'failed' });
+  plan.unselectedDetails = details.slice(0, 256);
+  plan.unselectedScreens = details.slice(0, 32).map((item) => item.name);
+}
+
+export function observedFrames(
+  scenario: VisualScenarioConfig,
+  bytes: Buffer[],
+  stability: Stability[],
+  blocked: number[],
+  observations: ScreenObservation[],
+  indices: number[],
+  previous: boolean,
+) {
+  if ([bytes, observations, stability, blocked].some((items) => items.length !== indices.length))
+    throw new CaptureFailure('fixture_mismatch');
+  const frames: Frame[] = [];
+  const failed = new Map<number, NonNullable<ScreenObservation['failure']>>();
+  const variants = scenario.viewports.flatMap((viewport) =>
+    scenario.themes.map((theme) => ({ viewport, theme })),
+  );
+  for (const [i, index] of indices.entries()) {
+    const { failure, blockedWriteRequests } = observations[i]!;
+    if (
+      failure &&
+      !(previous && failure === 'missing' && stability[i] === 'stable' && bytes[i]?.length)
+    ) {
+      failed.set(index, failure);
+      continue;
+    }
+    const { viewport, theme } = variants[index % variants.length]!;
+    const [frame] = checkedFrames(
+      { ...scenario, viewports: [viewport], themes: [theme] },
+      [bytes[i]!],
+      [stability[i]!],
+      [blocked[i]!],
+    );
+    frames.push({ ...frame!, blockedWriteRequests, stopped: failure === 'missing' });
+  }
+  return { frames, failed };
+}

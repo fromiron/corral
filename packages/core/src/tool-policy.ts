@@ -6,6 +6,7 @@ import {
   FILE_TOOLS,
   hashlineEffectPaths,
   Identifier,
+  isReportTool,
   type PermissionMode,
   type ResolvedPermissionMode,
   ResourcePath,
@@ -60,7 +61,7 @@ export function toolPermission(
   descriptor?: ToolDescriptor,
   target?: 'owned_worktree' | 'registered_preview',
 ): { action: PolicyAction; matches: ToolRuleMatch[]; namedAsk?: true } {
-  if (proposal.name === 'report_claims' && (!descriptor || descriptor.source === 'corral'))
+  if (isReportTool(proposal.name) && (!descriptor || descriptor.source === 'corral'))
     return { action: 'allow', matches: [] };
   const matches: ToolRuleMatch[] = [];
   let action: PolicyAction = 'allow';
