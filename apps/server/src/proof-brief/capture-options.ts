@@ -4,6 +4,7 @@ import {
   type ProofCaptureCandidate,
   ProofCaptureOptions,
   ResourcePath,
+  type VisualScenarioConfig,
 } from '@corral/contracts';
 import {
   hasVisualChanges,
@@ -22,7 +23,12 @@ import { proofGitEnvironment, treeText } from './tree-file.ts';
 
 type Manifest = { packageManager?: unknown; scripts?: Record<string, unknown> };
 type Service = NonNullable<ProjectToolConfigRevision['previewServices']>[number];
-type Suggestion = { service: Service; candidate: ProofCaptureCandidate };
+type Suggestion = {
+  service: Service;
+  candidate: ProofCaptureCandidate;
+  saved?: VisualScenarioConfig;
+  scriptName?: string;
+};
 type Target = { route: string; relatedPath?: string };
 type Files = ReadonlyMap<string, string>;
 const manifestLimit = 512 * 1024;
@@ -57,16 +63,24 @@ const launchers = [
   },
 ];
 
-function scriptInfo(scripts: Manifest['scripts'], name: string) {
-  const body = scripts?.[name];
-  if (
-    !scripts ||
-    typeof body !== 'string' ||
-    body.length > 500 ||
-    'pre' + name in scripts ||
-    'post' + name in scripts
-  )
-    return;
+function scriptBody(scripts: Manifest['scripts'], name: string, automatic: boolean) {
+  if (!scripts) return;
+  for (let depth = 0; depth <= 2; depth++) {
+    const body = scripts[name];
+    if (typeof body !== 'string' || body.length > 500) return;
+    const nested = /^(?:pnpm|npm) (?:run )?([\w:-]+)$/.exec(body.trim())?.[1];
+    if (!nested) {
+      if (!automatic && depth === 0 && (`pre${name}` in scripts || `post${name}` in scripts))
+        return;
+      return body;
+    }
+    name = nested;
+  }
+}
+
+function scriptInfo(scripts: Manifest['scripts'], name: string, automatic = false) {
+  const body = scriptBody(scripts, name, automatic);
+  if (!body) return;
   for (const { pattern, framework, port, flags } of launchers) {
     const match = pattern.exec(body.trim());
     if (!match) continue;
@@ -187,9 +201,11 @@ async function packagePreviews(
   after: Files,
   directories: Set<string>,
   read: (cwd: string) => Promise<(Manifest | undefined)[]>,
+  automatic = false,
 ) {
   const root = await read('.');
   const previews = [];
+  let unsupported: 'npm' | 'bun' | 'yarn' | undefined;
   for (const cwd of directories) {
     const [base, head] = cwd === '.' ? root : await read(cwd);
     if (!base || !head) continue;
@@ -206,6 +222,10 @@ async function packagePreviews(
     );
     const manager = managers[0];
     if (manager !== managers[1]) continue;
+    if (automatic && manager && manager !== 'pnpm') {
+      unsupported ??= manager;
+      continue;
+    }
     const frozen =
       manager === 'pnpm' &&
       before.has('pnpm-lock.yaml') &&
@@ -216,8 +236,8 @@ async function packagePreviews(
           /^pnpm@12\.\d+\.\d+$/.test(manifest.packageManager),
       );
     for (const name of scriptNames) {
-      const info = scriptInfo(head.scripts, name);
-      if (!info || scriptInfo(base.scripts, name)?.entry !== info.entry) continue;
+      const info = scriptInfo(head.scripts, name, automatic);
+      if (!info || (!automatic && scriptInfo(base.scripts, name)?.entry !== info.entry)) continue;
       if (info.framework === 'Node.js') {
         const path = posix.join(cwd, info.entry.slice('node '.length));
         if (
@@ -235,10 +255,10 @@ async function packagePreviews(
         ...(cwd !== '.' ? { cwd } : {}),
         timeoutMs: 60000,
       };
-      previews.push({ service, info, frozen });
+      previews.push({ service, info, frozen, scriptName: name });
     }
   }
-  return previews;
+  return { previews, unsupported };
 }
 
 export async function captureCandidateAvailable(
@@ -272,7 +292,7 @@ export async function captureCandidateAvailable(
     }
   }
   const bodies = await readBlobBatch(directory, requested, { env: proofGitEnvironment }, runGit);
-  const previews = await packagePreviews(before, after, directories, async (cwd) =>
+  const { previews } = await packagePreviews(before, after, directories, async (cwd) =>
     [before, after].map((side) => {
       const oid = side.get(posix.join(cwd, 'package.json'));
       if (!oid) return undefined;
@@ -288,17 +308,28 @@ export async function discoverCaptures(
   scope: ContentScope,
   config: ProjectToolConfigRevision | null,
   runGit = git,
+  automatic = false,
 ) {
   const { directory, baseTree, headTree } = trees;
-  const [before, after, diff] = await Promise.all([
-    regularFiles(directory, baseTree, runGit),
-    regularFiles(directory, headTree, runGit),
-    runGit(directory, [...REVIEW_DIFF_OPTIONS, '--name-only', '-z', baseTree, headTree, '--'], {
+  const names = runGit(
+    directory,
+    [...REVIEW_DIFF_OPTIONS, '--name-only', '-z', baseTree, headTree, '--'],
+    {
       env: proofGitEnvironment,
       maxBuffer: 1024 * 1024,
-    }),
+    },
+  ).then((diff) => diff.stdout.toString().split('\0'));
+  const visible = (paths: string[]) => hasVisualChanges(paths.map((path) => ({ path })));
+  const empty = automatic && !visible(await names);
+  const head = empty
+    ? Promise.resolve(new Map<string, string>())
+    : regularFiles(directory, headTree, runGit);
+  const [before, after, paths] = await Promise.all([
+    automatic ? head : regularFiles(directory, baseTree, runGit),
+    head,
+    names,
   ]);
-  const changed = changedFiles(diff.stdout.toString().split('\0'), after);
+  const changed = changedFiles(paths, after);
   const directories = packageDirectories(changed, after);
   const storyFiles = new Set(changed.filter((path) => /\.stories\.[jt]sx?$/.test(path)));
   for (const path of changed) {
@@ -331,14 +362,15 @@ export async function discoverCaptures(
     framework?: string,
     port?: number,
     frozen = false,
+    scriptName?: string,
   ) => {
     const storybook = framework === 'Storybook';
     const configured =
       config?.visualScenarios?.filter((s) => s.serviceCommandId === service.id) ?? [];
     for (const target of targets(service.cwd ?? '.', storybook)) {
-      const saved = target.relatedPath
-        ? configured.find((s) => s.route === target.route)
-        : configured[0];
+      const saved =
+        (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
+        (automatic ? configured[0] : undefined);
       const prepared =
         frozen || (saved ? saved.preparation : configured.some((s) => s.preparation));
       const route = saved?.route ?? target.route;
@@ -353,6 +385,8 @@ export async function discoverCaptures(
         continue;
       suggestions.push({
         service,
+        ...(saved ? { saved } : {}),
+        ...(scriptName ? { scriptName } : {}),
         candidate: {
           id: 'option_' + hashValue([source, service, route]).slice(0, 24),
           source,
@@ -389,15 +423,21 @@ export async function discoverCaptures(
       port && port <= 65535 ? port : storybook ? 6006 : launcher?.port,
     );
   }
-  const previews = await packagePreviews(before, after, directories, (cwd) =>
-    Promise.all(
-      [baseTree, headTree].map(async (tree) =>
-        manifest(await treeText(directory, tree, posix.join(cwd, 'package.json'), runGit)),
+  const { previews, unsupported } = await packagePreviews(
+    automatic ? after : before,
+    after,
+    directories,
+    (cwd) =>
+      Promise.all(
+        [automatic ? headTree : baseTree, headTree].map(async (tree) =>
+          manifest(await treeText(directory, tree, posix.join(cwd, 'package.json'), runGit)),
+        ),
       ),
-    ),
+    automatic,
   );
-  for (const { service, info, frozen } of previews)
-    add(service, 'package', info.framework, info.port, frozen);
+  for (const { service, info, frozen, scriptName } of previews)
+    add(service, 'package', info.framework, info.port, frozen, scriptName);
+  if (automatic) suggestions.sort((left, right) => Number(!!right.saved) - Number(!!left.saved));
   const selected = suggestions.slice(0, 32);
   const candidates = selected.map(({ candidate }) => candidate);
   const options = ProofCaptureOptions.parse({
@@ -412,5 +452,10 @@ export async function discoverCaptures(
       (config?.previewServices?.length ?? 0) < 16,
     candidates,
   });
-  return { options, selected };
+  return {
+    options,
+    selected,
+    unsupported,
+    visual: visible(paths),
+  };
 }

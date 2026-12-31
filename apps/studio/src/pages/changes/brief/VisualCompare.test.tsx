@@ -181,6 +181,56 @@ it('points to the scenario setup instead of a slider or a zero when none is conf
   expect(textOf(container)).not.toContain('Capture Home page again');
 });
 
+it('never offers manual recapture for a synthetic automatic scenario without retry', async () => {
+  const scenarioId = 'auto_option_home';
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair({ scenarioId })], provenance: observed() })}
+      scenarios={[{ ...scenario, scenarioId }]}
+      imageUrl={imageUrl}
+      onCapture={vi.fn()}
+    />,
+  );
+  expect(textOf(container)).toContain('Home page');
+  expect(textOf(container)).not.toContain('Capture Home page again');
+  expect(textOf(container)).not.toContain('Retry capture');
+});
+
+it('separates anonymous and signed-in versions of the same scenario, viewport and theme', async () => {
+  const signed = pair({
+    private: true,
+    head: { ...pair().head, captureId: 'private_head' },
+    pixelDiffRatio: 0,
+  });
+  const block = visualBlock({
+    pairs: [signed, pair()],
+    scenarioStatuses: [
+      { scenarioId: 'home', scenarioRevision: 1, private: true, provenance: observed() },
+    ],
+    provenance: observed(),
+  });
+  const draw = () => (
+    <VisualCompare block={block} scenarios={[scenario]} imageUrl={imageUrl} onCapture={vi.fn()} />
+  );
+  const { container, rerender } = await render(draw());
+  const choose = async (name: string) => {
+    await click(container.querySelector('[role="combobox"]'));
+    await click(
+      [...document.querySelectorAll('[role="option"]')].find((item) => textOf(item) === name),
+    );
+  };
+  const image = () => container.querySelector('[data-testid="curtain"] img')?.getAttribute('src');
+  expect(image()).toBe('/captures/capture_head.png');
+  expect(textOf(container)).not.toContain('Excluded from public exports');
+  await choose('Home page · Signed in');
+  await rerender(draw());
+  expect(image()).toBe('/captures/private_head.png');
+  expect(textOf(container)).toContain('Private · Excluded from public exports');
+  await choose('Home page · Anonymous');
+  expect(image()).toBe('/captures/capture_head.png');
+  expect(textOf(container)).not.toContain('Excluded from public exports');
+});
+
 it('offers a separate signed-in action for the exact saved scenario and identifies private pairs', async () => {
   const profile = {
     profileId: 'auth_local',
@@ -517,4 +567,59 @@ it('never offers a previous sign-in when the current Brief reports a missing sce
   );
   expect(textOf(container)).not.toContain('Capture signed in');
   expect(textOf(container)).not.toContain('localhost');
+});
+
+it('starts on the changed mobile theme and keeps the selected desktop after a refresh', async () => {
+  const desktop = pair({ pixelDiffRatio: 0 });
+  const viewport = { label: 'mobile', width: 390, height: 844 };
+  const draw = () => (
+    <VisualCompare
+      block={visualBlock({
+        pairs: [desktop, pair({ viewport, pixelDiffRatio: 0 }), pair({ viewport, theme: 'dark' })],
+        provenance: observed(),
+      })}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw());
+  const viewportChoice = () => container.querySelector('[role="combobox"]');
+  expect(textOf(viewportChoice())).toContain('mobile');
+  expect(textOf(container)).toContain('Dark');
+  await click(viewportChoice());
+  await click(
+    [...document.querySelectorAll('[role="option"]')].find((item) =>
+      textOf(item).includes('desktop'),
+    ),
+  );
+  await rerender(draw());
+  expect(textOf(viewportChoice())).toContain('desktop');
+  expect(textOf(container)).toContain('Light');
+});
+
+it('labels a moving screen and does not claim its pixel count is a confirmed change', async () => {
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [pair({ stability: 'unstable' })], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  await click(tab('Pixel diff'));
+  expect(textOf(container)).toContain(
+    'Screen kept moving, so the difference could not be confirmed',
+  );
+  expect(textOf(container)).not.toContain('3.4% of pixels changed');
+});
+
+it('opens the changed pair when a saved and automatic capture share a viewport and theme', async () => {
+  const earlier = pair({ pixelDiffRatio: 0 });
+  const current = pair({ head: { ...pair().head, captureId: 'current_head' } });
+  const { container } = await render(
+    <VisualCompare
+      block={visualBlock({ pairs: [earlier, current], provenance: observed() })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(container.querySelector('[data-testid="curtain"] img')?.getAttribute('src')).toBe(
+    '/captures/current_head.png',
+  );
 });

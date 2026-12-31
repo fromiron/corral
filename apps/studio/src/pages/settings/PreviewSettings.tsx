@@ -12,6 +12,7 @@ import { Button, Checkbox, Input, Select, Textarea } from '@corral/react/compone
 import { Plus } from '@corral/react/icons';
 import { type ReactNode, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { useServices } from '../../services.tsx';
 import { SettingsEmpty, SettingsGroup } from '../../workbench/SettingsGroup.tsx';
 import { useSettingsTask } from '../../workbench/SettingsLifecycle.tsx';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
@@ -22,6 +23,7 @@ import {
   VisualScenarioFields,
 } from '../../workbench/VisualScenarioFields.tsx';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
+import { AutoCaptureSettings } from './AutoCaptureSettings.tsx';
 import { projectToolValues } from './projectToolValues.ts';
 import {
   SettingsFormDialog,
@@ -54,6 +56,7 @@ export function PreviewSettings({
 }) {
   const t = useTranslations('BriefCapture');
   const target = useSettingsRowTarget();
+  const { workspaces } = useServices();
   const run = useSettingsTask(`project-previews:${projectId}`);
   const addService = useRef<HTMLButtonElement>(null);
   const addScenario = useRef<HTMLButtonElement>(null);
@@ -300,6 +303,9 @@ export function PreviewSettings({
   ];
   return (
     <>
+      {workspaces?.projectAutoCapture ? (
+        <AutoCaptureSettings key={projectId} projectId={projectId} locked={locked} />
+      ) : null}
       {groups.map((group) => (
         <SettingsGroup
           key={group.id}

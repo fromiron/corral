@@ -3466,6 +3466,23 @@ export class WorkspacesApi {
     if (options?.runId !== undefined) query.set('runId', options.runId);
     return this.send(`${this.s(sessionId)}/proof-brief` + (query.size ? '?' + query : ''));
   }
+  projectAutoCapture?(
+    projectId: string,
+  ): Promise<import('@corral/contracts').ProjectAutoCaptureStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/auto-capture`);
+  }
+  decideProjectAutoCapture?(
+    projectId: string,
+    body: import('@corral/contracts').ProjectAutoCaptureDecisionRequest,
+  ): Promise<import('@corral/contracts').ProjectAutoCaptureStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/auto-capture`, 'POST', body);
+  }
+  retryProofAutoCapture?(
+    sessionId: string,
+    body: import('@corral/contracts').ProofAutoCaptureRetryRequest,
+  ): Promise<import('@corral/contracts').ProofBriefAutoCapture> {
+    return this.send(`${this.s(sessionId)}/proof/auto-capture/retry`, 'POST', body);
+  }
   generateReviewGuide(
     sessionId: string,
     input?: import('@corral/contracts').ReviewGuideRequest,

@@ -193,3 +193,38 @@ it.each(['before', 'after'])(
     expect(runResultBundle).toHaveBeenCalledTimes(timing === 'before' ? 2 : 6);
   },
 );
+
+it('refreshes checks that settle while a capture is running, then refreshes the photos', async () => {
+  vi.useFakeTimers();
+  const { runResultBundle, proofBrief } = services.workspaces;
+  const autoCapture = { state: 'approved', status: 'capturing', revision: 2 } as const;
+  runResultBundle
+    .mockResolvedValueOnce(resultBundle({ autoCapture, checkQueue: [queued('running')] }))
+    .mockResolvedValueOnce(resultBundle({ autoCapture }))
+    .mockResolvedValue(resultBundle({ autoCapture: { ...autoCapture, status: 'completed' } }));
+  proofBrief.mockResolvedValue({ sessionId: 'session' });
+  function Reader() {
+    useBriefReading('session', undefined, true, 0, { withDetails: true });
+    useReviewSettlement('session', 'run_2', true);
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  roots.push(() => root.unmount());
+  await act(async () =>
+    root.render(
+      <IntlProvider locale="en">
+        <Reader />
+      </IntlProvider>,
+    ),
+  );
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+    });
+  await tick();
+  expect(proofBrief).toHaveBeenCalledTimes(2);
+  await tick();
+  expect(proofBrief).toHaveBeenCalledTimes(3);
+  await tick();
+  expect(runResultBundle).toHaveBeenCalledTimes(3);
+});

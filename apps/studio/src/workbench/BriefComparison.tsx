@@ -15,8 +15,10 @@ import { Link } from '@tanstack/react-router';
 import { type ReactNode, Suspense, useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { BriefExcerpt, type BriefFileLink } from './BriefExcerpt.tsx';
+import { capturePending } from './backgroundChecks.ts';
 import { reviewSessionSearch } from './panels/routes.ts';
 import { reviewOpeningState } from './runReview.ts';
+import { visualFocus } from './visualPairs.ts';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
 type Block = ProofBriefView['extraBlocks'][number];
@@ -35,16 +37,9 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     (!reviewComparison || reviewComparison.workingTree === headTree)
       ? reviewGuide
       : null;
-  const captured = brief.visualCompare.pairs.some(
-    (pair) =>
-      pair.baseTree === baseTree &&
-      pair.headTree === headTree &&
-      pair.provenance.kind === 'observed' &&
-      pair.base.provenance.kind === 'observed' &&
-      pair.base.provenance.tree === baseTree &&
-      pair.head.provenance.kind === 'observed' &&
-      pair.head.provenance.tree === headTree,
-  );
+  const screens = visualFocus(brief);
+  const captured =
+    screens.featured && !brief.autoCapture?.offer && !capturePending(brief.autoCapture);
   const flow = extraBlocks.find(
     (b) =>
       b.kind === 'diagram_diff' &&
@@ -61,25 +56,25 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
       b.provenance.tree === headTree,
   );
   const diagram = flow?.kind === 'diagram_diff' ? flow : null;
-  const primary = captured
-    ? 'visual'
-    : guide?.diagram
-      ? 'guide'
-      : diagram || measurement
-        ? 'extra'
-        : presentation?.excerpts.length
-          ? 'text'
-          : null;
-  const block = primary === 'extra' ? (diagram ?? measurement) : undefined;
+  const comparison = guide?.diagram
+    ? 'guide'
+    : diagram || measurement
+      ? 'extra'
+      : presentation?.excerpts.length
+        ? 'text'
+        : null;
+  const primary = captured ? 'visual' : comparison;
+  const supporting = captured && brief.autoCapture?.status === 'completed' ? comparison : primary;
+  const block = supporting === 'extra' ? (diagram ?? measurement) : undefined;
   const paired =
-    primary === 'visual' &&
+    supporting === 'visual' &&
     !guide &&
     !brief.guideContext?.sinceRead &&
     diagram?.explanation &&
     !presentation?.provisional
       ? diagram
       : null;
-  const description = primary === 'extra' ? diagram : paired;
+  const description = supporting === 'extra' ? diagram : paired;
   const answer =
     presentation?.run?.matches &&
     presentation.run.status === 'succeeded' &&
@@ -110,7 +105,16 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
       brief.overallProvenance.sourceKind === 'verification_report') &&
     baseTree !== headTree &&
     (!!heading || context?.totalFiles === 1);
-  return { primary, block, heading, impact: description?.impact, remaining, optionalGuide };
+  return {
+    screens,
+    supporting,
+    primary,
+    block,
+    heading,
+    impact: description?.impact,
+    remaining,
+    optionalGuide,
+  };
 }
 
 export function AdditionalComparisons({
@@ -279,6 +283,7 @@ export function BriefComparison({
   presentation,
   files,
   visual,
+  captureNotice,
   guide,
   fileLink,
   previous = false,
@@ -288,23 +293,24 @@ export function BriefComparison({
   presentation?: BriefPresentation | undefined;
   files?: readonly FileChangeView[] | null | undefined;
   visual?: ReactNode;
+  captureNotice?: ReactNode;
   guide?: ReactNode;
   fileLink?: BriefFileLink | undefined;
   previous?: boolean;
 }) {
   const t = useTranslations('BriefChange');
   const [all, setAll] = useState(false);
-  const { primary, heading, impact, block } = focus;
+  const { primary, supporting, heading, impact, block } = focus;
   const run = presentation?.run;
   const incomplete = run?.matches && ['cancelled', 'failed', 'interrupted'].includes(run.status);
   const combined = presentation?.combined && !presentation.provisional && !incomplete;
   const examples = presentation?.excerpts ?? [];
   const first = examples[0];
-  const extra = primary === 'text' ? examples.slice(1) : fileLink ? [] : examples;
+  const extra = supporting === 'text' ? examples.slice(1) : fileLink ? [] : examples;
   const count = files?.length ?? brief.guideContext?.totalFiles;
   const shown = all ? examples.length : 1;
   const file =
-    primary === 'text' && first ? files?.find((item) => item.path === first.path) : files?.[0];
+    supporting === 'text' && first ? files?.find((item) => item.path === first.path) : files?.[0];
   const hasChanges = brief.baseTree !== brief.headTree;
   if (
     !primary &&
@@ -313,7 +319,7 @@ export function BriefComparison({
     !presentation?.provisional &&
     !(presentation && hasChanges)
   )
-    return null;
+    return captureNotice ?? null;
   const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
   const Icon = kind === 'agent' ? Bot : FileDiff;
   return (
@@ -323,6 +329,7 @@ export function BriefComparison({
       data-primary={primary ?? 'files'}
       className="@container/comparison flex min-w-0 flex-col gap-3"
     >
+      {captureNotice}
       {previous || incomplete || presentation?.provisional ? (
         <p className="m-0 flex items-start gap-1.5 text-caption text-warning">
           {previous ? (
@@ -384,7 +391,7 @@ export function BriefComparison({
                 {t(kind)}
               </span>
             ) : null}
-            {primary === 'text' && count && count > shown ? (
+            {supporting === 'text' && count && count > shown ? (
               <span>{t('sample', { shown, count })}</span>
             ) : null}
             {run?.matches && !presentation?.provisional ? (
@@ -419,9 +426,8 @@ export function BriefComparison({
           ) : null}
         </div>
       ) : null}
-      {primary === 'visual' ? (
-        visual
-      ) : primary === 'guide' ? (
+      {primary === 'visual' ? visual : null}
+      {supporting === 'guide' ? (
         guide
       ) : block ? (
         <BriefVisual
@@ -438,9 +444,9 @@ export function BriefComparison({
           }
           presentation={presentation}
         />
-      ) : first ? (
+      ) : supporting === 'text' && first ? (
         <BriefExcerpt excerpt={first} fileLink={fileLink} />
-      ) : hasChanges && !heading ? (
+      ) : hasChanges && !heading && !primary ? (
         <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
       ) : null}
       {impact && impact !== heading ? (
@@ -454,7 +460,7 @@ export function BriefComparison({
       {extra.length ? (
         <div className="flex flex-col items-start gap-2">
           <Button variant="tertiary" aria-expanded={all} onClick={() => setAll(!all)}>
-            {t(primary === 'text' ? 'additional' : 'excerpts', { count: extra.length })}
+            {t(supporting === 'text' ? 'additional' : 'excerpts', { count: extra.length })}
           </Button>
           {all ? (
             <div className="grid w-full min-w-0 gap-3">

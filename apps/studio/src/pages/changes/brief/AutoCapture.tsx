@@ -1,0 +1,277 @@
+import { ApiError } from '@corral/client';
+import {
+  type AutoCaptureOffer,
+  ProofAutoCaptureRetryRequestSchema,
+  type ProofBriefView,
+} from '@corral/contracts';
+import { Button, Input } from '@corral/react/components';
+import { X } from '@corral/react/icons';
+import { type ReactNode, useRef, useState } from 'react';
+import { useTranslations } from 'use-intl';
+import { type StudioServices, useServices } from '../../../services.tsx';
+import { OfferSummary, offerDecision } from '../../../workbench/AutoCaptureOffer.tsx';
+import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import { capturePending } from '../../../workbench/backgroundChecks.ts';
+import type { visualFocus } from '../../../workbench/visualPairs.ts';
+import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
+
+type Client = NonNullable<StudioServices['workspaces']>;
+type Screens = ReturnType<typeof visualFocus>;
+type Action = 'approve' | 'decline' | 'once' | 'retry';
+
+async function prepareCaptureOnce(client: Client, brief: ProofBriefView, offer: AutoCaptureOffer) {
+  const options = await client.proofCaptureOptions(brief.sessionId);
+  const candidate = options.candidates.find((candidate) => candidate.id === offer.candidateId);
+  if (
+    !candidate ||
+    options.baseTree !== brief.baseTree ||
+    options.headTree !== brief.headTree ||
+    (brief.guideContext && options.copyGeneration !== brief.guideContext.copyGeneration) ||
+    candidate.command !== offer.recipe.command ||
+    (candidate.cwd ?? '.') !== offer.recipe.cwd ||
+    (candidate.preparation ?? null) !== offer.recipe.preparation ||
+    candidate.route !== offer.route ||
+    candidate.viewports.length !== offer.viewports.length ||
+    candidate.viewports.some((view, index) => view.label !== offer.viewports[index])
+  )
+    return;
+  const { route, readiness, viewports, themes } = candidate;
+  return {
+    operationId: `capture_${crypto.randomUUID()}`,
+    candidateId: candidate.id,
+    fingerprint: options.fingerprint,
+    route,
+    readiness,
+    viewports,
+    themes,
+  };
+}
+
+export function AutoCaptureNotice({
+  brief,
+  projectId,
+  screens,
+}: {
+  brief: ProofBriefView;
+  projectId?: string | undefined;
+  screens: Screens;
+}) {
+  const t = useCaptureText();
+  const { workspaces } = useServices();
+  const { autoCapture: auto, sessionId } = brief;
+  const offer = auto?.offer;
+  const [busy, setBusy] = useState<Action>();
+  const [error, setError] = useState('');
+  const [route, setRoute] = useState<string>();
+  const pending = useRef(false);
+  const editable = !!projectId && !!workspaces;
+  const showOffer =
+    editable &&
+    offer &&
+    workspaces.decideProjectAutoCapture &&
+    (!offer.sessionId || offer.sessionId === sessionId);
+  const running = capturePending(auto);
+  const canRetry =
+    editable && workspaces.retryProofAutoCapture && auto?.canRetry !== false && !running && !offer;
+  const specifyRoute = route !== undefined && screens.unchanged && auto?.status !== 'failed';
+  async function submit(action: Action) {
+    if (!workspaces || !projectId || pending.current) return;
+    pending.current = true;
+    setBusy(action);
+    setError('');
+    try {
+      if (action === 'retry') {
+        if (!workspaces.retryProofAutoCapture || !canRetry) return;
+        const request = ProofAutoCaptureRetryRequestSchema.safeParse({
+          operationId: `capture_${crypto.randomUUID()}`,
+          runId: auto?.runId,
+          ...(specifyRoute ? { route } : {}),
+        });
+        if (!request.success || (specifyRoute && /[?#]/.test(route))) {
+          setError(t('invalid'));
+          return;
+        }
+        await workspaces.retryProofAutoCapture(sessionId, request.data);
+        setRoute(undefined);
+      } else {
+        if (!showOffer || !offer || !auto || !workspaces.decideProjectAutoCapture) return;
+        const once = action === 'once' ? await prepareCaptureOnce(workspaces, brief, offer) : null;
+        if (action === 'once' && !once) {
+          setError(t('stale'));
+          return;
+        }
+        const decision = offerDecision(
+          offer,
+          sessionId,
+          auto.revision,
+          action === 'once' ? 'decline' : action,
+        );
+        const result = await workspaces.decideProjectAutoCapture(projectId, decision);
+        if (once && result.state === 'declined') {
+          const block = await workspaces.captureProofBriefOnce(sessionId, once);
+          if (block.provenance.kind === 'unavailable' || !block.pairs.length)
+            setError(t(`failure.${block.failureStage ?? 'other'}`));
+        }
+      }
+      readSessionReviewAgain(workspaces, sessionId, 'brief');
+    } catch (cause) {
+      setError(
+        t(
+          cause instanceof ApiError && cause.code === 'REVISION_CONFLICT'
+            ? 'stale'
+            : action === 'retry' || action === 'once'
+              ? 'retryFailed'
+              : 'saveFailed',
+        ),
+      );
+      readSessionReviewAgain(workspaces, sessionId, 'brief');
+    } finally {
+      pending.current = false;
+      setBusy(undefined);
+    }
+  }
+  const retry = canRetry ? (
+    <Button
+      variant="tertiary"
+      size="compact"
+      disabled={!!busy}
+      loading={busy === 'retry'}
+      type={specifyRoute ? 'submit' : 'button'}
+      onClick={specifyRoute ? undefined : () => void submit('retry')}
+    >
+      {t('retry')}
+    </Button>
+  ) : null;
+  const path = auto?.route?.split(/[?#]/)[0];
+  return (
+    <>
+      {showOffer && offer ? (
+        <section
+          aria-label={t('title')}
+          className="relative flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3 [&>div:first-child]:pe-8"
+        >
+          <OfferSummary offer={offer} />
+          <Button
+            variant="ghost"
+            size="icon-compact"
+            className="absolute end-2 top-2"
+            aria-label={t('dismiss')}
+            disabled={!!busy}
+            onClick={() => void submit('decline')}
+          >
+            <X aria-hidden />
+          </Button>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              size="row"
+              className="justify-center px-3"
+              loading={busy === 'approve'}
+              disabled={!!busy}
+              onClick={() => void submit('approve')}
+            >
+              {t('approve')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="row"
+              className="justify-center px-3"
+              loading={busy === 'once'}
+              disabled={!!busy}
+              onClick={() => void submit('once')}
+            >
+              {t('once')}
+            </Button>
+          </div>
+        </section>
+      ) : running ? (
+        <p role="status" className="m-0 text-caption text-muted-foreground">
+          {t('capturing')}
+        </p>
+      ) : auto?.status === 'failed' ? (
+        <div
+          role="status"
+          className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-warning"
+        >
+          {t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
+          {retry}
+        </div>
+      ) : auto?.status === 'skipped' && !offer ? (
+        <p role="status" className="m-0 text-caption text-muted-foreground">
+          {t(`skipped.${auto.skipCode ?? 'other'}`)}
+        </p>
+      ) : null}
+      {screens.uncertain ? <p className="m-0 text-caption text-warning">{t('uncertain')}</p> : null}
+      {screens.unchanged ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
+          <span>
+            {path === '/'
+              ? t('unchangedHome')
+              : path
+                ? t('unchangedRoute', { route: path })
+                : t('unchanged')}
+          </span>
+          {canRetry && auto?.status !== 'failed' ? (
+            <>
+              <Button
+                variant="ghost"
+                size="compact"
+                className="text-foreground"
+                aria-expanded={route !== undefined}
+                disabled={!!busy}
+                onClick={() => {
+                  setRoute(route === undefined ? '' : undefined);
+                  setError('');
+                }}
+              >
+                {t('specify')}
+              </Button>
+              {route !== undefined ? (
+                <form
+                  className="flex min-w-0 basis-full flex-wrap items-center gap-2 text-foreground"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void submit('retry');
+                  }}
+                >
+                  <Input
+                    aria-label={t('route')}
+                    name="route"
+                    className="min-w-0 flex-1 basis-32"
+                    maxLength={2048}
+                    placeholder="/checkout"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={route}
+                    onChange={(event) => {
+                      setRoute(event.target.value);
+                      setError('');
+                    }}
+                    disabled={!!busy}
+                  />
+                  {retry}
+                </form>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="m-0 text-caption text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function SecondaryScreens({ screens, children }: { screens: Screens; children: ReactNode }) {
+  const t = useTranslations('ProofBrief.visual');
+  return screens.unchanged || screens.uncertain ? (
+    <details className="min-w-0">
+      <summary className="cursor-pointer py-2 text-body">{t('title')}</summary>
+      {children}
+    </details>
+  ) : (
+    children
+  );
+}

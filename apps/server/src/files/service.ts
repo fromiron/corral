@@ -189,6 +189,7 @@ import {
 import { CommandCapacityError, CommandRuntime, type UserTaskOwner } from '../processes/runtime.ts';
 import { commandEnvironment, listShells, resolveShellCommand } from '../processes/shells.ts';
 import { projectTasks } from '../project-lifecycle.ts';
+import { enqueueCapture } from '../proof-brief/auto-queue.ts';
 import {
   ContentReviewRequired,
   type ContentScope,
@@ -956,6 +957,7 @@ export class WorkspaceService implements FileTools {
   private readonly io: MutationIo;
   readonly projectTools: SqliteProjectToolStore;
   readonly sharedConfig: SharedConfig;
+  cancelCaptures?: (scope: { sessionId: string } | { projectId: string }) => Promise<void>;
   private readonly preparationDiagnostics = new PreparationDiagnostics();
   private readonly verificationRunner: VerificationRunner;
   private readonly backgroundRunner: VerificationRunner;
@@ -1068,6 +1070,7 @@ export class WorkspaceService implements FileTools {
       .run(this.clock.nowIso());
     this.projectTools = new SqliteProjectToolStore(options.db, options.clock);
     this.sharedConfig = new SharedConfig(options.db, this.projectTools, {
+      folderIdentity: (root) => this.folderIdentity(root),
       now: () => this.clock.nowIso(),
     });
     this.fileEdits = new FileEditProposals(options.db);
@@ -1348,6 +1351,7 @@ export class WorkspaceService implements FileTools {
       .get(row.id);
     if (active)
       throw new WorkspaceError('REVISION_CONFLICT', 'remove the sessions’ working copies first');
+    await this.cancelCaptures?.({ projectId });
     const scope = this.sharedConfig.projectScope(projectId);
     if (scope) this.sharedConfig.revokeBinding(scope);
     this.pathEngine?.close(`source:${row.id}`);
@@ -2533,6 +2537,7 @@ export class WorkspaceService implements FileTools {
       .prepare(`UPDATE result_run_targets SET end_confirmed=1,direct_json=?,
       end_tree=CASE WHEN start_tree IS NOT NULL AND EXISTS(SELECT 1 FROM run_snapshots s WHERE s.run_id=result_run_targets.run_id AND s.session_id=result_run_targets.session_id AND s.phase='end' AND s.tree=?) THEN ? END WHERE run_id=?`)
       .run(direct ? canonicalJson(direct) : null, tree, tree, runId);
+    if (tree && row.source === 'worktree') enqueueCapture(this.db, runId, this.clock.nowIso());
   }
   async retainedRunIntervals(rows: readonly RunEvidenceRow[]) {
     const first = rows[0];
@@ -2929,6 +2934,7 @@ export class WorkspaceService implements FileTools {
             'REVISION_CONFLICT',
             'Review the current working copy changes before removing it',
           );
+        await this.cancelCaptures?.({ sessionId });
         await this.lsp.closeRoot?.(row.worktree_path);
         this.pathEngine?.close(`copy:${sessionId}:${current.copy_generation}`);
         if (binding) {

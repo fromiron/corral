@@ -10,11 +10,13 @@ import { TopbarSlotContext } from '../../workbench/TopbarSlot.tsx';
 import {
   BASE,
   briefView,
+  captureOffer,
   checksBlock,
   click,
   HEAD,
   messages,
   observed,
+  pair,
   render,
   reviewGuide,
   stale,
@@ -376,3 +378,78 @@ it('opens a reader anchor with the saved Head and both line numbers', async () =
   });
   expect(workspaces.generateReviewGuide).not.toHaveBeenCalled();
 });
+
+it('refreshes the standalone reader after capture and preserves open details, focus and scroll', async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const workspaces = services();
+  const active = { state: 'approved', revision: 4, status: 'capturing', runId: 'run_2' } as const;
+  const done = { ...active, status: 'completed' } as const;
+  workspaces.proofBrief
+    .mockResolvedValueOnce({ ...checkedBrief(true), autoCapture: active })
+    .mockResolvedValue({
+      ...checkedBrief(true),
+      autoCapture: done,
+      visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+    });
+  const runResultBundle = vi
+    .fn()
+    .mockResolvedValueOnce(resultBundle({ autoCapture: active }))
+    .mockResolvedValue(resultBundle({ autoCapture: done }));
+  Object.assign(workspaces, { runResultBundle });
+  const { container } = await show(true);
+  expect(textOf(container)).toContain('Capturing screens');
+  const page = container.querySelector<HTMLElement>('main > .overflow-y-auto');
+  const details = container.querySelector<HTMLDetailsElement>(
+    '[data-testid="brief-review-details"]',
+  );
+  if (!details || !page) throw new Error('Missing review');
+  const summary = details.querySelector('summary');
+  await click(summary);
+  summary?.focus();
+  page.scrollTop = 100;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS);
+  });
+  expect(container.querySelector('[data-primary="visual"] img')).not.toBeNull();
+  expect(document.activeElement).toBe(summary);
+  expect(page.scrollTop).toBe(100);
+  expect(details.open).toBe(true);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(CHECK_TURN_MS * 2);
+  });
+  expect(runResultBundle).toHaveBeenCalledTimes(2);
+  expect(workspaces.proofBrief).toHaveBeenCalledTimes(2);
+});
+
+it.each(['idle', 'failed', 'completed'] as const)(
+  'shows no approval, retry or route controls for %s in the reader',
+  async (status) => {
+    const workspaces = services();
+    Object.assign(workspaces, {
+      decideProjectAutoCapture: vi.fn(),
+      retryProofAutoCapture: vi.fn(),
+    });
+    workspaces.proofBrief.mockResolvedValue({
+      ...checkedBrief(true),
+      autoCapture: {
+        state: 'ask',
+        revision: 4,
+        status,
+        ...(status === 'idle' ? { offer: captureOffer } : {}),
+      },
+      visualCompare: visualBlock({ pairs: [pair({ pixelDiffRatio: 0 })], provenance: observed() }),
+    });
+    const { container } = await show(true);
+    expect(textOf(container)).not.toMatch(
+      /Allow and compare|Compare this time only|Retry capture|Specify route/,
+    );
+    expect(container.querySelector('[data-testid="brief-visual"]')?.closest('details')?.open).toBe(
+      false,
+    );
+  },
+);

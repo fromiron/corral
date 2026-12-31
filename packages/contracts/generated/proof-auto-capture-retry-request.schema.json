@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "operationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "route": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+    }
+  },
+  "required": [
+    "operationId"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:proof-auto-capture-retry-request:1",
+  "title": "ProofAutoCaptureRetryRequest"
+}

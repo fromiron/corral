@@ -10,6 +10,7 @@ import { CheckRegistrationCandidate } from './project-tools.ts';
 import type {
   CriteriaMatrixBlock,
   MeetingCriteriaSource,
+  ProofBriefAutoCapture,
   VisualCapturePair,
 } from './proof-brief.ts';
 import type { CheckQueueReason } from './states.ts';
@@ -266,6 +267,7 @@ export interface RunResultBundle {
     earlierReviews?: number;
   };
   captures: VisualCapturePair[];
+  autoCapture?: ProofBriefAutoCapture;
   restorePoint: (BundlePoint & { latestRestore: CheckpointRestore | null }) | null;
   requestRestorePoints: (BundlePoint & {
     request: { modelCallId: string; directiveIds: string[] };

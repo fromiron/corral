@@ -63,9 +63,11 @@ import {
   OpenedSession,
   OpenPullRequest,
   PermissionMode,
+  ProjectAutoCaptureDecisionRequestSchema,
   ProjectLifecycleCommand,
   ProjectPullRequestFilter,
   type ProofAuthProfile,
+  ProofAutoCaptureRetryRequestSchema,
   ProofCaptureOnceRequest,
   ProofCaptureRequest,
   type PullRequestDraft,
@@ -994,6 +996,7 @@ async function createCorralServer(
     ...createRunFollowups({
       evidence,
       backgroundChecks,
+      cancelCaptures: (sessionId) => files.cancelCaptures?.({ sessionId }),
       goalEnded: (id) => goalRunner?.ended(id),
       queueEnded: (id) => sessionQueue?.onRunEnded(id),
       findRunSummary: (id) => coordinator.findRunSummary(id),
@@ -1380,8 +1383,16 @@ async function createCorralServer(
       const cmd = parse(ProjectLifecycleCommand, request, reply);
       if (!cmd) return reply;
       const result = changeProject(db, clock, request.params.projectId, cmd);
-      if (result.ok && result.event.type === 'project.deleted')
+      if (result.ok && result.event.type === 'project.deleted') {
         testLogins.removeProject(request.params.projectId);
+        await automaticCapture.cancel({ projectId: request.params.projectId });
+        if (!(await proofBriefs.snapshots.cleanupDeletedProjects(request.params.projectId)))
+          return fail(
+            reply,
+            'STORAGE_UNAVAILABLE',
+            'The project was deleted. Retry deletion to finish removing its automatic captures.',
+          );
+      }
       return result.ok ? result.event : fail(reply, result.code, result.code);
     },
   );
@@ -1416,11 +1427,10 @@ async function createCorralServer(
     async (request, reply) => {
       const body = parse(UpdateProject, request, reply);
       if (!body) return reply;
-      return projectReply(
-        reply,
-        await corrals.updateProject(request.params.projectId, body),
-        false,
-      );
+      const result = await corrals.updateProject(request.params.projectId, body);
+      if (result.ok && body.archived)
+        await automaticCapture.cancel({ projectId: request.params.projectId });
+      return projectReply(reply, result, false);
     },
   );
   // Registered document IDs are stable across server restarts; raw paths never enter tools.
@@ -2053,7 +2063,11 @@ async function createCorralServer(
     directory: proofDirectory,
     reviewGuides,
   });
-  backgroundChecks.start();
+  const automaticCapture = proofBriefs.automatic;
+  await proofBriefs.snapshots.cleanupDeletedProjects();
+  files.cancelCaptures = (scope) => automaticCapture.cancel(scope);
+  await automaticCapture.start(() => backgroundChecks.kick());
+  backgroundChecks.start(automaticCapture);
   const bundles = new ResultBundles(
     db,
     files,
@@ -2061,6 +2075,7 @@ async function createCorralServer(
     (sid, id) => proofBriefs.image(sid, id),
     (runId) => evidence.bundle(runId),
     (runId) => backgroundChecks.waitForQueue(runId),
+    automaticCapture,
   );
   const wholeCopy = new WholeCopyPlanner(db, files, bundles);
   const runIntegrations = new RunIntegrations(
@@ -2482,6 +2497,11 @@ async function createCorralServer(
       if (!input.success || input.data.requestId !== request.params.requestId)
         return fail(reply, 'SCHEMA_INVALID', 'Invalid work command.');
       const receipt = await coordinator.controlWork(input.data);
+      if (!receipt.error && input.data.action === 'stop') {
+        const run = coordinator.findRunSummary(input.data.runId);
+        if (run?.sessionId && !run.aside)
+          await automaticCapture.cancel({ sessionId: run.sessionId });
+      }
       return reply
         .header('Cache-Control', 'private, no-store')
         .code(receiptStatus(receipt))
@@ -4570,6 +4590,45 @@ async function createCorralServer(
       return reply.code(204).send();
     },
   );
+  app.get<{ Params: { projectId: string } }>(
+    '/api/v1/projects/:projectId/auto-capture',
+    async (request, reply) => {
+      try {
+        reply.header('cache-control', 'private, no-store');
+        return await automaticCapture.settings(request.params.projectId);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.post<{ Params: { projectId: string } }>(
+    '/api/v1/projects/:projectId/auto-capture',
+    async (request, reply) => {
+      const body = parse(ProjectAutoCaptureDecisionRequestSchema, request, reply);
+      if (!body) return reply;
+      try {
+        return await automaticCapture.decide(request.params.projectId, body);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
+  app.post<SessionParams>(
+    '/api/v1/sessions/:sessionId/proof/auto-capture/retry',
+    async (request, reply) => {
+      const body = parse(ProofAutoCaptureRetryRequestSchema, request, reply);
+      if (!body) return reply;
+      const session = await sessionOr404(reply, request.params.sessionId);
+      if (!session) return reply;
+      if (session.archivedAt)
+        return fail(reply, 'TARGET_TERMINAL', 'This conversation is archived.');
+      try {
+        return automaticCapture.retry(session.sessionId, session.projectId, body);
+      } catch (error) {
+        return workspaceFail(reply, error);
+      }
+    },
+  );
   app.get<SessionParams>(
     '/api/v1/sessions/:sessionId/proof-brief/capture-options',
     async (request, reply) => {
@@ -5354,6 +5413,7 @@ async function createCorralServer(
           [...handoffStarts.values()].some((request) => request.sessionId === sessionId),
       );
       if (saved.ok && body.archived === true) {
+        await automaticCapture.cancel({ sessionId });
         await pullRequestWatch?.archive(sessionId);
         return sessionReply(
           reply,
@@ -5946,6 +6006,7 @@ async function createCorralServer(
         return workspaceFail(reply, error);
       }
     }
+    await automaticCapture.cancel({ sessionId });
     const removed = deleteSessionRecords(db, sessionId, body.expectedRevision, worktreeRoot, {
       deferCleanup: true,
     });
@@ -6319,6 +6380,15 @@ async function createCorralServer(
         return fail(reply, 'SCHEMA_INVALID', 'runId does not match the address');
       }
       const receipt = await coordinator.submit(request.body as never);
+      if (
+        !receipt.error &&
+        body.type === 'cancel' &&
+        (body as { payload?: { scope?: { kind: string } } }).payload?.scope?.kind === 'run'
+      ) {
+        const run = coordinator.findRunSummary(request.params.runId);
+        if (run?.sessionId && !run.aside)
+          await automaticCapture.cancel({ sessionId: run.sessionId });
+      }
       return reply.code(receiptStatus(receipt)).send(receipt);
     },
   );

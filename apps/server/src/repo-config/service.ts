@@ -15,6 +15,7 @@ import {
 import { redactPortableText, ToolRefusal } from '@corral/core';
 import { type Db, hasReviewOrigin, type SqliteProjectToolStore } from '@corral/storage-sqlite';
 import type { z } from 'zod';
+import { type AutoCaptureExecution, automaticCaptureExecution } from './auto-capture.ts';
 import {
   changedInputs,
   digest,
@@ -50,14 +51,20 @@ export class SharedConfig {
   readonly instructions: ProjectInstructions;
   private readonly knownScopes = new Map<string, ContentScope>();
   private readonly db: Db;
+  private readonly folderIdentity: ((root: string) => string) | undefined;
   private readonly tools: SqliteProjectToolStore;
   constructor(
     db: Db,
     tools: SqliteProjectToolStore,
-    options: { now?: () => string; id?: () => string } = {},
+    options: {
+      now?: () => string;
+      id?: () => string;
+      folderIdentity?: (root: string) => string;
+    } = {},
   ) {
     this.db = db;
     this.tools = tools;
+    this.folderIdentity = options.folderIdentity;
     this.decisions = new ExecutionDecisions(db, options);
     this.instructions = new ProjectInstructions(this);
   }
@@ -655,6 +662,7 @@ export class SharedConfig {
       automatic?: boolean;
       preview?: boolean;
       candidate?: ExecutionCandidate;
+      autoCapture?: AutoCaptureExecution;
     } = {},
   ): RegisteredExecutionRecord | null {
     const { tree, owner, launchRoot = scope.root, cwd, sideTree, readTree = false } = options;
@@ -667,6 +675,37 @@ export class SharedConfig {
       );
       if (latest.key !== scope.key)
         throw new ToolRefusal('REVISION_CONFLICT', 'The registered execution target was replaced.');
+    }
+    if (options.autoCapture || (kind === 'scenario' && options.automatic)) {
+      if (
+        kind !== 'scenario' ||
+        options.automatic !== true ||
+        !options.autoCapture ||
+        !scope.sessionId ||
+        !tree ||
+        sideTree !== tree ||
+        !owner ||
+        !('operationId' in owner) ||
+        !this.folderIdentity
+      )
+        throw new ContentReviewRequired();
+      const live = this.sessionScope(scope.sessionId);
+      if (live.key !== scope.key || live.root !== scope.root) throw new ContentReviewRequired();
+      return automaticCaptureExecution(
+        this.db,
+        live,
+        options.autoCapture,
+        owner.operationId,
+        tree,
+        launchRoot,
+        readTree,
+        definition,
+        id,
+        command,
+        cwd,
+        this.folderIdentity,
+        this.effectiveConfig(live, this.tools.latest(live.projectId)),
+      );
     }
     const prepared =
       kind === 'check' &&

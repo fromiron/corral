@@ -1,0 +1,458 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  canonicalJson,
+  type VisualCapturePair,
+  type VisualScenarioConfig,
+} from '@corral/contracts';
+import type { Db } from '@corral/storage-sqlite';
+import { PNG } from 'pngjs';
+import { digest } from '../repo-config/content.ts';
+import type { BrowserIdentity, SessionClock, Stability } from './browser.ts';
+import { CaptureFailure } from './pair-capture.ts';
+
+export type SnapshotScope = { sessionId: string; bindingId: string; copyGeneration: number };
+type Recipe = {
+  viewport: VisualCapturePair['viewport'];
+  theme: VisualCapturePair['theme'];
+  component?: VisualScenarioConfig['component'];
+};
+type Snapshot = {
+  id: string;
+  tree: string;
+  width: number;
+  height: number;
+  captured_at: string;
+  stability: Stability;
+  png_sha256: string;
+  is_baseline: number;
+  condition_id: number;
+};
+export type Frame = { bytes: Buffer; stability: Stability };
+export type CaptureConditions = SnapshotScope & { browser: BrowserIdentity; recipes: string[] };
+export function captureRecipes(
+  scenario: VisualScenarioConfig,
+  scopeHash: string,
+  clock: SessionClock,
+) {
+  const { route, component, readiness } = scenario;
+  return scenario.viewports.flatMap((viewport) =>
+    scenario.themes.map((theme) =>
+      canonicalJson({
+        scopeHash,
+        route,
+        readiness,
+        component: component ?? null,
+        viewport,
+        theme,
+        ...clock,
+      }),
+    ),
+  );
+}
+function pixels(base: Buffer, head: Buffer) {
+  const left = PNG.sync.read(base),
+    right = PNG.sync.read(head);
+  if (left.width !== right.width || left.height !== right.height)
+    return { mismatch: 1, changed: null, ratio: null };
+  let changed = 0;
+  for (let i = 0; i < left.data.length; i += 4)
+    if (left.data.readUInt32LE(i) !== right.data.readUInt32LE(i)) changed++;
+  return { mismatch: 0, changed, ratio: changed / (left.width * left.height) };
+}
+type Diff = ReturnType<typeof pixels>;
+function cache(db: Db, condition: number, base: string, head: string, diff: Diff, now: string) {
+  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,created_at)
+ SELECT ?,?,?,1,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
+ AND EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)`).run(
+    condition,
+    base,
+    head,
+    diff.mismatch,
+    diff.changed,
+    diff.ratio,
+    now,
+    base,
+    condition,
+    head,
+    condition,
+  );
+}
+function trimDiffs(db: Db, sessionId: string) {
+  db.prepare(`DELETE FROM proof_visual_diffs WHERE rowid IN (
+ SELECT d.rowid FROM proof_visual_diffs d JOIN proof_visual_conditions c ON d.condition_id=c.id
+ WHERE c.session_id=? ORDER BY d.created_at DESC,d.rowid DESC LIMIT -1 OFFSET 128)`).run(sessionId);
+}
+export class SnapshotCapacityExceeded extends Error {}
+function trim(db: Db, sessionId: string) {
+  const groups = db
+    .prepare<[string], { ids: string; count: number; size: number; baseline: number }>(`
+ SELECT json_group_array(s.id) ids,count(*) count,sum(s.png_bytes) size,s.is_baseline baseline
+ FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON c.id=s.condition_id WHERE c.session_id=?
+ GROUP BY c.binding_id,c.copy_generation,s.tree,s.is_baseline,s.captured_at ORDER BY s.captured_at,min(s.rowid)`)
+    .all(sessionId);
+  let count = groups.reduce((sum, g) => sum + g.count, 0);
+  let size = groups.reduce((sum, g) => sum + g.size, 0);
+  const removed: string[] = [];
+  for (const group of groups) {
+    if (count <= 96 && size <= 256 * 1024 * 1024) break;
+    if (group.baseline) continue;
+    count -= group.count;
+    size -= group.size;
+    removed.push(...JSON.parse(group.ids));
+    db.prepare(
+      'DELETE FROM proof_visual_snapshots WHERE id IN (SELECT value FROM json_each(?))',
+    ).run(group.ids);
+  }
+  if (count > 96 || size > 256 * 1024 * 1024) throw new SnapshotCapacityExceeded();
+  db.prepare(
+    'DELETE FROM proof_visual_conditions WHERE session_id=? AND NOT EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE condition_id=proof_visual_conditions.id)',
+  ).run(sessionId);
+  trimDiffs(db, sessionId);
+  return removed;
+}
+
+export class VisualSnapshots {
+  readonly db: Db;
+  readonly directory: (sessionId: string) => string;
+  readonly now: () => string;
+  constructor(db: Db, directory: (sessionId: string) => string, now: () => string) {
+    this.db = db;
+    this.directory = directory;
+    this.now = now;
+  }
+  clock(sessionId: string): SessionClock {
+    const at = this.now();
+    this.db
+      .prepare("INSERT OR IGNORE INTO proof_session_capture_clock VALUES(?,?,'UTC','en-US',?)")
+      .run(sessionId, at, at);
+    return this.db
+      .prepare<[string], SessionClock>(
+        'SELECT fixed_time fixedTime,timezone,locale FROM proof_session_capture_clock WHERE session_id=?',
+      )
+      .get(sessionId)!;
+  }
+  private path(sessionId: string, id: string) {
+    if (!/^capture_[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid snapshot');
+    return join(this.directory(sessionId), id + '.png');
+  }
+  async unlink(sessionId: string, ids: string[]) {
+    await Promise.all(ids.map((id) => rm(this.path(sessionId, id), { force: true })));
+  }
+  async cleanupDeletedProjects(projectId?: string) {
+    const pending = this.db
+      .prepare<[string | null, string | null], { session_id: string; ids: string }>(`
+ SELECT c.session_id,json_group_array(i.id) FILTER (WHERE i.id IS NOT NULL) ids
+ FROM proof_visual_conditions c JOIN work_sessions s ON s.id=c.session_id
+ JOIN projects p ON p.id=s.project_id LEFT JOIN proof_visual_snapshots i ON i.condition_id=c.id
+ WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?) GROUP BY c.session_id`)
+      .all(projectId ?? null, projectId ?? null);
+    let complete = true;
+    for (const row of pending) {
+      try {
+        await this.unlink(row.session_id, JSON.parse(row.ids));
+        this.db
+          .prepare('DELETE FROM proof_visual_conditions WHERE session_id=?')
+          .run(row.session_id);
+      } catch {
+        complete = false;
+      }
+    }
+    return complete;
+  }
+  private async bytes(sessionId: string, s: Snapshot) {
+    const data = await readFile(this.path(sessionId, s.id)).catch(() => null);
+    return data && digest(data) === s.png_sha256 ? data : null;
+  }
+  async existing(scope: CaptureConditions, trees: string[]) {
+    const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
+    const find = this.db.prepare<
+      unknown[],
+      Snapshot
+    >(`SELECT s.* FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
+ WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND c.browser_kind=? AND c.browser_version=? AND c.recipe_json=? AND s.tree=?`);
+    const images = new Map<string, (Snapshot & Frame)[]>();
+    for (const tree of trees) {
+      const frames: (Snapshot & Frame)[] = [];
+      for (const recipe of recipes) {
+        const s = find.get(
+          sessionId,
+          bindingId,
+          copyGeneration,
+          browser.kind,
+          browser.version,
+          recipe,
+          tree,
+        );
+        if (!s) break;
+        const bytes = await this.bytes(sessionId, s);
+        if (!bytes) break;
+        frames.push({ ...s, bytes });
+      }
+      if (frames.length === recipes.length) images.set(tree, frames);
+    }
+    return images;
+  }
+
+  async publish(
+    scope: CaptureConditions,
+    runId: string,
+    scenario: VisualScenarioConfig,
+    base: string,
+    start: string,
+    end: string,
+    images: Map<string, (Frame & Partial<Snapshot>)[]>,
+    authorize: () => void,
+    finish: () => void,
+  ) {
+    const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
+    const db = this.db;
+    const stored: string[] = [],
+      obsolete: string[] = [];
+    const at = this.now();
+    const byTree = new Map<string, (Snapshot & Frame)[]>();
+    try {
+      await mkdir(this.directory(sessionId), { recursive: true, mode: 0o700 });
+      for (const [tree, frames] of images) {
+        const result: (Snapshot & Frame)[] = [];
+        for (const frame of frames) {
+          const { bytes, stability } = frame;
+          const { width, height } = PNG.sync.read(bytes);
+          const id = frame.id ?? 'capture_' + randomUUID();
+          if (!frame.id) {
+            await writeFile(this.path(sessionId, id), bytes, { flag: 'wx', mode: 0o600 });
+            stored.push(id);
+          }
+          result.push({
+            bytes,
+            id,
+            tree,
+            stability,
+            width,
+            height,
+            captured_at: frame.captured_at ?? at,
+            png_sha256: digest(bytes),
+            is_baseline: Number(tree === base),
+            condition_id: frame.condition_id ?? 0,
+          });
+        }
+        byTree.set(tree, result);
+      }
+      const heads = byTree.get(end);
+      const diffs = [...new Set([base, start])].flatMap((tree) => {
+        const before = byTree.get(tree);
+        if (!before || !heads || tree === end) return [];
+        return heads.map((head, i) => ({
+          head,
+          prior: before[i]!,
+          diff: pixels(before[i]!.bytes, head.bytes),
+        }));
+      });
+      db.transaction(() => {
+        authorize();
+        for (const frames of byTree.values())
+          for (const [i, frame] of frames.entries()) {
+            if (frame.condition_id) continue;
+            const args = [
+              sessionId,
+              bindingId,
+              copyGeneration,
+              browser.kind,
+              browser.version,
+              recipes[i]!,
+            ];
+            db.prepare(
+              'INSERT OR IGNORE INTO proof_visual_conditions(session_id,binding_id,copy_generation,browser_kind,browser_version,recipe_json) VALUES(?,?,?,?,?,?)',
+            ).run(...args);
+            const condition = db
+              .prepare(
+                'SELECT id FROM proof_visual_conditions WHERE session_id=? AND binding_id=? AND copy_generation=? AND browser_kind=? AND browser_version=? AND recipe_json=?',
+              )
+              .pluck()
+              .get(...args) as number;
+            frame.condition_id = condition;
+            const old = db
+              .prepare('SELECT id FROM proof_visual_snapshots WHERE condition_id=? AND tree=?')
+              .pluck()
+              .get(condition, frame.tree) as string | undefined;
+            const refs = old
+              ? db
+                  .prepare<
+                    [string],
+                    {
+                      run_id: string;
+                      scenario_id: string;
+                      scenario_revision: number;
+                      scenario_name: string | null;
+                      ordinal: number;
+                      viewport_label: string;
+                    }
+                  >('SELECT * FROM proof_visual_run_variants WHERE head_id=?')
+                  .all(old)
+              : [];
+            if (old) {
+              obsolete.push(old);
+              db.prepare('DELETE FROM proof_visual_snapshots WHERE id=?').run(old);
+            }
+            db.prepare(`INSERT INTO proof_visual_snapshots(id,condition_id,tree,is_baseline,stability,width,height,png_bytes,png_sha256,captured_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?)`).run(
+              frame.id,
+              condition,
+              frame.tree,
+              frame.is_baseline,
+              frame.stability,
+              frame.width,
+              frame.height,
+              frame.bytes.length,
+              frame.png_sha256,
+              at,
+            );
+            for (const ref of refs)
+              db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
+                ref.run_id,
+                ref.scenario_id,
+                ref.scenario_revision,
+                ref.scenario_name,
+                ref.ordinal,
+                ref.viewport_label,
+                frame.id,
+              );
+          }
+        if (heads) {
+          db.prepare('DELETE FROM proof_visual_run_variants WHERE run_id=?').run(runId);
+          for (const [i, frame] of heads.entries()) {
+            const recipe: Recipe = JSON.parse(recipes[i]!);
+            db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
+              runId,
+              scenario.scenarioId,
+              scenario.revision,
+              scenario.name,
+              i,
+              recipe.viewport.label,
+              frame.id,
+            );
+          }
+        }
+        for (const { head, prior, diff } of diffs)
+          cache(db, head.condition_id, prior.id, head.id, diff, at);
+        const removed = trim(db, sessionId);
+        if (removed.some((id) => stored.includes(id))) throw new SnapshotCapacityExceeded();
+        obsolete.push(...removed);
+        finish();
+      }).immediate();
+    } catch (error) {
+      await this.unlink(sessionId, stored);
+      throw error;
+    }
+    await this.unlink(sessionId, obsolete);
+  }
+
+  async automaticComparisons(
+    scope: SnapshotScope & { baseTree: string; headTree: string; runId?: string },
+  ) {
+    const { sessionId, bindingId, copyGeneration, baseTree, headTree, runId } = scope;
+    const pairs: VisualCapturePair[] = [];
+    if (baseTree === headTree) return pairs;
+    const rows = this.db
+      .prepare<
+        unknown[],
+        Snapshot & {
+          base_id: string;
+          scenario_id: string;
+          scenario_revision: number;
+          recipe_json: string;
+          pixel_diff_ratio: number | null;
+          dimension_mismatch: number | null;
+        }
+      >(`
+ SELECT h.*,b.id base_id,v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch
+ FROM proof_visual_conditions c JOIN proof_visual_snapshots h ON h.condition_id=c.id AND h.tree=?
+ JOIN proof_visual_snapshots b ON b.condition_id=c.id AND b.tree=? AND (? IS NOT NULL OR b.is_baseline=1)
+ JOIN proof_visual_run_variants v ON v.head_id=h.id
+ LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
+ JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
+ WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND (? IS NULL OR v.run_id=?)
+ ORDER BY v.rowid-v.ordinal DESC,v.ordinal`)
+      .all(
+        headTree,
+        baseTree,
+        runId ?? null,
+        sessionId,
+        bindingId,
+        copyGeneration,
+        runId ?? null,
+        runId ?? null,
+      );
+    const seen = new Set<string>();
+    const side = (s: Snapshot) => ({
+      captureId: s.id,
+      width: s.width,
+      height: s.height,
+      provenance: {
+        kind: 'observed' as const,
+        tree: s.tree,
+        sourceKind: 'capture' as const,
+        sourceId: s.id,
+        recordedAt: s.captured_at,
+      },
+    });
+    for (const head of rows) {
+      if (seen.has(head.id)) continue;
+      seen.add(head.id);
+      const base = this.db
+        .prepare<[string], Snapshot>('SELECT * FROM proof_visual_snapshots WHERE id=?')
+        .get(head.base_id);
+      if (!base) continue;
+      const [left, right] = await Promise.all([
+        this.bytes(sessionId, base),
+        this.bytes(sessionId, head),
+      ]);
+      if (!left || !right) continue;
+      let ratio = head.pixel_diff_ratio;
+      if (head.dimension_mismatch === null) {
+        const diff = pixels(left, right);
+        ratio = diff.ratio;
+        cache(this.db, head.condition_id, base.id, head.id, diff, this.now());
+        trimDiffs(this.db, sessionId);
+      }
+      const recipe: Recipe = JSON.parse(head.recipe_json);
+      pairs.push({
+        baseTree,
+        headTree,
+        scenarioId: head.scenario_id,
+        scenarioRevision: head.scenario_revision,
+        viewport: recipe.viewport,
+        theme: recipe.theme,
+        ...(recipe.component ? { componentState: recipe.component.state } : {}),
+        base: side(base),
+        head: side(head),
+        provenance: side(head).provenance,
+        stability:
+          base.stability === 'unstable' || head.stability === 'unstable' ? 'unstable' : 'stable',
+        ...(ratio !== null ? { pixelDiffRatio: ratio } : {}),
+      });
+    }
+    return pairs;
+  }
+}
+
+export function checkedFrames(
+  scenario: VisualScenarioConfig,
+  images: Buffer[],
+  stability: Stability[],
+): Frame[] {
+  const viewports = scenario.viewports.flatMap((viewport) => scenario.themes.map(() => viewport));
+  if (images.length !== viewports.length || stability.length !== images.length)
+    throw new CaptureFailure('fixture_mismatch');
+  return images.map((bytes, i) => {
+    const { width, height } = PNG.sync.read(bytes);
+    if (
+      scenario.component
+        ? width > 3840 || height > 2160
+        : width !== viewports[i]!.width || height !== viewports[i]!.height
+    )
+      throw new CaptureFailure('fixture_mismatch');
+    return { bytes, stability: stability[i]! };
+  });
+}

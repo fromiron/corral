@@ -1,0 +1,754 @@
+import { randomUUID } from 'node:crypto';
+import { readdir, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  type Clock,
+  type ProjectAutoCaptureDecisionRequest,
+  type ProofAutoCaptureRetryRequest,
+  type ProofBriefAutoCapture,
+  type Scheduler,
+  VisualScenarioConfig,
+} from '@corral/contracts';
+import { ToolRefusal } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
+import { checkGitEnvironment, git } from '../files/git.ts';
+import type { WorkspaceService } from '../files/service.ts';
+import {
+  browserCandidates,
+  resolvePreviewBrowser,
+  verifyPreviewBrowserPreflight,
+} from '../preview/preflight.ts';
+import { reserveBackgroundProcessGroup } from '../processes/owned-process.ts';
+import {
+  type CaptureDefinition,
+  captureContent,
+  captureScope,
+} from '../repo-config/auto-capture.ts';
+import { hashValue } from '../repo-config/content.ts';
+import {
+  type AutoRun,
+  approval,
+  captureStatus,
+  latestCandidate,
+  type Plan,
+  projectStatus,
+} from './auto-queue.ts';
+import { type BrowserIdentity, browserCapture, type Stability } from './browser.ts';
+import { discoverCaptures } from './capture-options.ts';
+import { planPreparation, prepareCapture } from './capture-preparation.ts';
+import { CaptureFailure, captureTree } from './pair-capture.ts';
+import {
+  captureRecipes,
+  checkedFrames,
+  type Frame,
+  SnapshotCapacityExceeded,
+  type VisualSnapshots,
+} from './visual-snapshots.ts';
+
+type Deps = { db: Db; files: WorkspaceService; directory: string; clock: Clock; timers: Scheduler };
+type Scope = { projectId: string } | { sessionId: string };
+type Failure = NonNullable<ProofBriefAutoCapture['failureStage']>;
+type Selection = { plan: Plan } | { skip: NonNullable<ProofBriefAutoCapture['skipCode']> };
+function conflict(): never {
+  throw new ToolRefusal('REVISION_CONFLICT', 'The capture approval or comparison changed.');
+}
+const anchors = (r: AutoRun) => [
+  ...new Set([r.session_base_tree, r.run_start_tree, r.run_end_tree]),
+];
+export class AutomaticCapture {
+  private readonly db: Db;
+  private readonly files: WorkspaceService;
+  readonly copies: string;
+  readonly snapshots: VisualSnapshots;
+  readonly active: Set<string>;
+  readonly now: () => string;
+  readonly timers: Scheduler;
+  wake = () => {};
+  private discovering?: Promise<void>;
+  private batch?: { row: AutoRun; controller: AbortController; done: Promise<void> };
+  private closed = false;
+  constructor(deps: Deps, snapshots: VisualSnapshots, active: Set<string>) {
+    this.db = deps.db;
+    this.files = deps.files;
+    this.copies = join(deps.directory, 'auto-copies');
+    this.snapshots = snapshots;
+    this.active = active;
+    this.now = () => deps.clock.nowIso();
+    this.timers = deps.timers;
+  }
+  async start(wake: () => void) {
+    this.wake = wake;
+    const copies = await readdir(this.copies, { withFileTypes: true }).catch(() => []);
+    if (copies.length) {
+      const roots = this.db
+        .prepare<[], { root_path: string }>(
+          `SELECT DISTINCT b.root_path FROM proof_auto_runs r JOIN workspace_bindings b ON b.id=r.binding_id WHERE r.state IN ('running','cleanup_unconfirmed')`,
+        )
+        .all();
+      for (const { root_path } of roots) {
+        const env = await checkGitEnvironment(root_path).catch(() => null);
+        if (!env) continue;
+        for (const copy of copies) {
+          if (!copy.isDirectory() || !/^side-[a-zA-Z0-9]{6}$/.test(copy.name)) continue;
+          const directory = join(this.copies, copy.name, 'copy');
+          await git(root_path, ['worktree', 'remove', '--force', directory], { env }).catch(
+            () => {},
+          );
+        }
+      }
+    }
+    await rm(this.copies, { recursive: true, force: true });
+    const at = this.now();
+    this.db
+      .transaction(() => {
+        this.db
+          .prepare(
+            "UPDATE proof_auto_attempts SET state='cleanup_unconfirmed',failure_stage='cleanup',reason='cleanup_unconfirmed',finished_at=? WHERE state='running'",
+          )
+          .run(at);
+        this.db
+          .prepare(
+            "UPDATE proof_auto_runs SET state='cleanup_unconfirmed',failure_stage='cleanup',reason='cleanup_unconfirmed',updated_at=?,finished_at=? WHERE state='running'",
+          )
+          .run(at, at);
+        this.db
+          .prepare("UPDATE proof_auto_runs SET state='pending_discovery' WHERE state='waiting'")
+          .run();
+      })
+      .immediate();
+  }
+  async close() {
+    this.closed = true;
+    this.batch?.controller.abort();
+    await Promise.allSettled([this.discovering, this.batch?.done]);
+  }
+  async cancel(scope: Scope) {
+    const project = 'projectId' in scope;
+    const id = project ? scope.projectId : scope.sessionId;
+    const column = project ? 'project_id' : 'session_id';
+    const at = this.now();
+    this.db
+      .prepare(
+        `UPDATE proof_auto_runs SET state='cancelled',skip_code='disabled',finished_at=?,updated_at=? WHERE ${column}=? AND (state IN ('pending_discovery','waiting') OR (state='skipped' AND skip_code='not_approved'))`,
+      )
+      .run(at, at, id);
+    if (this.batch?.row[column] === id) {
+      this.batch.controller.abort();
+      await this.batch.done;
+    }
+  }
+  private status(projectId: string, reviewed: AutoRun | null) {
+    if (!this.db.prepare('SELECT 1 FROM projects WHERE id=? AND deleted_at IS NULL').get(projectId))
+      throw new ToolRefusal('TARGET_NOT_FOUND', 'No such project');
+    return projectStatus(this.db, projectId, reviewed);
+  }
+  private async reviewedStatus(projectId: string, row: AutoRun | undefined) {
+    if (!row) return this.status(projectId, null);
+    const next = await this.select(row).catch(() => null);
+    if (!next || !('plan' in next)) return this.status(projectId, null);
+    return this.status(projectId, { ...row, plan_json: JSON.stringify(next.plan) });
+  }
+  settings(projectId: string) {
+    return this.reviewedStatus(projectId, latestCandidate(this.db, projectId));
+  }
+  async briefAutoCapture(
+    projectId: string,
+    sessionId: string,
+    runId?: string,
+  ): Promise<ProofBriefAutoCapture> {
+    const current = captureStatus(this.db, projectId, sessionId, runId);
+    const nonvisual = !runId && current.skipCode === 'no_visual_changes';
+    if (
+      current.state === 'off' ||
+      current.state === 'declined' ||
+      (current.skipCode !== 'not_approved' && !nonvisual)
+    )
+      return current;
+    const pending = latestCandidate(this.db, projectId);
+    if (
+      pending?.session_id !== sessionId ||
+      pending.state !== 'skipped' ||
+      pending.skip_code !== 'not_approved' ||
+      (runId && pending.run_id !== runId)
+    )
+      return current;
+    const { state, revision, currentOffer: offer } = await this.reviewedStatus(projectId, pending);
+    if (
+      !offer ||
+      state === 'off' ||
+      state === 'declined' ||
+      latestCandidate(this.db, projectId)?.run_id !== pending.run_id
+    )
+      return captureStatus(this.db, projectId, sessionId, runId);
+    return {
+      state,
+      revision,
+      status: 'idle',
+      runId: offer.runId,
+      candidateId: offer.candidateId,
+      route: offer.route,
+      offer,
+      canRetry: false,
+    };
+  }
+  private verify(row: AutoRun) {
+    const scope = this.files.sharedConfig.sessionScope(row.session_id);
+    const binding = this.files.sharedConfig.projectScope(row.project_id);
+    if (
+      !binding ||
+      scope.reviewOrigin ||
+      scope.independentReview ||
+      scope.projectId !== row.project_id ||
+      scope.bindingId !== row.binding_id ||
+      scope.copyGeneration !== row.copy_generation ||
+      scope.baseTree !== row.session_base_tree ||
+      this.files.folderIdentity(scope.root) !== row.copy_identity ||
+      this.files.folderIdentity(binding.root) !== row.original_id ||
+      !this.db
+        .prepare(`SELECT 1 FROM work_sessions s JOIN projects p ON p.id=s.project_id JOIN runs r ON r.session_id=s.id
+ JOIN result_run_targets t ON t.run_id=r.id AND t.session_id=s.id AND t.source='worktree' AND t.end_confirmed=1 AND t.owner_unconfirmed=0
+ WHERE r.id=? AND s.id=? AND p.id=? AND r.status='succeeded' AND json_extract(r.snapshot_json,'$.aside') IS NOT 1
+ AND t.start_tree=? AND t.end_tree=? AND s.archived_at IS NULL AND p.archived_at IS NULL AND p.deleted_at IS NULL`)
+        .get(row.run_id, row.session_id, row.project_id, row.run_start_tree, row.run_end_tree)
+    )
+      conflict();
+    return scope;
+  }
+  private async select(row: AutoRun): Promise<Selection> {
+    if (row.run_start_tree === row.run_end_tree) return { skip: 'no_visual_changes' };
+    const scope = this.verify(row);
+    const directory = await this.files.resolvePreviewRoot(row.session_id);
+    const config = this.files.sharedConfig.effectiveConfig(
+      scope,
+      this.files.projectTools.latest(scope.projectId),
+    );
+    const { selected, unsupported, visual } = await discoverCaptures(
+      { directory, baseTree: row.run_start_tree, headTree: row.run_end_tree, copy: null },
+      scope,
+      config,
+      undefined,
+      true,
+    );
+    if (!visual) return { skip: 'no_visual_changes' };
+    for (const { candidate, service, saved, scriptName } of selected) {
+      const scenario = VisualScenarioConfig.parse({
+        scenarioId: saved?.scenarioId ?? 'auto_' + candidate.id,
+        name: saved?.name ?? candidate.framework ?? 'Preview',
+        revision: saved?.revision ?? 1,
+        serviceCommandId: service.id,
+        route: row.route_override ?? candidate.route,
+        viewports: candidate.viewports,
+        themes: candidate.themes,
+        readiness: candidate.readiness,
+        ...(saved?.component ? { component: saved.component } : {}),
+        ...(candidate.preparation ? { preparation: candidate.preparation } : {}),
+      });
+      const definition: CaptureDefinition = {
+        scenario,
+        service,
+        source: candidate.source,
+        ...(scriptName ? { scriptName } : {}),
+      };
+      try {
+        const { recipe, digest } = captureContent(directory, definition, row.run_end_tree);
+        const scopeHash = captureScope({ ...scope, originalId: row.original_id }, recipe);
+        const manual = row.plan_json ? (JSON.parse(row.plan_json) as Plan).manual : undefined;
+        return {
+          plan: {
+            ...(manual ? { manual } : {}),
+            definition,
+            recipe,
+            candidateId: candidate.id,
+            scopeHash,
+            digests: { [row.run_end_tree]: digest },
+          },
+        };
+      } catch {}
+    }
+    return { skip: unsupported ? `unsupported_manager_${unsupported}` : 'no_preview_candidate' };
+  }
+  private receipt(operationId: string, hash: string, sessionId?: string) {
+    const prior = this.db
+      .prepare<[string], { request_hash: string }>(
+        'SELECT request_hash FROM workbench_operations WHERE operation_id=?',
+      )
+      .get(operationId);
+    if (prior && prior.request_hash !== hash) conflict();
+    if (prior) return true;
+    const at = this.now();
+    this.db
+      .prepare(
+        `INSERT INTO workbench_operations(operation_id,request_hash,target_json,kind,state,created_at,updated_at) VALUES(?,?,?,'proof.auto-capture','succeeded',?,?)`,
+      )
+      .run(operationId, hash, JSON.stringify({ sessionId }), at, at);
+    return false;
+  }
+  async decide(projectId: string, request: ProjectAutoCaptureDecisionRequest) {
+    const { expectedHash, expectedRevision, action, sessionId, operationId } = request;
+    const hash = hashValue([projectId, request]);
+    const row = latestCandidate(this.db, projectId);
+    const selection =
+      row && (expectedHash || action === 'approve')
+        ? await this.select(row).catch(() => null)
+        : null;
+    const changed = this.db
+      .transaction(() => {
+        if (this.receipt(operationId, hash, sessionId)) return false;
+        const plan = selection && 'plan' in selection ? selection.plan : null;
+        const current = this.status(
+          projectId,
+          row && plan ? { ...row, plan_json: JSON.stringify(plan) } : null,
+        );
+        if (current.revision !== expectedRevision) conflict();
+        if (
+          action === 'approve' ||
+          (expectedHash && !(action === 'off' && expectedHash === current.scopeHash))
+        ) {
+          if (
+            !plan ||
+            !row ||
+            !current.currentOffer ||
+            latestCandidate(this.db, projectId)?.run_id !== row.run_id ||
+            plan.scopeHash !== expectedHash ||
+            expectedHash !== current.currentOffer.scopeHash ||
+            plan.candidateId !== current.currentOffer.candidateId ||
+            (request.candidateId && plan.candidateId !== request.candidateId) ||
+            (request.runId && request.runId !== row.run_id) ||
+            (sessionId && sessionId !== row.session_id)
+          )
+            conflict();
+          this.verify(row);
+        }
+        const approved = action === 'approve' && !!plan && !!row;
+        const state = approved ? 'approved' : action === 'off' ? 'off' : 'declined';
+        const revision = expectedRevision + 1;
+        const at = this.now();
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO project_auto_capture(project_id,binding_id,original_id,state,scope_hash,approval_ref,approved_recipe_json,revision,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+          )
+          .run(
+            projectId,
+            row?.binding_id ?? null,
+            row?.original_id ?? null,
+            state,
+            approved ? plan.scopeHash : null,
+            approved ? operationId : null,
+            approved ? JSON.stringify(plan.recipe) : null,
+            revision,
+            at,
+          );
+        if (approved && ['skipped', 'cancelled', 'superseded', 'failed'].includes(row.state)) {
+          const updated = this.db
+            .prepare(
+              `UPDATE proof_auto_runs SET state='waiting',plan_json=?,skip_code=NULL,reason=NULL,failure_stage=NULL,approval_revision=?,approval_ref=?,finished_at=NULL,updated_at=? WHERE run_id=? AND state=?`,
+            )
+            .run(JSON.stringify(plan), revision, operationId, at, row.run_id, row.state);
+          if (!updated.changes) conflict();
+        }
+        return true;
+      })
+      .immediate();
+    if (changed && action !== 'approve') await this.cancel({ projectId });
+    this.wake();
+    return this.status(projectId, latestCandidate(this.db, projectId) ?? null);
+  }
+  retry(sessionId: string, projectId: string, request: ProofAutoCaptureRetryRequest) {
+    const status = this.db
+      .transaction(() => {
+        const current = captureStatus(this.db, projectId, sessionId, request.runId);
+        if (this.receipt(request.operationId, hashValue([sessionId, request]), sessionId))
+          return current;
+        if (!current.runId || !current.canRetry || this.active.has(sessionId)) conflict();
+        const result = this.db
+          .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(plan_json,'$.manual',?),route_override=coalesce(?,route_override)
+ WHERE run_id=? AND session_id=? AND state IN ('completed','failed','cleanup_unconfirmed','cancelled')`)
+          .run(this.now(), request.operationId, request.route ?? null, current.runId, sessionId);
+        if (!result.changes) conflict();
+        return captureStatus(this.db, projectId, sessionId, current.runId);
+      })
+      .immediate();
+    this.wake();
+    return status;
+  }
+  private async discover(row: AutoRun) {
+    const db = this.db;
+    const selected: Selection = await this.select(row).catch(() => ({ skip: 'other' as const }));
+    if (this.closed) return;
+    db.transaction(() => {
+      if (
+        !db
+          .prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='pending_discovery'")
+          .get(row.run_id)
+      )
+        return;
+      const at = this.now();
+      const auth = approval(db, row.project_id);
+      const plan = 'plan' in selected ? selected.plan : null;
+      const permitted = auth?.state === 'approved' && auth.scope_hash === plan?.scopeHash;
+      const skip =
+        auth?.state === 'declined' || auth?.state === 'off'
+          ? 'disabled'
+          : 'skip' in selected
+            ? selected.skip
+            : permitted
+              ? null
+              : 'not_approved';
+      if (plan && !plan.manual) {
+        db.prepare(
+          `UPDATE proof_auto_runs SET state='superseded',skip_code='superseded',finished_at=?,updated_at=? WHERE project_id=? AND rowid<(SELECT rowid FROM proof_auto_runs WHERE run_id=?) AND ((state='waiting' AND session_id=?) OR (state='skipped' AND skip_code='not_approved'))`,
+        ).run(at, at, row.project_id, row.run_id, row.session_id);
+      }
+      db.prepare(
+        `UPDATE proof_auto_runs SET state=?,skip_code=?,plan_json=?,approval_revision=?,approval_ref=?,updated_at=?,finished_at=? WHERE run_id=? AND state='pending_discovery'`,
+      ).run(
+        skip ? 'skipped' : 'waiting',
+        skip,
+        plan ? JSON.stringify(plan) : null,
+        permitted ? auth.revision : null,
+        permitted ? auth.approval_ref : null,
+        at,
+        skip ? at : null,
+        row.run_id,
+      );
+    }).immediate();
+  }
+  pass(allowed: boolean) {
+    if (this.closed) return;
+    if (!this.discovering) {
+      const next = this.db
+        .prepare<[], AutoRun>(
+          "SELECT * FROM proof_auto_runs WHERE state='pending_discovery' ORDER BY rowid LIMIT 1",
+        )
+        .get();
+      if (next) {
+        this.discovering = this.discover(next).finally(() => {
+          delete this.discovering;
+          this.wake();
+        });
+        void this.discovering.catch(() => {});
+      }
+    }
+    if (this.discovering || this.batch || !allowed) return;
+    const row = this.db
+      .prepare<[], AutoRun>("SELECT * FROM proof_auto_runs WHERE state='waiting' ORDER BY rowid")
+      .all()
+      .find((r) => !this.active.has(r.session_id));
+    if (!row) return;
+    const claim = this.db.prepare(
+      "UPDATE proof_auto_runs SET state='running',updated_at=? WHERE run_id=? AND state='waiting'",
+    );
+    const slot = reserveBackgroundProcessGroup();
+    try {
+      if (!claim.run(this.now(), row.run_id).changes) {
+        slot.releaseConfirmed();
+        return;
+      }
+    } catch (error) {
+      slot.releaseConfirmed();
+      throw error;
+    }
+    this.active.add(row.session_id);
+    const controller = new AbortController();
+    const done = this.run(row, controller.signal)
+      .catch((error) => {
+        const cleanup = error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed';
+        const state = cleanup
+          ? 'cleanup_unconfirmed'
+          : controller.signal.aborted
+            ? 'cancelled'
+            : 'failed';
+        const stage = error instanceof CaptureFailure ? error.stage : 'other';
+        const reason = error instanceof CaptureFailure ? error.reason : 'capture_failed';
+        this.finish(
+          row,
+          state,
+          state === 'cancelled' ? null : stage,
+          state === 'cancelled' ? null : reason,
+          error instanceof SnapshotCapacityExceeded
+            ? 'capacity_exceeded'
+            : state === 'cancelled'
+              ? 'disabled'
+              : null,
+        );
+      })
+      .finally(() => {
+        slot.releaseConfirmed();
+        this.active.delete(row.session_id);
+        delete this.batch;
+        this.wake();
+      });
+    this.batch = { row, controller, done };
+    void done.catch(() => {});
+  }
+  private finish(
+    row: AutoRun,
+    state: AutoRun['state'],
+    stage: Failure | null,
+    reason: string | null,
+    skip: string | null = null,
+  ) {
+    const at = this.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          "UPDATE proof_auto_attempts SET state=?,failure_stage=?,reason=?,finished_at=? WHERE run_id=? AND state='running'",
+        )
+        .run(state, stage, reason, at, row.run_id);
+      this.db
+        .prepare(
+          "UPDATE proof_auto_runs SET state=?,failure_stage=?,reason=?,skip_code=?,finished_at=?,updated_at=? WHERE run_id=? AND state='running'",
+        )
+        .run(state, stage, reason, skip, at, at, row.run_id);
+    })();
+  }
+  private async run(row: AutoRun, signal: AbortSignal) {
+    const { files, db } = this;
+    const {
+      session_id: sessionId,
+      binding_id: bindingId,
+      copy_generation: copyGeneration,
+      run_id: runId,
+      session_base_tree: base,
+      run_start_tree: start,
+      run_end_tree: end,
+    } = row;
+    if (!row.plan_json) conflict();
+    const plan = JSON.parse(row.plan_json) as Plan & {
+      browser?: BrowserIdentity;
+      executableHash?: string;
+    };
+    const { definition, scopeHash } = plan;
+    const { scenario, service } = definition;
+    const live = () => {
+      if (signal.aborted) throw new CaptureFailure('not_run');
+      const scope = this.verify(row);
+      const auth = approval(db, row.project_id);
+      if (
+        auth?.state !== 'approved' ||
+        auth.scope_hash !== scopeHash ||
+        auth.approval_ref !== row.approval_ref ||
+        auth.revision !== row.approval_revision ||
+        !db.prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='running'").get(runId)
+      )
+        conflict();
+      return scope;
+    };
+    const scope = live();
+    const directory = await files.resolvePreviewRoot(sessionId);
+    if (definition.source === 'registered') {
+      const current = await this.select(row);
+      live();
+      if (
+        !('plan' in current) ||
+        current.plan.scopeHash !== scopeHash ||
+        current.plan.candidateId !== plan.candidateId
+      ) {
+        db.prepare(
+          "UPDATE proof_auto_runs SET state='pending_discovery',updated_at=? WHERE run_id=? AND state='running'",
+        ).run(this.now(), runId);
+        return;
+      }
+    }
+    const trees = anchors(row);
+    for (const tree of trees) {
+      try {
+        const content = captureContent(directory, definition, tree);
+        if (captureScope({ ...scope, originalId: row.original_id }, content.recipe) !== scopeHash)
+          continue;
+        plan.digests[tree] = content.digest;
+      } catch {
+        delete plan.digests[tree];
+      }
+    }
+    live();
+    const executable = await resolvePreviewBrowser(browserCandidates());
+    if (!executable) throw new CaptureFailure('browser_unavailable');
+    const executableHash = hashValue(executable);
+    const previous = db
+      .prepare<[string], { plan_json: string }>(
+        `SELECT plan_json FROM proof_auto_runs WHERE json_extract(plan_json,'$.executableHash')=? AND json_extract(plan_json,'$.browser.version') IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(executableHash);
+    let browser: BrowserIdentity | undefined = previous
+      ? JSON.parse(previous.plan_json).browser
+      : undefined;
+    live();
+    const clock = this.snapshots.clock(sessionId);
+    const recipes = captureRecipes(scenario, scopeHash, clock);
+    const conditions = { sessionId, bindingId, copyGeneration, recipes };
+    const conditionsHash = hashValue({ ...conditions, executableHash });
+    const existing =
+      browser && !plan.manual
+        ? await this.snapshots.existing({ ...conditions, browser }, trees)
+        : new Map<string, Frame[]>();
+    if (existing.size < trees.length) {
+      live();
+      const preflight = await verifyPreviewBrowserPreflight({
+        directory: join(this.copies, 'browser'),
+        resolve: async () => executable,
+      });
+      if (!preflight.ok)
+        throw new CaptureFailure(
+          preflight.code === 'shutdown_check' ? 'cleanup_unconfirmed' : 'browser_unavailable',
+          'browser',
+        );
+    }
+    const images = new Map<string, Frame[]>(existing);
+    const savePlan = () =>
+      db
+        .prepare("UPDATE proof_auto_runs SET plan_json=? WHERE run_id=? AND state='running'")
+        .run(JSON.stringify({ ...plan, executableHash, browser }), runId);
+    live();
+    savePlan();
+    const checks: (() => void)[] = [];
+    let failure: CaptureFailure | undefined;
+    for (const tree of trees) {
+      if (existing.has(tree)) continue;
+      live();
+      const operationId = 'capture_' + randomUUID();
+      const claimed = db
+        .prepare(`INSERT INTO proof_auto_attempts(operation_id,run_id,session_id,binding_id,copy_generation,tree,conditions_hash,is_manual,state,started_at)
+ VALUES(?,?,?,?,?,?,?,?,'running',?) ON CONFLICT DO NOTHING`)
+        .run(
+          operationId,
+          runId,
+          sessionId,
+          bindingId,
+          copyGeneration,
+          tree,
+          conditionsHash,
+          Number(!!plan.manual),
+          this.now(),
+        );
+      if (!claimed.changes) throw new CaptureFailure('not_run');
+      const authorize = (checkout?: string) => {
+        if (signal.aborted) throw new CaptureFailure('not_run');
+        const digest = plan.digests[tree];
+        if (!digest)
+          throw new CaptureFailure('source_drift', scenario.preparation ? 'install' : 'start');
+        files.sharedConfig.execution(
+          scope,
+          'scenario',
+          scenario.scenarioId,
+          definition,
+          service.command,
+          {
+            automatic: true,
+            autoCapture: {
+              runId,
+              revision: row.approval_revision,
+              approvalRef: row.approval_ref,
+              authenticated: false,
+              digest,
+            },
+            tree,
+            sideTree: tree,
+            launchRoot: checkout ?? directory,
+            readTree: !checkout,
+            cwd: service.cwd,
+            owner: { operationId },
+          },
+        );
+      };
+      let stage: Failure = scenario.preparation ? 'install' : 'start';
+      try {
+        authorize();
+        const preparation = scenario.preparation
+          ? await planPreparation(directory, tree)
+          : undefined;
+        const stability: Stability[] = [];
+        const bytes = await captureTree(
+          {
+            sourceDirectory: directory,
+            copyRoot: this.copies,
+            now: this.now,
+            signal,
+            current: async () => {
+              authorize();
+              return true;
+            },
+            capture: async (input) => {
+              const dispatch = () => authorize(input.directory);
+              if (preparation)
+                await prepareCapture(
+                  input,
+                  preparation,
+                  { sessionId, operationId },
+                  dispatch,
+                  signal,
+                );
+              stage = 'start';
+              return browserCapture(
+                service,
+                executable.path,
+                this.timers,
+                dispatch,
+                signal,
+                undefined,
+                undefined,
+                {
+                  clock,
+                  stability,
+                  launched: (identity) => {
+                    if (
+                      browser &&
+                      (browser.kind !== identity.kind || browser.version !== identity.version)
+                    )
+                      throw new CaptureFailure('browser_unavailable');
+                    browser = identity;
+                    savePlan();
+                  },
+                },
+              )(input);
+            },
+          },
+          scenario,
+          tree,
+        );
+        authorize();
+        images.set(tree, checkedFrames(scenario, bytes, stability));
+        checks.push(() => authorize());
+      } catch (error) {
+        if (
+          signal.aborted ||
+          (error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed')
+        )
+          throw error;
+        failure =
+          error instanceof CaptureFailure ? error : new CaptureFailure('build_failed', stage);
+        db.prepare(
+          "UPDATE proof_auto_attempts SET state='failed',failure_stage=?,reason=?,finished_at=? WHERE operation_id=? AND state='running'",
+        ).run(failure.stage, failure.reason, this.now(), operationId);
+      }
+    }
+    if (!browser || !images.size) throw failure ?? new CaptureFailure('browser_unavailable');
+    const publish = () => {
+      live();
+      for (const check of checks) check();
+    };
+    live();
+    await this.snapshots.publish(
+      { ...conditions, browser },
+      runId,
+      scenario,
+      base,
+      start,
+      end,
+      images,
+      publish,
+      () => {
+        const at = this.now();
+        db.prepare(
+          "UPDATE proof_auto_attempts SET state='completed',finished_at=? WHERE run_id=? AND state='running'",
+        ).run(at, runId);
+        this.finish(
+          row,
+          failure ? 'failed' : 'completed',
+          failure?.stage ?? null,
+          failure?.reason ?? null,
+        );
+      },
+    );
+  }
+}

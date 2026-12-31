@@ -21,6 +21,8 @@ import {
 import { Maximize2, Minus, Plus } from '@corral/react/icons';
 import { type ReactNode, type RefObject, useCallback, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
+import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
 const MODES = ['curtain', 'side', 'before', 'after', 'diff'] as const;
@@ -123,6 +125,8 @@ export function CaptureImages({
 }) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useTranslations('BriefCapture');
+  const auto = useCaptureText();
+  const moving = classifyVisualPair(pair) === 'uncertain';
   const format = useFormatter();
   const aligned = pair.head.width === pair.base.width && pair.head.height === pair.base.height;
   const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
@@ -226,6 +230,7 @@ export function CaptureImages({
   };
   const render = (expanded: boolean): ReactNode => (
     <Tabs value={mode} onValueChange={setMode} className="flex min-w-0 flex-col gap-2">
+      {moving ? <p className="m-0 text-caption text-warning">{auto('uncertain')}</p> : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <TabsList
           aria-label={t('views')}
@@ -379,18 +384,20 @@ export function CaptureImages({
               )}
             </ImageFrame>
             <p className="m-0 text-caption text-muted-foreground">{capture('legend')}</p>
-            <p data-testid="pixel-share" className="m-0 text-body">
-              {changed === undefined
-                ? capture('noPixelCount')
-                : changed === 0
-                  ? t('noneChanged')
-                  : t('changed', {
-                      share: format.number(changed, {
-                        style: 'percent',
-                        maximumSignificantDigits: 2,
-                      }),
-                    })}
-            </p>
+            {moving ? null : (
+              <p data-testid="pixel-share" className="m-0 text-body">
+                {changed === undefined
+                  ? capture('noPixelCount')
+                  : changed === 0
+                    ? t('noneChanged')
+                    : t('changed', {
+                        share: format.number(changed, {
+                          style: 'percent',
+                          maximumSignificantDigits: 2,
+                        }),
+                      })}
+              </p>
+            )}
           </div>
         </TabPanel>
       ) : (
