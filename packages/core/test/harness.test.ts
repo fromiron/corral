@@ -2309,9 +2309,45 @@ describe('Coordinator harness boundary (H2)', () => {
         .host()
         .authorizeTool({ name: spawn.name, args: { mode: 'wait', tasks } });
       const background = await s.host().authorizeTool({ name: spawn.name, args: { tasks } });
-      s.done.open();
       expect(combined).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
       expect(background.ok).toBe(action === 'ask');
+      const parent = s.host();
+      try {
+        if (!background.ok) return;
+        const spawned = await parent.executeTool(background.toolCallId);
+        if (!spawned.ok || !parent.awaitDelegations) throw new Error('Delegation unavailable');
+        const waiting = parent.invokeTool({
+          name: wait.name,
+          args: { taskIds: spawned.result.taskIds },
+        });
+        const approvals = () => s.events().filter((event) => event.type === 'approval.requested');
+        await vi.waitFor(() => expect(approvals()).toHaveLength(1));
+        const approval = approvals()[0]?.payload;
+        const subjectVersionId = approval?.subjectVersionIds[0];
+        if (!approval || !subjectVersionId) throw new Error('Missing approval');
+        expect(
+          s.coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: 'decline_wait',
+            type: 'resolve_approval',
+            runId: s.input().runId,
+            expectedControlRevision: 0,
+            payload: { approvalId: approval.approvalId, subjectVersionId, decision: 'reject' },
+          }).status,
+        ).toBe('applied');
+        expect((await waiting).ok).toBe(false);
+        const reply = await finishReply(parent, 'The person declined.', record);
+        if (!reply.finalTextModelCallId) throw new Error('Missing reply');
+        let refused = false;
+        const attempt = parent.awaitDelegations(reply.finalTextModelCallId).catch(() => {
+          refused = true;
+        });
+        await vi.waitFor(() => expect(refused || approvals().length > 1).toBe(true));
+        expect(approvals()).toHaveLength(1);
+        await attempt;
+      } finally {
+        s.done.open();
+      }
     },
   );
 
