@@ -2687,12 +2687,41 @@
                   "unstable"
                 ]
               },
+              "relatedScreen": {
+                "type": "boolean",
+                "const": true
+              },
+              "reusedFrom": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+                  },
+                  "runNumber": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "forTree": {
+                    "type": "string",
+                    "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+                  }
+                },
+                "required": [
+                  "runId",
+                  "runNumber",
+                  "forTree"
+                ],
+                "additionalProperties": false
+              },
               "routeSource": {
                 "type": "string",
                 "enum": [
                   "direct_file",
                   "agent_navigation",
                   "component_import",
+                  "recent_capture",
                   "saved_route",
                   "home_fallback",
                   "configured"
@@ -3267,6 +3296,7 @@
                 "direct_file",
                 "agent_navigation",
                 "component_import",
+                "recent_capture",
                 "saved_route",
                 "home_fallback",
                 "configured"
@@ -3447,6 +3477,7 @@
             "unsupported_manager_yarn",
             "unsupported_manager_bun",
             "unsupported_manager_npm",
+            "unsupported_manager_pnpm",
             "no_preview_candidate",
             "external_review",
             "independent_review",
@@ -3492,6 +3523,7 @@
             "direct_file",
             "agent_navigation",
             "component_import",
+            "recent_capture",
             "saved_route",
             "home_fallback",
             "configured"
@@ -3502,6 +3534,35 @@
         },
         "needsRoutePrompt": {
           "type": "boolean"
+        },
+        "unselectedScreens": {
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "omitted": {
+          "type": "object",
+          "properties": {
+            "sessionBase": {
+              "type": "string",
+              "enum": [
+                "scope_changed",
+                "unavailable"
+              ]
+            },
+            "runStart": {
+              "type": "string",
+              "enum": [
+                "scope_changed",
+                "unavailable"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [

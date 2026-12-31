@@ -4,8 +4,13 @@ import { createServer } from 'node:http';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { assertOwnedBrowserOrigin } from '@corral/adapter-pi';
-import type { ProjectToolConfig, Scheduler, VisualScenarioConfig } from '@corral/contracts';
-import type { BrowserServer, Page } from 'playwright';
+import {
+  PROOF_ORIGIN,
+  type ProjectToolConfig,
+  type Scheduler,
+  type VisualScenarioConfig,
+} from '@corral/contracts';
+import type { BrowserServer, Page, Request } from 'playwright';
 import { PNG } from 'pngjs';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
 import {
@@ -20,6 +25,7 @@ import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts'
 import { matchesLogin } from './auth-state.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
+import { ProofRequests, settleProofFrame } from './stability.ts';
 import { staticTree } from './static-tree.ts';
 
 async function screenshot(
@@ -61,62 +67,50 @@ export function browserKind(path: string): BrowserIdentity['kind'] {
   if (/chromium(?:_headless_shell)?-\d+[/\\]/i.test(path)) return 'playwright-chromium';
   return /chromium/i.test(path) ? 'chromium' : 'chrome';
 }
-type AutomaticBrowser = {
+export type AutomaticBrowser = {
+  longWait?: boolean;
+  shortWait?: boolean;
   clock: SessionClock;
   stability: Stability[];
   launched: (identity: BrowserIdentity) => void;
 };
+function trackRequests(page: Page, origin: string) {
+  const requests = new ProofRequests<Request>();
+  page.on('request', (request) => {
+    if (request.url().startsWith(`${origin}/`))
+      requests.start(request, request.resourceType(), request.headers().accept);
+  });
+  page.on('response', (response) => {
+    if (response.headers()['content-type']?.includes('text/event-stream'))
+      requests.finish(response.request());
+  });
+  page.on('requestfinished', (request) => requests.finish(request));
+  page.on('requestfailed', (request) => requests.finish(request));
+  return requests;
+}
+
 async function stabilized(
   page: Page,
   scenario: VisualScenarioConfig,
   automatic: AutomaticBrowser,
+  requests: ProofRequests<Request>,
   signal?: AbortSignal,
 ) {
-  const deadline = performance.now() + 2500;
-  let previous: PNG | undefined;
-  let last: Buffer | undefined;
-  for (let i = 0; i < 6; i++) {
-    if (signal?.aborted) throw new CaptureFailure('not_run');
-    if (i) await delay(150, undefined, { signal });
-    const remaining = Math.floor(deadline - performance.now());
-    if (remaining <= 0) break;
-    try {
-      last = await screenshot(
-        page,
-        {
-          ...scenario,
-          readiness: {
-            ...scenario.readiness,
-            timeoutMs: Math.min(remaining, scenario.readiness.timeoutMs),
-          },
-        },
-        'allow',
-      );
-    } catch (error) {
-      if (
-        last &&
-        error instanceof Error &&
-        error.name === 'TimeoutError' &&
-        performance.now() >= deadline
-      )
-        break;
-      throw error;
-    }
-    const frame = PNG.sync.read(last);
-    if (
-      previous &&
-      previous.width === frame.width &&
-      previous.height === frame.height &&
-      previous.data.equals(frame.data)
-    ) {
-      automatic.stability.push('stable');
-      return last;
-    }
-    previous = frame;
-  }
-  if (!last) throw new CaptureFailure('readiness_failed');
-  automatic.stability.push('unstable');
-  return last;
+  const { image, stability } = await settleProofFrame(
+    async () => {
+      const image = await screenshot(page, scenario, 'allow');
+      const { width, height, data } = PNG.sync.read(image);
+      return { image, width, height, pixels: data };
+    },
+    requests,
+    {
+      longWait: automatic.longWait,
+      shortWait: automatic.shortWait || automatic.stability.includes('unstable'),
+    },
+    signal,
+  );
+  automatic.stability.push(stability);
+  return image;
 }
 
 type DesktopBrowser = { desktop: DesktopProofCapture; identity: BrowserIdentity };
@@ -187,6 +181,8 @@ async function captureDesktop(
         ready: scenario.readiness,
         ...(scenario.component ? { component: scenario.component } : {}),
         ...(automatic ? { clock: automatic.clock, stabilize: true } : {}),
+        ...(automatic?.longWait ? { longWait: true } : {}),
+        ...(automatic?.shortWait ? { shortWait: true } : {}),
       },
       signal,
       secret,
@@ -283,7 +279,7 @@ export function browserCapture(
         failed = true;
       });
     }
-    const origin = authState?.origin ?? 'http://proof.test';
+    const origin = authState?.origin ?? PROOF_ORIGIN;
     const secret = randomUUID();
     const attest = (_: string, listener: number, peer: number) =>
       child ? attestProcessConnection(child, listener, peer) : Promise.resolve(false);
@@ -463,6 +459,7 @@ export function browserCapture(
               });
             if (automatic) await context.clock.setFixedTime(new Date(automatic.clock.fixedTime));
             const page = await context.newPage();
+            const requests = automatic && trackRequests(page, origin);
             page.on('popup', (popup) => void popup.close().catch(() => {}));
             page.on('download', (download) => void download.cancel().catch(() => {}));
             const target = new URL(origin + scenario.route).href;
@@ -480,7 +477,7 @@ export function browserCapture(
             };
             const response = await page.goto(target, {
               timeout: scenario.readiness.timeoutMs,
-              waitUntil: 'domcontentloaded',
+              waitUntil: automatic?.longWait ? 'load' : 'domcontentloaded',
             });
             if (!response?.ok() || new URL(page.url()).origin !== origin) throw new Error();
             const ready = scenario.readiness;
@@ -491,8 +488,8 @@ export function browserCapture(
             await locator.first().waitFor({ state: 'visible', timeout: ready.timeoutMs });
             await authenticated();
             screenshots.push(
-              automatic
-                ? await stabilized(page, scenario, automatic, signal)
+              automatic && requests
+                ? await stabilized(page, scenario, automatic, requests, signal)
                 : await screenshot(page, scenario),
             );
             await authenticated();
@@ -508,6 +505,9 @@ export function browserCapture(
           }
         }
       return screenshots;
+    } catch (error) {
+      if (signal?.aborted && typeof backend === 'string') throw new CaptureFailure('not_run');
+      throw error;
     } finally {
       await cleanup();
     }

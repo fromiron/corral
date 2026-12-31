@@ -2802,6 +2802,7 @@ function proofDesktop() {
     available: true,
     cleanupFailsAt: 0,
     readinessFailsAt: 0,
+    colors: [] as number[],
     probes: 0,
     blocked: [] as number[],
     captures: [] as Capture[],
@@ -2855,6 +2856,12 @@ function proofDesktop() {
     void Promise.all([probe('wrong'), probe(requestId)]).then(
       (codes) => {
         state.responses.push(...codes);
+        const color = state.colors.shift() ?? 0;
+        const image = (width: number, height: number) => {
+          const png = new PNG({ width, height });
+          png.data.fill(color);
+          return PNG.sync.write(png).toString('base64');
+        };
         reply({
           ...browser,
           cleanupConfirmed: state.cleanupFailsAt !== state.captures.length,
@@ -2862,7 +2869,7 @@ function proofDesktop() {
             width,
             height,
             blockedExternalRequests: state.blocked.shift() ?? 0,
-            pngBase64: PNG.sync.write(new PNG({ width, height })).toString('base64'),
+            pngBase64: image(width, height),
             stability: 'stable',
           })),
         });
@@ -2872,6 +2879,150 @@ function proofDesktop() {
   });
   return { state, channel, browser };
 }
+
+it('retakes both identical direct screens once, ignoring cached frames, before publishing the delayed change', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'base' }, true, undefined, channel);
+  state.colors.push(0, 255, 255, 255, 128);
+  const first = await s.finishRun({ 'index.html': 'one' });
+  await approveCapture(s, first);
+  const previous = await captureEnded(s, first);
+  expect(previous.captures[0]!.pixelDiffRatio).toBe(1);
+  const next = await s.finishRun({ 'index.html': 'two' });
+  const result = await captureEnded(s, next);
+  expect(result.captures[0]).toMatchObject({ relatedScreen: true, pixelDiffRatio: 1 });
+  expect(result.captures[0]!.base.captureId).not.toBe(previous.captures[0]!.head.captureId);
+  expect(state.captures.filter((c) => c.longWait)).toHaveLength(2);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toHaveLength(2);
+});
+
+it('rechecks the conversation and run baselines when a configured page shows the same loading screen on all three trees', async () => {
+  const { state, channel } = proofDesktop();
+  const page = 'app/checkout/page.tsx';
+  const s = await setup(
+    { 'app.cjs': previewFiles['app.cjs'], [page]: 'before' },
+    true,
+    undefined,
+    channel,
+  );
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'app', command: 'node app.cjs' }],
+    visualScenarios: [
+      {
+        scenarioId: 'checkout',
+        name: 'Checkout',
+        serviceCommandId: 'app',
+        revision: 1,
+        route: '/checkout',
+        viewports: [{ label: 'Small', width: 320, height: 180 }],
+        themes: ['light'],
+        readiness: { kind: 'selector', value: 'body', timeoutMs: 3000 },
+      },
+    ],
+  });
+  await s.finishRun({ 'README.md': 'notes' });
+  state.colors.push(0, 0, 0, 128, 128, 255);
+  const run = await s.finishRun({ [page]: 'after' });
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(state.captures.filter((c) => c.longWait)).toHaveLength(3);
+  expect(result.captures[0]).toMatchObject({
+    relatedScreen: true,
+    routeSource: 'configured',
+    pixelDiffRatio: 1,
+  });
+  const whole = await s.ws.proofBrief(s.sessionId);
+  expect(whole.visualCompare.pairs[0]).toMatchObject({ relatedScreen: true, pixelDiffRatio: 1 });
+});
+
+it('keeps the two stable photos when the longer direct screen check also finds no change', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  const run = await s.finishRun({ 'index.html': 'same picture' });
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(state.captures).toHaveLength(4);
+  expect(result.captures[0]).toMatchObject({ relatedScreen: true, pixelDiffRatio: 0 });
+  expect(result.autoCapture?.needsRoutePrompt).not.toBe(true);
+});
+
+it('does not reuse a tree photographed at another origin or under the old stabilization rule', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  state.colors.push(0, 100, 0, 100, 255);
+  const run = await s.finishRun({ 'index.html': 'one' });
+  await approveCapture(s, run);
+  const first = await captureEnded(s, run);
+  expect(
+    s.db
+      .prepare(`SELECT DISTINCT json_extract(recipe_json,'$.origin') origin,
+    json_extract(recipe_json,'$.stabilityVersion') version FROM proof_visual_conditions`)
+      .all(),
+  ).toEqual([{ origin: 'http://proof.localhost', version: expect.any(Number) }]);
+  s.db.exec(`UPDATE proof_visual_conditions SET recipe_json = CASE
+    WHEN json_extract(recipe_json,'$.viewport.label')='Desktop'
+    THEN json_set(recipe_json,'$.origin','http://proof.test')
+    ELSE json_remove(recipe_json,'$.stabilityVersion') END`);
+  expect((await s.bundle(run)).captures).toEqual(first.captures);
+  const next = await s.finishRun({ 'index.html': 'two' });
+  const second = await captureEnded(s, next);
+  expect(state.captures).toHaveLength(5);
+  expect(second.captures).toHaveLength(2);
+  expect(second.captures[0]!.base.captureId).not.toBe(first.captures[0]!.head.captureId);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toHaveLength(2);
+});
+
+it('skips older commands without attempting them and compares the next edit using only the new approval', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    { ...previewFiles, 'new.cjs': previewFiles['app.cjs'] },
+    true,
+    undefined,
+    channel,
+  );
+  const first = await s.finishRun({ 'Page.tsx': 'first' });
+  await approveCapture(s, first);
+  await captureEnded(s, first);
+  const changed = await s.finishRun({
+    'package.json': JSON.stringify({ scripts: { dev: 'node new.cjs' } }),
+    'Page.tsx': 'second',
+  });
+  await approveCapture(s, changed, 1);
+  const updated = await captureEnded(s, changed);
+  expect(updated.captures).toEqual([]);
+  expect(updated.autoCapture?.omitted).toEqual({
+    sessionBase: 'scope_changed',
+    runStart: 'scope_changed',
+  });
+  expect(updated.autoCapture?.failureStage).toBeUndefined();
+  expect(
+    s.db.prepare('SELECT tree FROM proof_auto_attempts WHERE run_id=?').pluck().all(changed),
+  ).toEqual([
+    s.db.prepare('SELECT run_end_tree FROM proof_auto_runs WHERE run_id=?').pluck().get(changed),
+  ]);
+  const third = await s.finishRun({ 'Page.tsx': 'third' });
+  const next = await captureEnded(s, third);
+  expect(next.autoCapture?.omitted).toEqual({ sessionBase: 'scope_changed' });
+  expect(next.captures).toHaveLength(2);
+  expect(state.captures).toHaveLength(4);
+});
+
+it('publishes conversation pairs when only the intermediate version could not start', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup(previewFiles, true, undefined, channel);
+  const broken = await s.finishRun({ 'app.cjs': 'process.exit(1)', 'Page.tsx': 'broken' });
+  await approveCapture(s, broken);
+  await captureEnded(s, broken, 'failed');
+  const next = await s.finishRun({ 'app.cjs': previewFiles['app.cjs'], 'Page.tsx': 'fixed' });
+  const result = await captureEnded(s, next);
+  expect(result.autoCapture?.omitted).toEqual({ runStart: 'unavailable' });
+  expect(result.captures).toHaveLength(0);
+  const brief = await s.ws.proofBrief(s.sessionId);
+  expect(brief.visualCompare.pairs).toHaveLength(2);
+  expect(brief.autoCapture?.failureStage).toBeUndefined();
+});
 
 it('uses desktop proof for manual and automatic anonymous previews without a working Chrome and keeps the proxy private', async () => {
   vi.stubEnv('CORRAL_BROWSER_EXECUTABLE', process.execPath);
@@ -2897,8 +3048,8 @@ it('uses desktop proof for manual and automatic anonymous previews without a wor
     s.db.prepare('SELECT DISTINCT browser_kind,browser_version FROM proof_visual_conditions').all(),
   ).toEqual([{ browser_kind: 'electron-chromium', browser_version: 'chrome-1/electron-2' }]);
   expect(state.captures[0]).toMatchObject({
-    allowedOrigin: 'http://proof.test',
-    url: 'http://proof.test/',
+    allowedOrigin: 'http://proof.localhost',
+    url: 'http://proof.localhost/',
     stabilize: true,
     clock: { fixedTime: stamp },
   });
@@ -2915,7 +3066,7 @@ it('uses desktop proof for manual and automatic anonymous previews without a wor
   });
   expect(manual.pairs).toHaveLength(1);
   expect(state.captures[2]).toMatchObject({
-    url: 'http://proof.test/preview',
+    url: 'http://proof.localhost/preview',
     ready: { kind: 'text', value: 'Ready' },
     component: { selector: 'button', state: 'focus' },
     variants: [{ viewport: { width: 320, height: 180 }, theme: 'dark' }],
@@ -3510,6 +3661,7 @@ browserTest(
 
 it('serves static desktop variants behind the proof proxy and retains the larger per-side block count', async () => {
   const { state, channel } = proofDesktop();
+  state.colors.push(0, 255);
   state.blocked.push(3, 0, 2, 4);
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
   const first = await s.finishRun({ 'index.html': 'after' });
@@ -3517,7 +3669,7 @@ it('serves static desktop variants behind the proof proxy and retains the larger
   const result = await captureEnded(s, first);
   expect(result.captures.map((p) => p.blockedExternalRequests)).toEqual([3, 4]);
   expect(state.responses).toEqual([403, 200, 403, 200]);
-  expect(state.captures[0]?.url).toBe('http://proof.test/index.html');
+  expect(state.captures[0]?.url).toBe('http://proof.localhost/index.html');
   const options = await s.ws.proofCaptureOptions(s.sessionId);
   state.blocked.push(1, 2);
   const [candidate] = options.candidates;
@@ -3641,8 +3793,10 @@ it('prompts for unresolved dynamic pages before launch and remembers one retry p
     { project_id: 'default', cwd: '.', route: '/orders/17' },
   ]);
   const next = await s.finishRun({ 'Page.tsx': 'orphan again' });
-  expect((await captureEnded(s, next)).captures[0]).toMatchObject({ routeSource: 'saved_route' });
-  expect(state.captures.at(-1)?.url).toBe('http://proof.test/orders/17');
+  expect((await captureEnded(s, next)).captures[0]).toMatchObject({
+    routeSource: 'recent_capture',
+  });
+  expect(state.captures.at(-1)?.url).toBe('http://proof.localhost/orders/17');
 });
 
 browserTest(
@@ -3778,7 +3932,7 @@ browserTest(
     await approveCapture(s, runId);
     const result = await captureEnded(s, runId);
     expect(result.captures[0]).toMatchObject({ routeSource: 'agent_navigation' });
-    expect(state.captures[0]?.url).toBe('http://proof.test/orders/34');
+    expect(state.captures[0]?.url).toBe('http://proof.localhost/orders/34');
     const historical = await s.ws.proofBrief(s.sessionId, 'en', {
       runId,
       readOnly: true,

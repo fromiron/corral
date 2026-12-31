@@ -110,7 +110,12 @@ function compile(path: string, output = path) {
       mkdirSync(dest, { recursive: true });
       compile(input, dest);
     } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
-      const source = readFileSync(input, 'utf8');
+      let source = readFileSync(input, 'utf8');
+      if (input === join(desktop, 'src/proof-capture.ts'))
+        source = source.replace(
+          '../../server/src/proof-brief/stability.ts',
+          './proof-stability.ts',
+        );
       const result = ts.transpileModule(
         path === cliSource
           ? source.replaceAll("'../../../apps/server/src/", "'../../src/")
@@ -209,6 +214,7 @@ mkdirSync(cliOutput, { recursive: true });
 compile(cliSource, cliOutput);
 cpSync(join(desktop, 'cli-bin'), join(staging, 'bin'), { recursive: true });
 compile(join(desktop, 'src'), dist);
+cpSync(join(staging, 'server/src/proof-brief/stability.js'), join(dist, 'proof-stability.js'));
 cpSync(join(desktop, 'src/sidecar.mjs'), join(staging, 'server/sidecar.mjs'));
 cpSync(join(dist, 'diagnostic-watch.js'), join(staging, 'server/diagnostic-watch.js'));
 // The server entry is also the deployed root package, not a dependency of itself.

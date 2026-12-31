@@ -1,19 +1,37 @@
 import { posix } from 'node:path';
-import { ResourcePath, type RouteDiscoverySource } from '@corral/contracts';
+import {
+  isStorybookCaptureRoute,
+  type ProofCaptureCandidate,
+  ResourcePath,
+  type RouteDiscoverySource,
+  RouteDiscoverySourceSchema,
+  VisualScenarioConfig,
+} from '@corral/contracts';
 import { hasVisualChanges, redactCredentials, redactPortableText } from '@corral/core';
 import type { Db } from '@corral/storage-sqlite';
 import type { git } from '../files/git.ts';
+import type { AutoRun, Plan } from './auto-queue.ts';
 import { safeTreePath, treeSources } from './static-tree.ts';
 import { treeText } from './tree-file.ts';
 
+type RecentScreen = Pick<ProofCaptureCandidate, 'route' | 'readiness' | 'source' | 'command'> & {
+  cwd: string;
+  serviceId: string;
+  shellId?: string;
+  routeSource: RouteDiscoverySource;
+};
 export type RouteHistory = {
   navigated: string[];
   remembered?: ReadonlyMap<string, string>;
+  recent?: RecentScreen[];
+  override?: string;
 };
 export type Target = {
   route: string;
   relatedPath?: string;
   routeSource: RouteDiscoverySource;
+  readiness?: VisualScenarioConfig['readiness'];
+  recency?: number;
   needsRoutePrompt?: true;
 };
 
@@ -36,8 +54,64 @@ export function routeHistory(
       'SELECT cwd,route FROM proof_route_memory WHERE project_id=?',
     )
     .all(projectId);
+  const active = runId
+    ? db
+        .prepare<
+          [string, string, string],
+          Pick<AutoRun, 'original_id' | 'copy_identity' | 'route_override'>
+        >(`SELECT original_id,copy_identity,route_override FROM proof_auto_runs
+ WHERE run_id=? AND project_id=? AND session_id=?`)
+        .get(runId, projectId, sessionId)
+    : undefined;
+  const published = db
+    .prepare<
+      [string, string, string | null, string | null],
+      { plan_json: string; head_id: string }
+    >(`
+ SELECT r.plan_json,v.head_id FROM proof_auto_runs r
+ JOIN session_worktrees w ON w.session_id=r.session_id AND w.removed_at IS NULL
+   AND w.binding_id=r.binding_id AND w.copy_generation=r.copy_generation
+ JOIN proof_visual_run_variants v ON v.run_id=r.run_id AND v.ordinal=0
+   AND v.scenario_id=json_extract(r.plan_json,'$.definition.scenario.scenarioId')
+   AND v.scenario_revision=json_extract(r.plan_json,'$.definition.scenario.revision')
+ JOIN proof_visual_snapshots h ON h.id=v.head_id AND h.tree=r.run_end_tree
+ JOIN proof_visual_conditions c ON c.id=h.condition_id AND c.session_id=r.session_id
+   AND c.binding_id=r.binding_id AND c.copy_generation=r.copy_generation
+   AND json_extract(c.recipe_json,'$.route','$.readiness.kind','$.readiness.value','$.readiness.timeoutMs')
+     = json_extract(r.plan_json,'$.definition.scenario.route','$.definition.scenario.readiness.kind',
+        '$.definition.scenario.readiness.value','$.definition.scenario.readiness.timeoutMs')
+ WHERE r.project_id=? AND r.session_id=? AND r.state='completed'
+   AND r.original_id=coalesce(?,r.original_id) AND r.copy_identity=coalesce(?,r.copy_identity)
+ ORDER BY r.finished_at DESC,r.rowid DESC`)
+    .iterate(projectId, sessionId, active?.original_id ?? null, active?.copy_identity ?? null);
+  const recent: RecentScreen[] = [];
+  const heads = new Set<string>();
+  for (const { plan_json, head_id } of published) {
+    if (heads.has(head_id)) continue;
+    const plan = JSON.parse(plan_json) as Plan;
+    const source = RouteDiscoverySourceSchema.safeParse(plan.routeSource);
+    if (!source.success || source.data === 'home_fallback' || plan.needsRoutePrompt) continue;
+    const scenario = VisualScenarioConfig.safeParse(plan.definition.scenario);
+    const { service } = plan.definition;
+    if (!scenario.success || !service || !plan.recipe?.cwd) continue;
+    const { route, readiness } = scenario.data;
+    if (redactCredentials(route) !== route) continue;
+    heads.add(head_id);
+    recent.push({
+      route,
+      readiness,
+      routeSource: source.data,
+      cwd: plan.recipe.cwd,
+      source: plan.definition.source,
+      serviceId: service.id,
+      command: service.command,
+      shellId: service.shellId,
+    });
+  }
   return {
     navigated,
+    recent,
+    override: active?.route_override ?? undefined,
     remembered: new Map(saved.map(({ cwd, route }) => [cwd, route])),
   };
 }
@@ -46,7 +120,7 @@ export function isStoryRoute(route: string) {
   return route.startsWith('/iframe.html?');
 }
 
-function matchesRoute(patterns: RegExp[], route: string, storybook: boolean) {
+export function matchesRoute(patterns: RegExp[], route: string, storybook: boolean) {
   if (storybook) return isStoryRoute(route);
   const [path = ''] = route.split(/[?#]/, 1);
   if (path === '/iframe.html') return false;
@@ -232,10 +306,15 @@ export function routeDiscovery(
   changed: string[],
   runGit: typeof git,
   history: RouteHistory,
+  onDynamic?: (file: string, pattern: RegExp) => void,
 ) {
   let graph: ReturnType<typeof reverseGraph> | undefined;
   const cache = new Map<string, Target[]>();
-  async function discover(cwd: string, storybook: boolean): Promise<Target[]> {
+  async function discover(
+    cwd: string,
+    storybook: boolean,
+    recent: RecentScreen[],
+  ): Promise<Target[]> {
     const prefix = cwd === '.' ? '' : cwd + '/';
     const scoped = changed.filter((path) => inServiceScope(path, cwd, storybook));
     const dynamic: RegExp[] = [];
@@ -244,15 +323,24 @@ export function routeDiscovery(
       const route = storybook
         ? storyRoute(body ?? null)
         : pageRoute(relatedPath.slice(prefix.length));
-      if (route instanceof RegExp) dynamic.push(route);
-      else if (route && !found.some((t) => t.route === route))
+      if (route instanceof RegExp) {
+        dynamic.push(route);
+        onDynamic?.(relatedPath, route);
+      } else if (route && !found.some((t) => t.route === route))
         found.push({ route, relatedPath, routeSource: source });
     };
     if (storybook) {
-      for (const path of scoped.filter((p) => storyFile.test(p)).slice(0, 6))
-        add(path, 'direct_file', (await treeText(directory, tree, path, runGit)) ?? '');
+      const stories = scoped
+        .filter((path) => storyFile.test(path) && safeTreePath(path))
+        .slice(0, 33);
+      const sources =
+        stories.length > 1 ? await treeSources(directory, files, stories, runGit) : null;
+      for (const path of stories) {
+        const body = sources ? sources.get(path) : await treeText(directory, tree, path, runGit);
+        add(path, 'direct_file', body ?? '');
+      }
     } else for (const path of scoped) add(path, 'direct_file');
-    if (found.length) return found.slice(0, 4);
+    if (found.length) return found;
     const route =
       scoped.length && history.navigated.find((path) => matchesRoute(dynamic, path, storybook));
     if (route) return [{ route, routeSource: 'agent_navigation' }];
@@ -271,9 +359,25 @@ export function routeDiscovery(
               if (storybook) add(path, 'component_import', sources.get(path));
             } else if (!pageRoute(path.slice(prefix.length))) next.push(path);
             else if (!storybook) add(path, 'component_import');
-            if (found.length === 4) return found;
           }
         level = next;
+      }
+      if (found.length) return found;
+    }
+    if (scoped.length) {
+      for (const screen of recent) {
+        if (
+          !matchesRoute(dynamic, screen.route, storybook) ||
+          (storybook && !isStorybookCaptureRoute(screen.route)) ||
+          found.some((target) => target.route === screen.route)
+        )
+          continue;
+        found.push({
+          route: screen.route,
+          readiness: screen.readiness,
+          routeSource: 'recent_capture',
+          recency: history.recent?.indexOf(screen),
+        });
       }
       if (found.length) return found;
     }
@@ -288,11 +392,11 @@ export function routeDiscovery(
       },
     ];
   }
-  return async (cwd: string, storybook: boolean) => {
-    const key = JSON.stringify([cwd, storybook]);
+  return async (cwd: string, storybook: boolean, recent: RecentScreen[] = []) => {
+    const key = JSON.stringify([cwd, storybook, recent[0]?.serviceId]);
     const prior = cache.get(key);
     if (prior) return prior;
-    const routes = await discover(cwd, storybook);
+    const routes = await discover(cwd, storybook, recent);
     cache.set(key, routes);
     return routes;
   };

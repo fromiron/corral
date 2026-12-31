@@ -1589,4 +1589,17 @@ CREATE TABLE IF NOT EXISTS proof_visual_run_route_sources (
 ) STRICT;
 `;
 
-export const SCHEMA = V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS;
+export const V6_ADDITIONS = `
+CREATE TABLE proof_visual_run_route_sources_v6 (
+  run_id TEXT NOT NULL REFERENCES result_run_targets(run_id) ON DELETE CASCADE,
+  scenario_id TEXT NOT NULL,
+  route_source TEXT NOT NULL CHECK(route_source IN ('direct_file', 'agent_navigation', 'component_import', 'recent_capture', 'saved_route', 'home_fallback', 'configured')),
+  PRIMARY KEY(run_id, scenario_id)
+) STRICT;
+INSERT INTO proof_visual_run_route_sources_v6 SELECT run_id, scenario_id, route_source FROM proof_visual_run_route_sources;
+DROP TABLE proof_visual_run_route_sources;
+ALTER TABLE proof_visual_run_route_sources_v6 RENAME TO proof_visual_run_route_sources;
+`;
+
+export const SCHEMA =
+  V1_SCHEMA + V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS + V5_ADDITIONS + V6_ADDITIONS;

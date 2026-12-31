@@ -26,6 +26,10 @@ export type Plan = {
   routeSource?: RouteDiscoverySource;
   storybook?: true;
   needsRoutePrompt?: boolean;
+  unselectedScreens?: string[];
+  relatedScreen?: true;
+  omitted?: ProofBriefAutoCapture['omitted'];
+  longWait?: true;
 };
 export type AutoRun = {
   run_id: string;
@@ -203,6 +207,8 @@ export function captureStatus(
           ...(plan.storybook ? { storybook: true } : {}),
           route: row.route_override ?? plan.definition.scenario.route,
           routeSource: row.route_override ? ('saved_route' as const) : plan.routeSource,
+          ...(plan.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
+          ...(plan.omitted ? { omitted: plan.omitted } : {}),
           ...((row.route_override ? status === 'failed' : plan.needsRoutePrompt) &&
           state !== 'off' &&
           state !== 'declined' &&

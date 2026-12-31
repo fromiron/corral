@@ -118,6 +118,7 @@ export const RouteDiscoverySourceSchema = z.enum([
   'direct_file',
   'agent_navigation',
   'component_import',
+  'recent_capture',
   'saved_route',
   'home_fallback',
   'configured',
@@ -146,6 +147,7 @@ export const ProofCaptureOptions = z.strictObject({
 export type ProofCaptureOptions = z.infer<typeof ProofCaptureOptions>;
 export const ProofCaptureOnceRequest = CaptureSettings.safeExtend({
   operationId: Identifier,
+  runId: Identifier.optional(),
   fingerprint: ContentHash,
   candidateId: Identifier,
   component: Component.optional(),
@@ -214,6 +216,7 @@ export const ProofBriefAutoCaptureSchema = z
         'unsupported_manager_yarn',
         'unsupported_manager_bun',
         'unsupported_manager_npm',
+        'unsupported_manager_pnpm',
         'no_preview_candidate',
         'external_review',
         'independent_review',
@@ -234,6 +237,13 @@ export const ProofBriefAutoCaptureSchema = z
     routeSource: RouteDiscoverySourceSchema.optional(),
     storybook: z.boolean().optional(),
     needsRoutePrompt: z.boolean().optional(),
+    unselectedScreens: z.array(z.string().min(1).max(2048)).max(32).optional(),
+    omitted: z
+      .strictObject({
+        sessionBase: z.enum(['scope_changed', 'unavailable']).optional(),
+        runStart: z.enum(['scope_changed', 'unavailable']).optional(),
+      })
+      .optional(),
   })
   .refine(
     ({ state, offer }) =>
@@ -315,6 +325,10 @@ export const VisualCapturePair = z.strictObject({
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
+  relatedScreen: z.literal(true).optional(),
+  reusedFrom: z
+    .strictObject({ runId: Identifier, runNumber: z.int().positive(), forTree: TreeHash })
+    .optional(),
   routeSource: RouteDiscoverySourceSchema.optional(),
   blockedExternalRequests: z.int().nonnegative().optional(),
   provenance: ProofProvenance,

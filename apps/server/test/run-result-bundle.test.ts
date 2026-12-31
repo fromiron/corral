@@ -778,6 +778,10 @@ async function registerPageScenario(s: Fixture, command = 'echo fixture', scenar
 }
 
 function fixtureScreenshots() {
+  const executable = vi.spyOn(preflight, 'resolvePreviewBrowser').mockResolvedValue({
+    path: 'fixture',
+    mtimeMs: 0,
+  });
   const probe = vi.spyOn(preflight, 'verifyPreviewBrowserPreflight').mockResolvedValue({
     ok: true,
     executablePath: 'fixture',
@@ -785,18 +789,26 @@ function fixtureScreenshots() {
   const capture = vi
     .spyOn(browser, 'browserCapture')
     .mockImplementation(
-      (_service, _path, _timers, authorize, _signal, started) =>
-        async ({ scenario }) => {
+      (_service, _path, _timers, authorize, _signal, started, _signIn, automatic) =>
+        async ({ scenario, tree, blockedExternalRequests }) => {
           authorize();
           started?.();
+          automatic?.launched({ kind: 'chromium', version: 'fixture' });
           return scenario.viewports.flatMap(({ width, height }) =>
-            scenario.themes.map(() => PNG.sync.write(new PNG({ width, height }))),
+            scenario.themes.map(() => {
+              automatic?.stability.push('stable');
+              blockedExternalRequests.push(0);
+              const image = new PNG({ width, height });
+              if (automatic) image.data.writeUInt32BE(Number.parseInt(tree.slice(0, 8), 16));
+              return PNG.sync.write(image);
+            }),
           );
         },
     );
   cleanups.push(async () => {
     capture.mockRestore();
     probe.mockRestore();
+    executable.mockRestore();
   });
 }
 
@@ -808,6 +820,200 @@ function useLegacyCaptureReceipt(s: Fixture, operationId: string) {
   `)
     .run(operationId);
 }
+
+async function pageAwaitingApproval() {
+  const s = await setup(true, { 'app.cjs': 'console.log("fixture")', 'README.md': 'initial' });
+  await registerPageScenario(s, 'node app.cjs');
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  const first = await s.finishRun({ 'Page.tsx': 'first' });
+  const offer = await vi.waitUntil(async () => (await read(first)).autoCapture?.offer, RUN_WAIT);
+  expect(offer.runId).toBe(first);
+  const approval = {
+    operationId: 'approve_page',
+    action: 'approve' as const,
+    sessionId: s.sessionId,
+    runId: offer.runId,
+    candidateId: offer.candidateId,
+    expectedHash: offer.scopeHash,
+    expectedRevision: 0,
+  };
+  return { ...s, first, read, approval };
+}
+
+it('rejects a historical Brief approval when another run offers the same scenario', async () => {
+  const s = await pageAwaitingApproval();
+  const second = await s.finishRun({ 'Page.tsx': 'second' });
+  const offer = await vi.waitUntil(async () => (await s.read(second)).autoCapture?.offer, RUN_WAIT);
+  expect(offer).toMatchObject({
+    runId: second,
+    candidateId: s.approval.candidateId,
+    scopeHash: s.approval.expectedHash,
+  });
+  expect((await s.read(s.first)).autoCapture?.offer).toBeUndefined();
+  assert(s.ws.decideProjectAutoCapture);
+  await expect(s.ws.decideProjectAutoCapture('default', s.approval)).rejects.toMatchObject({
+    status: 409,
+  });
+  expect((await s.read(second)).autoCapture?.offer).toEqual(offer);
+});
+
+it('compares just the offered run once from its recorded Brief after a documentation edit', async () => {
+  const s = await setup(true, { 'index.html': 'before', 'README.md': 'initial' });
+  fixtureScreenshots();
+  const docs = await s.finishRun({ 'README.md': 'different' });
+  const runId = await s.finishRun({ 'index.html': 'after' });
+  const read = () =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  const offer = await vi.waitUntil(async () => (await read()).autoCapture?.offer, RUN_WAIT);
+  const options = await s.ws.proofCaptureOptions(s.sessionId, undefined, runId);
+  const brief = await read();
+  expect(options.baseTree).toBe(brief.baseTree);
+  expect(options.headTree).toBe(brief.headTree);
+  expect(options.canSave).toBe(false);
+  const candidate = options.candidates.find((item) => item.id === offer.candidateId);
+  assert(candidate && s.ws.decideProjectAutoCapture);
+  const { route, readiness, themes, viewports } = candidate;
+  const request = {
+    operationId: 'once_in_run',
+    runId,
+    candidateId: candidate.id,
+    fingerprint: options.fingerprint,
+    route,
+    readiness,
+    themes,
+    viewports,
+  };
+  await s.ws.decideProjectAutoCapture('default', {
+    operationId: 'once_decline',
+    action: 'decline',
+    sessionId: s.sessionId,
+    runId,
+    expectedHash: offer.scopeHash,
+    expectedRevision: 0,
+    candidateId: offer.candidateId,
+  });
+  await expect(
+    s.ws.captureProofBriefOnce(s.sessionId, { ...request, runId: docs }),
+  ).rejects.toMatchObject({ status: 409 });
+  const result = await s.ws.captureProofBriefOnce(s.sessionId, request);
+  expect(result.pairs).toHaveLength(2);
+  expect((await read()).visualCompare.pairs).toEqual(result.pairs);
+  expect((await read()).autoCapture?.state).toBe('declined');
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toHaveLength(0);
+});
+
+async function capturedPage() {
+  const s = await pageAwaitingApproval();
+  fixtureScreenshots();
+  assert(s.ws.decideProjectAutoCapture);
+  await s.ws.decideProjectAutoCapture('default', s.approval);
+  const waitForCapture = (id: string, state = 'completed') =>
+    vi.waitFor(
+      () =>
+        expect(
+          s.db.prepare('SELECT state FROM proof_auto_runs WHERE run_id=?').pluck().get(id),
+        ).toBe(state),
+      RUN_WAIT,
+    );
+  await waitForCapture(s.first);
+  return { ...s, waitForCapture };
+}
+
+it('reuses the latest automatic session comparison across documentation edits only in the conversation Brief', async () => {
+  const s = await capturedPage();
+  const visual = await s.finishRun({ 'Page.tsx': 'second' });
+  await s.waitForCapture(visual);
+  const original = await s.read();
+  expect(original.visualCompare.pairs).toHaveLength(1);
+  const [pair] = original.visualCompare.pairs;
+  assert(pair);
+  expect(pair).not.toHaveProperty('reusedFrom');
+  expect(pair.baseTree).toBe(original.baseTree);
+  expect(pair.headTree).toBe(original.headTree);
+  expect(pair.pixelDiffRatio).toBe(1);
+
+  const followUp = await s.finishRun();
+  await s.waitForCapture(followUp, 'skipped');
+  const unchanged = await s.read();
+  expect(unchanged.visualCompare.pairs).toEqual([pair]);
+  expect(unchanged.autoCapture).toMatchObject({ status: 'completed', runId: visual });
+
+  const docs = await s.finishRun({ 'README.md': 'instructions' });
+  await s.waitForCapture(docs, 'skipped');
+  const historical = await s.read(docs);
+  expect(historical.visualCompare.pairs).toEqual([]);
+  expect(historical.autoCapture).toMatchObject({ runId: docs, skipCode: 'no_visual_changes' });
+  expect((await (await s.bundle(docs)).json()).captures).toEqual([]);
+  const current = await s.read();
+  expect(current.headTree).not.toBe(original.headTree);
+  expect(current.visualCompare.pairs).toEqual([
+    { ...pair, reusedFrom: { runId: visual, runNumber: 2, forTree: current.headTree } },
+  ]);
+  expect(current.autoCapture).toMatchObject({ status: 'completed', runId: visual });
+  expect(current.autoCapture).not.toHaveProperty('skipCode');
+
+  mkdirSync(join(s.copy, 'docs'));
+  writeFileSync(join(s.copy, 'docs/getting-started.md'), 'guide');
+  const working = await s.read();
+  expect(working.headTree).not.toBe(current.headTree);
+  expect(working.visualCompare.pairs).toEqual([
+    { ...pair, reusedFrom: { runId: visual, runNumber: 2, forTree: working.headTree } },
+  ]);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(
+    working.visualCompare.pairs,
+  );
+  expect((await s.read(visual)).visualCompare.pairs[0]).not.toHaveProperty('reusedFrom');
+
+  const plan = await s.ws.removalPlan(s.sessionId);
+  await s.ws.removeWorktree(s.sessionId, plan.copyGeneration, plan.lossConfirmation ?? undefined);
+  await s.ws.createWorktree(s.sessionId);
+  writeFileSync(join(s.copy, 'Page.tsx'), 'second');
+  writeFileSync(join(s.copy, 'README.md'), 'instructions');
+  const replacement = await s.read();
+  expect(replacement.headTree).toBe(current.headTree);
+  expect(replacement.visualCompare.pairs).toEqual([]);
+});
+
+it('withholds an earlier automatic comparison on non-documentation changes or missing history', async () => {
+  const s = await capturedPage();
+  const docs = await s.finishRun({ 'README.md': 'instructions' });
+  await s.waitForCapture(docs, 'skipped');
+  const pairs = async () => (await s.read()).visualCompare.pairs;
+  expect(await pairs()).toHaveLength(1);
+  mkdirSync(join(s.copy, 'docs'));
+  for (const path of [
+    'package.json',
+    'Makefile',
+    'vite.config.ts',
+    'lib.ts',
+    'unknown',
+    'docs/demo.mdx',
+    'docs/page.css',
+    'docs/CMakeLists.txt',
+  ]) {
+    writeFileSync(join(s.copy, path), '{}');
+    expect(await pairs(), path).toEqual([]);
+    rmSync(join(s.copy, path));
+  }
+  const readme = join(s.copy, 'README.md');
+  writeFileSync(readme, Buffer.from([0, 1, 2]));
+  expect(await pairs()).toEqual([]);
+  writeFileSync(readme, 'initial');
+  renameSync(readme, join(s.copy, 'docs/intro.md'));
+  expect(await pairs()).toEqual([]);
+  rmSync(join(s.copy, 'docs/intro.md'));
+  expect(await pairs()).toEqual([]);
+  writeFileSync(readme, 'instructions');
+  const [pair] = await pairs();
+  assert(pair);
+  const markBaseline = s.db.prepare('UPDATE proof_visual_snapshots SET is_baseline=? WHERE id=?');
+  markBaseline.run(0, pair.base.captureId);
+  expect(await pairs()).toEqual([]);
+  markBaseline.run(1, pair.base.captureId);
+  s.db.prepare("DELETE FROM run_snapshots WHERE run_id=? AND phase='end'").run(s.first);
+  expect(await pairs()).toEqual([]);
+});
 
 it('keeps the captured pair and name saved after an edit in its historical Brief', async () => {
   const s = await setup();

@@ -21,9 +21,14 @@ type Screens = ReturnType<typeof visualFocus>;
 type Action = 'approve' | 'decline' | 'once' | 'retry';
 const storyExample = '/iframe.html?id=button--primary';
 
-async function prepareCaptureOnce(client: Client, brief: ProofBriefView, offer: AutoCaptureOffer) {
+async function prepareCaptureOnce(
+  client: Client,
+  brief: ProofBriefView,
+  offer: AutoCaptureOffer,
+  runId?: string,
+) {
   if (brief.autoCapture?.needsRoutePrompt) return;
-  const options = await client.proofCaptureOptions(brief.sessionId);
+  const options = await client.proofCaptureOptions(brief.sessionId, undefined, runId);
   const candidate = options.candidates.find((candidate) => candidate.id === offer.candidateId);
   if (
     !candidate ||
@@ -42,6 +47,7 @@ async function prepareCaptureOnce(client: Client, brief: ProofBriefView, offer: 
   const { route, readiness, viewports, themes } = candidate;
   return {
     operationId: `capture_${crypto.randomUUID()}`,
+    ...(runId ? { runId } : {}),
     candidateId: candidate.id,
     fingerprint: options.fingerprint,
     route,
@@ -55,10 +61,12 @@ export function AutoCaptureNotice({
   brief,
   projectId,
   screens,
+  historicalRunId,
 }: {
   brief: ProofBriefView;
   projectId?: string | undefined;
   screens: Screens;
+  historicalRunId?: string | undefined;
 }) {
   const t = useCaptureText();
   const { workspaces } = useServices();
@@ -83,8 +91,14 @@ export function AutoCaptureNotice({
     auto?.status === 'failed' &&
     auto.canRetry &&
     (auto.needsRoutePrompt || auto.failureStage === 'readiness');
-  const prompt = canRetry && auto?.state === 'approved' && auto.needsRoutePrompt && !correctRoute;
-  const canSpecify = canRetry && screens.unchanged && auto?.status !== 'failed' && !prompt;
+  const prompt =
+    canRetry &&
+    auto?.state === 'approved' &&
+    auto.needsRoutePrompt &&
+    !correctRoute &&
+    !screens.related;
+  const canSpecify =
+    canRetry && screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt;
   const specifyRoute = prompt || correctRoute || (canSpecify && route !== undefined);
   const routeValue = route ?? (correctRoute ? auto.route : undefined) ?? '';
   const storybook = auto?.storybook ?? auto?.route?.startsWith('/iframe.html?');
@@ -117,7 +131,10 @@ export function AutoCaptureNotice({
         setRoute(undefined);
       } else {
         if (!showOffer || !offer || !auto || !workspaces.decideProjectAutoCapture) return;
-        const once = action === 'once' ? await prepareCaptureOnce(workspaces, brief, offer) : null;
+        const once =
+          action === 'once'
+            ? await prepareCaptureOnce(workspaces, brief, offer, historicalRunId)
+            : null;
         if (action === 'once' && !once) {
           setError(t('stale'));
           return;
@@ -190,6 +207,9 @@ export function AutoCaptureNotice({
     </Button>
   ) : null;
   const path = auto?.route?.split(/[?#]/)[0];
+  const omitted = auto?.omitted;
+  const unselected = auto?.unselectedScreens;
+  const reused = screens.preferred?.reusedFrom;
   const routeSource = auto?.routeSource;
   const showRouteSource =
     (!showOffer || !offer.routeSource) &&
@@ -251,10 +271,48 @@ export function AutoCaptureNotice({
             : t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
           {specifyRoute ? null : retry}
         </div>
-      ) : auto?.status === 'skipped' && !offer && !prompt ? (
+      ) : auto?.status === 'skipped' &&
+        !offer &&
+        !prompt &&
+        !(reused && auto.skipCode === 'no_visual_changes') ? (
         <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {t(`skipped.${auto.skipCode ?? 'other'}`)}
         </p>
+      ) : null}
+      {omitted
+        ? (['scope_changed', 'unavailable'] as const).map((reason) => {
+            const base = omitted.sessionBase === reason;
+            const start = omitted.runStart === reason;
+            if (!base && !start) return null;
+            const version = t(
+              base && start ? 'version.both' : base ? 'version.sessionBase' : 'version.runStart',
+            );
+            return (
+              <p
+                key={reason}
+                role="status"
+                className="m-0 text-caption text-muted-foreground wrap-anywhere"
+              >
+                {t(`omitted.${reason}`, { version })}
+              </p>
+            );
+          })
+        : null}
+      {unselected?.length ? (
+        <div className="min-w-0 text-caption text-muted-foreground wrap-anywhere">
+          {unselected.length > 3 ? (
+            <details>
+              <summary className="cursor-pointer py-2">
+                {t('unselected')} ({unselected.length})
+              </summary>
+              {unselected.join(', ')}
+            </details>
+          ) : (
+            <>
+              {t('unselected')} · {unselected.join(', ')}
+            </>
+          )}
+        </div>
       ) : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
@@ -270,11 +328,13 @@ export function AutoCaptureNotice({
       {screens.unchanged ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
           <span>
-            {path === '/'
-              ? t('unchangedHome')
-              : path
-                ? t('unchangedRoute', { route: path })
-                : t('unchanged')}
+            {screens.related
+              ? t('relatedUnchanged')
+              : path === '/'
+                ? t('unchangedHome')
+                : path
+                  ? t('unchangedRoute', { route: path })
+                  : t('unchanged')}
           </span>
           {canSpecify ? (
             <Button

@@ -58,6 +58,7 @@ import {
 import { useRunResultBundle } from './runResultData.ts';
 import { type ReviewOpening, readAnswerBrief, reviewFromAnswer } from './runReview.ts';
 import type { WorkOutcome } from './session/WorkResponse.tsx';
+import { currentVisualPair, runCaptures } from './visualPairs.ts';
 import { useChecksVersion } from './workspaceEvents.ts';
 
 const FILES_SHOWN = 8;
@@ -357,7 +358,7 @@ export function RunResult({
     bundle.checkQueue.length === 0 &&
     bundle.checks.length === 0 &&
     !bundle.criteria.latestVerdict &&
-    !bundle.captures.length &&
+    !runCaptures(bundle).length &&
     !bundle.integrations.length &&
     !bundle.proposals.length &&
     !Object.values(resultSummary(bundle).review).some(Boolean);
@@ -378,17 +379,7 @@ export function RunResult({
     </span>
   );
   const screens =
-    compact &&
-    bundle.captures.some(
-      (pair) =>
-        pair.baseTree === compact.from &&
-        pair.headTree === compact.to &&
-        pair.provenance.kind === 'observed' &&
-        pair.base.provenance.kind === 'observed' &&
-        pair.base.provenance.tree === compact.from &&
-        pair.head.provenance.kind === 'observed' &&
-        pair.head.provenance.tree === compact.to,
-    );
+    compact && bundle.captures.some((pair) => currentVisualPair(pair, compact.from, compact.to));
   const file = compact?.files[0]?.path;
   const briefAction = compact ? (
     <Button
@@ -892,17 +883,24 @@ function Changes({
 
 function Captures({ bundle }: { bundle: RunResultBundle }) {
   const visual = useTranslations('ProofBrief.visual');
+  const capture = useTranslations('BriefCapture');
   const t = useTranslations('RunResult');
   const { workspaces } = useServices();
-  if (!bundle.captures.length || !workspaces) return null;
+  const captures = runCaptures(bundle);
+  if (!captures.length || !workspaces) return null;
   return (
     <ul
       aria-label={t('group.captures')}
       data-testid="run-result-captures"
       className="m-0 flex list-none flex-col gap-2 p-0"
     >
-      {bundle.captures.map((pair) => (
+      {captures.map((pair) => (
         <li key={pair.base.captureId} className="grid min-w-0 grid-cols-2 gap-2">
+          {pair.reusedFrom ? (
+            <p className="col-span-2 m-0 text-caption text-muted-foreground wrap-anywhere">
+              {capture('reused', { number: pair.reusedFrom.runNumber })}
+            </p>
+          ) : null}
           {pair.private ? (
             <p
               className="col-span-2 m-0 text-caption"

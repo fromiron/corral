@@ -5510,6 +5510,7 @@
     "runConfirmedDetail": "The agent confirmed this setting when a Corral run asked for it."
   },
   "BriefCapture": {
+    "reused": "Captured in Run #{number}. No screen files have changed since then.",
     "comparisonReady": "Compare captured screens",
     "again": "Capture {name} again",
     "expand": "Expand comparison",
@@ -5524,7 +5525,7 @@
     "noCandidates": "No supported preview found. In project settings, register a standalone preview or a service that prepares its own dependencies.",
     "needsPreview": "To capture screens, add a preview service in project settings.",
     "packageSetup": "Package setup for npm, Yarn and {manager}",
-    "packageConditions": "Temporary copies have no installed packages. Corral can install dependencies for framework scripts when both versions pin an exact {manager} 12 release in {manifest} with a tracked {lockfile}, or when both versions track package-lock.json or npm-shrinkwrap.json with host npm available. For Yarn or Bun, your preview service handles installation.",
+    "packageConditions": "Temporary copies have no installed packages. Corral can install dependencies for framework scripts when both versions pin an exact {manager} 12 release in {manifest} with a tracked {lockfile}, or when both versions track {npmLockfile} or {npmShrinkwrap} with host npm available. For Yarn or Bun, your preview service handles installation.",
     "wholeOnly": "A capture compares the entire conversation. Choose View all changes to start. If you need a preview service, add one in project settings.",
     "preparationRefused": {
       "runtime_unavailable": "Corral couldn’t verify the {manager} 12 executable. Check that the exact release specified in each version’s {manifest} is installed.",

@@ -35,10 +35,17 @@ import {
   captureOption,
   VisualScenarioFields,
 } from '../../../workbench/VisualScenarioFields.tsx';
+import { currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { VisualCompare } from './VisualCompare.tsx';
 
-const packageFiles = { manager: 'pnpm', manifest: 'package.json', lockfile: 'pnpm-lock.yaml' };
+const packageFiles = {
+  manager: 'pnpm',
+  manifest: 'package.json',
+  lockfile: 'pnpm-lock.yaml',
+  npmLockfile: 'package-lock.json',
+  npmShrinkwrap: 'npm-shrinkwrap.json',
+};
 
 type SetupProps = {
   sessionId: string;
@@ -251,9 +258,7 @@ function CaptureEntry({
         source.tree !== headTree ||
         !block.pairs.length ||
         block.private ||
-        block.pairs.some(
-          (pair) => pair.private || pair.baseTree !== baseTree || pair.headTree !== headTree,
-        )
+        block.pairs.some((pair) => pair.private || !currentVisualPair(pair, baseTree, headTree))
       ) {
         setPanel({ state: 'notice', message: t('stale') });
       } else {
@@ -397,7 +402,6 @@ function CaptureEntry({
                     ) : null}
                     <VisualCompare
                       framed={false}
-                      showBoth
                       block={panel.block}
                       imageUrl={(captureId) =>
                         workspaces.proofCaptureImageUrl(sessionId, captureId)

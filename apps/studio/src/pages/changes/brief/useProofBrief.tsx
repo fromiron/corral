@@ -22,6 +22,7 @@ import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useReviewSettlement } from '../../../workbench/runResultData.ts';
+import { briefVisualBlock } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain, readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { CaptureSetup } from './CaptureSetup.tsx';
 import type { GuideActions } from './ReviewGuideSection.tsx';
@@ -106,11 +107,13 @@ interface Loaded {
   latest: string | undefined;
 }
 
-export function noVisual({ visualCompare }: ProofBriefView) {
+export function noVisual(brief: ProofBriefView) {
+  const visualCompare = briefVisualBlock(brief);
   return (
     !visualCompare.pairs.length &&
-    visualCompare.provenance.kind === 'unavailable' &&
-    visualCompare.provenance.reason === 'scenario_not_configured'
+    (brief.visualCompare.pairs.length > 0 ||
+      (visualCompare.provenance.kind === 'unavailable' &&
+        visualCompare.provenance.reason === 'scenario_not_configured'))
   );
 }
 
@@ -432,12 +435,11 @@ export function useProofBrief({
     brief?.headTree,
   ]);
   const keepCaptureMounted = captureOrigin?.key === captureKey;
+  const hasCaptures = !!brief && briefVisualBlock(brief).pairs.length > 0;
   const captureInSettings = keepCaptureMounted
     ? captureOrigin.inSettings
     : !!brief?.details?.presentation &&
-      (!brief.details.captureCandidateAvailable ||
-        !!loaded?.scenarios.length ||
-        !!brief.visualCompare.pairs.length);
+      (!brief.details.captureCandidateAvailable || !!loaded?.scenarios.length || hasCaptures);
   const settings = actionable ? <PreviewSettings projectId={session.projectId} /> : undefined;
   const needsPreview = canConfigure && read.state !== 'failed' && needsPreviewService(brief);
   return {
@@ -508,7 +510,7 @@ export function useProofBrief({
       canConfigure && brief && brief.baseTree !== brief.headTree ? (
         <CaptureSetup
           sessionId={session.sessionId}
-          hasCaptures={brief.visualCompare.pairs.length > 0}
+          hasCaptures={hasCaptures}
           onDiscover={() => setCaptureOrigin({ key: captureKey, inSettings: captureInSettings })}
           baseTree={brief.baseTree}
           headTree={brief.headTree}

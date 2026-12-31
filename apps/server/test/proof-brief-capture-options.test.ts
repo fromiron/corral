@@ -2,10 +2,15 @@ import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProjectToolConfigRevision } from '@corral/contracts';
+import { openDatabase } from '@corral/storage-sqlite';
 import { expect, it, vi } from 'vitest';
 import { git, gitText } from '../src/files/git.ts';
 import { captureCandidateAvailable, discoverCaptures } from '../src/proof-brief/capture-options.ts';
-import { routeDiscovery } from '../src/proof-brief/route-discovery.ts';
+import {
+  type RouteHistory,
+  routeDiscovery,
+  routeHistory,
+} from '../src/proof-brief/route-discovery.ts';
 
 it('skips settings and Git for ordinary changes, and Git for saved services', async () => {
   const runGit = vi.fn(git);
@@ -229,7 +234,7 @@ async function routeFixture(
     return gitText(directory, ['write-tree']);
   };
   const baseTree = await write(files);
-  return async (edits: Record<string, string>, navigated: string[] = []) => {
+  return async (edits: Record<string, string>, history: string[] | RouteHistory = []) => {
     const headTree = await write(edits);
     return discoverCaptures(
       { directory, baseTree, headTree, copy: null },
@@ -247,16 +252,254 @@ async function routeFixture(
         : null,
       git,
       true,
-      { navigated },
+      Array.isArray(history) ? { navigated: history } : history,
     );
   };
 }
+
+it.each(['9.15.0', '10.0.1', '11.0.0'])(
+  'explains unsupported pnpm %s previews',
+  async (version) => {
+    await using folder = await mkdtempDisposable(join(tmpdir(), 'capture-options-'));
+    const discover = await routeFixture(folder.path, {
+      'package.json': JSON.stringify({
+        packageManager: `pnpm@${version}`,
+        scripts: { dev: 'vite' },
+      }),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'",
+      'index.html': 'before',
+    });
+    const result = await discover({ 'index.html': 'after' });
+    expect(result.options.candidates).toEqual([]);
+    expect(result.unsupported).toBe('pnpm');
+  },
+);
+
+it('ranks only referring static pages by recent capture, then index.html', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'static-routes-'));
+  const stylesheet = '<link rel="stylesheet" href="/theme.css">';
+  const discover = await routeFixture(folder.path, {
+    'about.html': stylesheet,
+    'download.html': '<a href="/theme.css">Stylesheet</a>',
+    'canonical.html': '<link rel="canonical" href="/theme.css">',
+    'untyped.html': '<link href="/theme.css">',
+    'index.html': stylesheet,
+    'shop.html': stylesheet,
+    'unused.html': '<link rel="stylesheet" href="https://example.test/theme.css">',
+  });
+  const edits = { 'theme.css': 'body { color: blue }' };
+  expect.soft((await discover(edits)).selected[0]).toMatchObject({
+    candidate: { route: '/index.html' },
+    unselectedScreens: ['/about.html', '/shop.html'],
+  });
+  const readiness = { kind: 'text' as const, value: 'Shop', timeoutMs: 8000 };
+  const recent = ['/unused.html', '/shop.html'].map((route) => ({
+    route,
+    readiness,
+    routeSource: 'direct_file' as const,
+    cwd: '.',
+    source: 'static' as const,
+    serviceId: 'proof_static_tree',
+    command: 'static-tree',
+  }));
+  const { selected } = await discover(edits, { navigated: [], recent });
+  expect(selected.map(({ candidate }) => candidate.route)).toEqual([
+    '/shop.html',
+    '/index.html',
+    '/about.html',
+  ]);
+  expect(selected[0]?.candidate.readiness).toEqual(readiness);
+});
+
+it('prefers a nested index that loads the changed image over unrelated links', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'static-routes-'));
+  const discover = await routeFixture(folder.path, {
+    'index.html': '<a href="site/item.png">Download</a>',
+    'site/about.html': '<img src="item.png">',
+    'site/index.html': '<img src="item.png">',
+  });
+  const { selected } = await discover({ 'site/item.png': 'changed' });
+  expect(selected.map((item) => item.candidate.route)).toEqual([
+    '/site/index.html',
+    '/site/about.html',
+  ]);
+});
+
+it('names a second dynamic page without inventing a URL and recognizes the one opened in preview', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'service-routes-'));
+  const discover = await routeFixture(folder.path, {}, [{ id: 'web', command: 'next dev' }]);
+  const { selected } = await discover(
+    {
+      'app/orders/[id]/page.tsx': 'order',
+      'app/products/[id]/page.tsx': 'product',
+    },
+    ['/orders/7'],
+  );
+  expect(selected[0]).toMatchObject({
+    candidate: { route: '/orders/7', routeSource: 'agent_navigation' },
+    relatedScreen: true,
+    unselectedScreens: ['app/products/[id]/page.tsx'],
+  });
+});
+
+it('lists up to 32 unselected changed pages independently of the capture option limit', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'service-routes-'));
+  const discover = await routeFixture(folder.path, {}, [{ id: 'web', command: 'next dev' }]);
+  const names = Array.from({ length: 35 }, (_, i) => `/item${String(i).padStart(2, '0')}`);
+  const { selected } = await discover({
+    ...Object.fromEntries(names.map((route) => [`pages${route}.tsx`, 'new'])),
+    'pages/item01/credentials/index.tsx': 'sensitive',
+  });
+  expect(selected[0]?.unselectedScreens).toEqual(names.slice(1, 33));
+  expect(selected[1]?.unselectedScreens).toEqual([names[0], ...names.slice(2, 33)]);
+});
+
+it('lists changed Storybook screens by local story ID and excludes sensitive titles', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'story-routes-'));
+  const discover = await routeFixture(folder.path, {}, [{ id: 'story', command: 'storybook dev' }]);
+  const names = ['Badge', 'Card', 'Dialog', 'Field', 'Menu', 'Select', 'Toolbar'];
+  const { selected } = await discover(
+    Object.fromEntries(
+      [...names, 'sk-not-a-real-credential'].map((name, i) => [
+        `button${i}.stories.tsx`,
+        `export default {title:'Controls/${name}'}; export const Demo = {};`,
+      ]),
+    ),
+  );
+  expect(selected[0]?.unselectedScreens).toEqual(
+    names
+      .slice(1)
+      .map((name) => `/iframe.html?id=controls-${name.toLowerCase()}--demo&viewMode=story`),
+  );
+});
+
+it('reuses published screens from this conversation and copy before saved routes, retaining readiness', async () => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'service-routes-'));
+  const web = { id: 'web', command: 'next dev', cwd: 'web' };
+  const discover = await routeFixture(
+    folder.path,
+    {
+      'web/pages/profile.tsx': 'import "../Badge";',
+    },
+    [web],
+  );
+  const db = openDatabase(':memory:');
+  try {
+    db.exec(`INSERT INTO projects(id,name,description,revision,created_at,updated_at) VALUES ('p','Example','',1,'now','now');
+ INSERT INTO work_sessions(id,project_id,title,objective,pinned,revision,created_at,updated_at,entries_json) VALUES ('s','p','Demo','',0,1,'now','now','[]'), ('other','p','Other','',0,1,'now','now','[]');
+ INSERT INTO workspace_bindings(id,project_id,root_path,is_git,verify_json,created_at,updated_at) VALUES ('b','p','example',1,'{}','now','now');
+ INSERT INTO session_worktrees(session_id,binding_id,worktree_path,base_commit,base_tree,created_at) VALUES ('s','b','copy','base','tree','now'), ('other','b','other','base','tree','now');
+ INSERT INTO proof_route_memory VALUES ('p','web','/saved','now')`);
+    const readiness = { kind: 'text', value: 'Review order', timeoutMs: 12345 };
+    const add = (
+      id: string,
+      route: string,
+      {
+        state = 'completed',
+        session = 's',
+        generation = 1,
+        service = web,
+        published = true,
+        capturedReadiness = readiness,
+        routeSource = 'direct_file',
+        finished = '03',
+      } = {},
+    ) => {
+      const scenario = {
+        scenarioId: id,
+        revision: 1,
+        serviceCommandId: service.id,
+        name: 'Test',
+        route,
+        readiness,
+        viewports: [{ width: 320, height: 240, label: 'Small' }],
+        themes: ['light'],
+      };
+      const plan = {
+        definition: { service, scenario, source: 'registered' },
+        recipe: service,
+        routeSource,
+      };
+      const tree = 'a'.repeat(40);
+      db.prepare(
+        "INSERT INTO runs(id,request_id,spec_hash,snapshot_json,status,last_seq,projection_json,started_at,session_id) VALUES (?,?,'hash','{}','succeeded',1,'{}','now',?)",
+      ).run(id, id, session);
+      db.prepare(
+        "INSERT INTO result_run_targets(run_id,session_id,source,lineage_json,project_id,observation_id) VALUES (?,?,'worktree','[]','p',?)",
+      ).run(id, session, id);
+      db.prepare(`INSERT INTO proof_auto_runs(run_id,session_id,project_id,binding_id,copy_generation,original_id,copy_identity,run_end_tree,state,plan_json,created_at,updated_at,finished_at)
+ VALUES (?,?,'p','b',?,'origin','copy',?,?,?,'now','now',?)`).run(
+        id,
+        session,
+        generation,
+        tree,
+        state,
+        JSON.stringify(plan),
+        finished,
+      );
+      if (!published) return;
+      const condition = db
+        .prepare(`INSERT INTO proof_visual_conditions(session_id,binding_id,copy_generation,browser_kind,browser_version,recipe_json)
+ VALUES (?,'b',?,'chromium','1',?)`)
+        .run(
+          session,
+          generation,
+          JSON.stringify({ route, readiness: capturedReadiness, scopeHash: id }),
+        );
+      db.prepare(`INSERT INTO proof_visual_snapshots(id,condition_id,tree,is_baseline,width,height,png_bytes,png_sha256,captured_at)
+ VALUES (?,?,?,0,320,240,5,?,'now')`).run(id, condition.lastInsertRowid, tree, 'a'.repeat(64));
+      db.prepare("INSERT INTO proof_visual_run_variants VALUES (?,?,1,'Test',0,'Small',?)").run(
+        id,
+        id,
+        id,
+      );
+    };
+    add('checkout', '/checkout', { finished: '02' });
+    add('order', '/orders/17', { finished: '01' });
+    add('previous-copy', '/old', { generation: 2 });
+    add('different-session', '/other', { session: 'other' });
+    add('different-folder', '/api', { service: { ...web, cwd: 'api' } });
+    add('different-command', '/app', { service: { ...web, command: 'vite' } });
+    add('missing', '/removed', { published: false });
+    add('stale', '/mismatch', { capturedReadiness: { ...readiness, value: 'Old' } });
+    add('incomplete', '/failed', { state: 'failed' });
+    add('fallback', '/', { routeSource: 'home_fallback' });
+    add('current', '/', { state: 'pending_discovery', published: false });
+    const history = routeHistory(db, 'p', 's', 'current');
+    const edits = { 'web/style.css': 'body {}' };
+    const { selected } = await discover(edits, history);
+    expect.soft(selected.map((s) => s.candidate)).toMatchObject([
+      { route: '/checkout', routeSource: 'recent_capture', readiness },
+      { route: '/orders/17', routeSource: 'recent_capture', readiness },
+    ]);
+    expect(selected[0]?.unselectedScreens).toBeUndefined();
+    expect(
+      (await discover(edits, { ...history, navigated: ['/new'] })).selected[0]?.candidate,
+    ).toMatchObject({ route: '/new', routeSource: 'agent_navigation' });
+    expect(
+      (await discover({ 'web/Badge.tsx': 'new' }, history)).selected[0]?.candidate,
+    ).toMatchObject({ route: '/profile', routeSource: 'component_import' });
+    expect(
+      (await discover({ 'web/app/orders/[id]/page.tsx': 'new' }, history)).selected[0]?.candidate,
+    ).toMatchObject({ route: '/orders/17', routeSource: 'recent_capture', readiness });
+    db.prepare(
+      "UPDATE proof_auto_runs SET route_override='/checkout?step=2' WHERE run_id='current'",
+    ).run();
+    const retry = await discover(
+      { 'web/pages/cart.tsx': 'cart', 'web/pages/checkout.tsx': 'checkout' },
+      routeHistory(db, 'p', 's', 'current'),
+    );
+    expect(retry.selected[0]?.unselectedScreens).toEqual(['/cart']);
+  } finally {
+    db.close();
+  }
+});
 
 it('discovers static HTML and its relative, root-relative and CSS assets only in the pinned tree', async () => {
   await using folder = await mkdtempDisposable(join(tmpdir(), 'static-routes-'));
   const files = {
     'site/about.htm':
-      '<link href="../theme.css?rev=1"><img src="/images/logo.png#mark"><style>div {background:url( bg.svg )}</style>',
+      '<link rel="stylesheet" href="../theme.css?rev=1"><img src="/images/logo.png#mark"><style>div {background:url( bg.svg )}</style>',
     'site/bg.svg': 'a',
     'images/logo.png': 'a',
     'theme.css': 'a',

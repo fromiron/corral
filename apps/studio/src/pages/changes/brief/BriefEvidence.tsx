@@ -27,6 +27,7 @@ import {
   useHarnessActionsShown,
 } from '../../../workbench/HarnessActions.tsx';
 import { shownCriteria } from '../../../workbench/runResult.ts';
+import { currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
 import { AutoCaptureNotice } from './AutoCapture.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
@@ -307,7 +308,8 @@ function BriefRows({
     !(anchor && 'guide' in anchor) &&
     !selection.historical;
   const workingHead = loaded?.workingHead;
-  const { checksCompare, visualCompare, guideContext, reviewGuide } = brief;
+  const { checksCompare, guideContext, reviewGuide } = brief;
+  const visualCompare = focus.screens.block;
   const standing = checkStanding(brief);
   const CheckIcon = checksAtDecision ? ListChecks : standingIcon(standing.state);
   const [name = ''] = standing.names;
@@ -352,12 +354,7 @@ function BriefRows({
   const visualEmpty = noVisual(brief);
   const staleCapture =
     visualCompare.provenance.kind === 'stale' ||
-    visualCompare.pairs.some(
-      (pair) =>
-        pair.provenance.kind === 'stale' ||
-        pair.baseTree !== brief.baseTree ||
-        pair.headTree !== brief.headTree,
-    );
+    visualCompare.pairs.some((pair) => !currentVisualPair(pair, brief.baseTree, brief.headTree));
 
   const changed = brief.baseTree !== brief.headTree;
   const guided =

@@ -1,4 +1,9 @@
-import type { ProofBriefView, VisualCapturePair, VisualCompareBlock } from '@corral/contracts';
+import type {
+  ProofBriefView,
+  RunResultBundle,
+  VisualCapturePair,
+  VisualCompareBlock,
+} from '@corral/contracts';
 
 export type VisualPairDifference = 'changed' | 'unchanged' | 'uncertain' | 'unknown';
 
@@ -42,24 +47,50 @@ export function preferredVisualPair(pairs: VisualCapturePair[]) {
   );
 }
 
-export function visualFocus({ visualCompare, baseTree, headTree }: ProofBriefView) {
-  const current = visualCompare.pairs.filter(
+export function currentVisualPair(pair: VisualCapturePair, baseTree: string, headTree: string) {
+  return (
+    pair.baseTree === baseTree &&
+    (pair.reusedFrom?.forTree ?? pair.headTree) === headTree &&
+    pair.provenance.kind === 'observed' &&
+    pair.provenance.tree === pair.headTree &&
+    pair.base.provenance.kind === 'observed' &&
+    pair.base.provenance.tree === pair.baseTree &&
+    pair.head.provenance.kind === 'observed' &&
+    pair.head.provenance.tree === pair.headTree
+  );
+}
+
+export function briefVisualBlock({ visualCompare, baseTree, headTree }: ProofBriefView) {
+  const pairs = visualCompare.pairs.filter(
+    (pair) => !pair.reusedFrom || currentVisualPair(pair, baseTree, headTree),
+  );
+  return pairs.length === visualCompare.pairs.length ? visualCompare : { ...visualCompare, pairs };
+}
+
+export function runCaptures({ captures, changes }: RunResultBundle) {
+  return captures.filter(
     (pair) =>
-      pair.baseTree === baseTree &&
-      pair.headTree === headTree &&
-      pair.provenance.kind === 'observed' &&
-      pair.base.provenance.kind === 'observed' &&
-      pair.base.provenance.tree === baseTree &&
-      pair.head.provenance.kind === 'observed' &&
-      pair.head.provenance.tree === headTree,
+      !pair.reusedFrom ||
+      (changes.kind === 'snapshot' && currentVisualPair(pair, changes.from, changes.to)),
+  );
+}
+
+export function visualFocus(brief: ProofBriefView) {
+  const block = briefVisualBlock(brief);
+  const current = block.pairs.filter((pair) =>
+    currentVisualPair(pair, brief.baseTree, brief.headTree),
   );
   const preferred = preferredVisualPair(current);
   const difference = preferred && classifyVisualPair(preferred);
   const secondary = difference === 'unchanged' || difference === 'uncertain';
   return {
+    block,
     preferred,
     featured: difference === 'changed' || difference === 'unknown',
     unchanged: secondary && current.some((pair) => classifyVisualPair(pair) === 'unchanged'),
+    related:
+      secondary &&
+      current.some((pair) => pair.relatedScreen && classifyVisualPair(pair) === 'unchanged'),
     uncertain: secondary && current.some((pair) => classifyVisualPair(pair) === 'uncertain'),
   };
 }

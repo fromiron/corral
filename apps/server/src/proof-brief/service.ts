@@ -43,6 +43,7 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { AutomaticCapture } from './auto-capture.ts';
+import { captureStatus } from './auto-queue.ts';
 import { browserCapture, checkExternalBrowser, selectProofBrowser } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import {
@@ -73,6 +74,7 @@ import type { ProofComparisonTrees, ReviewGuideService } from './review-guide.ts
 import { routeHistory } from './route-discovery.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
+import { previousVisualComparisons } from './visual-continuity.ts';
 import { VisualSnapshots } from './visual-snapshots.ts';
 
 type Dependencies = {
@@ -748,11 +750,11 @@ export class ProofBriefService {
           visual.provenance,
       };
     }
-    const autoCapture =
+    let autoCapture =
       completion?.autoCapture ??
       (await this.automatic.briefAutoCapture(projectId, sessionId, completion?.runId));
     const copy = target && 'copyGeneration' in target ? target : trees.copy;
-    const automatic =
+    let automatic =
       copy && !trees.reviewComparison && completion?.source !== 'pr_review'
         ? await this.snapshots.automaticComparisons({
             sessionId,
@@ -763,7 +765,21 @@ export class ProofBriefService {
             ...(historical ? { runId: completion?.runId } : {}),
           })
         : [];
+    if (!completion && !automatic.length)
+      automatic = await previousVisualComparisons(this.snapshots, files, sessionId, trees, runGit);
     if (automatic[0]) {
+      if (!completion && autoCapture.skipCode === 'no_visual_changes') {
+        const source =
+          automatic[0].reusedFrom?.runId ??
+          db
+            .prepare(
+              'SELECT run_id FROM proof_visual_run_variants WHERE head_id=? ORDER BY rowid DESC LIMIT 1',
+            )
+            .pluck()
+            .get(automatic[0].head.captureId);
+        if (typeof source === 'string')
+          autoCapture = captureStatus(db, projectId, sessionId, source);
+      }
       const remaining = visual.pairs.filter(
         (pair) => !automatic.some((auto) => auto.head.captureId === pair.head.captureId),
       );
@@ -892,7 +908,7 @@ export class ProofBriefService {
     const base = files.projectTools.latest(projectId);
     return { scope, base, config: files.sharedConfig.effectiveConfig(scope, base) };
   }
-  async captureOptions(sessionId: string, projectId: string) {
+  async captureOptions(sessionId: string, projectId: string, runId?: string) {
     const { files } = this.deps;
     const directory = await files.resolvePreviewRoot(sessionId);
     await using scratch = await mkdtempDisposable(join(tmpdir(), 'corral-capture-'));
@@ -907,6 +923,8 @@ export class ProofBriefService {
       GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(original),
     };
     const trees = await this.trees(sessionId, objects);
+    if (runId)
+      trees.baseTree = this.automatic.offeredRunBase(projectId, sessionId, runId, trees.headTree);
     const { scope, config } = await this.captureSettings(sessionId, projectId, trees);
     const { options } = await discoverCaptures(
       { ...trees, objects },
@@ -914,11 +932,11 @@ export class ProofBriefService {
       config,
       (cwd, args, options) => git(cwd, args, { ...options, env: { ...options?.env, ...objects } }),
       false,
-      routeHistory(this.deps.db, projectId, sessionId, this.latestRun(sessionId)?.runId),
+      routeHistory(this.deps.db, projectId, sessionId, runId ?? this.latestRun(sessionId)?.runId),
     );
     if (files.workspaceTarget(sessionId).copyGeneration !== scope.copyGeneration)
       throw new WorkspaceError('REVISION_CONFLICT', 'The comparison changed.');
-    return options;
+    return runId ? { ...options, canSave: false } : options;
   }
   async capture(
     sessionId: string,
@@ -941,6 +959,18 @@ export class ProofBriefService {
       const trees = await this.trees(sessionId);
       const operationId = request.operationId ?? 'capture_' + randomUUID();
       const once = 'candidateId' in request ? request : undefined;
+      const offeredBase = () =>
+        once?.runId
+          ? this.automatic.offeredRunBase(
+              projectId,
+              sessionId,
+              once.runId,
+              trees.headTree,
+              once.candidateId,
+            )
+          : undefined;
+      const sessionBase = trees.baseTree;
+      trees.baseTree = offeredBase() ?? sessionBase;
       const authState = 'scenarioId' in request ? request.authState : undefined;
       const registeredId = 'scenarioId' in request ? request.scenarioId : undefined;
       if (
@@ -966,13 +996,16 @@ export class ProofBriefService {
             config,
             undefined,
             false,
-            routeHistory(db, projectId, sessionId, this.latestRun(sessionId)?.runId),
+            routeHistory(db, projectId, sessionId, once.runId ?? this.latestRun(sessionId)?.runId),
           )
         : undefined;
       const selected = discovery?.selected.find((item) => item.candidate.id === once?.candidateId);
       if (once && (!selected || discovery?.options.fingerprint !== once.fingerprint))
         throw new WorkspaceError('REVISION_CONFLICT', 'The preview or comparison changed.');
-      if (once?.saveAs && (!discovery?.options.canSave || selected?.candidate.source === 'static'))
+      if (
+        once?.saveAs &&
+        (once.runId || !discovery?.options.canSave || selected?.candidate.source === 'static')
+      )
         throw new WorkspaceError(
           'CAPABILITY_DENIED',
           'Cannot save a scenario for this comparison.',
@@ -1134,7 +1167,8 @@ export class ProofBriefService {
         authorizeLaunch();
         return (
           next?.copy?.copyGeneration === trees.copy?.copyGeneration &&
-          next?.baseTree === trees.baseTree &&
+          next?.baseTree === sessionBase &&
+          (offeredBase() ?? sessionBase) === trees.baseTree &&
           next?.headTree === trees.headTree
         );
       };

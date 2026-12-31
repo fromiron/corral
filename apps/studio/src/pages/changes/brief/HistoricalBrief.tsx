@@ -83,14 +83,32 @@ export function HistoricalBrief({
       </div>
     );
   const presentation = brief.details?.presentation;
-  const { sessionId } = brief;
+  const { sessionId, autoCapture: auto } = brief;
   const runId = presentation?.run?.runId;
+  const captureProjectId =
+    read.state === 'ready' &&
+    !brief.reviewComparison &&
+    presentation?.run?.matches &&
+    !presentation.provisional &&
+    !presentation.ownerUnconfirmed &&
+    auto &&
+    auto.runId === runId &&
+    (auto.offer
+      ? auto.offer.runId === runId &&
+        auto.offer.sessionId === sessionId &&
+        workspaces?.decideProjectAutoCapture
+      : auto.canRetry && workspaces?.retryProofAutoCapture)
+      ? previewProjectId
+      : undefined;
+  const captureActive =
+    capturePending(auto) ||
+    (captureProjectId && (auto?.offer || auto?.status === 'failed' || auto?.needsRoutePrompt));
   const focus = briefFocus(brief, presentation);
-  const visual = brief.visualCompare.pairs.length ? (
+  const visual = focus.screens.block.pairs.length ? (
     <VisualCompare
       preferred={focus.screens.preferred}
       expandable
-      block={brief.visualCompare}
+      block={focus.screens.block}
       scenarios={brief.details?.scenarios ?? []}
       imageUrl={(id) => workspaces?.proofCaptureImageUrl(sessionId, id) ?? ''}
     />
@@ -103,7 +121,14 @@ export function HistoricalBrief({
         presentation={presentation}
         focus={focus}
         visual={visual}
-        captureNotice={<AutoCaptureNotice brief={brief} screens={focus.screens} />}
+        captureNotice={
+          <AutoCaptureNotice
+            brief={brief}
+            screens={focus.screens}
+            projectId={captureProjectId}
+            historicalRunId={runId}
+          />
+        }
         files={brief.details?.files}
         fileLink={fileLink}
       />
@@ -113,6 +138,8 @@ export function HistoricalBrief({
       <ReferenceImages images={brief.referenceImages} />
       {previewProjectId &&
       !visual &&
+      !captureActive &&
+      !auto?.omitted &&
       hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
           <span>{capture('wholeOnly')}</span>
