@@ -1009,7 +1009,7 @@ export function acpConversation(options: AcpConversationOptions): AcpConversatio
           handoff ?? '',
           first ? requestText(input, instruct, continuedBrief) : '',
           first && reports.screenReportOffered
-            ? 'After a visible UI edit, call Corral’s show_screens MCP tool once before your final reply. Propose local paths, changed files and the exact role and name actions needed to reveal the change. Use a readiness signal only when it identifies the resulting state on both versions, such as a heading inside an opened dialog. Omit credentials. The host handles capture. Send a final reply separately.'
+            ? 'After an edit that changes what a person sees, including output from server code, call Corral’s show_screens MCP tool once before your final reply. Propose local paths, changed files and the exact role and name actions needed to reveal the change. Use a readiness signal only when it identifies the resulting state on both versions, such as a heading inside an opened dialog. Omit credentials. If you expect no visible change, you may send noVisibleChange with a short reason instead. The host handles capture. Send a final reply separately.'
             : '',
           ...directives.map(externalDirectiveText),
         ]

@@ -160,9 +160,30 @@ describe('tool authorization and execution', () => {
     }
     for (const screens of [[], Array(4).fill(screen)])
       expect(await submit(screens)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+    const noVisibleChange = 'Only the retry interval of the queue changed.';
+    const decline = (args: Record<string, unknown>) =>
+      host.invokeTool({ name: 'show_screens', args });
+    expect(await decline({ noVisibleChange })).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
+    for (const invalid of [
+      {},
+      { noVisibleChange, screens: [screen] },
+      { noVisibleChange: ' ' },
+      { noVisibleChange: 'two\nlines' },
+      { noVisibleChange: 'x'.repeat(161) },
+      { noVisibleChange: 'token=private' },
+      { noVisibleChange, files: ['src/filters.tsx'] },
+    ])
+      expect(await decline(invalid), JSON.stringify(invalid)).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('show_screens') },
+      });
     agent.finish('failed');
     await waitForProjection(transport, runId, settled);
     expect(JSON.stringify(events)).not.toContain(screen.reason);
+    expect(JSON.stringify(events)).not.toContain(noVisibleChange);
     expect(JSON.stringify(events)).not.toContain('Bearer private');
   });
 

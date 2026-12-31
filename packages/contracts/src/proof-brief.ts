@@ -5,7 +5,7 @@ import { Identifier } from './ids.ts';
 import { ExternalTurnView } from './model-requests.ts';
 import { ProofAuthProfile } from './proof-auth.ts';
 import { ReviewPrOrigin } from './pull-requests.ts';
-import { ScreenProposal } from './screens.ts';
+import { NoVisibleChange, ScreenProposal } from './screens.ts';
 import {
   CheckComparisonChange,
   CheckComparisonReason,
@@ -243,7 +243,10 @@ export const ProofBriefAutoCaptureSchema = z
     routeSource: RouteDiscoverySourceSchema.optional(),
     storybook: z.boolean().optional(),
     needsRoutePrompt: z.boolean().optional(),
-    screenReport: z.enum(['present', 'missing', 'unavailable', 'not_offered']).optional(),
+    screenReport: z
+      .enum(['present', 'no_visible_change', 'missing', 'unavailable', 'not_offered'])
+      .optional(),
+    noVisibleChange: NoVisibleChange.optional(),
     screenRetried: z.boolean().optional(),
     screenFailure: z
       .enum([

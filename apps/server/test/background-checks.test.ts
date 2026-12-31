@@ -2928,15 +2928,57 @@ function enableScreenProposals() {
   });
 }
 
-async function declaredRun(s: AutoFixture, edits: Record<string, string>, screens: unknown[]) {
+async function reportedRun(
+  s: AutoFixture,
+  edits: Record<string, string>,
+  args: Record<string, unknown>,
+) {
   const run = await s.start(async (host) => {
     for (const [file, contents] of Object.entries(edits))
       writeFileSync(join(s.copy!, file), contents);
-    const report = await host.invokeTool({ name: 'show_screens', args: { screens } });
+    const report = await host.invokeTool({ name: 'show_screens', args });
     expect(report.ok).toBe(true);
   });
   return s.ended(run);
 }
+const declaredRun = (s: AutoFixture, edits: Record<string, string>, screens: unknown[]) =>
+  reportedRun(s, edits, { screens });
+
+it('keeps a no visible change report as a private judgment without hiding pages the host detected', async () => {
+  enableScreenProposals();
+  const s = await setup({ ...previewFiles, 'worker.py': 'before' });
+  const noVisibleChange = 'Only the retry interval changed.';
+  const backend = await reportedRun(s, { 'worker.py': 'after' }, { noVisibleChange });
+  expect((await captureEnded(s, backend, 'skipped')).autoCapture).toMatchObject({
+    skipCode: 'no_visual_changes',
+    screenReport: 'no_visible_change',
+    noVisibleChange,
+  });
+  const omitted = await s.finishRun({ 'worker.py': 'again' });
+  expect((await captureEnded(s, omitted, 'skipped')).autoCapture).not.toHaveProperty(
+    'noVisibleChange',
+  );
+
+  // The host found a changed page, so the agent's word changes neither the offer nor its coverage.
+  const page = await reportedRun(s, { 'Page.tsx': 'one' }, { noVisibleChange });
+  const declared = (await captureEnded(s, page, 'skipped')).autoCapture;
+  expect(declared).toMatchObject({ screenReport: 'no_visible_change', noVisibleChange });
+  expect(declared?.offer?.runId).toBe(page);
+  expect(declared?.offer?.screens).toBeUndefined();
+  expect(JSON.stringify(await s.recordedProof(page))).not.toContain(noVisibleChange);
+
+  const silent = await s.finishRun({ 'Page.tsx': 'two' });
+  const { offer, unselectedDetails, routeSource } =
+    (await captureEnded(s, silent, 'skipped')).autoCapture ?? {};
+  expect(offer?.recipe).toEqual(declared?.offer?.recipe);
+  expect({ unselectedDetails, routeSource }).toEqual({
+    unselectedDetails: declared?.unselectedDetails,
+    routeSource: declared?.routeSource,
+  });
+  await s.reopen();
+  for (const run of [backend, page])
+    expect((await s.bundle(run)).autoCapture).toMatchObject({ noVisibleChange });
+});
 
 browserTest(
   'compares the opened dialog when only the new text is ready and retains that distinction after restart',

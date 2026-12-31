@@ -22,6 +22,7 @@ it.each([1, 2])(
       clock: new FakeClock(),
       ids: new SequentialIdFactory(),
       store,
+      screenProposals: true,
       policy: { ...SPEC_HARD_CAPS, maxSpawns },
       files: {
         available: () => true,
@@ -40,6 +41,10 @@ it.each([1, 2])(
               await host.invokeTool({
                 name: 'write_file',
                 args: { path: 'notes.txt', text: 'wrong' },
+              }),
+              await host.invokeTool({
+                name: 'show_screens',
+                args: { noVisibleChange: 'This helper only read notes.' },
               }),
             );
             return finishReply(host, 'Child result.');
@@ -80,7 +85,7 @@ it.each([1, 2])(
       expect(child.agent.allowedWorkTools).not.toContain('write_file');
       expect(child.agent.allowedCollaborationTools).not.toContain('spawn_subagents');
     }
-    expect(childActions).toHaveLength(2 * maxSpawns);
+    expect(childActions).toHaveLength(3 * maxSpawns);
     for (const action of childActions)
       expect(action).toMatchObject({ ok: false, error: { code: 'CAPABILITY_DENIED' } });
     const events = store.readEvents(runId!, 0);

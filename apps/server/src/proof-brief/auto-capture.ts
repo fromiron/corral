@@ -33,6 +33,7 @@ import {
   latestCandidate,
   type Plan,
   projectStatus,
+  screenReportOf,
 } from './auto-queue.ts';
 import {
   type BrowserIdentity,
@@ -255,7 +256,7 @@ export class AutomaticCapture {
       runId: offer.runId,
       candidateId: offer.candidateId,
       route: offer.screens?.[0]?.route ?? offer.route,
-      ...(plan?.screenReport ? { screenReport: plan.screenReport } : {}),
+      ...(plan ? screenReportOf(plan) : {}),
       ...(plan?.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
       routeSource: offer.routeSource,
       ...(plan?.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
@@ -378,6 +379,7 @@ export class AutomaticCapture {
           plan.inventory = screenInventory();
           const report = readScreenReport(this.db, row.run_id, new Set(changed));
           plan.screenReport = report.status;
+          if (report.noVisibleChange) plan.noVisibleChange = report.noVisibleChange;
           if (!row.route_override) {
             if (mayOfferScreenRetry(this.db, row.run_id)) plan.mayRetryScreens = true;
             plan.screens = compatibleScreens(plan, report.screens);

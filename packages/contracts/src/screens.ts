@@ -86,5 +86,12 @@ export const ScreenProposal = z.strictObject({
 });
 export type ScreenProposal = z.infer<typeof ScreenProposal>;
 
-export const ShowScreensArgs = z.strictObject({ screens: z.array(ScreenProposal).min(1).max(3) });
+export const NoVisibleChange = text(160);
+
+export const ShowScreensArgs = z
+  .strictObject({
+    screens: z.array(ScreenProposal).min(1).max(3).optional(),
+    noVisibleChange: NoVisibleChange.optional(),
+  })
+  .refine((report) => (report.screens === undefined) !== (report.noVisibleChange === undefined));
 export type ShowScreensArgs = z.infer<typeof ShowScreensArgs>;

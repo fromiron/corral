@@ -386,6 +386,7 @@ export function AutoCaptureNotice({
 
 function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
   const t = useCaptureText();
+  const brief = useTranslations('BriefChange');
   const { screenFailure, screenReport, screenRetried, unselectedDetails, unselectedScreens } = auto;
   const agentSelected = auto.routeSource === 'agent_proposal' || auto.routeSource === 'agent_retry';
   const usedRules =
@@ -420,6 +421,14 @@ function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
   );
   return (
     <>
+      {auto.noVisibleChange ? (
+        <p className="m-0 flex min-w-0 items-start gap-1 text-caption text-muted-foreground wrap-anywhere">
+          <Bot aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="min-w-0">
+            {brief('agent')} · {t('noVisibleChange')} {auto.noVisibleChange}
+          </span>
+        </p>
+      ) : null}
       {screenRetried || reason ? (
         <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {[screenRetried && t('retried'), reason, reason && usedRules && t('fallback')]

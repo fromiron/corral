@@ -124,7 +124,7 @@ Core와 SDK, 일반·격리 작업 프로세스 모두 [호스트의 모델 연�
 
 ### 화면 다시 선택
 
-화면 제안을 켜면 일반 Pi 작업과 MCP를 사용할 수 있는 ACP 에이전트에 [`show_screens`](features/proof-brief.md#에이전트가-제안한-화면)를 제공한다. Pi는 [변경 보고 스킬](../../apps/server/resources/builtin/core/skills/corral-change-report/SKILL.md)에서 사용법을 읽을 수 있다. ACP에는 요청문과 도구 설명으로 안내한다. 호출은 선택 사항이며 호출 뒤에는 최종 답변을 따로 보내야 한다. MCP가 없는 에이전트에는 기존 화면 탐색 규칙을 적용한다.
+화면 제안을 켜면 일반 Pi 작업과 MCP를 사용할 수 있는 ACP 에이전트에 [`show_screens`](features/proof-brief.md#에이전트가-제안한-화면)를 제공한다. Pi는 [변경 보고 스킬](../../apps/server/resources/builtin/core/skills/corral-change-report/SKILL.md)에서 사용법을 읽을 수 있다. ACP에는 요청문과 도구 설명으로 안내한다. 에이전트는 화면을 제안하거나 [보이는 변화가 없다는 판단과 이유](features/proof-brief.md#에이전트가-제안한-화면)를 보낸다. 호출은 선택 사항이며 호출 뒤에는 최종 답변을 따로 보내야 한다. MCP가 없는 에이전트에는 기존 화면 탐색 규칙을 적용한다.
 
 [재질문](../../apps/server/src/proof-brief/screen-retry.ts)은 승인된 익명 자동 캡처에서 화면 파일을 바꾼 실제 Pi 실행에 한한다. 종료 버전의 제안 조작이나 준비 신호가 실패했거나, 긴 대기로 다시 찍어도 모든 비교가 같을 때만 허용한다. 제안이 없어 규칙으로 고른 화면도 두 번째 조건에 해당한다. 이전 버전에서만 생긴 문제, 설치나 서버 시작 실패, 움직이는 화면, 외부 에이전트에는 요청하지 않는다.
 

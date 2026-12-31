@@ -73,6 +73,7 @@ const en = {
   retried: 'Corral called the model one more time to choose screens again.',
   fallback: 'Corral used its route selection rules.',
   reportMissing: 'The agent did not suggest a screen.',
+  noVisibleChange: 'The agent expects no visible change.',
   reportUnavailable: 'Corral could not read the agent’s screen suggestions.',
   identicalCapture: 'The captured screens showed no visible difference.',
   screenFailure: {
@@ -243,6 +244,7 @@ const ko: typeof en = {
   retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
   reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
+  noVisibleChange: '에이전트는 화면에 달라지는 점이 없다고 봤습니다.',
   reportUnavailable: '에이전트가 제안한 화면을 확인하지 못했습니다.',
   identicalCapture: '촬영한 화면에서 차이를 확인하지 못했습니다.',
   screenFailure: {

@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import { ApiError } from '@corral/client';
-import type { AutoCaptureOffer, ExternalTurnView, ProofBriefView } from '@corral/contracts';
+import type {
+  AutoCaptureOffer,
+  ExternalTurnView,
+  ProofBriefAutoCapture,
+  ProofBriefView,
+} from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
@@ -1736,6 +1741,53 @@ it('reports the extra model call, fallback reason and each unverified page or fi
   expect(textOf(row('/orders'))).not.toContain('에이전트가');
   expect(textOf(container).match(/\/cart/g)).toHaveLength(1);
 });
+
+it.each([
+  ['en', /AI explanation.*The agent expects no visible change/, 'No screen changes were detected'],
+  ['ko', /AI 설명.*에이전트는 화면에 달라지는 점이 없다고 봤습니다/, '화면 변경을 찾지 못했습니다'],
+] as const)(
+  'labels a no visible change report as the agent’s judgment beside host evidence in %s',
+  async (locale, judgment, skipped) => {
+    const noVisibleChange = 'Only the retry interval changed.';
+    const draw = (
+      autoCapture: Pick<ProofBriefAutoCapture, 'status'> & Partial<ProofBriefAutoCapture>,
+    ) => (
+      <ProofBrief
+        brief={withScreens({
+          autoCapture: {
+            ...auto,
+            screenReport: 'no_visible_change',
+            noVisibleChange,
+            ...autoCapture,
+          },
+          ...(autoCapture.status === 'completed'
+            ? { visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }) }
+            : {}),
+        })}
+        imageUrl={imageUrl}
+      />
+    );
+    const { container, rerender } = await render(
+      draw({ status: 'skipped', skipCode: 'no_visual_changes' }),
+      undefined,
+      locale,
+    );
+    expect(textOf(container)).toContain(skipped);
+    expect(textOf(container)).toMatch(judgment);
+    expect(textOf(container)).toContain(noVisibleChange);
+    await rerender(
+      draw({
+        status: 'completed',
+        routeSource: 'direct_file',
+        unselectedDetails: [{ name: '/cart', reason: 'not_captured' }],
+      }),
+    );
+    expect(container.querySelector('img')).not.toBeNull();
+    expect(textOf(container)).toContain('/cart');
+    expect(textOf(container)).toMatch(judgment);
+    expect(textOf(container)).not.toMatch(/did not suggest a screen|화면을 제안하지 않았습니다/);
+  },
+);
 
 it('distinguishes a missing proposal from a run which never offered screen selection', async () => {
   const draw = (screenReport: 'missing' | 'not_offered') => (

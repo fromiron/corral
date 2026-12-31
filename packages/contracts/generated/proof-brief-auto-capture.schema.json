@@ -560,10 +560,16 @@
       "type": "string",
       "enum": [
         "present",
+        "no_visible_change",
         "missing",
         "unavailable",
         "not_offered"
       ]
+    },
+    "noVisibleChange": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
     },
     "screenRetried": {
       "type": "boolean"

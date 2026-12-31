@@ -149,7 +149,7 @@ async function select(
     ...screen,
     files: screen.files.filter((path) => changed.has(path)),
   });
-  const previous = validatedScreenReport({ screens: input.previous })?.screens.map(filterFiles);
+  const previous = validatedScreenReport({ screens: input.previous })?.screens?.map(filterFiles);
   if (input.previous.length && !previous) return;
   const content = JSON.stringify(
     {
@@ -187,7 +187,7 @@ async function select(
     signal,
   );
   if (!response.ok || response.stopReason !== 'stop' || !current(operationId)) return;
-  return validatedScreenReport(parseJson(response.text))?.screens.map(filterFiles);
+  return validatedScreenReport(parseJson(response.text))?.screens?.map(filterFiles);
 }
 
 export function createScreenRetry(deps: Deps): ScreenRetry {

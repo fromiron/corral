@@ -219,6 +219,23 @@ it('exports the same resource path constraints to providers without regex flags'
   expect(command({ command: 'check', cwd: '.' })).toBe(true);
 });
 
+it('offers the no visible change report without breaking earlier screen proposals or strict providers', () => {
+  const schema = parametersOf('show_screens', start, 'provider');
+  // Some providers refuse a combinator at the top level of a tool schema.
+  expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+  for (const key of ['anyOf', 'oneOf', 'allOf', 'not']) expect(schema).not.toHaveProperty(key);
+  const accepts = new Ajv({ unicodeRegExp: false }).compile(schema);
+  const screens = [{ route: '/', focus: 'Page', reason: 'New layout', files: ['app.py'] }];
+  for (const args of [{ screens }, { noVisibleChange: 'Only a log level changed.' }]) {
+    expect(accepts(args)).toBe(true);
+    expect(ShowScreensArgs.safeParse(args).success).toBe(true);
+  }
+  expect(accepts({ noVisibleChange: 'x'.repeat(161) })).toBe(false);
+  const prompt = systemPrompt({ ...start, tools: ['show_screens'] });
+  expect(prompt).toContain('noVisibleChange');
+  expect(TOOL_TEXT.show_screens).toContain('noVisibleChange');
+});
+
 it('describes update_plan as a plain checklist with no verification fields', () => {
   const schema = JSON.stringify(parametersOf('update_plan', start));
   expect(schema).toContain('"title"');

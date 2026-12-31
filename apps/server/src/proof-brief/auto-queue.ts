@@ -7,6 +7,7 @@ import type {
   ScreenProposal,
 } from '@corral/contracts';
 import type { Db } from '@corral/storage-sqlite';
+import { readScreenReport } from '../evidence/screens.ts';
 import {
   type CaptureDefinition,
   type CaptureRecipe,
@@ -31,6 +32,7 @@ export type Plan = {
   relatedScreen?: true;
   inventory?: { file: string; name: string; route?: string; pattern?: string }[];
   screenReport?: ProofBriefAutoCapture['screenReport'];
+  noVisibleChange?: string;
   screens?: ScreenProposal[];
   screenFailure?: ProofBriefAutoCapture['screenFailure'];
   unselectedDetails?: ProofBriefAutoCapture['unselectedDetails'];
@@ -165,6 +167,19 @@ export function projectStatus(
   return current;
 }
 
+export const screenReportOf = ({
+  screenReport,
+  noVisibleChange,
+}: Pick<Plan, 'screenReport' | 'noVisibleChange'>) => ({
+  ...(screenReport ? { screenReport } : {}),
+  ...(noVisibleChange ? { noVisibleChange } : {}),
+});
+
+function unplannedScreenReport(db: Db, runId: string) {
+  const { status, noVisibleChange } = readScreenReport(db, runId, new Set());
+  return status === 'not_offered' ? {} : screenReportOf({ screenReport: status, noVisibleChange });
+}
+
 export function captureStatus(
   db: Db,
   projectId: string,
@@ -218,7 +233,7 @@ export function captureStatus(
           candidateId: plan.candidateId,
           ...(plan.storybook ? { storybook: true } : {}),
           route: row.route_override ?? plan.screens?.[0]?.route ?? plan.definition.scenario.route,
-          ...(plan.screenReport ? { screenReport: plan.screenReport } : {}),
+          ...screenReportOf(plan),
           ...(plan.screenFailure ? { screenFailure: plan.screenFailure } : {}),
           ...(plan.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
           ...(db.prepare('SELECT 1 FROM proof_screen_retries WHERE run_id=?').get(row.run_id)
@@ -234,7 +249,9 @@ export function captureStatus(
             ? { needsRoutePrompt: true }
             : {}),
         }
-      : {}),
+      : row.state === 'skipped'
+        ? unplannedScreenReport(db, row.run_id)
+        : {}),
     ...(row.skip_code ? { skipCode: row.skip_code } : {}),
     ...(row.reason ? { reason: row.reason } : {}),
     ...(row.failure_stage ? { failureStage: row.failure_stage } : {}),
