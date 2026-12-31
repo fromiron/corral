@@ -221,6 +221,12 @@ describe('tool authorization and execution', () => {
       expect(accepted).toMatchObject({ ok: true, result: { accepted: true } });
       expect(accepted).not.toHaveProperty('result.briefNotUsed');
     }
+    expect(await decline({ screens: [screen], brief: { title: '가'.repeat(5500) } })).toMatchObject(
+      {
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('15000') },
+      },
+    );
     const [section] = brief.sections;
     for (const invalid of [
       { ...brief, sections: [{ ...section, grid: ['panel rule', 'rule panel'] }] },

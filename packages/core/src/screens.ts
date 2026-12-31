@@ -46,7 +46,7 @@ export function parseScreenReport(
     return `Invalid show_screens field ${field}. Send screens, noVisibleChange with a one-line reason up to 160 characters, or a brief. Never send screens and noVisibleChange together. For screens use 1–3 local paths without queries or fragments, up to 5 exact role/name actions per screen, focus up to 120 characters, reason up to 160 and changed repository-relative files. Omit selectors. Optional launch goes with screens and accepts a single-line command, cwd, installCommand and dependencyFiles at the top level.`;
   if (sensitive(result.data))
     return 'Remove credentials from all show_screens fields, including encoded paths and action values.';
-  if (result.data.brief && utf8Bytes(JSON.stringify(value)) > REPORT_BYTES)
+  if ((issue || result.data.brief) && utf8Bytes(JSON.stringify(value)) > REPORT_BYTES)
     return `Shorten the brief. The whole report must stay under ${REPORT_BYTES} bytes.`;
   return { report: result.data, ...(issue ? { briefIssue: issue } : {}) };
 }

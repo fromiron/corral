@@ -186,13 +186,13 @@ export class ProofBriefService {
     return this.deps.db
       .prepare<
         [string, string, string, number],
-        { runId: string; number: number; from: string; to: string }
+        { runId: string; number: number; from: string; to: string; status: RunStatus }
       >(
         `WITH numbered AS (
-           SELECT id, session_id, row_number() OVER (ORDER BY started_at,rowid) AS number
+           SELECT id, session_id, status, row_number() OVER (ORDER BY started_at,rowid) AS number
            FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
          )
-         SELECT r.id AS runId, r.number, t.start_tree AS "from", t.end_tree AS "to" FROM numbered r
+         SELECT r.id AS runId, r.number, r.status, t.start_tree AS "from", t.end_tree AS "to" FROM numbered r
          JOIN result_run_targets t ON r.id=t.run_id AND r.session_id=t.session_id
          JOIN run_snapshots b ON b.run_id=t.run_id AND b.session_id=t.session_id
            AND b.phase='start' AND b.tree=t.start_tree
@@ -254,12 +254,14 @@ export class ProofBriefService {
     diff: ReturnType<typeof briefDiff>,
     files: readonly FileChangeView[],
   ) {
+    if (trees.baseTree === trees.headTree) return null;
     const found = await this.briefEvidence(sessionId, projectId, runId, copy, trees, diff);
     if (!found) return null;
     const { brief, evidence } = found;
-    const uncovered = briefCoverage([{ brief, screens: evidence.screens }], files);
+    const composition = await resolveBrief(brief, evidence);
+    const uncovered = briefCoverage({ composition }, files);
     return {
-      composition: await resolveBrief(brief, evidence),
+      composition,
       ...(uncovered ? { uncovered } : {}),
     };
   }
@@ -267,7 +269,7 @@ export class ProofBriefService {
     sessionId: string,
     projectId: string,
     trees: ProofComparisonTrees,
-    edits: { runId: string; number: number; from: string; to: string }[],
+    edits: ReturnType<ProofBriefService['recentEdits']>,
     files: readonly FileChangeView[],
     runGit: typeof git,
     objects: Parameters<WorkspaceService['treeAsItStands']>[2],
@@ -282,7 +284,8 @@ export class ProofBriefService {
         })
       ).map(({ path }) => path);
     const told = await Promise.all(
-      edits.map(async ({ runId, number, from, to }) => {
+      edits.map(async ({ runId, number, from, to, status }) => {
+        if (status !== 'succeeded') return null;
         const pair = { baseTree: from, headTree: to };
         const found = await this.briefEvidence(
           sessionId,
@@ -312,14 +315,14 @@ export class ProofBriefService {
           files: count,
           ...(part ? { part } : {}),
         };
-        return { chapter, brief: found.brief, screens: found.evidence.screens };
+        return chapter;
       }),
     );
-    const composed = told.filter((item) => item !== null);
-    if (!composed.some(({ chapter }) => chapter.part)) return null;
-    const uncovered = briefCoverage(composed, files);
+    const chapters = told.filter((item) => item !== null);
+    if (!chapters.some((chapter) => chapter.part)) return null;
+    const uncovered = briefCoverage({ chapters }, files);
     return {
-      chapters: composed.map(({ chapter }) => chapter),
+      chapters,
       ...(uncovered ? { uncovered } : {}),
     };
   }

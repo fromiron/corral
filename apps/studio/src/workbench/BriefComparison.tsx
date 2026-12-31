@@ -448,12 +448,12 @@ export function BriefComparison({
             ) : null}
           </div>
           {heading ? (
-            <p
+            <h2
               className="m-0 text-subtitle wrap-anywhere @min-[30rem]/comparison:text-title"
               style={semibold}
             >
               {heading}
-            </p>
+            </h2>
           ) : !primary && file ? (
             <p className="m-0 text-body wrap-anywhere" style={semibold}>
               {t(file.status)} · <bdi>{file.path}</bdi>

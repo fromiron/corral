@@ -3123,6 +3123,7 @@ it('fills a composed brief with captures and values the host can confirm, and ma
     fallback: { kind: 'text' },
   });
   expect((await readBrief(s))?.composition?.title).toBe(title);
+  expect((await readBrief(s))?.uncovered).toEqual({ paths: ['templates/cart.html'], count: 1 });
   expect(JSON.stringify(await s.recordedProof(first))).not.toContain(title);
 
   await s.finishRun({ 'coupon.ts': 'const max = 14;\nconst width = 30;\nconst limit = 3;\n' });
@@ -3145,6 +3146,23 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   expect(combined?.chapters?.[1]).not.toHaveProperty('part');
 });
 
+it('keeps a proposed explanation out of an unchanged comparison', async () => {
+  enableScreenProposals();
+  const s = await setup({ 'limit.py': 'MAX_RETRIES = 2\n' });
+  const run = await reportedRun(
+    s,
+    {},
+    {
+      brief: {
+        title: 'Retry more often',
+        sections: [{ blocks: [{ id: 'limit', kind: 'code', path: 'limit.py' }] }],
+      },
+    },
+  );
+  expect(await readBrief(s)).not.toHaveProperty('composition');
+  expect(await readBrief(s, run)).not.toHaveProperty('composition');
+});
+
 it.each(['kept', 'edited again'])(
   'lists an earlier run in a combined brief when its files are %s',
   async (standing) => {
@@ -3165,12 +3183,16 @@ it.each(['kept', 'edited again'])(
       { runId: first, files: { total: 1, later: kept ? 0 : 1, gone: 0 } },
     ]);
     expect(!!chapters?.[1]?.part).toBe(kept);
-    expect(uncovered).toBeUndefined();
+    const missing = kept ? [] : ['pay.ts'];
+    expect(uncovered).toEqual(kept ? undefined : { paths: missing, count: 1 });
     expect((await readBrief(s, first))?.composition?.title).toBe('Retry');
     // A run without a brief keeps the ordinary comparison.
     const silent = await s.finishRun({ 'other.ts': 'one' });
     expect(await readBrief(s, silent)).not.toHaveProperty('composition');
-    expect((await readBrief(s))?.uncovered).toEqual({ paths: ['other.ts'], count: 1 });
+    expect((await readBrief(s))?.uncovered).toEqual({
+      paths: expect.arrayContaining(['other.ts', ...missing]),
+      count: 1 + missing.length,
+    });
   },
 );
 
@@ -3879,7 +3901,11 @@ browserTest(
     const cells = (await readBrief(s))?.composition?.sections[0]?.cells.map(({ part }) => part);
     expect(cells).toMatchObject([
       { id: 'desk', pairs: [{ viewport: { label: 'Desktop' } }] },
-      { id: 'phone', pairs: [], gap: { state: 'missed', reason: 'missing' } },
+      {
+        id: 'phone',
+        pairs: [],
+        gap: { state: 'missed', reason: 'missing', viewports: ['Mobile'] },
+      },
     ]);
     const states = result.captures.filter((p) => p.screen);
     expect(states.map((p) => p.viewport.label)).toEqual(['Desktop']);

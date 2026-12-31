@@ -1,6 +1,7 @@
 import type {
   BriefComposition,
   BriefPart,
+  BriefPresentation,
   BriefScreenGap,
   BriefValueRow,
   FileChangeView,
@@ -111,9 +112,8 @@ function screenGap(
     ...(reason ? { reason } : {}),
     ...(previousOnly ? { previousOnly } : {}),
   };
-  if (pairs.length) {
-    if (pairs.every(unchanged)) return { state: 'identical' };
-    return viewports && !viewport ? { state: 'missed', viewports, ...why } : undefined;
+  if (pairs.length && (!viewports || viewport)) {
+    return pairs.every(unchanged) ? { state: 'identical' } : undefined;
   }
   if (capture.status === 'queued' || capture.status === 'capturing') return { state: 'pending' };
   if (capture.offer) return { state: 'approval' };
@@ -122,6 +122,7 @@ function screenGap(
   const { lastScreen } = capture;
   return {
     state: 'missed',
+    ...(viewports ? { viewports } : {}),
     ...why,
     ...(reached && lastScreen
       ? {
@@ -248,21 +249,35 @@ export async function leadPart({ sections: [first] }: BriefPlan, evidence: Brief
   return cells.find(({ part }) => part.kind !== 'text')?.part;
 }
 
+function placedParts({
+  composition,
+  chapters,
+}: Pick<BriefPresentation, 'composition' | 'chapters'>) {
+  const parts = composition
+    ? composition.sections.flatMap(({ cells }) => cells.map(({ part }) => part))
+    : (chapters ?? []).flatMap(({ part }) => part ?? []);
+  return parts.map((part) => (part.kind === 'screen' && part.fallback ? part.fallback : part));
+}
+
 export function briefCoverage(
-  plans: readonly { brief: BriefPlan; screens: ScreenProposal[] }[],
+  presentation: Pick<BriefPresentation, 'composition' | 'chapters'>,
   files: readonly FileChangeView[],
 ) {
   const shown = new Set(
-    plans.flatMap(({ brief, screens }) =>
-      brief.sections.flatMap(({ blocks }) =>
-        blocks.flatMap((block) => {
-          if (block.kind === 'screen') return screens[block.screen - 1]?.files ?? [];
-          if (block.kind === 'values') return block.rows.flatMap(({ path }) => path ?? []);
-          if (block.kind === 'code') return block.path;
-          return block.kind === 'diagram' ? (block.fileBindings ?? []).map(({ path }) => path) : [];
-        }),
-      ),
-    ),
+    placedParts(presentation).flatMap((part) => {
+      switch (part.kind) {
+        case 'screen':
+          return part.pairs.flatMap((pair) => (unchanged(pair) ? [] : (pair.screen?.files ?? [])));
+        case 'values':
+          return part.rows.flatMap(({ source }) => source?.path ?? []);
+        case 'code':
+          return part.excerpt ? [part.path] : [];
+        case 'diagram':
+          return part.block.fileBindings.map(({ path }) => path);
+        default:
+          return [];
+      }
+    }),
   );
   const missing = files
     .filter(({ path }) => !shown.has(path))
@@ -273,10 +288,8 @@ export function briefCoverage(
 }
 
 export function compositionDiagrams(composition: BriefComposition | undefined) {
-  return (composition?.sections ?? []).flatMap(({ cells }) =>
-    cells.flatMap(({ part }) => {
-      const shown = part.kind === 'screen' ? part.fallback : part;
-      return shown?.kind === 'diagram' ? [shown.block] : [];
-    }),
+  if (!composition) return [];
+  return placedParts({ composition }).flatMap((part) =>
+    part.kind === 'diagram' ? [part.block] : [],
   );
 }

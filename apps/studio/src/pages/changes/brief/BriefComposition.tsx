@@ -115,51 +115,52 @@ function ScreenPart({ part, shared }: { part: Part<'screen'>; shared: Shared }) 
       .filter(Boolean)
       .join(' · ');
   const pair = pairs.find((item) => name(item) === chosen) ?? preferredVisualPair(pairs);
-  const steps = screenSequence(capture, screen, true);
+  const actual = pair?.screen ?? screen;
+  const steps = screenSequence(capture, actual, true);
+  const notice = gap ? (
+    <div
+      data-screen-gap={gap.state}
+      className={cn(
+        'flex min-w-0 flex-col items-start gap-2 wrap-anywhere',
+        !pair && !fallback && 'rounded-lg border border-dashed border-border p-3',
+      )}
+    >
+      <p className="m-0 flex items-start gap-1.5 text-caption text-muted-foreground">
+        <ImageIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+        {gapText(gap)}
+      </p>
+      {!pair || fallback ? <p className="m-0 text-caption text-muted-foreground">{steps}</p> : null}
+      {gap.reached ? (
+        <div className="flex max-w-full flex-col gap-1">
+          <span className="text-caption text-muted-foreground">{capture('reached')}</span>
+          <img
+            src={shared.imageUrl(gap.reached.captureId)}
+            alt={capture('reached')}
+            width={gap.reached.width}
+            height={gap.reached.height}
+            loading="lazy"
+            className="max-h-40 w-auto max-w-full self-start rounded-lg border border-border object-contain"
+          />
+        </div>
+      ) : null}
+    </div>
+  ) : null;
   if (fallback) {
     return (
       <div className="flex min-w-0 flex-col gap-2">
         <PartView part={fallback} shared={shared} />
-        <p
-          data-screen-gap={gap?.state}
-          className="m-0 text-caption text-muted-foreground wrap-anywhere"
-        >
-          <ImageIcon aria-hidden className="me-1 inline size-3.5 align-[-0.125em]" />
-          {screen.focus} · {gap ? gapText(gap) : null}
-        </p>
+        {notice}
       </div>
     );
   }
-  if (!pair) {
-    return gap ? (
-      <div
-        data-screen-gap={gap.state}
-        className="flex min-w-0 flex-col items-start gap-2 rounded-lg border border-dashed border-border p-3 wrap-anywhere"
-      >
-        <p className="m-0 flex items-start gap-1.5 text-body">
-          <ImageIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-          {gapText(gap)}
-        </p>
-        <p className="m-0 text-caption text-muted-foreground">{steps}</p>
-        {gap.reached ? (
-          <div className="flex min-w-0 flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{capture('reached')}</span>
-            <img
-              src={shared.imageUrl(gap.reached.captureId)}
-              alt={capture('reached')}
-              width={gap.reached.width}
-              height={gap.reached.height}
-              loading="lazy"
-              className="max-h-40 w-auto max-w-full self-start rounded-lg border border-border object-contain"
-            />
-          </div>
-        ) : null}
-      </div>
-    ) : null;
-  }
+  if (!pair) return notice;
   const options = [...new Set(pairs.map(name))];
-  const same =
-    classifyVisualPair(pair) === 'unchanged' && (view === 'change' || view === 'compare');
+  const same = classifyVisualPair(pair) === 'unchanged';
+  const route =
+    shared.repeated?.has(part) && screenKey(actual) === screenKey(screen)
+      ? null
+      : screenSequence(capture, actual);
+  const details = [options.length === 1 ? name(pair) : null, route].filter(Boolean).join(' · ');
   return (
     <div className="@container/block flex min-w-0 flex-col gap-2">
       {options.length > 1 ? (
@@ -176,7 +177,7 @@ function ScreenPart({ part, shared }: { part: Part<'screen'>; shared: Shared }) 
         key={name(pair)}
         pair={pair}
         placed={{
-          view: same ? 'after' : view,
+          view: same && (view === 'change' || view === 'compare') ? 'after' : view,
           maxDvh: SCREEN_HEIGHT[emphasis],
           dense: !!shared.chapter,
         }}
@@ -185,16 +186,15 @@ function ScreenPart({ part, shared }: { part: Part<'screen'>; shared: Shared }) 
         imageUrl={shared.imageUrl}
         expandable
       />
-      {shared.repeated?.has(part) ? null : (
-        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
-          {screenSequence(capture, screen)}
-        </p>
-      )}
-      {gap || same ? (
-        <p data-screen-gap={gap?.state ?? 'identical'} className="m-0 text-caption wrap-anywhere">
-          {gap ? gapText(gap) : capture('identicalCapture')}
-        </p>
+      {details ? (
+        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">{details}</p>
       ) : null}
+      {notice ??
+        (same ? (
+          <p data-screen-gap="identical" className="m-0 text-caption wrap-anywhere">
+            {capture('identicalCapture')}
+          </p>
+        ) : null)}
     </div>
   );
 }
@@ -260,8 +260,8 @@ function ValueRow({
 function PartView({ part, shared }: { part: BriefPart; shared: Shared }) {
   const t = useTranslations('BriefChange');
   const { emphasis } = part;
-  if (part.kind === 'text') {
-    return (
+  const text =
+    part.kind === 'text' ? (
       <p
         className={cn(
           'm-0 max-w-[65ch] whitespace-pre-wrap wrap-anywhere',
@@ -275,10 +275,9 @@ function PartView({ part, shared }: { part: BriefPart; shared: Shared }) {
       >
         {part.text}
       </p>
-    );
-  }
-  const caption =
-    part.caption ?? (part.kind === 'screen' && !part.fallback ? part.screen.focus : undefined);
+    ) : null;
+  if (text && !part.caption) return text;
+  const caption = part.caption ?? (part.kind === 'screen' ? part.screen.focus : undefined);
   return (
     <figure className="m-0 flex min-w-0 flex-col gap-2">
       {caption ? (
@@ -296,13 +295,15 @@ function PartView({ part, shared }: { part: BriefPart; shared: Shared }) {
           {caption}
         </figcaption>
       ) : null}
-      {part.kind === 'screen' ? (
+      {part.kind === 'text' ? (
+        text
+      ) : part.kind === 'screen' ? (
         <ScreenPart part={part} shared={shared} />
       ) : part.kind === 'values' ? (
         <ul className="m-0 flex min-w-0 list-none flex-col gap-4 p-0">
-          {part.rows.map((row) => (
+          {part.rows.map((row, position) => (
             <ValueRow
-              key={JSON.stringify([row.label, row.before, row.after])}
+              key={JSON.stringify([row.label, row.source?.path, position])}
               row={row}
               emphasis={emphasis}
               fileLink={shared.fileLink}
@@ -428,9 +429,9 @@ export function BriefComposition({ sessionId, ...shared }: Shared & { sessionId:
           {composition.summary}
         </p>
       ) : null}
-      {composition?.sections.map(({ title, text, columns, cells }) => (
+      {composition?.sections.map(({ title, text, columns, cells }, position) => (
         <section
-          key={cells.map(({ part }) => part.id).join() || title}
+          key={JSON.stringify([position, title, cells.map(({ part }) => part.id)])}
           aria-label={title}
           className="flex min-w-0 flex-col gap-3"
         >

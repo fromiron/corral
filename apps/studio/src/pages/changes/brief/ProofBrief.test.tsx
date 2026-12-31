@@ -1313,7 +1313,7 @@ it('describes the working copy and only confirms a matching unreverted receipt',
   });
   const { container, rerender } = await render(<ProofBriefPanel session={session} />);
   const changeLine = () => textOf(container.querySelector('[data-testid="brief-change-summary"]'));
-  expect(changeLine()).toContain('Working copy differs from the original');
+  expect(changeLine()).toContain('Worktree differs from the original');
   files[0]!.outcome = 'skip';
   await rerender(<ProofBriefPanel session={session} copyChanged="applied" />);
   expect(changeLine()).toContain('Applied to original');
@@ -3879,7 +3879,11 @@ describe('a brief the agent composed', () => {
     const { container } = await render(
       draw(
         {
-          gap: { state: 'missed', reason: 'missing' },
+          gap: {
+            state: 'missed',
+            reason: 'missing',
+            reached: { captureId: 'capture_stopped', width: 390, height: 844 },
+          },
           fallback: { id: 'words', kind: 'text', text: 'Pending orders come first.' },
         },
         {},
@@ -3887,6 +3891,11 @@ describe('a brief the agent composed', () => {
     );
     expect(textOf(placed(container))).toContain('Pending orders come first.');
     expect(textOf(placed(container))).toContain('could not find the requested element');
+    expect(textOf(placed(container))).toContain('/orders');
+    expect(textOf(placed(container))).toContain('Filters');
+    expect(
+      placed(container)?.querySelector('img[alt="Last state reached"]')?.getAttribute('src'),
+    ).toBe(imageUrl('capture_stopped'));
     // Reading order follows the grid, not the order in the report.
     expect(
       [...container.querySelectorAll('[data-composition-item]')].map((item) =>

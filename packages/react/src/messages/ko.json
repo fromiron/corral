@@ -8859,7 +8859,7 @@
     "changedWorktree": "{count, plural, =0 {워크트리 변경 없음} other {워크트리 파일 #개 변경}}",
     "changedProject": "{count, plural, =0 {프로젝트 폴더 변경 없음} other {프로젝트 파일 #개 변경}}",
     "recorded": "변경 있음",
-    "applyReady": "작업 사본이 원본과 다름",
+    "applyReady": "워크트리가 원본과 다름",
     "applied": "원본에 반영됨",
     "head": "현재 워크트리 HEAD · {commit}",
     "recordedGuide": "리뷰 가이드가 기록된 커밋 · {commit}",

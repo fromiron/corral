@@ -8859,7 +8859,7 @@
     "changedWorktree": "{count, plural, =0 {No worktree changes} one {# worktree file changed} other {# worktree files changed}}",
     "changedProject": "{count, plural, =0 {No project folder changes} one {# project file changed} other {# project files changed}}",
     "recorded": "Changes recorded",
-    "applyReady": "Working copy differs from the original",
+    "applyReady": "Worktree differs from the original",
     "applied": "Applied to original",
     "head": "Current worktree HEAD · {commit}",
     "recordedGuide": "Review guide recorded at · {commit}",
