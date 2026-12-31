@@ -54,7 +54,19 @@ const en = {
   blockedWrites:
     'Corral blocked {count, plural, one {# write request} other {# write requests}} during capture.',
   proposed: 'Screens and actions for automatic capture',
-  mayRetry: 'Corral may call the model one more time to choose screens again.',
+  guidedSearch: 'Guided screen search',
+  guidanceData:
+    'If an action fails or the captures are identical, Corral can ask the same model used for this run to find the screen. Only then may it send the page’s visible text and element names, plus a screenshot if the model accepts images.',
+  guidanceLimits:
+    'Pi can make up to 6 extra calls in total per run. The search lasts up to 90 seconds, with up to 8 actions per screen. Extra charges may apply.',
+  mayRetry: 'With this off, Pi can still make one extra text-only request to choose screens.',
+  external: 'Corral won’t call a substitute model for external agents.',
+  guidanceNotice: 'New option for automatic capture',
+  guidanceOff:
+    'Guided screen search is off for this project. You can change it later in project settings.',
+  enableGuidance: 'Enable guided search',
+  disableGuidance: 'Turn off guided search for the approved preview',
+  keepOff: 'Keep off',
   manualOnce:
     '“Compare this time only” runs a manual comparison of {route} without the proposed actions.',
   action: {
@@ -71,6 +83,9 @@ const en = {
   reached: 'Last state reached',
   identical: '{route} · No visible difference',
   retried: 'Corral called the model one more time to choose screens again.',
+  screenCalls: '{count, plural, one {# extra model call} other {# extra model calls}}',
+  searchFailed: 'Could not find the requested screen',
+  sameScreen: 'The search kept returning to the same screen.',
   fallback: 'Corral used its route selection rules.',
   reportMissing: 'The agent did not suggest a screen.',
   reportUnavailable: 'Corral could not read the agent’s screen suggestions.',
@@ -85,6 +100,11 @@ const en = {
     navigation: 'The browser could not open the requested page.',
     identical: 'The proposed screens showed no visible difference.',
     incompatible: 'The preview does not support the proposed screens.',
+    limit: 'The search reached its call or action limit.',
+    timeout: 'The search stopped after 90 seconds.',
+    stopped: 'The search was stopped before reaching this screen.',
+    unavailable: 'Corral could not get usable instructions from the model.',
+    replay: 'Corral could not replay this screen in a fresh window.',
   },
   missingScreens: 'Changed pages and files without verified screenshots',
   unselectedReason: {
@@ -227,7 +247,19 @@ const ko: typeof en = {
   blocked: '외부 요청 {count, number}건을 차단했습니다. 외부 CDN 자원이 빠졌을 수 있습니다.',
   blockedWrites: '보내는 요청 {count, number}건을 막고 찍었습니다.',
   proposed: '자동 캡처할 화면과 동작',
-  mayRetry: '화면을 다시 고르기 위해 모델을 1번 더 부를 수 있습니다.',
+  guidedSearch: '모델로 화면 다시 찾기',
+  guidanceData:
+    '동작에 실패하거나 두 캡처가 같을 때만 화면에 보이는 글과 요소 이름을 이번 실행에 쓴 모델에 보낼 수 있습니다. 이미지 입력을 지원하는 모델에는 스크린샷도 보낼 수 있습니다.',
+  guidanceLimits:
+    'Pi는 실행당 모델을 총 6번까지 더 호출할 수 있습니다. 최대 90초 동안 화면을 찾고 화면마다 최대 8번 조작합니다. 추가 비용이 들 수 있습니다.',
+  mayRetry: '꺼 두어도 Pi는 화면을 다시 고르려고 텍스트만 보내 모델을 1번 더 부를 수 있습니다.',
+  external: '외부 에이전트를 쓸 때는 다른 모델을 대신 호출하지 않습니다.',
+  guidanceNotice: '자동 캡처에 새 옵션이 생겼습니다',
+  guidanceOff:
+    '이 프로젝트에서는 ‘모델로 화면 다시 찾기’가 꺼져 있습니다. 나중에 프로젝트 설정에서 바꿀 수 있습니다.',
+  enableGuidance: '모델로 화면 다시 찾기 켜기',
+  disableGuidance: '기존 미리보기에서 모델로 화면 다시 찾기 끄기',
+  keepOff: '꺼 두기',
   manualOnce:
     '‘이번만 비교’를 누르면 {route} 경로를 수동으로 비교합니다. 제안한 동작은 실행하지 않습니다.',
   action: {
@@ -244,6 +276,9 @@ const ko: typeof en = {
   reached: '여기까지 열림',
   identical: '{route} · 차이를 확인하지 못했습니다',
   retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
+  screenCalls: '모델 추가 호출 {count, number}회',
+  searchFailed: '요청한 화면을 찾지 못했습니다',
+  sameScreen: '화면을 찾는 동안 같은 화면이 반복됐습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
   reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
   reportUnavailable: '에이전트가 제안한 화면을 확인하지 못했습니다.',
@@ -258,6 +293,11 @@ const ko: typeof en = {
     navigation: '브라우저에서 요청한 페이지를 열지 못했습니다.',
     identical: '제안한 화면에서 차이를 확인하지 못했습니다.',
     incompatible: '이 미리보기에서는 제안한 화면을 열 수 없습니다.',
+    limit: '모델 호출 또는 화면 조작 한도에 도달했습니다.',
+    timeout: '90초가 지나 화면 찾기를 멈췄습니다.',
+    stopped: '이 화면을 열기 전에 탐색이 중단됐습니다.',
+    unavailable: '모델에서 실행할 수 있는 동작을 받지 못했습니다.',
+    replay: '새 창에서 이 화면을 다시 열지 못했습니다.',
   },
   missingScreens: '캡처로 확인하지 못한 변경 페이지와 파일',
   unselectedReason: {

@@ -11,7 +11,14 @@ import { Bot, X } from '@corral/react/icons';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { type StudioServices, useServices } from '../../../services.tsx';
-import { OfferSummary, offerDecision } from '../../../workbench/AutoCaptureOffer.tsx';
+import {
+  GuidanceDetails,
+  guidanceDecision,
+  OfferApproval,
+  OfferSummary,
+  offerDecision,
+  offerKey,
+} from '../../../workbench/AutoCaptureOffer.tsx';
 import { missingNpm, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import type { visualFocus } from '../../../workbench/visualPairs.ts';
@@ -19,7 +26,7 @@ import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
 
 type Client = NonNullable<StudioServices['workspaces']>;
 type Screens = ReturnType<typeof visualFocus>;
-type Action = 'approve' | 'decline' | 'once' | 'retry';
+type Action = 'approve' | 'decline' | 'once' | 'retry' | 'guidance';
 const storyExample = '/iframe.html?id=button--primary';
 
 async function prepareCaptureOnce(
@@ -70,18 +77,21 @@ function routeRequest(
     auto?.canRetry !== false &&
     !capturePending(auto) &&
     !auto?.offer;
+  const failedSearch = auto?.screenCalls !== undefined && !!auto.screenFailure;
   const correctRoute =
     canRetry &&
+    !failedSearch &&
     auto?.status === 'failed' &&
     !!auto.canRetry &&
     (!!auto.needsRoutePrompt || auto.failureStage === 'readiness');
   const prompt =
     canRetry &&
+    !failedSearch &&
     auto?.state === 'approved' &&
     !!auto.needsRoutePrompt &&
     !correctRoute &&
     !screens.related;
-  return { canRetry, correctRoute, prompt };
+  return { canRetry, correctRoute, prompt, failedSearch };
 }
 
 export function AutoCaptureNotice({
@@ -104,6 +114,7 @@ export function AutoCaptureNotice({
   const [route, setRoute] = useState<string>();
   const routeHint = useId();
   const manualHint = useId();
+  const guidanceHint = useId();
   const pending = useRef(false);
   const editable = !!projectId && !!workspaces;
   const showOffer =
@@ -111,14 +122,28 @@ export function AutoCaptureNotice({
     offer &&
     workspaces.decideProjectAutoCapture &&
     (!offer.sessionId || offer.sessionId === sessionId);
+  const guidanceHash =
+    editable &&
+    workspaces.decideProjectAutoCapture &&
+    !offer &&
+    auto?.state === 'approved' &&
+    auto.guidanceNotice
+      ? auto.scopeHash
+      : undefined;
   const running = capturePending(auto);
+  const { screenCalls, screenFailure, missedScreens, lastScreen } = auto ?? {};
+  const missed = new Map(missedScreens?.map((screen) => [JSON.stringify(screen), screen]));
+  const failedSearch = screenCalls !== undefined && !!screenFailure;
   const { canRetry, correctRoute, prompt } = routeRequest(brief, screens, projectId, workspaces);
+  const showScreenResult = failedSearch ? !running : screens.unchanged;
   const canSpecify =
-    canRetry && screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt;
+    canRetry &&
+    (failedSearch ||
+      (screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt));
   const specifyRoute = prompt || correctRoute || (canSpecify && route !== undefined);
   const routeValue = route ?? (correctRoute ? auto?.route : undefined) ?? '';
   const storybook = auto?.storybook ?? auto?.route?.startsWith('/iframe.html?');
-  async function submit(action: Action) {
+  async function submit(action: Action, guidedScreens = false) {
     if (!workspaces || !projectId || pending.current) return;
     pending.current = true;
     setBusy(action);
@@ -145,6 +170,12 @@ export function AutoCaptureNotice({
         }
         await workspaces.retryProofAutoCapture(sessionId, request.data);
         setRoute(undefined);
+      } else if (action === 'guidance') {
+        if (!auto || !guidanceHash || !workspaces.decideProjectAutoCapture) return;
+        await workspaces.decideProjectAutoCapture(
+          projectId,
+          guidanceDecision(auto.revision, guidanceHash, guidedScreens),
+        );
       } else {
         if (!showOffer || !offer || !auto || !workspaces.decideProjectAutoCapture) return;
         const once =
@@ -160,6 +191,7 @@ export function AutoCaptureNotice({
           sessionId,
           auto.revision,
           action === 'once' ? 'decline' : action,
+          guidedScreens,
         );
         const result = await workspaces.decideProjectAutoCapture(projectId, decision);
         if (once && result.state === 'declined') {
@@ -226,11 +258,41 @@ export function AutoCaptureNotice({
   const reused = screens.preferred?.reusedFrom;
   const routeSource = auto?.routeSource;
   const showRouteSource =
+    !failedSearch &&
     (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
     (!prompt || auto?.status !== 'skipped') &&
     ((!screens.featured && !reused) || screens.preferred?.routeSource !== routeSource);
   return (
     <>
+      {guidanceHash ? (
+        <section
+          aria-label={t('guidanceNotice')}
+          className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-3"
+        >
+          <h3 className="m-0 text-body">{t('guidanceNotice')}</h3>
+          <p className="m-0 text-body">{t('guidanceOff')}</p>
+          <GuidanceDetails id={guidanceHint} />
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button
+              size="row"
+              variant="secondary"
+              aria-describedby={guidanceHint}
+              disabled={!!busy}
+              onClick={() => void submit('guidance', true)}
+            >
+              {t('enableGuidance')}
+            </Button>
+            <Button
+              size="row"
+              variant="tertiary"
+              disabled={!!busy}
+              onClick={() => void submit('guidance', false)}
+            >
+              {t('keepOff')}
+            </Button>
+          </div>
+        </section>
+      ) : null}
       {showOffer && offer ? (
         <section
           aria-label={t('title')}
@@ -252,16 +314,14 @@ export function AutoCaptureNotice({
               {t('manualOnce', { route: offer.route })}
             </p>
           ) : null}
-          <div className="flex min-w-0 flex-wrap gap-2">
-            <Button
-              size="row"
-              className="justify-center px-3"
-              loading={busy === 'approve'}
-              disabled={!!busy}
-              onClick={() => void submit('approve')}
-            >
-              {t(auto.needsRoutePrompt ? 'approveForRoute' : 'approve')}
-            </Button>
+          <OfferApproval
+            key={offerKey(offer, auto.revision)}
+            offer={offer}
+            loading={busy === 'approve'}
+            disabled={!!busy}
+            needsRoutePrompt={!!auto.needsRoutePrompt}
+            onApprove={(guidedScreens) => void submit('approve', guidedScreens)}
+          >
             {auto.needsRoutePrompt ? null : (
               <Button
                 variant="secondary"
@@ -275,13 +335,13 @@ export function AutoCaptureNotice({
                 {t('once')}
               </Button>
             )}
-          </div>
+          </OfferApproval>
         </section>
       ) : running ? (
         <p role="status" className="m-0 text-caption text-muted-foreground">
           {t('capturing')}
         </p>
-      ) : auto?.status === 'failed' ? (
+      ) : auto?.status === 'failed' && !failedSearch ? (
         <div
           role="status"
           className="flex min-w-0 flex-wrap items-center gap-2 text-caption text-warning"
@@ -292,7 +352,7 @@ export function AutoCaptureNotice({
           {specifyRoute ? null : retry}
         </div>
       ) : null}
-      {auto ? <SelectionReason auto={auto} /> : null}
+      {auto && !failedSearch ? <SelectionReason auto={auto} /> : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {path ? (
@@ -303,18 +363,49 @@ export function AutoCaptureNotice({
           {t(`source.${routeSource}`)}
         </p>
       ) : null}
-      {screens.uncertain ? <p className="m-0 text-caption text-warning">{t('uncertain')}</p> : null}
-      {screens.unchanged ? (
+      {!failedSearch && screens.uncertain ? (
+        <p className="m-0 text-caption text-warning">{t('uncertain')}</p>
+      ) : null}
+      {showScreenResult ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
-          <span>
-            {screens.related
-              ? t('relatedUnchanged')
-              : path === '/'
-                ? t('unchangedHome')
-                : path
-                  ? t('unchangedRoute', { route: path })
-                  : t('unchanged')}
-          </span>
+          {failedSearch ? (
+            <p role="status" className="m-0 grid min-w-0 gap-1">
+              <span className="text-warning">
+                {t('searchFailed')}
+                {!missed.size && auto?.route ? (
+                  <>
+                    {' '}
+                    · <code>{auto.route}</code>
+                  </>
+                ) : null}
+              </span>
+              {missed.size ? (
+                [...missed].map(([key, { route, focus, reason }]) => (
+                  <span key={key}>
+                    <code>{route}</code> · {focus} ·{' '}
+                    {reason === 'identical' ? t('sameScreen') : t(`screenFailure.${reason}`)}
+                  </span>
+                ))
+              ) : (
+                <span>
+                  {screenFailure === 'identical'
+                    ? t('sameScreen')
+                    : t(`screenFailure.${screenFailure}`)}
+                </span>
+              )}
+              <span>{t('screenCalls', { count: screenCalls })}</span>
+            </p>
+          ) : (
+            <span>
+              {screens.related
+                ? t('relatedUnchanged')
+                : path === '/'
+                  ? t('unchangedHome')
+                  : path
+                    ? t('unchangedRoute', { route: path })
+                    : t('unchanged')}
+            </span>
+          )}
           {canSpecify ? (
             <Button
               variant="ghost"
@@ -367,13 +458,32 @@ export function AutoCaptureNotice({
           {error}
         </p>
       ) : null}
+      {!running && lastScreen && workspaces ? (
+        <figure className="m-0 flex min-w-0 flex-col gap-1 text-caption">
+          <figcaption className="wrap-anywhere">
+            {t('reached')} · <code>{lastScreen.route}</code>
+          </figcaption>
+          <img
+            src={workspaces.proofCaptureImageUrl(sessionId, lastScreen.captureId)}
+            alt={t('reached')}
+            width={lastScreen.width}
+            height={lastScreen.height}
+            loading="lazy"
+            className="max-h-64 w-auto max-w-full self-start rounded-lg border border-border object-contain"
+          />
+        </figure>
+      ) : null}
     </>
   );
 }
 
 function SelectionReason({ auto }: { auto: ProofBriefAutoCapture }) {
   const t = useCaptureText();
-  const { screenFailure, screenReport, screenRetried } = auto;
+  const { screenCalls, screenFailure, screenReport, screenRetried } = auto;
+  const calls =
+    screenCalls !== undefined
+      ? t('screenCalls', { count: screenCalls })
+      : screenRetried && t('retried');
   const agentSelected = auto.routeSource === 'agent_proposal' || auto.routeSource === 'agent_retry';
   const usedRules =
     !agentSelected &&
@@ -386,11 +496,9 @@ function SelectionReason({ auto }: { auto: ProofBriefAutoCapture }) {
     : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
       ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
       : null;
-  return screenRetried || reason ? (
+  return calls || reason ? (
     <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
-      {[screenRetried && t('retried'), reason, reason && usedRules && t('fallback')]
-        .filter(Boolean)
-        .join(' ')}
+      {[calls, reason, reason && usedRules && t('fallback')].filter(Boolean).join(' ')}
     </p>
   ) : null;
 }
@@ -409,10 +517,12 @@ export function UncapturedScreens({
   const auto = brief.autoCapture;
   if (!auto) return null;
   const { omitted, uncapturedProposals, unselectedDetails, unselectedScreens } = auto;
+  const { prompt, failedSearch } = routeRequest(brief, screens, projectId, workspaces);
   const skipped =
     auto.status === 'skipped' &&
     !auto.offer &&
-    !routeRequest(brief, screens, projectId, workspaces).prompt &&
+    !prompt &&
+    !failedSearch &&
     !(screens.preferred && auto.skipCode === 'no_visual_changes');
   const versions = (['scope_changed', 'unavailable'] as const).flatMap((reason) => {
     const base = omitted?.sessionBase === reason;

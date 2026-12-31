@@ -35,6 +35,8 @@ export type Plan = {
   noVisibleChange?: string;
   screens?: ScreenProposal[];
   screenFailure?: ProofBriefAutoCapture['screenFailure'];
+  missedScreens?: ProofBriefAutoCapture['missedScreens'];
+  failedRoute?: string;
   unselectedDetails?: ProofBriefAutoCapture['unselectedDetails'];
   mayRetryScreens?: true;
   fallbackNeedsPrompt?: true;
@@ -54,6 +56,7 @@ export type AutoRun = {
   run_end_tree: string;
   approval_revision: number;
   approval_ref: string;
+  guide_started_at: string | null;
   state:
     | 'pending_discovery'
     | 'waiting'
@@ -71,6 +74,7 @@ export type AutoRun = {
   route_override: string | null;
 };
 type Approval = {
+  guided_screens: number | null;
   state: AutoCaptureState;
   revision: number;
   scope_hash: string | null;
@@ -127,6 +131,7 @@ export function projectStatus(
     revision: row?.revision ?? 0,
     scopeHash: row?.scope_hash ?? null,
     approvedRecipe: approved ? recipeSummary(approved) : null,
+    ...(approved ? { guidedScreens: row?.guided_screens === 1 } : {}),
     updatedAt: row?.updated_at ?? null,
   };
   if (!run?.plan_json) return current;
@@ -150,6 +155,7 @@ export function projectStatus(
     screens,
     mayRetryScreens,
     routeSource: screens ? 'agent_proposal' : routeSource,
+    ...(mayRetryScreens ? { guidedScreens: false } : {}),
     scenarioName: scenario.name,
     viewports: scenario.viewports.map((v) => v.label),
   };
@@ -224,6 +230,18 @@ export function captureStatus(
       : { state, revision, status: 'idle' };
   }
   const plan: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
+  const retry = db
+    .prepare<[string], { guided: number; call_count: number }>(
+      'SELECT guided,call_count FROM proof_screen_retries WHERE run_id=?',
+    )
+    .get(row.run_id);
+  const lastScreen =
+    plan?.failedRoute &&
+    db
+      .prepare<[string], NonNullable<ProofBriefAutoCapture['lastScreen']>>(
+        'SELECT id AS captureId,width,height,route FROM proof_screen_stops WHERE run_id=?',
+      )
+      .get(row.run_id);
   const status =
     row.state === 'pending_discovery' || row.state === 'waiting'
       ? 'queued'
@@ -239,17 +257,31 @@ export function captureStatus(
     revision,
     runId: row.run_id,
     status,
+    ...(state === 'approved' && decision?.scope_hash && decision.scope_hash === plan?.scopeHash
+      ? {
+          scopeHash: decision.scope_hash,
+          guidedScreens: decision.guided_screens === 1,
+          ...(decision.guided_screens === null && plan.mayRetryScreens
+            ? { guidanceNotice: true }
+            : {}),
+        }
+      : {}),
     ...(plan
       ? {
           candidateId: plan.candidateId,
           ...(plan.storybook ? { storybook: true } : {}),
-          route: row.route_override ?? plan.screens?.[0]?.route ?? plan.definition.scenario.route,
+          route:
+            row.route_override ??
+            plan.failedRoute ??
+            plan.screens?.[0]?.route ??
+            plan.definition.scenario.route,
           ...screenReportOf(plan),
           ...(plan.screenFailure ? { screenFailure: plan.screenFailure } : {}),
+          ...(plan.missedScreens?.length ? { missedScreens: plan.missedScreens } : {}),
           ...(plan.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
-          ...(db.prepare('SELECT 1 FROM proof_screen_retries WHERE run_id=?').get(row.run_id)
-            ? { screenRetried: true }
-            : {}),
+          ...(retry ? { screenRetried: true } : {}),
+          ...(plan.failedRoute || retry?.guided ? { screenCalls: retry?.call_count ?? 0 } : {}),
+          ...(lastScreen ? { lastScreen } : {}),
           routeSource: row.route_override ? ('saved_route' as const) : plan.routeSource,
           ...(plan.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
           ...(plan.omitted ? { omitted: plan.omitted } : {}),

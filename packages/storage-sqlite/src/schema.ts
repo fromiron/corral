@@ -1628,6 +1628,25 @@ ALTER TABLE proof_visual_snapshot_signals ADD COLUMN ready_missing INTEGER NOT N
 ALTER TABLE proof_visual_snapshot_signals ADD COLUMN captured_run_id TEXT REFERENCES runs(id) ON DELETE SET NULL;
 `;
 
+export const V9_ADDITIONS = `
+ALTER TABLE project_auto_capture ADD COLUMN guided_screens INTEGER CHECK(guided_screens IN (0,1));
+ALTER TABLE proof_auto_runs ADD COLUMN guide_started_at TEXT;
+ALTER TABLE proof_screen_retries ADD COLUMN guided INTEGER NOT NULL DEFAULT 0 CHECK(guided IN (0,1));
+ALTER TABLE proof_screen_retries ADD COLUMN call_count INTEGER NOT NULL DEFAULT 1 CHECK(call_count BETWEEN 1 AND 6 AND (guided OR call_count=1));
+
+CREATE TABLE proof_screen_stops (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES work_sessions(id) ON DELETE CASCADE,
+  id TEXT NOT NULL UNIQUE,
+  route TEXT NOT NULL,
+  width INTEGER NOT NULL CHECK(width>0),
+  height INTEGER NOT NULL CHECK(height>0),
+  png_bytes INTEGER NOT NULL CHECK(png_bytes>0),
+  png_sha256 TEXT NOT NULL
+) STRICT;
+CREATE INDEX proof_screen_stops_session ON proof_screen_stops(session_id);
+`;
+
 export const SCHEMA =
   V1_SCHEMA +
   V2_ADDITIONS +
@@ -1636,4 +1655,5 @@ export const SCHEMA =
   V5_ADDITIONS +
   V6_ADDITIONS +
   V7_ADDITIONS +
-  V8_ADDITIONS;
+  V8_ADDITIONS +
+  V9_ADDITIONS;

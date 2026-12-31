@@ -3,7 +3,8 @@ import type {
   AutoCaptureRecipeSummary,
   ProjectAutoCaptureDecisionRequest,
 } from '@corral/contracts';
-import { fontWeights } from '@corral/react/components';
+import { Button, Checkbox, fontWeights, Switch } from '@corral/react/components';
+import { type ReactNode, useId, useState } from 'react';
 import { useLocale } from 'use-intl';
 import { captureInstallCommands, screenSequence, useCaptureText } from './autoCaptureMessages.ts';
 
@@ -12,9 +13,9 @@ export function offerDecision(
   sessionId: string,
   expectedRevision: number,
   action: 'approve' | 'decline',
+  guidedScreens = false,
 ): ProjectAutoCaptureDecisionRequest {
-  return {
-    action,
+  const request = {
     operationId: `capture_${crypto.randomUUID()}`,
     sessionId,
     runId: offer.runId,
@@ -22,6 +23,113 @@ export function offerDecision(
     expectedRevision,
     candidateId: offer.candidateId,
   };
+  return action === 'approve' ? { ...request, action, guidedScreens } : { ...request, action };
+}
+
+export function guidanceDecision(
+  expectedRevision: number,
+  expectedHash: string,
+  guidedScreens: boolean,
+): ProjectAutoCaptureDecisionRequest {
+  return {
+    action: 'guidance',
+    operationId: `capture_${crypto.randomUUID()}`,
+    expectedRevision,
+    expectedHash,
+    guidedScreens,
+  };
+}
+
+export function GuidanceDetails({ id }: { id: string }) {
+  const t = useCaptureText();
+  return (
+    <div id={id} className="grid min-w-0 gap-1 text-caption text-muted-foreground wrap-anywhere">
+      <p className="m-0">{t('guidanceData')}</p>
+      <p className="m-0">{t('guidanceLimits')}</p>
+      <p className="m-0">
+        {t('mayRetry')} {t('external')}
+      </p>
+    </div>
+  );
+}
+
+export function GuidanceOption({
+  checked,
+  disabled,
+  onToggle,
+  immediate = false,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  immediate?: boolean;
+}) {
+  const t = useCaptureText();
+  const hint = useId();
+  const Control = immediate ? Switch : Checkbox;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Control
+        className="w-fit max-w-full"
+        label={t('guidedSearch')}
+        aria-describedby={hint}
+        checked={checked}
+        disabled={disabled}
+        onToggle={onToggle}
+      />
+      <GuidanceDetails id={hint} />
+    </div>
+  );
+}
+
+export function offerKey(offer: AutoCaptureOffer, revision: number) {
+  return JSON.stringify([
+    offer.sessionId,
+    offer.runId,
+    offer.candidateId,
+    offer.scopeHash,
+    revision,
+  ]);
+}
+
+export function OfferApproval({
+  offer,
+  disabled,
+  loading = false,
+  needsRoutePrompt = false,
+  onApprove,
+  children,
+}: {
+  offer: AutoCaptureOffer;
+  disabled: boolean;
+  loading?: boolean;
+  needsRoutePrompt?: boolean;
+  onApprove: (guidedScreens: boolean) => void;
+  children?: ReactNode;
+}) {
+  const t = useCaptureText();
+  const [guided, setGuided] = useState(offer.guidedScreens ?? false);
+  return (
+    <>
+      {offer.mayRetryScreens ? (
+        <GuidanceOption checked={guided} disabled={disabled} onToggle={() => setGuided(!guided)} />
+      ) : (
+        <p className="m-0 text-caption text-muted-foreground">{t('external')}</p>
+      )}
+      <div className="flex min-w-0 flex-wrap gap-2">
+        <Button
+          size="row"
+          className="justify-center px-3"
+          loading={loading}
+          disabled={disabled}
+          onClick={() => onApprove(!!offer.mayRetryScreens && guided)}
+        >
+          {t(needsRoutePrompt ? 'approveForRoute' : 'approve')}
+        </Button>
+        {children}
+      </div>
+    </>
+  );
 }
 
 export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) {
@@ -106,7 +214,6 @@ export function OfferSummary({
           ))}
         </ol>
       ) : null}
-      {offer.mayRetryScreens ? <p className="m-0 text-body">{t('mayRetry')}</p> : null}
       <p className="m-0 text-body">
         {direct
           ? `${t('staticFiles')} ${t('staticAutomatic')}`

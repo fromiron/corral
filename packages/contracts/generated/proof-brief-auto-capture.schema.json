@@ -232,7 +232,7 @@
                 "maxLength": 2048
               },
               "actions": {
-                "maxItems": 5,
+                "maxItems": 8,
                 "type": "array",
                 "items": {
                   "anyOf": [
@@ -248,23 +248,7 @@
                         },
                         "role": {
                           "type": "string",
-                          "enum": [
-                            "button",
-                            "link",
-                            "checkbox",
-                            "radio",
-                            "tab",
-                            "textbox",
-                            "searchbox",
-                            "combobox",
-                            "option",
-                            "menuitem",
-                            "switch",
-                            "spinbutton",
-                            "slider",
-                            "dialog",
-                            "heading"
-                          ]
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                         },
                         "name": {
                           "type": "string",
@@ -291,23 +275,7 @@
                         },
                         "role": {
                           "type": "string",
-                          "enum": [
-                            "button",
-                            "link",
-                            "checkbox",
-                            "radio",
-                            "tab",
-                            "textbox",
-                            "searchbox",
-                            "combobox",
-                            "option",
-                            "menuitem",
-                            "switch",
-                            "spinbutton",
-                            "slider",
-                            "dialog",
-                            "heading"
-                          ]
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                         },
                         "name": {
                           "type": "string",
@@ -336,23 +304,7 @@
                         },
                         "role": {
                           "type": "string",
-                          "enum": [
-                            "button",
-                            "link",
-                            "checkbox",
-                            "radio",
-                            "tab",
-                            "textbox",
-                            "searchbox",
-                            "combobox",
-                            "option",
-                            "menuitem",
-                            "switch",
-                            "spinbutton",
-                            "slider",
-                            "dialog",
-                            "heading"
-                          ]
+                          "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                         },
                         "name": {
                           "type": "string",
@@ -409,23 +361,7 @@
                     "properties": {
                       "role": {
                         "type": "string",
-                        "enum": [
-                          "button",
-                          "link",
-                          "checkbox",
-                          "radio",
-                          "tab",
-                          "textbox",
-                          "searchbox",
-                          "combobox",
-                          "option",
-                          "menuitem",
-                          "switch",
-                          "spinbutton",
-                          "slider",
-                          "dialog",
-                          "heading"
-                        ]
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                       },
                       "name": {
                         "type": "string",
@@ -471,6 +407,9 @@
           }
         },
         "mayRetryScreens": {
+          "type": "boolean"
+        },
+        "guidedScreens": {
           "type": "boolean"
         }
       },
@@ -598,6 +537,52 @@
     "screenRetried": {
       "type": "boolean"
     },
+    "guidedScreens": {
+      "type": "boolean"
+    },
+    "guidanceNotice": {
+      "type": "boolean"
+    },
+    "scopeHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "screenCalls": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 6
+    },
+    "lastScreen": {
+      "type": "object",
+      "properties": {
+        "captureId": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+        },
+        "route": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3840
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2160
+        }
+      },
+      "required": [
+        "captureId",
+        "route",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
     "screenFailure": {
       "type": "string",
       "enum": [
@@ -609,8 +594,57 @@
         "navigation",
         "identical",
         "incompatible",
-        "unstable"
+        "unstable",
+        "limit",
+        "timeout",
+        "stopped",
+        "unavailable",
+        "replay"
       ]
+    },
+    "missedScreens": {
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "focus": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "ambiguous",
+              "unsafe",
+              "action",
+              "ready",
+              "navigation",
+              "identical",
+              "incompatible",
+              "unstable",
+              "limit",
+              "timeout",
+              "stopped",
+              "unavailable",
+              "replay"
+            ]
+          }
+        },
+        "required": [
+          "route",
+          "focus",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
     },
     "unselectedDetails": {
       "maxItems": 256,

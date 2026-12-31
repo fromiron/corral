@@ -181,18 +181,76 @@ export class VisualSnapshots {
   async unlink(sessionId: string, ids: string[]) {
     await Promise.all(ids.map((id) => rm(this.path(sessionId, id), { force: true })));
   }
+  async recordStop(
+    sessionId: string,
+    runId: string,
+    authorize: () => void,
+    stop?: { route: string; bytes: Buffer },
+  ) {
+    const { db } = this;
+    const id = 'capture_' + randomUUID();
+    const limit = 32 * 1024 * 1024;
+    let stored = false;
+    const removed: string[] = [];
+    const removePrevious = () => {
+      authorize();
+      const old = db
+        .prepare<[string], { id: string }>(
+          'DELETE FROM proof_screen_stops WHERE run_id=? RETURNING id',
+        )
+        .get(runId);
+      if (old) removed.push(old.id);
+    };
+    try {
+      if (stop && stop.bytes.length <= limit) {
+        const { width, height } = PNG.sync.read(stop.bytes);
+        if (!width || !height || width > 3840 || height > 2160)
+          throw new CaptureFailure('fixture_mismatch');
+        await mkdir(this.directory(sessionId), { recursive: true, mode: 0o700 });
+        await writeFile(this.path(sessionId, id), stop.bytes, { flag: 'wx', mode: 0o600 });
+        stored = true;
+        db.transaction(() => {
+          removePrevious();
+          db.prepare(`INSERT INTO proof_screen_stops(run_id,session_id,id,route,width,height,png_bytes,png_sha256)
+            VALUES(?,?,?,?,?,?,?,?)`).run(
+            runId,
+            sessionId,
+            id,
+            stop.route,
+            width,
+            height,
+            stop.bytes.length,
+            digest(stop.bytes),
+          );
+          const expired = db
+            .prepare<[string, number], { id: string }>(`DELETE FROM proof_screen_stops WHERE id IN (
+            SELECT id FROM (SELECT id, row_number() OVER w AS n, sum(png_bytes) OVER w AS size
+              FROM proof_screen_stops WHERE session_id=? WINDOW w AS (ORDER BY rowid DESC))
+            WHERE n>8 OR size>?) RETURNING id`)
+            .all(sessionId, limit);
+          removed.push(...expired.map((row) => row.id));
+        }).immediate();
+      } else removePrevious();
+    } catch (error) {
+      if (stored) await this.unlink(sessionId, [id]);
+      throw error;
+    }
+    await this.unlink(sessionId, removed);
+  }
   async cleanupDeletedProjects(projectId?: string) {
     const pending = this.db
       .prepare<[string | null, string | null], { session_id: string; ids: string }>(`
- SELECT c.session_id,json_group_array(i.id) FILTER (WHERE i.id IS NOT NULL) ids
- FROM proof_visual_conditions c JOIN work_sessions s ON s.id=c.session_id
- JOIN projects p ON p.id=s.project_id LEFT JOIN proof_visual_snapshots i ON i.condition_id=c.id
- WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?) GROUP BY c.session_id`)
+ SELECT i.session_id,json_group_array(i.id) FILTER (WHERE i.id IS NOT NULL) ids
+ FROM (SELECT c.session_id,s.id FROM proof_visual_conditions c LEFT JOIN proof_visual_snapshots s ON s.condition_id=c.id
+   UNION ALL SELECT session_id,id FROM proof_screen_stops) i
+ JOIN work_sessions s ON s.id=i.session_id JOIN projects p ON p.id=s.project_id
+ WHERE p.deleted_at IS NOT NULL AND (? IS NULL OR p.id=?) GROUP BY i.session_id`)
       .all(projectId ?? null, projectId ?? null);
     let complete = true;
     for (const row of pending) {
       try {
         await this.unlink(row.session_id, JSON.parse(row.ids));
+        this.db.prepare('DELETE FROM proof_screen_stops WHERE session_id=?').run(row.session_id);
         this.db
           .prepare('DELETE FROM proof_visual_conditions WHERE session_id=?')
           .run(row.session_id);

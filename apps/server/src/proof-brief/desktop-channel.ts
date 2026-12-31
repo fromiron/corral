@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ScreenProposal, VisualScenarioConfig } from '@corral/contracts';
 import type { ScreenObservation, SessionClock, Stability } from './browser.ts';
+import type { GuideDecision, GuideView, ScreenGuide } from './screen-guide.ts';
 
 type Identity = { browserKind: 'electron-chromium'; browserVersion: string };
 type Preflight =
@@ -19,6 +20,7 @@ type Request = {
   screens?: ScreenProposal[];
   variantIndices?: number[];
   previous?: boolean;
+  guidedReplay?: boolean;
   clock?: SessionClock;
   stabilize?: boolean;
   longWait?: boolean;
@@ -37,12 +39,19 @@ type Result = Identity & {
 };
 export interface DesktopProofCapture {
   preflight(signal?: AbortSignal): Promise<Preflight>;
-  capture(request: Request, signal?: AbortSignal, requestId?: string): Promise<Result>;
+  capture(
+    request: Request,
+    signal?: AbortSignal,
+    requestId?: string,
+    guide?: ScreenGuide,
+  ): Promise<Result>;
 }
 
 type Reply = {
   type?: string;
   requestId?: string;
+  stepId?: number;
+  view?: GuideView;
   ok?: boolean;
   result?: unknown;
   error?: { code: string; stage: string; cleanupConfirmed: boolean };
@@ -51,7 +60,7 @@ type Reply = {
 export function createDesktopProofCaptureChannel(post: (message: object) => void) {
   const replies = new Map<string, (reply?: Reply) => void>();
   let connected = true;
-  function ask<T>(requestId: string, capture?: Request, signal?: AbortSignal) {
+  function ask<T>(requestId: string, capture?: Request, signal?: AbortSignal, guide?: ScreenGuide) {
     return new Promise<T>((resolve, reject) => {
       let stopping = false;
       let timer: NodeJS.Timeout;
@@ -92,6 +101,27 @@ export function createDesktopProofCaptureChannel(post: (message: object) => void
           finish();
         }
       };
+      let nextStep = 1;
+      let deciding = false;
+      const receive = (reply?: Reply) => {
+        if (reply?.type !== 'proof-capture-view') return finish(reply);
+        const { stepId, view } = reply;
+        if (!guide || !view || stepId !== nextStep || deciding || stopping) return;
+        deciding = true;
+        const choose = async () => {
+          let decision: GuideDecision;
+          try {
+            decision = await guide(view);
+          } catch {
+            decision = { kind: 'stop' };
+          }
+          if (stopping || replies.get(requestId) !== receive) return;
+          nextStep++;
+          deciding = false;
+          post({ type: 'proof-capture-choice', requestId, stepId, decision });
+        };
+        void choose().catch(abort);
+      };
       if (!connected) return finish();
       if (signal?.aborted)
         return finish({ error: { stage: 'other', code: 'aborted', cleanupConfirmed: true } });
@@ -103,14 +133,15 @@ export function createDesktopProofCaptureChannel(post: (message: object) => void
       timer = setTimeout(
         abort,
         15_000 +
+          (guide ? 90_000 : 0) +
           (capture ? capture.variants.length * steps * (capture.ready.timeoutMs * 3 + 10_000) : 0),
       );
       signal?.addEventListener('abort', abort, { once: true });
-      replies.set(requestId, finish);
+      replies.set(requestId, receive);
       try {
         post(
           capture
-            ? { type: 'proof-capture-run', requestId, capture }
+            ? { type: 'proof-capture-run', requestId, capture, ...(guide && { guided: true }) }
             : { type: 'proof-capture-preflight', requestId },
         );
       } catch {
@@ -120,14 +151,18 @@ export function createDesktopProofCaptureChannel(post: (message: object) => void
   }
   const channel: DesktopProofCapture = {
     preflight: (signal) => ask<Preflight>(randomUUID(), undefined, signal),
-    capture: (capture, signal, requestId = randomUUID()) => ask<Result>(requestId, capture, signal),
+    capture: (capture, signal, requestId = randomUUID(), guide) =>
+      ask<Result>(requestId, capture, signal, guide),
   };
   return {
     ...channel,
     receive(value: unknown) {
       if (!value || typeof value !== 'object') return;
       const reply = value as Reply;
-      if (reply.type === 'proof-capture-reply' && reply.requestId)
+      if (
+        (reply.type === 'proof-capture-reply' || reply.type === 'proof-capture-view') &&
+        reply.requestId
+      )
         replies.get(reply.requestId)?.(reply);
     },
     disconnect() {

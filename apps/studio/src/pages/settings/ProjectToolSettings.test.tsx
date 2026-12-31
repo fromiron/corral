@@ -1153,6 +1153,8 @@ it('shows the approved recipe and cancellation notice, then reviews the next off
     route: '/checkout',
     viewports: ['Desktop'],
     scopeHash: 'd'.repeat(64),
+    mayRetryScreens: true,
+    guidedScreens: true,
     recipe: { ...recipe, command: 'pnpm preview' },
   };
   const approved = { projectId: 'project', state: 'approved', revision: 2, approvedRecipe: recipe };
@@ -1180,9 +1182,16 @@ it('shows the approved recipe and cancellation notice, then reviews the next off
   expect(container.textContent).toContain('pnpm preview');
   expect(container.textContent).toContain('web');
   expect(container.textContent).toContain('pnpm install --frozen-lockfile');
+  const choice = container.querySelector<HTMLElement>(
+    '[role="checkbox"][aria-label="Guided screen search"]',
+  );
+  assert(choice);
+  expect(choice.getAttribute('aria-checked')).toBe('true');
+  await act(async () => choice.click());
   await clickNamed(container, 'Allow and compare · auto next time');
   expect(decideProjectAutoCapture).toHaveBeenCalledWith('project', {
     action: 'approve',
+    guidedScreens: false,
     operationId: expect.any(String),
     sessionId: 'session',
     runId: 'run_2',
@@ -1192,3 +1201,93 @@ it('shows the approved recipe and cancellation notice, then reviews the next off
   });
   expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
 });
+
+it('changes guided search without disabling approved capture and reads back the project revision', async () => {
+  const scopeHash = 'a'.repeat(64);
+  let status = {
+    state: 'approved',
+    projectId: 'project',
+    scopeHash,
+    revision: 2,
+    guidedScreens: false,
+  };
+  const decideProjectAutoCapture = vi.fn(async (_id: string, body: { guidedScreens: boolean }) => {
+    status = { ...status, revision: status.revision + 1, guidedScreens: body.guidedScreens };
+    return status;
+  });
+  services.current = {
+    workspaces: { projectAutoCapture: async () => status, decideProjectAutoCapture },
+  };
+  const { container } = await show(toolConfig([]), {});
+  expect(container.textContent).toContain('6 extra calls');
+  expect(container.textContent).toContain('external agents');
+  for (const [expectedRevision, guidedScreens] of [
+    [2, true],
+    [3, false],
+  ] as const) {
+    const toggle = container.querySelector<HTMLElement>('[role="switch"]');
+    assert(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe(String(!guidedScreens));
+    await act(async () => toggle.click());
+    expect(decideProjectAutoCapture).toHaveBeenLastCalledWith('project', {
+      action: 'guidance',
+      expectedHash: scopeHash,
+      expectedRevision,
+      guidedScreens,
+      operationId: expect.stringMatching(/^capture_/),
+    });
+    expect(toggle.getAttribute('aria-checked')).toBe(String(guidedScreens));
+    expect(container.textContent).toContain('Automatic capture is on');
+  }
+  expect(decideProjectAutoCapture).toHaveBeenCalledTimes(2);
+});
+
+it.each(['command_changed', 'project_folder_changed'])(
+  'only allows revoking guided search for a still-bound preview while reviewing %s',
+  async (reason) => {
+    const approvedRecipe = { command: 'pnpm dev', cwd: '.', preparation: null };
+    let status = {
+      state: 'approved',
+      projectId: 'project',
+      revision: 2,
+      scopeHash: 'a'.repeat(64),
+      guidedScreens: true,
+      approvedRecipe,
+      currentOffer: {
+        sessionId: 'session',
+        candidateId: 'option',
+        scenarioName: 'Checkout',
+        route: '/checkout',
+        viewports: ['Desktop'],
+        scopeHash: 'b'.repeat(64),
+        recipe: { ...approvedRecipe, command: 'pnpm preview' },
+        changedReasons: [reason],
+      },
+    };
+    const decideProjectAutoCapture = vi.fn(async () => {
+      status = { ...status, revision: 3, guidedScreens: false };
+      return status;
+    });
+    services.current = {
+      workspaces: { projectAutoCapture: async () => status, decideProjectAutoCapture },
+    };
+    const { container } = await show(toolConfig([]), {});
+    const disable = 'Turn off guided search for the approved preview';
+    expect(container.textContent).not.toContain('6 extra calls');
+    if (reason === 'project_folder_changed') {
+      expect(buttonNamed(container, disable)).toBeUndefined();
+      expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
+      return;
+    }
+    await clickNamed(container, disable);
+    expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith('project', {
+      action: 'guidance',
+      expectedHash: status.scopeHash,
+      expectedRevision: 2,
+      guidedScreens: false,
+      operationId: expect.stringMatching(/^capture_/),
+    });
+    expect(buttonNamed(container, disable)).toBeUndefined();
+    expect(buttonNamed(container, 'Allow and compare · auto next time')).toBeDefined();
+  },
+);

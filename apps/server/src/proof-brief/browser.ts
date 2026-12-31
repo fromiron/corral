@@ -9,9 +9,9 @@ import {
   type ProjectToolConfig,
   type Scheduler,
   type ScreenProposal,
-  ShowScreensArgs,
   type VisualScenarioConfig,
 } from '@corral/contracts';
+import { redactCredentials, validatedReplayScreens } from '@corral/core';
 import type { BrowserServer, CDPSession, Locator, Page, Request } from 'playwright';
 import { PNG } from 'pngjs';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
@@ -25,9 +25,16 @@ import { attestProcessConnection } from '../processes/connection-owner.ts';
 import { spawnOwnedProcess } from '../processes/owned-process.ts';
 import { commandEnvironment, resolveShellCommand } from '../processes/shells.ts';
 import { matchesLogin } from './auth-state.ts';
-import { prepareProofFrame, runScreen, ScreenSession, sameScreenPath } from './browser-screen.ts';
+import {
+  canGuide,
+  prepareProofFrame,
+  runScreen,
+  ScreenSession,
+  sameScreenPath,
+} from './browser-screen.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, type CaptureInput, DesktopCleanupFailure } from './pair-capture.ts';
+import type { ScreenGuide } from './screen-guide.ts';
 import { bounded, ProofRequests, settleProofFrame } from './stability.ts';
 import { staticTree } from './static-tree.ts';
 
@@ -105,6 +112,8 @@ export type ScreenObservation = {
   blockedWriteRequests?: number;
   readyOnlyAfter?: true;
   failure?: (typeof screenFailures)[number];
+  guided?: ScreenProposal;
+  lastStablePng?: string;
 };
 export function browserKind(path: string): BrowserIdentity['kind'] {
   if (/msedge|microsoft[ -]edge/i.test(path)) return 'edge';
@@ -113,6 +122,8 @@ export function browserKind(path: string): BrowserIdentity['kind'] {
 }
 export type AutomaticBrowser = {
   screens?: ScreenProposal[];
+  guide?: ScreenGuide;
+  guidedReplay?: boolean;
   variantIndices?: number[];
   previous?: boolean;
   observations?: ScreenObservation[];
@@ -122,6 +133,26 @@ export type AutomaticBrowser = {
   stability: Stability[];
   launched: (identity: BrowserIdentity) => void;
 };
+
+function containsCredentials(value: unknown): boolean {
+  if (typeof value === 'string') return redactCredentials(value) !== value;
+  return (
+    value !== null && typeof value === 'object' && Object.values(value).some(containsCredentials)
+  );
+}
+
+function validScreens(screens: ScreenProposal[]) {
+  return !!validatedReplayScreens({ screens });
+}
+
+function checkedGuide(guide: ScreenGuide, signal?: AbortSignal): ScreenGuide {
+  return async (view) => {
+    signal?.throwIfAborted();
+    if (containsCredentials([view.text, view.elements, view.actions])) return { kind: 'stop' };
+    const choice = await guide(view);
+    return containsCredentials(choice) ? { kind: 'stop' } : choice;
+  };
+}
 
 function mainNavigation(request: Request) {
   if (!request.isNavigationRequest()) return false;
@@ -242,6 +273,7 @@ async function captureDesktop(
               screens: automatic.screens,
               variantIndices: automatic.variantIndices,
               previous: automatic.previous,
+              ...(automatic.guidedReplay && { guidedReplay: true }),
             }
           : {}),
         ...(scenario.component ? { component: scenario.component } : {}),
@@ -251,6 +283,7 @@ async function captureDesktop(
       },
       signal,
       secret,
+      automatic?.guide,
     )
     .catch((error: unknown) => {
       if (!cleanupConfirmed(error)) throw new DesktopCleanupFailure();
@@ -289,6 +322,20 @@ async function captureDesktop(
         Array.isArray(observation) ||
         !Number.isSafeInteger(writes) ||
         writes < 0 ||
+        (observation.lastStablePng !== undefined &&
+          (!observation.failure ||
+            automatic.previous ||
+            typeof observation.lastStablePng !== 'string')) ||
+        (observation.guided !== undefined &&
+          (!automatic.guide ||
+            observation.failure ||
+            writes ||
+            image.stability !== 'stable' ||
+            !validScreens([observation.guided]) ||
+            observation.guided.route !== screen?.route ||
+            JSON.stringify(observation.guided.files) !== JSON.stringify(screen.files))) ||
+        (automatic.guide && !observation.failure && !observation.guided) ||
+        (automatic.guidedReplay && writes && !observation.failure) ||
         (observation.readyOnlyAfter !== undefined &&
           (observation.readyOnlyAfter !== true ||
             !automatic.previous ||
@@ -314,8 +361,12 @@ export function browserCapture(
   signal?: AbortSignal,
   started?: () => void,
   authorizeSignIn?: () => void,
-  automatic?: AutomaticBrowser,
+  options?: AutomaticBrowser,
 ): CaptureInput['capture'] {
+  const automatic = options?.guide
+    ? { ...options, guide: checkedGuide(options.guide, signal) }
+    : options;
+  const guarded = !!(automatic?.guide || automatic?.guidedReplay);
   return async ({
     directory,
     home,
@@ -323,14 +374,23 @@ export function browserCapture(
     scenario,
     authState,
     tree,
+    side,
     staticTree: isStatic,
     blockedExternalRequests,
   }) => {
     if ((automatic || typeof backend !== 'string') && authState)
       throw new CaptureFailure('auth_unavailable');
     if (
-      automatic?.screens &&
-      (scenario.component || !ShowScreensArgs.safeParse({ screens: automatic.screens }).success)
+      (automatic?.screens && (scenario.component || !validScreens(automatic.screens))) ||
+      (automatic?.guidedReplay && (!automatic.screens || automatic.guide)) ||
+      (automatic?.guide &&
+        (side !== 'head' ||
+          !canGuide(
+            automatic.screens,
+            automatic.variantIndices,
+            scenario.viewports.length * scenario.themes.length,
+            automatic.previous,
+          )))
     )
       throw new CaptureFailure('fixture_mismatch');
     const env = commandEnvironment(home);
@@ -396,7 +456,9 @@ export function browserCapture(
         const url = assertOwnedBrowserOrigin(request.url ?? '', { origin });
         if (request.headers['x-corral-preview'] !== secret || request.headers.host !== url.host)
           throw new Error();
-        if (activeScreen?.blockWrite(request.method ?? '')) throw new Error();
+        const screen = activeScreen;
+        const method = request.method ?? '';
+        if (screen?.blockWrite(method)) throw new Error();
         if (readStatic) {
           beforeWrite();
           const raw = request.url ?? '';
@@ -427,7 +489,10 @@ export function browserCapture(
           request,
           response,
           attest,
-          beforeWrite,
+          beforeWrite: () => {
+            beforeWrite();
+            if (screen?.blockWrite(method)) throw new Error();
+          },
         }).catch(() => response.writeHead(502).end());
       } catch {
         response.writeHead(403).end();
@@ -480,8 +545,9 @@ export function browserCapture(
       if (!address || typeof address === 'string') throw new CaptureFailure('build_failed');
       if (automatic) authorizeLaunch();
       const proxyUrl = `http://127.0.0.1:${address.port}`;
-      if (typeof backend !== 'string')
-        return await captureDesktop(
+      if (typeof backend !== 'string') {
+        if (guarded) activeScreen = new ScreenSession(true);
+        const images = await captureDesktop(
           backend,
           scenario,
           origin,
@@ -491,6 +557,9 @@ export function browserCapture(
           automatic,
           signal,
         );
+        if (activeScreen?.failure) throw new CaptureFailure('readiness_failed');
+        return images;
+      }
       const { chromium } = await import('playwright').catch(() => {
         throw new CaptureFailure('browser_unavailable');
       });
@@ -533,7 +602,7 @@ export function browserCapture(
           acceptDownloads: false,
           extraHTTPHeaders: { 'x-corral-preview': secret },
         });
-        const session = screen && new ScreenSession();
+        const session = screen && new ScreenSession(guarded);
         activeScreen = session;
         let blocked = 0;
         let failure: ScreenObservation['failure'] = 'navigation';
@@ -617,11 +686,20 @@ export function browserCapture(
           await waitForVisible(matches.first(), ready.timeoutMs, send, signal);
           await authenticated();
           if (automatic && requests && send) {
-            const settle = () => stabilized(page, scenario, automatic, requests, send, signal);
+            const settle = (longWait?: boolean) =>
+              stabilized(
+                page,
+                scenario,
+                longWait ? { ...automatic, longWait, shortWait: false } : automatic,
+                requests,
+                send,
+                signal,
+              );
             if (screen && session) {
               const { frame, observation } = await runScreen(session, screen, send, settle, {
                 timeoutMs: ready.timeoutMs,
                 previous: automatic.previous,
+                guide: automatic.guide,
                 signal,
               });
               automatic.observations?.push(observation);

@@ -3,11 +3,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { DesktopProofCapture } from '@corral/server';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import {
+  canGuide,
   finishProofAnimations,
   runScreen,
   ScreenSession,
   sameScreenPath,
 } from '../../server/src/proof-brief/browser-screen.ts';
+import type { GuideDecision, ScreenGuide } from '../../server/src/proof-brief/screen-guide.ts';
 import {
   bounded,
   ProofRequests,
@@ -23,7 +25,8 @@ type Image = Result['images'][number] & { blockedExternalRequests: number };
 type Frame = Omit<Image, 'blockedExternalRequests'>;
 type Request =
   | { type: 'proof-capture-preflight'; requestId: string }
-  | { type: 'proof-capture-run'; requestId: string; capture: Capture }
+  | { type: 'proof-capture-run'; requestId: string; capture: Capture; guided?: boolean }
+  | { type: 'proof-capture-choice'; requestId: string; stepId: number; decision: GuideDecision }
   | { type: 'proof-capture-abort'; requestId: string };
 
 export function proofRequestPolicy(origin: string, raw: string, resourceType: string) {
@@ -155,7 +158,7 @@ async function teardown(ephemeral: Session, window?: BrowserWindow) {
 async function openCapture(
   requestId: string,
   signal: AbortSignal,
-  run?: { capture: Capture; variant: Variant; screen?: Screen },
+  run?: { capture: Capture; variant: Variant; screen?: Screen; guide?: ScreenGuide },
 ) {
   const { session: electronSession, BrowserWindow } = await import('electron');
   signal.throwIfAborted();
@@ -166,7 +169,7 @@ async function openCapture(
   try {
     const origin = run?.capture.allowedOrigin ?? '';
     const requests = run?.capture.stabilize ? new ProofRequests<number>() : undefined;
-    const session = run?.screen && new ScreenSession();
+    const session = run?.screen && new ScreenSession(!!run.guide || run.capture.guidedReplay);
     const counts = restrictSession(ephemeral, origin, requestId, requests, session);
     if (run)
       await bounded(
@@ -220,13 +223,24 @@ async function openCapture(
       });
     }
     await bounded(wc.loadURL('about:blank'), 5000, signal);
+    if (session?.guarded)
+      wc.on('did-start-navigation', (event) => {
+        if (event.isMainFrame && URL.parse(event.url)?.origin !== origin)
+          session.navigationFailed = true;
+      });
     wc.debugger.attach('1.3');
     await bounded(wc.debugger.sendCommand('Page.enable'), 5000, signal);
     if (!run) return;
     await bounded(configure(wc, run.variant, run.capture.clock), 5000, signal);
     try {
       await bounded(preparePage(wc, run.capture, signal), run.capture.ready.timeoutMs, signal);
-      const settle = () => snapshot(wc, run.capture, signal, requests);
+      const settle = (longWait?: boolean) =>
+        snapshot(
+          wc,
+          longWait ? { ...run.capture, longWait, shortWait: false } : run.capture,
+          signal,
+          requests,
+        );
       if (session && run.screen) {
         if (!sameScreenPath(wc.getURL(), run.capture.url))
           return { ...emptyFrame, observation: session.observation('navigation'), ...counts };
@@ -235,7 +249,12 @@ async function openCapture(
           run.screen,
           (method, params) => wc.debugger.sendCommand(method, params),
           settle,
-          { timeoutMs: run.capture.ready.timeoutMs, previous: run.capture.previous, signal },
+          {
+            timeoutMs: run.capture.ready.timeoutMs,
+            previous: run.capture.previous,
+            guide: run.guide,
+            signal,
+          },
         );
         return { ...(frame ?? emptyFrame), observation, ...counts };
       }
@@ -428,11 +447,23 @@ async function snapshot(
 let available: Preflight | undefined;
 let cleanupUnconfirmed = false;
 const active = new Map<string, { controller: AbortController; done: Promise<void> }>();
+const choices = new Map<string, { stepId: number; resolve: (decision: GuideDecision) => void }>();
+
+function requestGuide(requestId: string, send: (message: object) => void): ScreenGuide {
+  let stepId = 0;
+  return (view) =>
+    new Promise((resolve) => {
+      stepId++;
+      choices.set(requestId, { stepId, resolve });
+      send({ type: 'proof-capture-view', requestId, stepId, view });
+    });
+}
 
 async function execute(
-  request: Exclude<Request, { type: 'proof-capture-abort' }>,
+  request: Extract<Request, { type: 'proof-capture-preflight' | 'proof-capture-run' }>,
   signal: AbortSignal,
   platform: NodeJS.Platform,
+  send: (message: object) => void,
 ): Promise<Preflight | Result> {
   const { requestId } = request;
   const identity = {
@@ -463,6 +494,14 @@ async function execute(
     !proofCaptureTargetAllowed(capture) ||
     !capture.variants.length ||
     capture.variants.length > 8 ||
+    (capture.guidedReplay && (!capture.screens || request.guided)) ||
+    (request.guided &&
+      !canGuide(
+        capture.screens,
+        capture.variantIndices,
+        capture.variants.length,
+        capture.previous,
+      )) ||
     (capture.screens &&
       (capture.allowedOrigin !== 'http://proof.localhost' ||
         !capture.stabilize ||
@@ -470,7 +509,7 @@ async function execute(
         !capture.screens.length ||
         capture.screens.length > 3 ||
         capture.screens.some(
-          (screen) => !screen.route.startsWith('/') || (screen.actions?.length ?? 0) > 5,
+          (screen) => !screen.route.startsWith('/') || (screen.actions?.length ?? 0) > 8,
         )))
   )
     throw new Error('Invalid capture');
@@ -495,7 +534,12 @@ async function execute(
       : images.some((frame) => frame.stability === 'unstable')
         ? { ...capture, shortWait: true }
         : capture;
-    const image = await openCapture(requestId, signal, { capture: options, variant, screen });
+    const image = await openCapture(requestId, signal, {
+      capture: options,
+      variant,
+      screen,
+      guide: request.guided ? requestGuide(requestId, send) : undefined,
+    });
     signal.throwIfAborted();
     if (!image) throw new ReadinessFailure();
     images.push(image);
@@ -516,12 +560,24 @@ export function forwardProofCapture(
     active.get(requestId)?.controller.abort();
     return true;
   }
+  if (type === 'proof-capture-choice') {
+    const choice = choices.get(requestId);
+    if (
+      choice &&
+      choice.stepId === request.stepId &&
+      active.get(requestId)?.controller.signal.aborted === false
+    ) {
+      choices.delete(requestId);
+      choice.resolve(request.decision);
+    }
+    return true;
+  }
   if (type !== 'proof-capture-preflight' && type !== 'proof-capture-run') return false;
   if (active.has(requestId)) return true;
   const controller = new AbortController();
   const { signal } = controller;
   const reply = { type: 'proof-capture-reply', requestId };
-  const done = execute(request, signal, platform)
+  const done = execute(request, signal, platform, send)
     .then(
       (result) => send({ ...reply, ok: true, result }),
       (cause) => {
@@ -540,7 +596,10 @@ export function forwardProofCapture(
         send({ ...reply, ok: false, error: { ...error, cleanupConfirmed } });
       },
     )
-    .finally(() => active.delete(requestId));
+    .finally(() => {
+      active.delete(requestId);
+      choices.delete(requestId);
+    });
   active.set(requestId, { controller, done });
   return true;
 }
