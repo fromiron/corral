@@ -247,6 +247,12 @@ export const ProofBriefAutoCaptureSchema = z
       .enum(['present', 'no_visible_change', 'missing', 'unavailable', 'not_offered'])
       .optional(),
     noVisibleChange: NoVisibleChange.optional(),
+    uncapturedProposals: z
+      .strictObject({
+        runId: Identifier,
+        routes: z.array(z.string().min(1).max(2048)).min(1).max(3),
+      })
+      .optional(),
     screenRetried: z.boolean().optional(),
     screenFailure: z
       .enum([

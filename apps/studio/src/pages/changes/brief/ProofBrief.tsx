@@ -39,7 +39,7 @@ import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useBinding } from '../../FilesViews.tsx';
 import { DecisionPanel } from '../DecisionPanel.tsx';
-import { AutoCaptureNotice, SecondaryScreens } from './AutoCapture.tsx';
+import { AutoCaptureNotice, SecondaryScreens, UncapturedScreens } from './AutoCapture.tsx';
 import { noChecks, noCriteria } from './BriefEvidence.tsx';
 import { BriefFacts } from './BriefFacts.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
@@ -284,6 +284,9 @@ export function ProofBrief({
         visual={visual}
         captureNotice={
           <AutoCaptureNotice brief={brief} screens={focus.screens} projectId={captureProjectId} />
+        }
+        uncaptured={
+          <UncapturedScreens brief={brief} screens={focus.screens} projectId={captureProjectId} />
         }
         guide={guide}
       />

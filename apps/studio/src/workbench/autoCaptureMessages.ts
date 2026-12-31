@@ -73,7 +73,6 @@ const en = {
   retried: 'Corral called the model one more time to choose screens again.',
   fallback: 'Corral used its route selection rules.',
   reportMissing: 'The agent did not suggest a screen.',
-  noVisibleChange: 'The agent expects no visible change.',
   reportUnavailable: 'Corral could not read the agent’s screen suggestions.',
   identicalCapture: 'The captured screens showed no visible difference.',
   screenFailure: {
@@ -161,6 +160,8 @@ const en = {
   unchanged: 'No difference was visible. The change may be on another screen.',
   relatedUnchanged: 'Could not confirm a difference. You can review both images below.',
   unselected: 'Changed screens not captured',
+  gaps: 'Not checked on screen',
+  uncapturedProposals: 'Screens the agent suggested but Corral did not capture',
   version: {
     sessionBase: 'the version at the start of the conversation',
     runStart: 'the version at the start of the run',
@@ -194,7 +195,8 @@ const en = {
     superseded: 'A newer change replaced this capture',
     disabled: 'Automatic capture is off',
     not_approved: 'Automatic capture has not been approved',
-    no_visual_changes: 'No screen changes were detected',
+    no_visual_changes:
+      'No screens were captured for this change. Corral did not recognize a screen file among the changes.',
     capacity_exceeded: 'The capture queue was full',
     app_closed: 'Capture stopped because the app closed.',
     other: 'Automatic capture was skipped',
@@ -244,7 +246,6 @@ const ko: typeof en = {
   retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
   reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
-  noVisibleChange: '에이전트는 화면에 달라지는 점이 없다고 봤습니다.',
   reportUnavailable: '에이전트가 제안한 화면을 확인하지 못했습니다.',
   identicalCapture: '촬영한 화면에서 차이를 확인하지 못했습니다.',
   screenFailure: {
@@ -332,6 +333,8 @@ const ko: typeof en = {
   unchanged: '차이가 보이지 않았습니다. 바뀐 화면이 다른 곳에 있을 수 있습니다.',
   relatedUnchanged: '차이를 확인하지 못했습니다. 아래에서 변경 전후 사진을 볼 수 있습니다.',
   unselected: '바뀌었지만 촬영하지 않은 화면',
+  uncapturedProposals: '에이전트가 제안했지만 촬영하지 않은 화면',
+  gaps: '화면에서 확인하지 못한 내용',
   version: {
     sessionBase: '대화 시작 시점의 버전',
     runStart: '실행 시작 시점의 버전',
@@ -365,7 +368,8 @@ const ko: typeof en = {
     superseded: '더 최근의 변경이 있어 이번 캡처를 건너뛰었습니다',
     disabled: '자동 캡처가 꺼져 있습니다',
     not_approved: '자동 캡처를 허용하지 않았습니다',
-    no_visual_changes: '화면 변경을 찾지 못했습니다',
+    no_visual_changes:
+      '이번 변경에서 촬영한 화면이 없습니다. 바뀐 파일 중에서 화면 파일을 찾지 못했습니다.',
     capacity_exceeded: '대기 중인 캡처가 많아 이번 캡처를 건너뛰었습니다',
     app_closed: '앱을 종료해 촬영을 멈췄습니다.',
     other: '자동 캡처를 건너뛰었습니다',

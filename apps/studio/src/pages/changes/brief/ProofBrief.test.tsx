@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ApiError } from '@corral/client';
+import { ApiError, type FileChangeView } from '@corral/client';
 import type {
   AutoCaptureOffer,
   ExternalTurnView,
@@ -1743,38 +1743,73 @@ it('reports the extra model call, fallback reason and each unverified page or fi
 });
 
 it.each([
-  ['en', /AI explanation.*The agent expects no visible change/, 'No screen changes were detected'],
-  ['ko', /AI 설명.*에이전트는 화면에 달라지는 점이 없다고 봤습니다/, '화면 변경을 찾지 못했습니다'],
+  [
+    'en',
+    'AI explanation',
+    'No visible change expected.',
+    'No screens were captured for this change.',
+  ],
+  [
+    'ko',
+    'AI 설명',
+    '화면은 달라지지 않을 것으로 예상합니다.',
+    '이번 변경에서 촬영한 화면이 없습니다.',
+  ],
 ] as const)(
-  'labels a no visible change report as the agent’s judgment beside host evidence in %s',
-  async (locale, judgment, skipped) => {
-    const noVisibleChange = 'Only the retry interval changed.';
+  'reads as one agent explanation, then the evidence, then what was not captured in %s',
+  async (locale, agent, judgment, uncaptured) => {
+    const noVisibleChange = 'Only the comment changed.';
+    const explanation = 'Names the team that handles orders.';
     const draw = (
       autoCapture: Pick<ProofBriefAutoCapture, 'status'> & Partial<ProofBriefAutoCapture>,
-    ) => (
-      <ProofBrief
-        brief={withScreens({
-          autoCapture: {
-            ...auto,
-            screenReport: 'no_visible_change',
-            noVisibleChange,
-            ...autoCapture,
-          },
-          ...(autoCapture.status === 'completed'
-            ? { visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }) }
-            : {}),
-        })}
-        imageUrl={imageUrl}
-      />
-    );
+      runId = 'run_1',
+    ) => {
+      const brief = withScreens({
+        autoCapture: {
+          ...auto,
+          runId: 'run_1',
+          screenReport: 'no_visible_change',
+          noVisibleChange,
+          ...autoCapture,
+        },
+        ...(autoCapture.status === 'completed'
+          ? { visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }) }
+          : {}),
+      });
+      return (
+        <ProofBrief
+          brief={brief}
+          presentation={{
+            sources: [],
+            provisional: false,
+            explanation,
+            run: { runId, status: 'succeeded', matches: true },
+            excerpts: [
+              {
+                path: 'app.py',
+                before: [{ line: 1, text: '# Orders' }],
+                after: [{ line: 1, text: '# Orders: Fulfilment' }],
+                partial: false,
+              },
+            ],
+          }}
+          imageUrl={imageUrl}
+        />
+      );
+    };
+    const inOrder = (parts: string[]) => {
+      const text = textOf(container);
+      const found = parts.map((part) => text.indexOf(part));
+      expect(found).not.toContain(-1);
+      expect(found).toEqual([...found].sort((x, y) => x - y));
+      expect(text.split(agent)).toHaveLength(2);
+    };
     const { container, rerender } = await render(
       draw({ status: 'skipped', skipCode: 'no_visual_changes' }),
       undefined,
       locale,
     );
-    expect(textOf(container)).toContain(skipped);
-    expect(textOf(container)).toMatch(judgment);
-    expect(textOf(container)).toContain(noVisibleChange);
+    inOrder([agent, explanation, judgment, noVisibleChange, 'app.py', uncaptured]);
     await rerender(
       draw({
         status: 'completed',
@@ -1783,9 +1818,66 @@ it.each([
       }),
     );
     expect(container.querySelector('img')).not.toBeNull();
-    expect(textOf(container)).toContain('/cart');
-    expect(textOf(container)).toMatch(judgment);
+    inOrder([agent, explanation, judgment, noVisibleChange, '/cart']);
+    expect(textOf(container)).not.toContain(uncaptured);
     expect(textOf(container)).not.toMatch(/did not suggest a screen|화면을 제안하지 않았습니다/);
+    await rerender(draw({ status: 'skipped', skipCode: 'no_visual_changes' }, 'run_2'));
+    expect(textOf(container)).toContain(uncaptured);
+    expect(textOf(container)).not.toContain(noVisibleChange);
+  },
+);
+
+it('labels the agent’s judgment when only file changes head the brief', async () => {
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: {
+          ...auto,
+          runId: 'run_1',
+          status: 'skipped',
+          skipCode: 'no_visual_changes',
+          screenReport: 'no_visible_change',
+          noVisibleChange: 'Only the retry interval changed.',
+        },
+      })}
+      presentation={{
+        sources: [],
+        excerpts: [],
+        provisional: false,
+        run: { runId: 'run_1', status: 'succeeded', matches: true },
+      }}
+      files={[changed('app.py') as FileChangeView]}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(textOf(container)).toMatch(
+    /File changes.*app\.py.*AI explanation · No visible change expected/,
+  );
+});
+
+it.each([
+  ['en', /did not recognize a screen file.*agent suggested but Corral did not capture.*\/orders/],
+  ['ko', /화면 파일을 찾지 못했습니다.*에이전트가 제안했지만 촬영하지 않은 화면.*\/orders/],
+] as const)(
+  'names a suggested screen which was not captured instead of claiming that no screen changed in %s',
+  async (locale, notice) => {
+    const { container } = await render(
+      <ProofBrief
+        brief={withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'skipped',
+            skipCode: 'no_visual_changes',
+            screenReport: 'present',
+            uncapturedProposals: { runId: 'run_2', routes: ['/orders'] },
+          },
+        })}
+        imageUrl={imageUrl}
+      />,
+      undefined,
+      locale,
+    );
+    expect(textOf(container)).toMatch(notice);
   },
 );
 
@@ -2455,7 +2547,7 @@ it('uses only captures verified for the current version and labels the real tree
   const primary = container.querySelector('[data-primary="visual"]');
   expect(textOf(primary)).toContain(label);
   expect(textOf(primary)).toContain(short(OLDER));
-  expect(textOf(container)).not.toContain('화면 변경을 찾지 못했습니다');
+  expect(textOf(container)).not.toContain('촬영한 화면이 없습니다');
   await click(primary?.querySelector('button[aria-label="화면 비교 크게 보기"]'));
   const dialog = document.querySelector('[role="dialog"]');
   expect(textOf(dialog)).toContain(label);

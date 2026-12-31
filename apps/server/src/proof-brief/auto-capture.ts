@@ -34,6 +34,7 @@ import {
   type Plan,
   projectStatus,
   screenReportOf,
+  withUncapturedProposals,
 } from './auto-queue.ts';
 import {
   type BrowserIdentity,
@@ -233,13 +234,19 @@ export class AutomaticCapture {
  AND state IN ('pending_discovery','waiting','running') AND plan_json IS NOT NULL ORDER BY rowid DESC LIMIT 1`,
         )
         .get(projectId, sessionId, pending.binding_id, pending.copy_generation);
-      if (active) return captureStatus(this.db, projectId, sessionId, active.run_id);
+      if (active)
+        return withUncapturedProposals(
+          captureStatus(this.db, projectId, sessionId, active.run_id),
+          current,
+        );
     }
     const visual = nonvisual
       ? captureStatus(this.db, projectId, sessionId, pending.run_id)
       : current;
     if (pending.state !== 'skipped' || pending.skip_code !== 'not_approved')
-      return visual.needsRoutePrompt && visual.canRetry ? visual : current;
+      return visual.needsRoutePrompt && visual.canRetry
+        ? withUncapturedProposals(visual, current)
+        : current;
     const { status, plan } = await this.reviewedStatus(projectId, pending);
     const { state, revision, currentOffer: offer } = status;
     if (
@@ -249,7 +256,7 @@ export class AutomaticCapture {
       latestCandidate(this.db, projectId)?.run_id !== pending.run_id
     )
       return captureStatus(this.db, projectId, sessionId, runId);
-    return {
+    const offered: ProofBriefAutoCapture = {
       state,
       revision,
       status: 'idle',
@@ -265,6 +272,7 @@ export class AutomaticCapture {
       offer,
       canRetry: false,
     };
+    return withUncapturedProposals(offered, current);
   }
   private verify(row: AutoRun) {
     const scope = this.files.sharedConfig.sessionScope(row.session_id);

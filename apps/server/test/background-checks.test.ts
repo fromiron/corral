@@ -2018,6 +2018,7 @@ it('keeps a dynamic route prompt through nonvisual runs and approval', async () 
 });
 
 it('keeps a pending visual offer on the session brief across a later nonvisual run', async () => {
+  enableScreenProposals();
   const { channel } = proofDesktop();
   const release = new Gate();
   const s = await setup({ ...previewFiles, 'pages/about.tsx': 'before' }, true, undefined, {
@@ -2028,18 +2029,27 @@ it('keeps a pending visual offer on the session brief across a later nonvisual r
     },
   });
   cleanups.push(() => release.open());
-  const visual = await s.finishRun({ 'pages/about.tsx': 'one' });
+  const noVisibleChange = 'Only a comment changed.';
+  const visual = await reportedRun(s, { 'pages/about.tsx': 'one' }, { noVisibleChange });
   const offer = (await captureEnded(s, visual, 'skipped')).autoCapture?.offer;
   assert(offer);
-  const next = await s.finishRun({ 'base.txt': 'nonvisual' });
-  expect((await captureEnded(s, next, 'skipped')).autoCapture).toMatchObject({
+  const next = await declaredRun(s, { 'base.txt': 'nonvisual' }, [
+    { route: '/orders', focus: 'Team', reason: 'New label', files: ['base.txt'] },
+  ]);
+  const uncapturedProposals = { runId: next, routes: ['/orders'] };
+  const skipped = (await captureEnded(s, next, 'skipped')).autoCapture;
+  expect(skipped).toMatchObject({
     runId: next,
     skipCode: 'no_visual_changes',
+    uncapturedProposals,
   });
+  expect(skipped).not.toHaveProperty('noVisibleChange');
   expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
     state: 'ask',
     runId: visual,
+    noVisibleChange,
     offer,
+    uncapturedProposals,
   });
   await approveCapture(s, visual);
   await vi.waitUntil(
@@ -2050,11 +2060,18 @@ it('keeps a pending visual offer on the session brief across a later nonvisual r
   expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
     status: 'capturing',
     runId: visual,
+    uncapturedProposals,
   });
   release.open();
   await captureEnded(s, visual);
   const whole = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
-  expect(whole.autoCapture).toMatchObject({ runId: visual, status: 'completed' });
+  expect(whole.autoCapture).toMatchObject({
+    runId: visual,
+    status: 'completed',
+    noVisibleChange,
+    uncapturedProposals,
+  });
+  expect((await s.bundle(visual)).autoCapture).not.toHaveProperty('uncapturedProposals');
   expect(whole.visualCompare.pairs[0]?.reusedFrom).toMatchObject({
     runId: visual,
     changes: { kind: 'changed', path: 'base.txt', count: 1 },
@@ -2954,10 +2971,23 @@ it('keeps a no visible change report as a private judgment without hiding pages 
     screenReport: 'no_visible_change',
     noVisibleChange,
   });
-  const omitted = await s.finishRun({ 'worker.py': 'again' });
-  expect((await captureEnded(s, omitted, 'skipped')).autoCapture).not.toHaveProperty(
-    'noVisibleChange',
+  const omitted = (await captureEnded(s, await s.finishRun({ 'worker.py': 'again' }), 'skipped'))
+    .autoCapture;
+  expect(omitted).not.toHaveProperty('noVisibleChange');
+  expect(omitted).not.toHaveProperty('uncapturedProposals');
+
+  // A server file is no screen file to the host, so the suggested path stays visible as unchecked.
+  const server = await reportedRun(
+    s,
+    { 'worker.py': 'served' },
+    { screens: [{ route: '/orders', focus: 'Team', reason: 'New label', files: ['worker.py'] }] },
   );
+  expect((await captureEnded(s, server, 'skipped')).autoCapture).toMatchObject({
+    skipCode: 'no_visual_changes',
+    screenReport: 'present',
+    uncapturedProposals: { runId: server, routes: ['/orders'] },
+  });
+  expect(JSON.stringify(await s.recordedProof(server))).not.toContain('/orders');
 
   // The host found a changed page, so the agent's word changes neither the offer nor its coverage.
   const page = await reportedRun(s, { 'Page.tsx': 'one' }, { noVisibleChange });

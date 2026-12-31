@@ -175,9 +175,20 @@ export const screenReportOf = ({
   ...(noVisibleChange ? { noVisibleChange } : {}),
 });
 
+export const withUncapturedProposals = (
+  shown: ProofBriefAutoCapture,
+  { uncapturedProposals }: ProofBriefAutoCapture,
+) => (uncapturedProposals ? { ...shown, uncapturedProposals } : shown);
+
 function unplannedScreenReport(db: Db, runId: string) {
-  const { status, noVisibleChange } = readScreenReport(db, runId, new Set());
-  return status === 'not_offered' ? {} : screenReportOf({ screenReport: status, noVisibleChange });
+  const { status, screens, noVisibleChange } = readScreenReport(db, runId, new Set());
+  if (status === 'not_offered') return {};
+  return {
+    ...screenReportOf({ screenReport: status, noVisibleChange }),
+    ...(screens.length
+      ? { uncapturedProposals: { runId, routes: [...new Set(screens.map(({ route }) => route))] } }
+      : {}),
+  };
 }
 
 export function captureStatus(

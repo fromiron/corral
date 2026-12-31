@@ -58,6 +58,32 @@ async function prepareCaptureOnce(
   };
 }
 
+function routeRequest(
+  { autoCapture: auto }: ProofBriefView,
+  screens: Screens,
+  projectId: string | undefined,
+  client: StudioServices['workspaces'],
+) {
+  const canRetry =
+    !!projectId &&
+    !!client?.retryProofAutoCapture &&
+    auto?.canRetry !== false &&
+    !capturePending(auto) &&
+    !auto?.offer;
+  const correctRoute =
+    canRetry &&
+    auto?.status === 'failed' &&
+    !!auto.canRetry &&
+    (!!auto.needsRoutePrompt || auto.failureStage === 'readiness');
+  const prompt =
+    canRetry &&
+    auto?.state === 'approved' &&
+    !!auto.needsRoutePrompt &&
+    !correctRoute &&
+    !screens.related;
+  return { canRetry, correctRoute, prompt };
+}
+
 export function AutoCaptureNotice({
   brief,
   projectId,
@@ -86,23 +112,11 @@ export function AutoCaptureNotice({
     workspaces.decideProjectAutoCapture &&
     (!offer.sessionId || offer.sessionId === sessionId);
   const running = capturePending(auto);
-  const canRetry =
-    editable && workspaces.retryProofAutoCapture && auto?.canRetry !== false && !running && !offer;
-  const correctRoute =
-    canRetry &&
-    auto?.status === 'failed' &&
-    auto.canRetry &&
-    (auto.needsRoutePrompt || auto.failureStage === 'readiness');
-  const prompt =
-    canRetry &&
-    auto?.state === 'approved' &&
-    auto.needsRoutePrompt &&
-    !correctRoute &&
-    !screens.related;
+  const { canRetry, correctRoute, prompt } = routeRequest(brief, screens, projectId, workspaces);
   const canSpecify =
     canRetry && screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt;
   const specifyRoute = prompt || correctRoute || (canSpecify && route !== undefined);
-  const routeValue = route ?? (correctRoute ? auto.route : undefined) ?? '';
+  const routeValue = route ?? (correctRoute ? auto?.route : undefined) ?? '';
   const storybook = auto?.storybook ?? auto?.route?.startsWith('/iframe.html?');
   async function submit(action: Action) {
     if (!workspaces || !projectId || pending.current) return;
@@ -113,7 +127,7 @@ export function AutoCaptureNotice({
       if (action === 'retry') {
         if (!workspaces.retryProofAutoCapture || !canRetry) return;
         const reuseRoute =
-          correctRoute && !auto.needsRoutePrompt && routeValue.trim() === auto.route?.trim();
+          correctRoute && !auto?.needsRoutePrompt && routeValue.trim() === auto?.route?.trim();
         const request = ProofAutoCaptureRetryRequestSchema.safeParse({
           operationId: `capture_${crypto.randomUUID()}`,
           runId: auto?.runId,
@@ -209,12 +223,11 @@ export function AutoCaptureNotice({
     </Button>
   ) : null;
   const path = auto?.route?.split(/[?#]/)[0];
-  const omitted = auto?.omitted;
   const reused = screens.preferred?.reusedFrom;
   const routeSource = auto?.routeSource;
   const showRouteSource =
     (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
-    (!prompt || auto.status !== 'skipped') &&
+    (!prompt || auto?.status !== 'skipped') &&
     ((!screens.featured && !reused) || screens.preferred?.routeSource !== routeSource);
   return (
     <>
@@ -278,34 +291,8 @@ export function AutoCaptureNotice({
             : t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
           {specifyRoute ? null : retry}
         </div>
-      ) : auto?.status === 'skipped' &&
-        !offer &&
-        !prompt &&
-        !(reused && auto.skipCode === 'no_visual_changes') ? (
-        <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
-          {t(`skipped.${auto.skipCode ?? 'other'}`)}
-        </p>
       ) : null}
-      {omitted
-        ? (['scope_changed', 'unavailable'] as const).map((reason) => {
-            const base = omitted.sessionBase === reason;
-            const start = omitted.runStart === reason;
-            if (!base && !start) return null;
-            const version = t(
-              base && start ? 'version.both' : base ? 'version.sessionBase' : 'version.runStart',
-            );
-            return (
-              <p
-                key={reason}
-                role="status"
-                className="m-0 text-caption text-muted-foreground wrap-anywhere"
-              >
-                {t(`omitted.${reason}`, { version })}
-              </p>
-            );
-          })
-        : null}
-      {auto ? <ScreenSelection auto={auto} /> : null}
+      {auto ? <SelectionReason auto={auto} /> : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {path ? (
@@ -384,10 +371,9 @@ export function AutoCaptureNotice({
   );
 }
 
-function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
+function SelectionReason({ auto }: { auto: ProofBriefAutoCapture }) {
   const t = useCaptureText();
-  const brief = useTranslations('BriefChange');
-  const { screenFailure, screenReport, screenRetried, unselectedDetails, unselectedScreens } = auto;
+  const { screenFailure, screenReport, screenRetried } = auto;
   const agentSelected = auto.routeSource === 'agent_proposal' || auto.routeSource === 'agent_retry';
   const usedRules =
     !agentSelected &&
@@ -400,10 +386,48 @@ function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
     : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
       ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
       : null;
-  const count = unselectedDetails?.length || unselectedScreens?.length;
+  return screenRetried || reason ? (
+    <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
+      {[screenRetried && t('retried'), reason, reason && usedRules && t('fallback')]
+        .filter(Boolean)
+        .join(' ')}
+    </p>
+  ) : null;
+}
+
+export function UncapturedScreens({
+  brief,
+  projectId,
+  screens,
+}: {
+  brief: ProofBriefView;
+  projectId?: string | undefined;
+  screens: Screens;
+}) {
+  const t = useCaptureText();
+  const { workspaces } = useServices();
+  const auto = brief.autoCapture;
+  if (!auto) return null;
+  const { omitted, uncapturedProposals, unselectedDetails, unselectedScreens } = auto;
+  const skipped =
+    auto.status === 'skipped' &&
+    !auto.offer &&
+    !routeRequest(brief, screens, projectId, workspaces).prompt &&
+    !(screens.preferred && auto.skipCode === 'no_visual_changes');
+  const versions = (['scope_changed', 'unavailable'] as const).flatMap((reason) => {
+    const base = omitted?.sessionBase === reason;
+    const start = omitted?.runStart === reason;
+    if (!base && !start) return [];
+    const version = t(
+      base && start ? 'version.both' : base ? 'version.sessionBase' : 'version.runStart',
+    );
+    return [{ reason, text: t(`omitted.${reason}`, { version }) }];
+  });
+  const count = unselectedDetails?.length || unselectedScreens?.length || 0;
+  if (!skipped && !versions.length && !uncapturedProposals && !count) return null;
   const heading = t(unselectedDetails?.length ? 'missingScreens' : 'unselected');
   const items = unselectedDetails?.length ? (
-    <ul className="mt-1 grid min-w-0 gap-1 p-0">
+    <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
       {unselectedDetails.map(({ name, reason, claimed }) => (
         <li key={name} className="min-w-0">
           <code className="text-foreground">{name}</code> · {t(`unselectedReason.${reason}`)}
@@ -417,44 +441,56 @@ function ScreenSelection({ auto }: { auto: ProofBriefAutoCapture }) {
       ))}
     </ul>
   ) : (
-    unselectedScreens?.join(', ')
+    <ScreenPaths paths={unselectedScreens ?? []} />
   );
   return (
-    <>
-      {auto.noVisibleChange ? (
-        <p className="m-0 flex min-w-0 items-start gap-1 text-caption text-muted-foreground wrap-anywhere">
-          <Bot aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0">
-            {brief('agent')} · {t('noVisibleChange')} {auto.noVisibleChange}
-          </span>
+    <section
+      aria-label={t('gaps')}
+      data-testid="brief-uncaptured"
+      className="flex min-w-0 flex-col gap-2 pt-1 text-caption text-muted-foreground wrap-anywhere"
+    >
+      {skipped ? (
+        <p role="status" className="m-0">
+          {t(`skipped.${auto.skipCode ?? 'other'}`)}
         </p>
       ) : null}
-      {screenRetried || reason ? (
-        <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
-          {[screenRetried && t('retried'), reason, reason && usedRules && t('fallback')]
-            .filter(Boolean)
-            .join(' ')}
+      {versions.map(({ reason, text }) => (
+        <p key={reason} role="status" className="m-0">
+          {text}
         </p>
-      ) : null}
-      {count ? (
-        <div className="min-w-0 text-caption text-muted-foreground wrap-anywhere">
-          {count > 3 ? (
-            <details>
-              <summary className="cursor-pointer py-2">
-                {heading} ({count})
-              </summary>
-              {items}
-            </details>
-          ) : (
-            <>
-              {heading}
-              {unselectedDetails?.length ? null : ' · '}
-              {items}
-            </>
-          )}
+      ))}
+      {uncapturedProposals ? (
+        <div className="grid min-w-0 gap-1">
+          <p className="m-0 text-foreground">{t('uncapturedProposals')}</p>
+          <ScreenPaths paths={uncapturedProposals.routes} />
         </div>
       ) : null}
-    </>
+      {count > 3 ? (
+        <details>
+          <summary className="cursor-pointer py-2 text-foreground">
+            {heading} ({count})
+          </summary>
+          {items}
+        </details>
+      ) : count ? (
+        <div className="grid min-w-0 gap-1">
+          <p className="m-0 text-foreground">{heading}</p>
+          {items}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function ScreenPaths({ paths }: { paths: readonly string[] }) {
+  return (
+    <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
+      {paths.map((path) => (
+        <li key={path} className="min-w-0">
+          <code className="text-foreground">{path}</code>
+        </li>
+      ))}
+    </ul>
   );
 }
 

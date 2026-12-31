@@ -43,7 +43,7 @@ import { ContentReviewRequired } from '../repo-config/decisions.ts';
 import { checksCompare, criteriaMatrix, reviewInputs } from './assemble.ts';
 import type { ProofAuth } from './auth.ts';
 import { AutomaticCapture } from './auto-capture.ts';
-import { captureStatus } from './auto-queue.ts';
+import { captureStatus, withUncapturedProposals } from './auto-queue.ts';
 import { browserCapture, checkExternalBrowser, selectProofBrowser } from './browser.ts';
 import { captureCandidateAvailable, discoverCaptures } from './capture-options.ts';
 import {
@@ -790,7 +790,10 @@ export class ProofBriefService {
             .pluck()
             .get(automatic[0].head.captureId);
         if (typeof source === 'string')
-          autoCapture = captureStatus(db, projectId, sessionId, source);
+          autoCapture = withUncapturedProposals(
+            captureStatus(db, projectId, sessionId, source),
+            autoCapture,
+          );
       }
       const remaining = visual.pairs.filter(
         (pair) => !automatic.some((auto) => auto.head.captureId === pair.head.captureId),

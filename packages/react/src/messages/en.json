@@ -5645,6 +5645,7 @@
     "observed": "Captured screens",
     "measured": "Measured",
     "agent": "AI explanation",
+    "noVisibleChange": "No visible change expected.",
     "git": "File changes",
     "stale": "Earlier version",
     "before": "Before",

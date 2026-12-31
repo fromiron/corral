@@ -5645,6 +5645,7 @@
     "observed": "실제 캡처",
     "measured": "실측",
     "agent": "AI 설명",
+    "noVisibleChange": "화면은 달라지지 않을 것으로 예상합니다.",
     "git": "파일 변경",
     "stale": "이전 버전",
     "before": "변경 전",

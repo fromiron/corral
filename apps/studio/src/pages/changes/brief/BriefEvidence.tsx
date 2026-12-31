@@ -29,7 +29,7 @@ import {
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { currentVisualPair } from '../../../workbench/visualPairs.ts';
 import { EvidenceRow } from '../EvidenceRow.tsx';
-import { AutoCaptureNotice } from './AutoCapture.tsx';
+import { AutoCaptureNotice, UncapturedScreens } from './AutoCapture.tsx';
 import { ReferenceImages } from './CaptureImages.tsx';
 import { ChecksCompare } from './ChecksCompare.tsx';
 import { CriteriaMatrix, type CriterionRow } from './CriteriaMatrix.tsx';
@@ -416,6 +416,13 @@ function BriefRows({
           visual={visual}
           captureNotice={
             <AutoCaptureNotice
+              brief={brief}
+              screens={focus.screens}
+              projectId={reading.captureProjectId}
+            />
+          }
+          uncaptured={
+            <UncapturedScreens
               brief={brief}
               screens={focus.screens}
               projectId={reading.captureProjectId}
