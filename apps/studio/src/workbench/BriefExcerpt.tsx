@@ -1,5 +1,5 @@
 import type { BriefLine, BriefExcerpt as Excerpt } from '@corral/client';
-import { Button, cn, fontWeights } from '@corral/react/components';
+import { Button, cn, fontWeights, ValueChange } from '@corral/react/components';
 import { diffLines } from '@corral/react/diff';
 import { FileDiff, Minus, Plus } from '@corral/react/icons';
 import type { ReactElement } from 'react';
@@ -220,7 +220,7 @@ export function BriefExcerpt({
                 <FileDiff aria-hidden className="size-3.5 shrink-0" />
                 {t('git')}
               </span>
-              <code dir="auto" className="min-w-0 flex-1 wrap-anywhere">
+              <code dir="auto" className="min-w-0 grow basis-24 wrap-anywhere">
                 {path}
                 {change && first ? ':' + first.line : ''}
               </code>
@@ -253,29 +253,19 @@ export function BriefExcerpt({
           >
             {literal?.key ?? t('sourceText')}
           </div>
-          <dl className="m-0 grid grid-cols-2 gap-2 p-3 pt-2">
-            {(['before', 'after'] as const).map((side) => (
-              <div
-                key={side}
-                className={cn(
-                  'min-w-0 rounded-lg px-3 py-2',
-                  side === 'after' ? 'bg-success/10' : 'bg-muted',
-                )}
-              >
-                <dt className="text-caption text-muted-foreground">{t(side)}</dt>
-                <dd
-                  dir="auto"
-                  className={cn(
-                    'm-0 tabular-nums whitespace-pre-line wrap-anywhere',
-                    literal && !literal.text ? 'font-mono text-title' : 'text-body',
-                  )}
-                  style={semibold}
-                >
-                  {change[side]}
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <ValueChange
+            className="p-3 pt-2"
+            before={change.before}
+            after={change.after}
+            size={literal && !literal.text ? 'large' : 'small'}
+            mono={!!literal && !literal.text}
+            labels={{
+              before: t('before'),
+              after: t('after'),
+              added: t('emptyBefore'),
+              removed: t('emptyAfter'),
+            }}
+          />
           <details className="border-t border-border-subtle">
             <summary className="cursor-pointer px-3 py-2 text-caption">
               {t(fileLink ? 'sourcePair' : 'code')}

@@ -27,9 +27,11 @@ import {
 import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import type { visualFocus } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
+import type { placedScreens } from './BriefComposition.tsx';
 
 type Client = NonNullable<StudioServices['workspaces']>;
 type Screens = ReturnType<typeof visualFocus>;
+type Placed = ReturnType<typeof placedScreens>;
 type Action = 'approve' | 'decline' | 'once' | 'retry' | 'guidance';
 const storyExample = '/iframe.html?id=button--primary';
 
@@ -106,9 +108,11 @@ export function AutoCaptureNotice({
   brief,
   projectId,
   screens,
+  placed,
   historicalRunId,
 }: {
   brief: ProofBriefView;
+  placed?: Placed | undefined;
   projectId?: string | undefined;
   screens: Screens;
   historicalRunId?: string | undefined;
@@ -142,6 +146,7 @@ export function AutoCaptureNotice({
   const running = capturePending(auto);
   const { screenCalls, screenFailure, missedScreens, lastScreen } = auto ?? {};
   const unresolved = !!missedScreens?.length;
+  const listed = missedScreens?.filter((screen) => !placed?.has(screen)) ?? [];
   const failedSearch = screenCalls !== undefined && !!screenFailure;
   const { canRetry, correctRoute, prompt } = routeRequest(brief, screens, projectId, workspaces);
   const showScreenResult = unresolved || failedSearch ? !running : screens.unchanged;
@@ -375,7 +380,10 @@ export function AutoCaptureNotice({
           </OfferApproval>
         </section>
       ) : running ? (
-        <p role="status" className="m-0 text-caption text-muted-foreground">
+        <p
+          role="status"
+          className={placed?.pending ? 'sr-only' : 'm-0 text-caption text-muted-foreground'}
+        >
           {t('capturing')}
         </p>
       ) : auto?.status === 'failed' && !failedSearch ? (
@@ -390,7 +398,7 @@ export function AutoCaptureNotice({
         </div>
       ) : null}
       {auto && !failedSearch && !unresolved ? (
-        <SelectionReason auto={auto} screens={screens} />
+        <SelectionReason auto={auto} screens={screens} explained={placed?.identical} />
       ) : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
@@ -407,7 +415,7 @@ export function AutoCaptureNotice({
       ) : null}
       {showScreenResult ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
-          {unresolved || failedSearch ? (
+          {listed.length || (failedSearch && !unresolved) ? (
             <section
               role="status"
               aria-label={t('missed')}
@@ -416,7 +424,7 @@ export function AutoCaptureNotice({
               <h3 className="m-0 text-body text-foreground">{t('missed')}</h3>
               {unresolved ? (
                 <ul className="m-0 grid min-w-0 list-none gap-3 p-0">
-                  {missedScreens.map((screen) => (
+                  {listed.map((screen) => (
                     <ProposedScreen
                       key={JSON.stringify([
                         screen.focus,
@@ -457,7 +465,7 @@ export function AutoCaptureNotice({
               )}
               {missedScreens?.some((screen) => screen.reached) ? null : reached(lastScreen?.route)}
             </section>
-          ) : (
+          ) : unresolved || placed?.identical ? null : (
             <span>
               {screens.related
                 ? t('relatedUnchanged')
@@ -530,7 +538,15 @@ export function AutoCaptureNotice({
   );
 }
 
-function SelectionReason({ auto, screens }: { auto: ProofBriefAutoCapture; screens: Screens }) {
+function SelectionReason({
+  auto,
+  screens,
+  explained = false,
+}: {
+  auto: ProofBriefAutoCapture;
+  screens: Screens;
+  explained?: boolean | undefined;
+}) {
   const t = useCaptureText();
   const { screenCalls, screenFailure, screenReport, screenRetried } = auto;
   const calls =
@@ -549,13 +565,16 @@ function SelectionReason({ auto, screens }: { auto: ProofBriefAutoCapture; scree
     !replayed &&
     !auto.needsRoutePrompt &&
     (auto.status === 'completed' || auto.status === 'failed');
-  const reason = screenFailure
-    ? screenFailure === 'identical' && screenReport !== 'present' && !agentSelected
-      ? t('identicalCapture')
-      : t(`screenFailure.${screenFailure}`)
-    : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
-      ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
-      : null;
+  const reason =
+    explained && screenFailure === 'identical'
+      ? null
+      : screenFailure
+        ? screenFailure === 'identical' && screenReport !== 'present' && !agentSelected
+          ? t('identicalCapture')
+          : t(`screenFailure.${screenFailure}`)
+        : usedRules && (screenReport === 'missing' || screenReport === 'unavailable')
+          ? t(screenReport === 'missing' ? 'reportMissing' : 'reportUnavailable')
+          : null;
   return calls || reason ? (
     <p role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
       {[calls, reason, reason && usedRules && t('fallback')].filter(Boolean).join(' ')}
@@ -567,7 +586,9 @@ export function UncapturedScreens({
   brief,
   projectId,
   screens,
+  placed,
 }: {
+  placed?: Placed | undefined;
   brief: ProofBriefView;
   projectId?: string | undefined;
   screens: Screens;
@@ -576,7 +597,8 @@ export function UncapturedScreens({
   const { workspaces } = useServices();
   const auto = brief.autoCapture;
   if (!auto) return null;
-  const { omitted, uncapturedProposals, unselectedDetails, unselectedScreens } = auto;
+  const { omitted, unselectedDetails, unselectedScreens } = auto;
+  const proposals = auto.uncapturedProposals?.screens.filter((screen) => !placed?.has(screen));
   const { prompt, failedSearch } = routeRequest(brief, screens, projectId, workspaces);
   const skipped =
     auto.status === 'skipped' &&
@@ -594,7 +616,7 @@ export function UncapturedScreens({
     return [{ reason, text: t(`omitted.${reason}`, { version }) }];
   });
   const count = unselectedDetails?.length || unselectedScreens?.length || 0;
-  if (!skipped && !versions.length && !uncapturedProposals && !count) return null;
+  if (!skipped && !versions.length && !proposals?.length && !count) return null;
   const heading = t(unselectedDetails?.length ? 'missingScreens' : 'unselected');
   const items = unselectedDetails?.length ? (
     <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
@@ -629,11 +651,11 @@ export function UncapturedScreens({
           {text}
         </p>
       ))}
-      {uncapturedProposals ? (
+      {proposals?.length ? (
         <div className="grid min-w-0 gap-1">
           <p className="m-0 text-foreground">{t('uncapturedProposals')}</p>
           <ul className="m-0 grid min-w-0 list-none gap-2 p-0">
-            {uncapturedProposals.screens.map((screen) => (
+            {proposals.map((screen) => (
               <ProposedScreen
                 key={JSON.stringify([screen.route, screen.actions, screen.ready])}
                 screen={screen}
@@ -706,10 +728,18 @@ function ScreenPaths({ paths }: { paths: readonly string[] }) {
   );
 }
 
-export function SecondaryScreens({ screens, children }: { screens: Screens; children: ReactNode }) {
+export function SecondaryScreens({
+  screens,
+  folded = screens.secondary,
+  children,
+}: {
+  screens: Screens;
+  folded?: boolean;
+  children: ReactNode;
+}) {
   const t = useTranslations('ProofBrief.visual');
   const capture = useCaptureText();
-  return screens.secondary ? (
+  return folded ? (
     <details className="min-w-0">
       <summary className="cursor-pointer py-2 text-body">
         {screens.otherState ? capture('otherStates') : t('title')}

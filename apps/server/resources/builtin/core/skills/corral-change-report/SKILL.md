@@ -19,7 +19,30 @@ For example, a new filter panel could use this proposal.
 {"screens":[{"route":"/catalog","actions":[{"kind":"click","role":"button","name":"Filters"}],"ready":{"role":"heading","name":"Filter products"},"focus":"Expanded filters","reason":"Each filter now shows the number of matching products.","files":["src/Filters.tsx"]}]}
 ```
 
-If you expect no visible change, you may send a short reason instead, such as `{"noVisibleChange":"Only the retry interval of the queue changed."}`. Send either screens or this reason, never both. It records your judgment and proves nothing. Corral still looks for changed screens. Use it only when you have followed where the output of the changed code goes. If you are unsure, propose the most likely screen or explain the uncertainty in your reply.
+Add a `brief` to the same call when an arrangement explains the change better than a list. You compose the page. Decide what the person should understand first, then choose the sections, their order, what sits side by side and what gets more room. The two examples below differ because their changes differ. Do not reuse either as a template.
+
+This change is best understood by seeing the dialog next to the rule behind it.
+
+```json
+{"screens":[{"route":"/checkout","actions":[{"kind":"click","role":"button","name":"Apply coupon"}],"ready":{"text":"30%"},"focus":"Checkout with a coupon applied","reason":"The dialog now shows the larger discount.","files":["src/Checkout.tsx"]}],"brief":{"title":"One coupon now takes up to 30% off","sections":[{"grid":["dialog dialog rule","dialog dialog phone"],"blocks":[{"id":"dialog","kind":"screen","screen":1,"viewport":"Desktop","caption":"The discount appears before paying","emphasis":"strong","fallback":"copy"},{"id":"rule","kind":"values","rows":[{"label":"Largest discount","before":"14","after":"30","path":"src/coupon.ts"}]},{"id":"phone","kind":"screen","screen":1,"view":"after","viewport":"Mobile","caption":"Same place on a phone"},{"id":"copy","kind":"values","rows":[{"label":"Pay button","before":"Pay","after":"Pay with discount","path":"src/Checkout.tsx"}]}]}]}}
+```
+
+This change has no screen, so the order of events carries it.
+
+```json
+{"brief":{"title":"Failed payments now retry three times","sections":[{"blocks":[{"id":"order","kind":"diagram","view":"flow","nodes":[{"nodeId":"charge","label":"Charge the card","change":"unchanged"},{"nodeId":"retry","label":"Retry up to three times","beforeLabel":"Report the failure","change":"changed"},{"nodeId":"queue","label":"Keep the order for later","change":"added"}],"edges":[{"from":"charge","to":"retry"},{"from":"retry","to":"queue","change":"added","label":"every retry fails"}],"fileBindings":[{"nodeId":"retry","path":"src/pay.ts","line":41}]}]},{"title":"How long a customer may wait","grid":["wait why why"],"blocks":[{"id":"wait","kind":"values","rows":[{"label":"Longest wait","before":"0","after":"4200","path":"src/pay.ts"}]},{"id":"why","kind":"code","path":"src/pay.ts","line":38,"caption":"The delay grows after each failure"}]}]}}
+```
+
+- `grid` is a map of block ids. Repeat an id to widen or heighten its block, use `.` for an empty cell and keep each id one rectangle of up to 12 columns. Omit it for a simple sequence. Narrow windows stack blocks in reading order, so the page must also make sense from top to bottom.
+- `screen` counts from 1 in `screens`. Captures arrive after your reply. Name a `fallback` block in the same section when the point must survive a failed capture. Corral shows it only then.
+- In `values`, copy the exact text from changed lines and give the `path`. If several parts of a line changed, quote one span that covers them all, including units. Corral marks a value as confirmed only when it finds that replacement in the diff.
+- Point `code` and diagram bindings at changed lines. Corral reads the code itself, so never paste it into `text`.
+- Give the title the outcome for the person. Let screens, values and diagrams carry the explanation, and use `text` only for what they cannot show. Omit HTML, styling, approval requests and claims about checks.
+- Leave routine files out. Corral lists the changed files your brief does not cover.
+
+If the result contains `briefNotUsed`, the screens were kept and the brief was not. Fix it once by sending the whole report again, or continue without it.
+
+If you expect no visible change, you may send a short reason instead, such as `{"noVisibleChange":"Only the retry interval of the queue changed."}`. Send either screens or this reason, never both. A brief may accompany either one. It records your judgment and proves nothing. Corral still looks for changed screens. Use it only when you have followed where the output of the changed code goes. If you are unsure, propose the most likely screen or explain the uncertainty in your reply.
 
 Use the configured preview, a standard package script or static HTML when it renders the actual app. If a server needs another start method, include a single top-level `launch` in the same proposal. For example, a server that reads HOST and PORT from its environment can use `"launch":{"command":"python3 app.py","cwd":"web"}`. Give each command as a direct executable with arguments. Use `$HOST` and `$PORT` for explicit arguments. Omit shell operators, fixed ports, credentials and absolute paths.
 

@@ -317,11 +317,14 @@ const agentAllowlist: Gate<ToolGateView> = {
         (view.descriptor && view.descriptor.source !== 'corral')
       )
         return denied('show_screens is unavailable for this execution');
-      const report = parseScreenReport(args);
-      if (typeof report === 'string') return refuse('SCHEMA_INVALID', report);
-      return report.noVisibleChange !== undefined && input.assignment.kind !== 'main'
+      const parsed = parseScreenReport(args);
+      if (typeof parsed === 'string') return refuse('SCHEMA_INVALID', parsed);
+      if (input.assignment.kind === 'main') return allow;
+      return parsed.report.noVisibleChange !== undefined
         ? denied('only the main agent reports noVisibleChange')
-        : allow;
+        : 'brief' in args
+          ? denied('only the main agent composes the brief')
+          : allow;
     }
     if (proposal.name === 'report_claims') {
       if (

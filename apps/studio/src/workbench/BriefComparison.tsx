@@ -1,4 +1,4 @@
-import type { BriefPresentation, FileChangeView } from '@corral/client';
+import { type BriefPresentation, type FileChangeView, hasBriefEvidence } from '@corral/client';
 import type { ProofBriefView } from '@corral/contracts';
 import {
   AnswerHostContext,
@@ -63,8 +63,18 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
       : presentation?.excerpts.length
         ? 'text'
         : null;
-  const primary = captured ? 'visual' : comparison;
-  const supporting = captured && brief.autoCapture?.status === 'completed' ? comparison : primary;
+  const composition = presentation?.composition;
+  const composed = !!(composition || presentation?.chapters);
+  const primary = composed ? 'composition' : captured ? 'visual' : comparison;
+  const illustrated = composition
+    ? composition.sections.some(({ cells }) => cells.some(({ part }) => hasBriefEvidence(part)))
+    : presentation?.chapters?.some(({ part }) => part && hasBriefEvidence(part));
+  const showVisual = captured && !illustrated;
+  const supporting = illustrated
+    ? null
+    : showVisual && brief.autoCapture?.status !== 'completed'
+      ? 'visual'
+      : comparison;
   const block = supporting === 'extra' ? (diagram ?? measurement) : undefined;
   const paired =
     supporting === 'visual' &&
@@ -84,11 +94,13 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     baseTree !== headTree
       ? presentation.explanation
       : undefined;
-  const heading = description
-    ? (description.explanation ?? description.title)
-    : !brief.guideContext?.sinceRead
-      ? (guide?.summary ?? answer)
-      : undefined;
+  const heading = composition
+    ? composition.title
+    : description
+      ? (description.explanation ?? description.title)
+      : !brief.guideContext?.sinceRead
+        ? (guide?.summary ?? answer)
+        : undefined;
   const run = presentation?.run;
   const judgment =
     run?.matches && !presentation?.provisional && run.runId === brief.autoCapture?.runId
@@ -109,9 +121,10 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
     (brief.overallProvenance.kind !== 'stale' ||
       brief.overallProvenance.sourceKind === 'verification_report') &&
     baseTree !== headTree &&
-    (!!heading || context?.totalFiles === 1);
+    (composed || !!heading || context?.totalFiles === 1);
   return {
     screens,
+    showVisual,
     supporting,
     primary,
     block,
@@ -289,6 +302,7 @@ export function BriefComparison({
   presentation,
   files,
   visual,
+  composed,
   captureNotice,
   uncaptured,
   guide,
@@ -300,6 +314,7 @@ export function BriefComparison({
   presentation?: BriefPresentation | undefined;
   files?: readonly FileChangeView[] | null | undefined;
   visual?: ReactNode;
+  composed?: ReactNode;
   captureNotice?: ReactNode;
   uncaptured?: ReactNode;
   guide?: ReactNode;
@@ -314,7 +329,14 @@ export function BriefComparison({
   const combined = presentation?.combined && !presentation.provisional && !incomplete;
   const examples = presentation?.excerpts ?? [];
   const first = examples[0];
-  const extra = supporting === 'text' ? examples.slice(1) : fileLink ? [] : examples;
+  const extra =
+    supporting === 'text'
+      ? examples.slice(1)
+      : fileLink || primary === 'composition'
+        ? []
+        : examples;
+  const told = new Set(presentation?.chapters?.map(({ runId }) => runId));
+  const otherEdits = presentation?.recentEdits?.filter(({ runId }) => !told.has(runId));
   const count = files?.length ?? brief.guideContext?.totalFiles;
   const shown = all ? examples.length : 1;
   const sampled = supporting === 'text' && count && count > shown;
@@ -337,7 +359,12 @@ export function BriefComparison({
       </>
     );
   }
-  const kind = heading || block?.kind === 'diagram_diff' ? 'agent' : !primary ? 'git' : null;
+  const kind =
+    heading || primary === 'composition' || block?.kind === 'diagram_diff'
+      ? 'agent'
+      : !primary
+        ? 'git'
+        : null;
   const Icon = kind === 'agent' ? Bot : FileDiff;
   return (
     <section
@@ -376,13 +403,13 @@ export function BriefComparison({
                 {t('combined')}
               </span>
             ) : null}
-            {combined && !previous && presentation?.recentEdits?.length ? (
+            {combined && !previous && otherEdits?.length ? (
               <details data-testid="brief-runs" className="min-w-0 open:basis-full">
                 <summary className="cursor-pointer py-1 text-foreground">
                   {t('recentEdits')}
                 </summary>
                 <div className="flex flex-wrap gap-1">
-                  {presentation.recentEdits.map(({ runId, number }) => (
+                  {otherEdits.map(({ runId, number }) => (
                     <Button
                       key={runId}
                       data-brief-run={runId}
@@ -426,12 +453,12 @@ export function BriefComparison({
             ) : null}
           </div>
           {heading ? (
-            <p
+            <h2
               className="m-0 text-subtitle wrap-anywhere @min-[30rem]/comparison:text-title"
               style={semibold}
             >
               {heading}
-            </p>
+            </h2>
           ) : !primary && file ? (
             <p className="m-0 text-body wrap-anywhere" style={semibold}>
               {t(file.status)} · <bdi>{file.path}</bdi>
@@ -462,7 +489,8 @@ export function BriefComparison({
           ) : null}
         </div>
       ) : null}
-      {primary === 'visual' ? (
+      {primary === 'composition' ? composed : null}
+      {focus.showVisual ? (
         <>
           {visual}
           {captureNotice}
@@ -490,7 +518,7 @@ export function BriefComparison({
       ) : hasChanges && !heading && !primary ? (
         <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
       ) : null}
-      {primary === 'visual' ? null : captureNotice}
+      {focus.showVisual ? null : captureNotice}
       {extra.length || sampled ? (
         <div className="flex flex-col items-start gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">

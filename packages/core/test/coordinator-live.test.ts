@@ -198,8 +198,54 @@ describe('tool authorization and execution', () => {
         ok: false,
         error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('show_screens') },
       });
+    const brief = {
+      title: 'Filters show their counts',
+      sections: [
+        {
+          grid: ['panel rule', 'panel .'],
+          blocks: [
+            { id: 'panel', kind: 'screen', screen: 1, fallback: 'words' },
+            { id: 'rule', kind: 'values', rows: [{ label: 'Shown', before: '3', after: '7' }] },
+            { id: 'words', kind: 'text', text: 'Each filter shows a count.' },
+          ],
+        },
+      ],
+    };
+    const words = { ...brief, sections: [{ blocks: [{ id: 'a', kind: 'text', text: 'Why' }] }] };
+    for (const args of [
+      { screens: [screen], brief },
+      { noVisibleChange, brief: words },
+      { brief: words },
+    ]) {
+      const accepted = await decline(args);
+      expect(accepted).toMatchObject({ ok: true, result: { accepted: true } });
+      expect(accepted).not.toHaveProperty('result.briefNotUsed');
+    }
+    expect(await decline({ screens: [screen], brief: { title: '가'.repeat(5500) } })).toMatchObject(
+      {
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('15000') },
+      },
+    );
+    const [section] = brief.sections;
+    for (const invalid of [
+      { ...brief, sections: [{ ...section, grid: ['panel rule', 'rule panel'] }] },
+      { ...brief, sections: [{ ...section, grid: ['panel missing'] }] },
+      { ...brief, sections: [{ blocks: [{ id: 'panel', kind: 'screen', screen: 2 }] }] },
+      { ...brief, html: '<b>Bold</b>' },
+    ]) {
+      expect(await decline({ screens: [screen], brief: invalid })).toMatchObject({
+        ok: true,
+        result: { accepted: true, briefNotUsed: expect.any(String) },
+      });
+      expect(await decline({ brief: invalid })).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID' },
+      });
+    }
     agent.finish('failed');
     await waitForProjection(transport, runId, settled);
+    expect(JSON.stringify(events)).not.toContain(brief.title);
     expect(JSON.stringify(events)).not.toContain(screen.reason);
     expect(JSON.stringify(events)).not.toContain(noVisibleChange);
     expect(JSON.stringify(events)).not.toContain(launch.command);

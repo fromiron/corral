@@ -2880,7 +2880,80 @@ export interface BriefExcerpt {
   partial: boolean;
 }
 
+type ScreenState = NonNullable<
+  import('@corral/contracts').ProofBriefAutoCapture['missedScreens']
+>[number];
+
+export type BriefScreenGap = Pick<ScreenState, 'reason' | 'viewports' | 'previousOnly'> & {
+  state: 'pending' | 'approval' | 'missed' | 'identical' | 'not_captured';
+  reached?: { captureId: string; width: number; height: number };
+};
+
+export type BriefValueRow = {
+  label: string;
+  before?: string;
+  after?: string;
+  source?: BriefLine & { path: string; side: 'base' | 'head' };
+};
+
+export type BriefPart = Pick<
+  import('@corral/contracts').BriefPlanBlock,
+  'id' | 'caption' | 'emphasis'
+> &
+  (
+    | {
+        kind: 'screen';
+        view: 'change' | 'compare' | 'before' | 'after';
+        screen: Pick<ScreenState, 'route' | 'actions' | 'ready' | 'focus'>;
+        pairs: import('@corral/contracts').VisualCapturePair[];
+        gap?: BriefScreenGap;
+        fallback?: BriefPart;
+      }
+    | { kind: 'values'; rows: BriefValueRow[] }
+    | { kind: 'code'; path: string; excerpt: BriefExcerpt | null }
+    | { kind: 'diagram'; block: import('@corral/contracts').DiagramDiffBlock }
+    | { kind: 'text'; text: string }
+  );
+
+export function hasBriefEvidence(part: BriefPart): boolean {
+  switch (part.kind) {
+    case 'screen':
+      return part.fallback ? hasBriefEvidence(part.fallback) : part.pairs.length > 0;
+    case 'values':
+      return part.rows.some(({ source }) => !!source);
+    case 'code':
+      return !!part.excerpt;
+    case 'diagram':
+      return part.block.fileBindings.length > 0;
+    case 'text':
+      return false;
+  }
+}
+
+export interface BriefComposition {
+  title: string;
+  summary?: string;
+  sections: {
+    title?: string;
+    text?: string;
+    columns: number;
+    cells: { column: [number, number]; row: [number, number]; part: BriefPart }[];
+  }[];
+}
+
+export interface BriefChapter {
+  runId: string;
+  number: number;
+  title: string;
+  files: { total: number; later: number; gone: number };
+  part?: BriefPart;
+  sources?: BriefPresentation['sources'];
+}
+
 export interface BriefPresentation {
+  composition?: BriefComposition;
+  chapters?: BriefChapter[];
+  uncovered?: { paths: string[]; count: number };
   excerpts: BriefExcerpt[];
   explanation?: string;
   sources: (BriefLine & { path: string; side: 'base' | 'head' })[];

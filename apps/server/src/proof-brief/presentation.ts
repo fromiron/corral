@@ -97,6 +97,7 @@ export async function comparedRun(
 }
 
 const lineBudget = 3;
+const chosenLineBudget = 8;
 const textBudget = 240;
 const staticImport = /^\s*(?:import[\s{'*"]|\}\s*from\s*['"])/;
 
@@ -122,15 +123,23 @@ function incidental({ path, before, after }: BriefExcerpt) {
   return [...before, ...after].every(({ text }) => !text.trim() || comment.test(text));
 }
 
-function excerpt(path: string, diff: Diff): BriefExcerpt | null {
+export function excerpt(
+  path: string,
+  diff: Diff,
+  at?: { line: number; side: 'base' | 'head' },
+): BriefExcerpt | null {
   const script = /\.[cm]?[jt]sx?$/i.test(path);
   let best: BriefExcerpt | null = null;
   let bestRank = Infinity;
   for (const range of diff.ranges) {
     const { added, removed } = range;
+    if (at) {
+      const start = range[at.side];
+      if (at.line < start || at.line >= start + (at.side === 'base' ? removed : added)) continue;
+    }
     const change = added === 1 && removed === 1 ? 0 : added && removed ? 1 : 2;
     if (change >= bestRank) continue;
-    const sample = rangeExcerpt(path, diff, range, script);
+    const sample = rangeExcerpt(path, diff, range, script, at);
     if (!sample) continue;
     const startsWithImport =
       script &&
@@ -150,7 +159,10 @@ function rangeExcerpt(
   diff: Diff,
   range: Diff['ranges'][number],
   script: boolean,
+  at?: { line: number; side: 'base' | 'head' },
 ): BriefExcerpt | null {
+  const budget = at ? chosenLineBudget : lineBudget;
+  const offset = at ? at.line - range[at.side] : 0;
   let partial = diff.ranges.length > 1;
   const lead = (index: number) => {
     const old = diff.base.get(range.base + index) ?? '';
@@ -164,11 +176,12 @@ function rangeExcerpt(
   const lines = (map: Map<number, string>, start: number, count: number) => {
     const result: BriefLine[] = [];
     const end = start + count;
-    const first =
-      script && count > lineBudget && staticImport.test(map.get(start) ?? '')
+    const first = at
+      ? start + Math.max(0, Math.min(offset, count - budget))
+      : script && count > lineBudget && staticImport.test(map.get(start) ?? '')
         ? declarationLine(map, start, end)
         : start;
-    for (let line = first; line < Math.min(first + lineBudget, end); line++) {
+    for (let line = first; line < Math.min(first + budget, end); line++) {
       const source = map.get(line);
       if (source === undefined) return [];
       const text = source.replace(/\r$/, '');
@@ -184,7 +197,7 @@ function rangeExcerpt(
             : text,
       });
     }
-    if (count > lineBudget) partial = true;
+    if (count > budget) partial = true;
     return result;
   };
   const before = lines(diff.base, range.base, range.removed);
@@ -195,7 +208,7 @@ function rangeExcerpt(
   return { path, before, after, partial };
 }
 
-function priority(file: FileChangeView) {
+export function priority(file: FileChangeView) {
   const path = file.path;
   const configuration =
     /(?:^|\/)(?:\.github|\.circleci)\/|(?:^|\/)(?:Dockerfile|Makefile|Jenkinsfile)$|(?:^|\.)config\.[^/]+$|\.(?:ya?ml|toml|ini|jsonc?)$/i.test(

@@ -12,9 +12,10 @@ import { matchesRoute } from './route-discovery.ts';
 import type { MissedScreen } from './screen-search.ts';
 import { checkedFrames, type Frame } from './visual-snapshots.ts';
 
-const screenKey = ({ route, actions, ready }: ScreenProposal) =>
+type State = { [K in 'route' | 'actions' | 'ready']?: ScreenProposal[K] | undefined };
+const screenKey = ({ route, actions, ready }: State) =>
   canonicalJson({ route, actions: actions ?? [], ready: ready ?? null });
-export const sameState = (a: ScreenProposal, b: ScreenProposal) => screenKey(a) === screenKey(b);
+export const sameState = (a: State, b: State) => screenKey(a) === screenKey(b);
 export function sameProposals(a: ScreenProposal[] | undefined, b: ScreenProposal[]) {
   return a?.length === b.length && a.every((screen, i) => screenKey(screen) === screenKey(b[i]!));
 }

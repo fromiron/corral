@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ApiError, type FileChangeView } from '@corral/client';
+import { ApiError, type BriefPart, type FileChangeView } from '@corral/client';
 import type {
   AutoCaptureOffer,
   ExternalTurnView,
@@ -9,7 +9,7 @@ import type {
 import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
-import { assert, beforeEach, expect, it, vi } from 'vitest';
+import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CHECK_TURN_MS } from '../../../workbench/backgroundChecks.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
 import { useRunResultBundle } from '../../../workbench/runResultData.ts';
@@ -1313,7 +1313,7 @@ it('describes the working copy and only confirms a matching unreverted receipt',
   });
   const { container, rerender } = await render(<ProofBriefPanel session={session} />);
   const changeLine = () => textOf(container.querySelector('[data-testid="brief-change-summary"]'));
-  expect(changeLine()).toContain('Working copy differs from the original');
+  expect(changeLine()).toContain('Worktree differs from the original');
   files[0]!.outcome = 'skip';
   await rerender(<ProofBriefPanel session={session} copyChanged="applied" />);
   expect(changeLine()).toContain('Applied to original');
@@ -3787,4 +3787,275 @@ it('shows npm runtime guidance when compare-this-time-only fails with missing_np
   expect(captureProofBriefOnce).toHaveBeenCalledTimes(1);
   expect(textOf(container)).toContain('npm executable on this computer');
   expect(textOf(container)).not.toContain('Could not start capture');
+});
+
+describe('a brief the agent composed', () => {
+  const { route, actions, ready, focus } = orderScreen;
+  const screen = { route, actions, ready, focus };
+  const ran = { runId: 'run_1', status: 'succeeded', matches: true } as const;
+  const base = { sources: [], excerpts: [], provisional: false, run: ran };
+  type Screen = Extract<BriefPart, { kind: 'screen' }>;
+  const draw = (slot: Partial<Screen>, brief: Partial<ProofBriefView>) => (
+    <ProofBrief
+      brief={withScreens(brief)}
+      presentation={{
+        ...base,
+        composition: {
+          title: 'Orders can be filtered by status',
+          sections: [
+            {
+              columns: 2,
+              cells: [
+                {
+                  column: [1, 1],
+                  row: [0, 0],
+                  part: {
+                    id: 'rule',
+                    kind: 'values',
+                    rows: [
+                      {
+                        label: 'Largest page',
+                        before: '14',
+                        after: '30',
+                        source: { path: 'src/page.ts', line: 4, side: 'head', text: 'max = 30' },
+                      },
+                      { label: 'Retries', before: '3', after: '7' },
+                    ],
+                  },
+                },
+                {
+                  column: [0, 0],
+                  row: [0, 0],
+                  part: { id: 'panel', kind: 'screen', view: 'after', screen, pairs: [], ...slot },
+                },
+              ],
+            },
+          ],
+        },
+        uncovered: { paths: ['src/other.ts'], count: 3 },
+      }}
+      imageUrl={imageUrl}
+    />
+  );
+  const placed = (container: HTMLElement) =>
+    container.querySelector('[data-composition-item="panel"]');
+
+  it('shows the ordinary comparison alongside a plan without confirmed evidence', async () => {
+    const explain = (part: BriefPart, brief: Partial<ProofBriefView> = {}) => (
+      <ProofBrief
+        brief={withScreens(brief)}
+        presentation={{
+          ...base,
+          excerpts: [valueChange],
+          composition: {
+            title: 'Wait longer',
+            sections: [{ columns: 1, cells: [{ column: [0, 0], row: [0, 0], part }] }],
+          },
+        }}
+        imageUrl={imageUrl}
+      />
+    );
+    const words = { id: 'note', kind: 'text', text: 'Allow time for large orders.' } as const;
+    const { container, rerender } = await render(explain(words));
+    const comparison = () => container.querySelector('[data-testid="brief-comparison"]');
+    expect(textOf(comparison())).toContain(words.text);
+    expect.soft(textOf(comparison())).toContain('const timeout = 1500;');
+    const missed = {
+      id: 'panel',
+      kind: 'screen',
+      screen,
+      view: 'change',
+      pairs: [],
+      gap: { state: 'missed', reason: 'missing' },
+    } satisfies Screen;
+    await rerender(explain({ ...missed, fallback: words }));
+    expect(textOf(placed(container))).toContain('could not find the requested element');
+    expect.soft(textOf(comparison())).toContain('const timeout = 1500;');
+    await rerender(
+      explain({
+        ...missed,
+        fallback: {
+          id: 'change',
+          kind: 'code',
+          path: valueChange.path,
+          excerpt: valueChange,
+        },
+      }),
+    );
+    expect(textOf(comparison()).split('const timeout = 1500;')).toHaveLength(2);
+    await rerender(
+      explain(words, { visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }) }),
+    );
+    expect(comparison()?.querySelector('[data-testid="brief-visual"]')).toBeTruthy();
+    expect(container.querySelectorAll('[data-testid="brief-visual"]')).toHaveLength(1);
+  });
+
+  it('fills a waiting place with its own capture and never with another screen', async () => {
+    const running = { ...auto, runId: 'run_1', status: 'capturing' } as const;
+    const other = pair({ route: '/home' });
+    const captures = { visualCompare: visualBlock({ pairs: [other], provenance: observed() }) };
+    const { container, rerender } = await render(
+      draw({ gap: { state: 'pending' } }, { autoCapture: running, ...captures }),
+    );
+    expect(textOf(placed(container))).toContain('Capturing screens');
+    expect(placed(container)?.querySelector('img')).toBeNull();
+    // The full comparison stays available, folded away from the explanation.
+    expect(container.querySelector('[data-testid="brief-visual"]')?.closest('details')?.open).toBe(
+      false,
+    );
+    const missed: ProofBriefAutoCapture = {
+      ...running,
+      status: 'completed',
+      missedScreens: [{ ...screen, files: [] }],
+    };
+    await rerender(
+      draw({ gap: { state: 'missed', reason: 'missing' } }, { autoCapture: missed, ...captures }),
+    );
+    expect(textOf(placed(container))).toContain('could not find the requested element');
+    expect(placed(container)?.querySelector('img')).toBeNull();
+    expect(textOf(container).split('could not find the requested element')).toHaveLength(2);
+
+    const own = pair({ screen: orderScreen, head: { ...pair().head, captureId: 'capture_own' } });
+    await rerender(
+      draw({ pairs: [own] }, { autoCapture: { ...running, status: 'completed' }, ...captures }),
+    );
+    const images = [...(placed(container)?.querySelectorAll('img') ?? [])];
+    expect(images.map((image) => image.getAttribute('src'))).toEqual([imageUrl('capture_own')]);
+    await click(placed(container)?.querySelector('button'));
+    expect(document.querySelector('[role="dialog"] [role="tab"]')).not.toBeNull();
+  });
+
+  it('shows the fallback for a missed screen and separates confirmed values from claims', async () => {
+    const { container } = await render(
+      draw(
+        {
+          gap: {
+            state: 'missed',
+            reason: 'missing',
+            reached: { captureId: 'capture_stopped', width: 390, height: 844 },
+          },
+          fallback: { id: 'words', kind: 'text', text: 'Pending orders come first.' },
+        },
+        {},
+      ),
+    );
+    expect(textOf(placed(container))).toContain('Pending orders come first.');
+    expect(textOf(placed(container))).toContain('could not find the requested element');
+    expect(textOf(placed(container))).toContain('/orders');
+    expect(textOf(placed(container))).toContain('Filters');
+    expect(
+      placed(container)?.querySelector('img[alt="Last state reached"]')?.getAttribute('src'),
+    ).toBe(imageUrl('capture_stopped'));
+    // Reading order follows the grid, not the order in the report.
+    expect(
+      [...container.querySelectorAll('[data-composition-item]')].map((item) =>
+        item.getAttribute('data-composition-item'),
+      ),
+    ).toEqual(['panel', 'rule']);
+    const rows = [...container.querySelectorAll('[data-verified]')].map(textOf);
+    expect(rows[0]).toContain('src/page.ts:4');
+    expect(rows[0]).not.toContain('Not confirmed');
+    expect(rows[1]).toContain('Not confirmed in the code changes');
+    const rest = container.querySelector('[data-testid="brief-uncovered"]');
+    expect(textOf(rest)).toContain('3 changed files not covered above');
+    expect(textOf(rest)).toContain('src/other.ts');
+  });
+
+  it('opens a chapter source and its file in the recorded run even if the session has a different baseline', async () => {
+    const anchor = { path: 'src/parser.ts', side: 'base', line: 12 } as const;
+    const { container } = await render(
+      <ProofBrief
+        brief={withScreens({})}
+        presentation={{
+          ...base,
+          combined: true,
+          sources: [{ ...anchor, text: 'parseOriginal()' }],
+          chapters: [
+            {
+              runId: 'run_2',
+              number: 2,
+              title: 'Queue parsing',
+              files: { total: 1, later: 0, gone: 0 },
+              part: {
+                id: 'parser',
+                kind: 'diagram',
+                block: {
+                  ...diagram,
+                  view: 'flow',
+                  fileBindings: [{ nodeId: 'parser', ...anchor }],
+                },
+              },
+              sources: [{ ...anchor, text: 'parseIntermediate()' }],
+            },
+          ],
+        }}
+        fileLink={() => <a href="/session-file">Code</a>}
+        imageUrl={imageUrl}
+      />,
+    );
+    const trigger = () =>
+      [...container.querySelectorAll('[data-brief-chapter] button')].find((button) =>
+        textOf(button).includes('src/parser.ts:12'),
+      );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(trigger()).toBeDefined();
+      },
+      { timeout: 10000 },
+    );
+    await click(trigger());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(textOf(dialog)).toContain('parseIntermediate()');
+    expect(textOf(dialog)).not.toContain('parseOriginal()');
+    const link = new URL(
+      dialog?.querySelector('a')?.getAttribute('href') ?? '',
+      'http://corral.test',
+    );
+    expect(Object.fromEntries(link.searchParams)).toMatchObject({
+      scope: 'run',
+      runId: 'run_2',
+      file: 'src/parser.ts',
+    });
+  });
+
+  it('tells a combined comparison run by run and says which files changed since', async () => {
+    const { container } = await render(
+      <ProofBrief
+        brief={withScreens({})}
+        presentation={{
+          ...base,
+          combined: true,
+          recentEdits: [3, 2, 1].map((number) => ({ runId: `run_${number}`, number })),
+          chapters: [
+            {
+              runId: 'run_3',
+              number: 3,
+              title: 'Refunds show their reason',
+              files: { total: 1, later: 0, gone: 0 },
+              part: { id: 'why', kind: 'text', text: 'The reason sits under the total.' },
+            },
+            {
+              runId: 'run_1',
+              number: 1,
+              title: 'Orders have a filter',
+              files: { total: 4, later: 2, gone: 1 },
+            },
+          ],
+        }}
+        imageUrl={imageUrl}
+      />,
+    );
+    const [recent, early] = [...container.querySelectorAll('[data-brief-chapter]')].map(textOf);
+    expect(recent).toContain('The reason sits under the total.');
+    expect(recent).not.toContain('edited again');
+    expect(early).toContain('2 of 4 files edited again later.');
+    expect(early).toContain('1 of 4 files back to the original.');
+    // Runs without a composed brief stay reachable, each run once.
+    expect(
+      [...container.querySelectorAll('[data-brief-run]')].map((link) =>
+        link.getAttribute('data-brief-run'),
+      ),
+    ).toEqual(['run_2', 'run_3', 'run_1']);
+  });
 });

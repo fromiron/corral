@@ -14,6 +14,7 @@ export {
 export * from './artifact-retention.ts';
 export type { AssistantVoice } from './assistant.ts';
 export * from './attachments.ts';
+export { type BriefCell, briefGrid } from './brief-plan.ts';
 export * from './builtin-skills.ts';
 export { canonicalJson } from './canonical-json.ts';
 export * from './command-recovery.ts';

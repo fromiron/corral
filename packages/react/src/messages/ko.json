@@ -5683,7 +5683,12 @@
     "flow": "처리 흐름",
     "architecture": "구조 변경",
     "code": "코드 보기",
-    "ago": "앞선 자료를 표시하고 있습니다."
+    "ago": "앞선 자료를 표시하고 있습니다.",
+    "screenNeedsApproval": "자동 캡처를 허용하면 이 자리에 화면이 나타납니다.",
+    "valueUnverified": "코드 변경에서 확인하지 못했습니다",
+    "uncovered": "위에서 다루지 않은 변경 파일 {count, number}개",
+    "changedLater": "파일 {total, number}개 중 {later, number}개를 나중에 다시 수정했습니다.",
+    "changeGone": "파일 {total, number}개 중 {gone, number}개는 처음 상태로 돌아갔습니다."
   },
   "ProofBrief": {
     "gitEvidence": "Git 커밋",
@@ -8854,7 +8859,7 @@
     "changedWorktree": "{count, plural, =0 {워크트리 변경 없음} other {워크트리 파일 #개 변경}}",
     "changedProject": "{count, plural, =0 {프로젝트 폴더 변경 없음} other {프로젝트 파일 #개 변경}}",
     "recorded": "변경 있음",
-    "applyReady": "작업 사본이 원본과 다름",
+    "applyReady": "워크트리가 원본과 다름",
     "applied": "원본에 반영됨",
     "head": "현재 워크트리 HEAD · {commit}",
     "recordedGuide": "리뷰 가이드가 기록된 커밋 · {commit}",

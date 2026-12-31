@@ -656,7 +656,7 @@ export class AutomaticCapture {
           throw new ToolRefusal('SCHEMA_INVALID', 'Use a local Storybook story URL.');
         const at = this.now();
         const result = this.db
-          .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(json_remove(plan_json,'$.screenFailure','$.failedRoute','$.missedScreens'),'$.manual',?),route_override=coalesce(?,route_override)
+          .prepare(`UPDATE proof_auto_runs SET state='pending_discovery',skip_code=NULL,reason=NULL,failure_stage=NULL,finished_at=NULL,updated_at=?,plan_json=json_set(json_remove(plan_json,'$.screenFailure','$.failedRoute','$.missedScreens','$.correctedScreens'),'$.manual',?),route_override=coalesce(?,route_override)
  WHERE run_id=? AND session_id=? AND state IN ('completed','failed','cleanup_unconfirmed','cancelled','skipped')`)
           .run(at, request.operationId, request.route ?? null, current.runId, sessionId);
         if (!result.changes) conflict();
@@ -1271,6 +1271,14 @@ export class AutomaticCapture {
     };
     let intended = declared ?? [];
     const recordMissed = async (captured: Parameters<typeof missedStates>[3]) => {
+      const corrected = [...replacements].filter(([, to]) =>
+        captured.some(({ screen }) => screen === to),
+      );
+      if (corrected.length)
+        plan.correctedScreens = corrected.map(([from, to]) => ({
+          from: screenState(from),
+          to: screenState(to),
+        }));
       const states = missedStates(
         intended,
         misses,

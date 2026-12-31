@@ -187,6 +187,11 @@ export {
   useQueueCardHeight,
 } from './blocks/queued-stack.tsx';
 export { CommandReceipts, useOpenReceipts } from './CommandReceipts.tsx';
+export {
+  CompositionGrid,
+  type CompositionItem,
+  type CompositionSize,
+} from './CompositionGrid.tsx';
 export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
 export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
@@ -428,4 +433,5 @@ export {
 } from './ui/thinking-steps.tsx';
 export * from './ui/toast.tsx';
 export * from './ui/tooltip.tsx';
+export { ValueChange } from './ValueChange.tsx';
 export { primaryWorkPlan, useRunWorkPlan, WorkPlanPanel } from './WorkPlanPanel.tsx';

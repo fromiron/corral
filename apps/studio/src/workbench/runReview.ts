@@ -9,6 +9,8 @@ import type { ObservedRun } from './RunCommands.tsx';
 import { observeReading } from './reading.ts';
 import { shownCriteria } from './runResult.ts';
 
+type ReviewSource = { path: string; line: number; side: 'base' | 'head' };
+
 export type ReviewOpening =
   | {
       sessionId: string;
@@ -24,12 +26,19 @@ export type ReviewOpening =
         pinnedPr?: true;
         criterion?: CriterionTarget;
         evidence?: boolean;
+        lineTarget?: ReviewSource;
       });
 
 let held: { id: string; opening: ReviewOpening } | null = null;
 
-export function reviewOpeningState(id: string): HistoryState & { corralReviewOpening: string } {
-  return { corralReviewOpening: id };
+export function reviewOpeningState(
+  id: string,
+  source?: ReviewSource,
+): HistoryState & {
+  corralReviewOpening: string;
+  corralReviewSource?: ReviewSource;
+} {
+  return { corralReviewOpening: id, ...(source ? { corralReviewSource: source } : {}) };
 }
 
 export function holdReview(opening: ReviewOpening) {
@@ -80,8 +89,29 @@ export function useReviewHistory(
   }, [api, projectId, sessionId, runId]);
   const read = source?.read ?? empty;
   const restored = useSyncExternalStore(source?.subscribe ?? idle, read, read);
+  const opening = known ?? restored?.value ?? undefined;
+  const anchor =
+    'corralReviewSource' in state &&
+    'corralReviewOpening' in state &&
+    state.corralReviewOpening === recorded
+      ? (state.corralReviewSource as Partial<ReviewSource> | null)
+      : null;
+  const { path, line, side } = anchor ?? {};
+  const linked = useMemo(
+    () =>
+      opening &&
+      path &&
+      path === search.file &&
+      line &&
+      Number.isSafeInteger(line) &&
+      line > 0 &&
+      (side === 'base' || side === 'head')
+        ? { ...opening, lineTarget: { path, line, side } }
+        : opening,
+    [opening, search.file, path, line, side],
+  );
   if (!search.review) return undefined;
-  if (recorded) return known ?? restored?.value ?? undefined;
+  if (recorded) return linked;
   return current && 'evidence' in current && current.evidence ? undefined : current;
 }
 
