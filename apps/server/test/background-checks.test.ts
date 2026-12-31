@@ -1745,6 +1745,31 @@ async function captureEnded(s: AutoFixture, runId: string, state = 'completed') 
   return s.bundle(runId);
 }
 const browserTest = it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE);
+it('reports a clean app shutdown during capture separately from revoking approval', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup(
+    (root) => ({
+      ...previewFiles,
+      'app.cjs': `require('node:fs').writeFileSync(${JSON.stringify(join(root, 'started'))},'1'); setInterval(()=>{},1000)`,
+    }),
+    true,
+    undefined,
+    channel,
+  );
+  const run = await s.finishRun({ 'Page.tsx': 'edited' });
+  await approveCapture(s, run);
+  await vi.waitUntil(() => existsSync(join(s.root, 'started')), LOW_PRIORITY);
+  await s.reopen();
+  const { autoCapture, captures } = await captureEnded(s, run, 'cancelled');
+  expect(autoCapture).toMatchObject({
+    state: 'approved',
+    status: 'skipped',
+    skipCode: 'app_closed',
+    canRetry: true,
+  });
+  expect(captures).toEqual([]);
+});
+
 it('keeps an unguarded registered install manual-only even when invoked by a script', async () => {
   const s = await setup({
     'package.json': JSON.stringify({ scripts: { preview: 'npm ci && node app.cjs' } }),
@@ -2028,7 +2053,13 @@ it('keeps a pending visual offer on the session brief across a later nonvisual r
   });
   release.open();
   await captureEnded(s, visual);
-  expect((await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true })).autoCapture).toMatchObject({
+  const whole = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true });
+  expect(whole.autoCapture).toMatchObject({ runId: visual, status: 'completed' });
+  expect(whole.visualCompare.pairs[0]?.reusedFrom).toMatchObject({
+    runId: visual,
+    changes: { kind: 'changed', path: 'base.txt', count: 1 },
+  });
+  expect((await s.bundle(next)).autoCapture).toMatchObject({
     runId: next,
     skipCode: 'no_visual_changes',
   });
@@ -2908,6 +2939,35 @@ async function declaredRun(s: AutoFixture, edits: Record<string, string>, screen
 }
 
 browserTest(
+  'compares the opened dialog when only the new text is ready and retains that distinction after restart',
+  async () => {
+    const modal = (label: string) =>
+      `<button onclick="document.querySelector('dialog').showModal()">Coupon</button><dialog><h1>${label}</h1></dialog>`;
+    const s = await setup({ 'index.html': modal('Coupon number') });
+    const changed = 'Enter your discount code';
+    const run = await declaredRun(s, { 'index.html': modal(changed) }, [
+      { ...openCoupon, ready: { text: changed } },
+    ]);
+    await approveCapture(s, run);
+    const result = await captureEnded(s, run);
+    expect(result.autoCapture?.screenFailure).toBeUndefined();
+    expect(result.autoCapture?.screenRetried).toBeUndefined();
+    expect(result.captures).toHaveLength(2);
+    for (const pair of result.captures) {
+      expect(pair).toMatchObject({
+        routeSource: 'agent_proposal',
+        readyOnlyAfter: true,
+        stability: 'stable',
+      });
+      expect(pair.previousStateUnavailable).toBeUndefined();
+      expect(pair.pixelDiffRatio).toBeGreaterThan(0);
+    }
+    await s.reopen();
+    expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(result.captures);
+  },
+);
+
+browserTest(
   'opens a declared dialog only after approval and keeps unobserved changed pages despite claimed files',
   async () => {
     enableScreenProposals();
@@ -2974,6 +3034,27 @@ browserTest(
 );
 
 browserTest(
+  'removes the failed trailing-slash proposal after the same page succeeds by its discovered path',
+  async () => {
+    const s = await setup({
+      ...previewFiles,
+      'app.cjs':
+        "require('node:http').createServer((req,res)=>res.setHeader('content-type','text/html').end(require('node:fs').readFileSync('pages/checkout.tsx'))).listen(+process.env.PORT,process.env.HOST)",
+      'pages/checkout.tsx': '<h1>Before</h1>',
+    });
+    const run = await declaredRun(s, { 'pages/checkout.tsx': '<h1>After</h1>' }, [
+      { ...openCoupon, route: '/checkout/', files: ['pages/checkout.tsx'] },
+    ]);
+    await approveCapture(s, run);
+    const result = await captureEnded(s, run);
+    expect(result.captures[0]).toMatchObject({ route: '/checkout', routeSource: 'direct_file' });
+    expect(result.autoCapture?.unselectedDetails ?? []).not.toContainEqual(
+      expect.objectContaining({ name: '/checkout/', reason: 'failed' }),
+    );
+  },
+);
+
+browserTest(
   'does not replay an incorrect proposal on the earlier tree and falls back without a paid call in mock mode',
   async () => {
     enableScreenProposals();
@@ -2986,6 +3067,9 @@ browserTest(
       routeSource: 'direct_file',
     });
     expect(result.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    expect(result.autoCapture?.unselectedDetails ?? []).not.toContainEqual(
+      expect.objectContaining({ name: '/index.html', reason: 'failed' }),
+    );
     expect(
       s.db.prepare('SELECT count(*) FROM proof_auto_attempts WHERE run_id=?').pluck().get(run),
     ).toBe(3);
@@ -3031,6 +3115,67 @@ it('prefers the last observed proposal path for a shared stylesheet edit without
   const next = await captureEnded(s, second);
   expect(next.autoCapture?.route).toBe('/detail.html');
   expect(next.captures.every((pair) => !pair.screen)).toBe(true);
+});
+
+it('keeps the most recent comparison per route and action across runs, independent of ready text', async () => {
+  const { state, channel } = proofDesktop();
+  const s = await setup(
+    { 'index.html': 'home', 'checkout.html': 'checkout' },
+    true,
+    undefined,
+    channel,
+  );
+  const checkout = { ...openCoupon, route: '/checkout.html' };
+  const read = (runId?: string) =>
+    s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
+  state.colors.push(255, 0, 128, 0, 0, 128, 255, 0, 64, 16, 0, 64);
+  const first = await declaredRun(s, { 'checkout.html': 'one' }, [checkout]);
+  await approveCapture(s, first);
+  const old = await captureEnded(s, first);
+  const second = await s.finishRun({ 'index.html': 'two' });
+  await captureEnded(s, second);
+  const both = await read();
+  expect(publicProof(both).visualCompare.pairs.map((p) => p.headTree)).toEqual([
+    both.headTree,
+    both.headTree,
+  ]);
+  expect(both.visualCompare.pairs.map((p) => p.route)).toEqual([
+    '/index.html',
+    '/index.html',
+    '/checkout.html',
+    '/checkout.html',
+  ]);
+  for (const pair of both.visualCompare.pairs.slice(0, 2)) {
+    expect(pair.capturedRunNumber).toBe(2);
+    expect(pair.reusedFrom).toBeUndefined();
+  }
+  for (const pair of both.visualCompare.pairs.slice(2)) {
+    expect(pair.reusedFrom).toEqual({
+      runId: first,
+      runNumber: 1,
+      forTree: both.headTree,
+      changes: { kind: 'changed', path: 'index.html', count: 1 },
+    });
+  }
+  expect((await read(first)).visualCompare.pairs).toEqual(old.captures);
+  const third = await declaredRun(s, { 'checkout.html': 'three' }, [
+    { ...checkout, ready: { text: 'New label' } },
+  ]);
+  await captureEnded(s, third);
+  const latest = (await read()).visualCompare.pairs;
+  expect(latest.map((p) => p.capturedRunNumber)).toEqual([3, 3, 2, 2]);
+  expect(latest[0]?.screen?.ready).toEqual({ text: 'New label' });
+  const fourth = await declaredRun(s, { 'checkout.html': 'four' }, [{ ...checkout, actions: [] }]);
+  await captureEnded(s, fourth);
+  const attempts = state.captures.length;
+  expect((await read()).visualCompare.pairs.map((p) => p.capturedRunNumber)).toEqual([
+    4, 4, 3, 3, 2, 2,
+  ]);
+  expect(state.captures).toHaveLength(attempts);
+  expect((await read(second)).visualCompare.pairs.map((pair) => pair.route)).toEqual([
+    '/index.html',
+    '/index.html',
+  ]);
 });
 
 it('keeps a dynamic page unverified when a proposed literal sibling matches its pattern', async () => {

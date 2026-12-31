@@ -204,7 +204,7 @@ async function check() {
   if (process.argv.includes('screens')) {
     const screen = { route: '/screens', focus: 'Test', reason: 'Changed', files: ['app.html'] };
     const click = (name) => ({ kind: 'click', role: 'button', name });
-    const run = async (screens, sizes = variants.slice(0, 1)) => {
+    const run = async (screens, sizes = variants.slice(0, 1), previous = false) => {
       const reply = await request({
         ...base,
         allowedOrigin: anonymous,
@@ -213,11 +213,31 @@ async function check() {
         stabilize: true,
         variants: sizes,
         screens,
+        previous,
       });
       assert.equal(reply.ok, true, JSON.stringify(reply.error));
       assert.equal(reply.result.cleanupConfirmed, true);
       return reply.result.images;
     };
+    const [prior, ambiguous, duplicateText] = await run(
+      [
+        { ...screen, actions: [click('Menu')], ready: { role: 'button', name: 'Open' } },
+        { ...screen, ready: { role: 'button', name: 'Repeat' } },
+        { ...screen, ready: { text: 'Repeat' } },
+      ],
+      undefined,
+      true,
+    );
+    assert.deepEqual(prior.observation, { readyOnlyAfter: true });
+    assert.equal(prior.stability, 'stable');
+    assert.equal(
+      nativeImage.createFromBuffer(Buffer.from(prior.pngBase64, 'base64')).isEmpty(),
+      false,
+    );
+    assert.deepEqual(ambiguous.observation, { failure: 'ambiguous' });
+    assert.equal(ambiguous.pngBase64, '');
+    assert.deepEqual(duplicateText.observation, { failure: 'ambiguous' });
+    assert.equal(duplicateText.pngBase64, '');
     const failures = await run(
       [
         { ...screen, actions: [click('Repeat')] },
@@ -258,7 +278,7 @@ async function check() {
     assert.equal(moving.observation.failure, 'unstable');
     assert.equal(moving.pngBase64, '');
     assert.deepEqual({ writes, external, badHeaders }, { writes: 0, external: 0, badHeaders: 0 });
-    assert.equal(partitions.size, 10);
+    assert.equal(partitions.size, 13);
     assert.ok(contents.every((wc) => wc.isDestroyed()));
     console.log('Offscreen proof capture passed');
     return;

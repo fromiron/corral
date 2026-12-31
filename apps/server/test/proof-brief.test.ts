@@ -30,6 +30,7 @@ import {
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
+import { observedFrames } from '../src/proof-brief/screen-plan.ts';
 import { proofBriefFact, testingFact } from '../src/pull-requests/block-inputs.ts';
 import { proofSection, recordedRuns, recordedTesting } from '../src/pull-requests/evidence.ts';
 import { systemTimers } from '../src/runtime.ts';
@@ -763,6 +764,7 @@ it('refuses signed-in proposals and never accepts a desktop screenshot without a
     {
       route: '/details',
       actions: [{ kind: 'click', role: 'button', name: 'Open' }],
+      ready: { role: 'dialog', name: 'Details' },
       focus: 'Dialog',
       reason: 'Changed',
       files: [],
@@ -770,6 +772,7 @@ it('refuses signed-in proposals and never accepts a desktop screenshot without a
   ];
   const messages: object[] = [];
   const identity = { kind: 'electron-chromium' as const, version: 'test' };
+  let observation: ScreenObservation | undefined;
   const desktop = createDesktopProofCaptureChannel((message) => {
     messages.push(message);
     desktop.receive({
@@ -780,10 +783,12 @@ it('refuses signed-in proposals and never accepts a desktop screenshot without a
         browserKind: identity.kind,
         browserVersion: identity.version,
         cleanupConfirmed: true,
-        images: [{ stability: 'stable', pngBase64: 'AA==' }],
+        images: [{ stability: 'stable', pngBase64: 'AA==', observation }],
       },
     });
   });
+  const observations: ScreenObservation[] = [];
+  const automatic = { clock, stability: [], screens, observations, previous: false, launched() {} };
   const run = browserCapture(
     { id: 'serve', command: 'static-tree' },
     { desktop, identity },
@@ -792,7 +797,7 @@ it('refuses signed-in proposals and never accepts a desktop screenshot without a
     undefined,
     undefined,
     undefined,
-    { clock, stability: [], screens, launched() {} },
+    automatic,
   );
   const input = {
     staticTree: true,
@@ -813,6 +818,12 @@ it('refuses signed-in proposals and never accepts a desktop screenshot without a
   expect(messages).toEqual([]);
   await expect(run(input)).rejects.toMatchObject({ reason: 'fixture_mismatch' });
   expect(messages).toMatchObject([{ capture: { screens } }]);
+  observation = { readyOnlyAfter: true };
+  await expect(run(input)).rejects.toMatchObject({ reason: 'fixture_mismatch' });
+  automatic.previous = true;
+  await run({ ...input, side: 'base' });
+  expect(messages.at(-1)).toMatchObject({ capture: { screens, previous: true } });
+  expect(observations).toEqual([{ readyOnlyAfter: true }]);
 });
 
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE).each([
@@ -1010,6 +1021,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
 async function captureStaticScreens(
   html: string,
   states: Pick<ScreenProposal, 'actions' | 'ready'>[],
+  previous: boolean,
 ) {
   assert(process.env.CORRAL_BROWSER_EXECUTABLE);
   await using root = await mkdtempDisposable(join(tmpdir(), 'brief-static-screen-'));
@@ -1026,6 +1038,7 @@ async function captureStaticScreens(
     files: ['index.html'],
   };
   const screens = states.map((state) => ({ ...screen, ...state }));
+  const blocked: number[] = [];
   const frames = await browserCapture(
     { id: 'serve', command: 'static-tree' },
     process.env.CORRAL_BROWSER_EXECUTABLE,
@@ -1034,19 +1047,54 @@ async function captureStaticScreens(
     undefined,
     undefined,
     undefined,
-    { clock, launched() {}, stability, observations, screens, previous: true, shortWait: true },
+    { clock, launched() {}, stability, observations, screens, previous, shortWait: true },
   )({
     staticTree: true,
     directory: root.path,
     home: root.path,
     tree,
     port: 0,
-    blockedExternalRequests: [],
-    side: 'base',
+    blockedExternalRequests: blocked,
+    side: previous ? 'base' : 'head',
     scenario: { ...scenario, readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 } },
   });
-  return { observations, frames, stability };
+  return { observations, frames, stability, blocked };
 }
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'compares the settled previous screen when only the new ready text is absent after an action',
+  async () => {
+    const { observations, frames, stability, blocked } = await captureStaticScreens(
+      `<button onclick="openDetails()">Open</button><p>Ready</p><p>Ready</p>
+      <script>
+        function openDetails() {
+          fetch('/write', {method:'POST'}).catch(() => {});
+          setTimeout(() => { document.body.style.background = 'red'; }, 3500);
+        }
+      </script>`,
+      [
+        {
+          actions: [{ kind: 'click', role: 'button', name: 'Open' }],
+          ready: { text: 'New details' },
+        },
+        { ready: { text: 'Ready' } },
+      ],
+      true,
+    );
+    expect(observations).toEqual([
+      { blockedWriteRequests: 1, readyOnlyAfter: true },
+      { failure: 'ambiguous' },
+    ]);
+    const result = observedFrames(scenario, frames, stability, blocked, observations, [0, 1], true);
+    expect(result.failed).toEqual(new Map([[1, 'ambiguous']]));
+    expect(result.frames).toMatchObject([
+      { stability: 'stable', stopped: false, blockedWriteRequests: 1, readyOnlyAfter: true },
+    ]);
+    const [prior] = result.frames;
+    assert(prior);
+    expect([...PNG.sync.read(prior.bytes).data.subarray(0, 3)]).toEqual([255, 0, 0]);
+  },
+);
 
 it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
   'matches visible text inside a longer dialog, excluding hidden text and partial role names',
@@ -1059,6 +1107,7 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         { ready: { text: 'Hidden' } },
         { ready: { role: 'heading', name: 'Bef' } },
       ],
+      false,
     );
     expect(observations).toEqual([{}, { failure: 'ready' }, { failure: 'ready' }]);
   },
@@ -1082,10 +1131,15 @@ it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
         { ready: { role: 'button', name: 'Absent' } },
         { actions: [{ kind: 'click', role: 'button', name: 'Absent' }] },
       ],
+      true,
     );
-    expect(observations.map((item) => item.failure)).toEqual(['unstable', 'ready', 'missing']);
-    expect(frames.map((image) => image.length > 0)).toEqual([false, false, true]);
-    expect(stability).toEqual(['unstable', 'unstable', 'stable']);
+    expect(observations).toEqual([
+      { failure: 'unstable' },
+      { readyOnlyAfter: true },
+      { failure: 'missing' },
+    ]);
+    expect(frames.map((image) => image.length > 0)).toEqual([false, true, true]);
+    expect(stability).toEqual(['unstable', 'stable', 'stable']);
   },
   15_000,
 );

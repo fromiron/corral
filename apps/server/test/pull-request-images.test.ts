@@ -776,6 +776,11 @@ it('keeps the capture but removes proposed screen details from public history an
   const before = publicProof(proof);
   const pair = proof.visualCompare.pairs[0];
   if (!pair) throw new Error('Expected a captured pair');
+  pair.route = '/search';
+  expect(shareableVisuals(proof.visualCompare).pairs[0]).not.toHaveProperty('route');
+  expect(
+    PublicProofBriefView.safeParse({ ...before, visualCompare: proof.visualCompare }).success,
+  ).toBe(false);
   pair.screen = {
     route: '/search',
     actions: [{ kind: 'fill', role: 'searchbox', name: 'Search', value: 'private example' }],

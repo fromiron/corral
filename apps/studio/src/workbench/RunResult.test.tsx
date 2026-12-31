@@ -1793,6 +1793,30 @@ it('includes only verified reused images and identifies the original run', async
   expect(row?.textContent).toContain('BriefCapture.reused{"number":1}');
 });
 
+it('identifies each automatic run image by path, actions, size, theme and ready signal', async () => {
+  const captures = [
+    pair({ capturedRunNumber: 2, route: '/cart' }),
+    pair({
+      capturedRunNumber: 2,
+      screen: orderScreen,
+      readyOnlyAfter: true,
+      theme: 'dark',
+      base: { ...pair().base, captureId: 'before_filters' },
+      head: { ...pair().head, captureId: 'after_filters' },
+    }),
+  ];
+  const { container } = await mount(server(async () => resultBundle({ captures })));
+  await open(container);
+  const [cart, orders] = container.querySelectorAll('[data-testid="run-result-captures"] li');
+  expect(cart?.textContent).toContain('/cart');
+  expect(cart?.querySelector('img')?.alt).toContain('/cart');
+  expect(orders?.textContent).toMatch(/\/orders.*Filters.*Pending/);
+  expect(orders?.textContent).toContain('1280×800');
+  expect(orders?.textContent).toContain('ProofBrief.visual.themes.dark');
+  expect(orders?.textContent).toContain('Only the new version had the ready signal.');
+  expect(cart?.textContent).not.toContain('ready signal');
+});
+
 it('shows the last state reached in the previous version separately from the completed screen', async () => {
   const shot = pair({
     scenarioId: 'screen_abcdef0123456789abcdef01',

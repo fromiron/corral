@@ -948,7 +948,15 @@ it('reuses the latest automatic session comparison across documentation edits on
   const current = await s.read();
   expect(current.headTree).not.toBe(original.headTree);
   expect(current.visualCompare.pairs).toEqual([
-    { ...pair, reusedFrom: { runId: visual, runNumber: 2, forTree: current.headTree } },
+    {
+      ...pair,
+      reusedFrom: {
+        runId: visual,
+        runNumber: 2,
+        forTree: current.headTree,
+        changes: { kind: 'documentation' },
+      },
+    },
   ]);
   expect(current.autoCapture).toMatchObject({ status: 'completed', runId: visual });
   expect(current.autoCapture).not.toHaveProperty('skipCode');
@@ -958,7 +966,15 @@ it('reuses the latest automatic session comparison across documentation edits on
   const working = await s.read();
   expect(working.headTree).not.toBe(current.headTree);
   expect(working.visualCompare.pairs).toEqual([
-    { ...pair, reusedFrom: { runId: visual, runNumber: 2, forTree: working.headTree } },
+    {
+      ...pair,
+      reusedFrom: {
+        runId: visual,
+        runNumber: 2,
+        forTree: working.headTree,
+        changes: { kind: 'documentation' },
+      },
+    },
   ]);
   expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual(
     working.visualCompare.pairs,
@@ -975,7 +991,76 @@ it('reuses the latest automatic session comparison across documentation edits on
   expect(replacement.visualCompare.pairs).toEqual([]);
 });
 
-it('withholds an earlier automatic comparison on non-documentation changes or missing history', async () => {
+it('keeps the original capture number on a cache hit and does not export it on an unrelated run', async () => {
+  const s = await capturedPage();
+  const [first] = (await s.read()).visualCompare.pairs;
+  assert(first);
+  const second = await s.finishRun({ 'Page.tsx': 'second' });
+  await s.waitForCapture(second);
+  const back = await s.finishRun({ 'Page.tsx': 'first' });
+  await s.waitForCapture(back);
+  const [reused] = (await s.read()).visualCompare.pairs;
+  expect(reused?.head.captureId).toBe(first.head.captureId);
+  expect.soft(reused?.capturedRunNumber).toBe(1);
+  expect.soft((await s.read(back)).visualCompare.pairs[0]?.capturedRunNumber).toBe(1);
+  const unchanged = await s.finishRun();
+  await s.waitForCapture(unchanged, 'skipped');
+  const records = s.db
+    .prepare(
+      "SELECT json_array_length(proof_json,'$.visualCompare.pairs') FROM run_public_proofs WHERE run_id=?",
+    )
+    .pluck();
+  await vi.waitUntil(() => records.get(unchanged) !== undefined, RUN_WAIT);
+  expect.soft(records.all(unchanged)).toEqual([0]);
+  expect((await s.read(unchanged)).visualCompare.pairs).toEqual([]);
+  expect((await s.ws.proofBrief(s.sessionId)).visualCompare.pairs).toEqual([reused]);
+  expect(records.all(unchanged).every((amount) => amount === 0)).toBe(true);
+});
+
+it('keeps earlier photos and identifies later changes without asserting their effect on the screen', async () => {
+  const s = await capturedPage();
+  const [original] = (await s.read()).visualCompare.pairs;
+  assert(original);
+  const docs = await s.finishRun({ 'CHANGELOG.md': 'Changes' });
+  await s.waitForCapture(docs, 'skipped');
+  const current = await s.read();
+  expect(current.visualCompare.pairs).toEqual([
+    {
+      ...original,
+      reusedFrom: {
+        runId: s.first,
+        runNumber: 1,
+        forTree: current.headTree,
+        changes: { kind: 'changed', path: 'CHANGELOG.md', count: 1 },
+      },
+    },
+  ]);
+  expect(current.autoCapture?.skipCode).not.toBe('no_visual_changes');
+  expect((await s.read(docs)).visualCompare.pairs).toEqual([]);
+  await s.ws.proofBrief(s.sessionId);
+  const record = s.db
+    .prepare('SELECT proof_json FROM run_public_proofs WHERE run_id=? ORDER BY id DESC LIMIT 1')
+    .pluck()
+    .get(docs);
+  expect(JSON.parse(String(record)).visualCompare).toMatchObject({
+    pairs: [],
+    provenance: { kind: 'unavailable', reason: 'not_run' },
+  });
+  writeFileSync(join(s.copy, 'server.go'), 'package server');
+  writeFileSync(join(s.copy, 'queue.go'), 'package server');
+  expect((await s.read()).visualCompare.pairs[0]?.reusedFrom?.changes).toEqual({
+    kind: 'changed',
+    path: 'CHANGELOG.md',
+    count: 3,
+  });
+  for (const path of ['CHANGELOG.md', 'server.go', 'queue.go']) rmSync(join(s.copy, path));
+  const directory = join(s.copy, ...Array<string>(5).fill('x'.repeat(103)));
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'notes.md'), 'unrepresentable path');
+  expect((await s.read()).visualCompare.pairs[0]?.reusedFrom?.changes).toEqual({ kind: 'unknown' });
+});
+
+it('distinguishes unverified file types from plain documentation and still requires a retained baseline and history', async () => {
   const s = await capturedPage();
   const docs = await s.finishRun({ 'README.md': 'instructions' });
   await s.waitForCapture(docs, 'skipped');
@@ -993,17 +1078,28 @@ it('withholds an earlier automatic comparison on non-documentation changes or mi
     'docs/CMakeLists.txt',
   ]) {
     writeFileSync(join(s.copy, path), '{}');
-    expect(await pairs(), path).toEqual([]);
+    expect((await pairs())[0]?.reusedFrom?.changes, path).toMatchObject({
+      kind: 'changed',
+      count: 2,
+    });
     rmSync(join(s.copy, path));
   }
   const readme = join(s.copy, 'README.md');
   writeFileSync(readme, Buffer.from([0, 1, 2]));
-  expect(await pairs()).toEqual([]);
+  expect((await pairs())[0]?.reusedFrom?.changes).toEqual({
+    kind: 'changed',
+    path: 'README.md',
+    count: 1,
+  });
   writeFileSync(readme, 'initial');
   renameSync(readme, join(s.copy, 'docs/intro.md'));
-  expect(await pairs()).toEqual([]);
+  expect((await pairs())[0]?.reusedFrom?.changes).toMatchObject({ kind: 'changed', count: 2 });
   rmSync(join(s.copy, 'docs/intro.md'));
-  expect(await pairs()).toEqual([]);
+  expect((await pairs())[0]?.reusedFrom?.changes).toEqual({
+    kind: 'changed',
+    path: 'README.md',
+    count: 1,
+  });
   writeFileSync(readme, 'instructions');
   const [pair] = await pairs();
   assert(pair);
