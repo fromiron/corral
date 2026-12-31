@@ -760,6 +760,15 @@ it('recognizes the editable Proof Brief heading outside fences in bounded time',
   expect(hasProofBriefHeading('~~~md\n## Proof Brief\n~~~\n## Proof Brief###')).toBe(false);
 });
 
+it('does not offer an incomplete previous state as an observed pair for PR upload', async () => {
+  const f = await sessionFixture();
+  f.proof.visualCompare.pairs = [
+    { ...f.pair, previousStateUnavailable: true, pixelDiffRatio: undefined },
+  ];
+  const draft = await f.draft();
+  expect(draft.proofImages?.eligiblePairs).toEqual([]);
+});
+
 it('keeps the capture but removes proposed screen details from public history and sharing', async () => {
   const { publicProof, shareableVisuals } = await import('@corral/core');
   const { PublicProofBriefView } = await import('@corral/contracts');

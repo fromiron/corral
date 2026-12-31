@@ -2187,6 +2187,46 @@ it.each([
   expect(captureButton(container, 'Compare this time only')?.disabled).toBe(false);
 });
 
+it.each(['agent_proposal', 'agent_retry'] as const)(
+  'retries the completed %s capture for the same run',
+  async (routeSource) => {
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    const api = services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'completed',
+            candidateId: 'option_orders',
+            routeSource,
+            route: orderScreen.route,
+            canRetry: true,
+          },
+          visualCompare: visualBlock({
+            pairs: [
+              pair({
+                scenarioId: 'screen_abcdef0123456789abcdef01',
+                screen: orderScreen,
+                routeSource,
+              }),
+            ],
+            provenance: observed(),
+          }),
+        }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />);
+    const retry = captureButton(container, 'Retry capture');
+    expect(retry?.disabled).toBe(false);
+    await click(retry);
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^capture_/),
+      runId: 'run_2',
+    });
+    expect(api.captureProofBrief).not.toHaveBeenCalled();
+  },
+);
+
 it('retries a synthetic scenario as an automatic capture for its run', async () => {
   const scenarioId = 'auto_option_checkout';
   const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
@@ -2210,6 +2250,59 @@ it('retries a synthetic scenario as an automatic capture for its run', async () 
   });
   expect(api.captureProofBrief).not.toHaveBeenCalled();
 });
+
+it.each(['home_fallback', 'saved_route'] as const)(
+  'allows route correction after an unchanged %s alongside an identical proposal',
+  async (routeSource) => {
+    const home = routeSource === 'home_fallback';
+    const retryProofAutoCapture = vi.fn(async () => ({ ...auto, status: 'queued' }));
+    services({
+      retryProofAutoCapture,
+      proofBrief: async () =>
+        withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'completed',
+            candidateId: 'option_orders',
+            routeSource,
+            route: home ? '/' : '/cart',
+            canRetry: true,
+            needsRoutePrompt: home,
+            screenFailure: 'identical',
+          },
+          visualCompare: visualBlock({
+            pairs: [
+              pair({ scenarioId: 'auto_option_orders', routeSource, pixelDiffRatio: 0 }),
+              pair({
+                scenarioId: 'screen_abcdef0123456789abcdef01',
+                screen: orderScreen,
+                routeSource: 'agent_proposal',
+                relatedScreen: true,
+                pixelDiffRatio: 0,
+              }),
+            ],
+            provenance: observed(),
+          }),
+        }),
+    });
+    const { container } = await render(<ProofBriefPanel session={session} />);
+    if (!home) await click(captureButton(container, 'Specify route'));
+    const field = container.querySelector<HTMLInputElement>('input[name="route"]');
+    if (!field?.form) throw new Error('Missing the route correction form');
+    expect(textOf(container)).toContain(
+      home
+        ? 'No difference was visible on the home screen.'
+        : 'No difference was visible on /cart.',
+    );
+    await enterRoute(field, '/orders/7');
+    await click(captureButton(field.form, home ? 'Capture screen' : 'Retry capture'));
+    expect(retryProofAutoCapture).toHaveBeenCalledExactlyOnceWith('session', {
+      operationId: expect.stringMatching(/^capture_/),
+      runId: 'run_2',
+      route: '/orders/7',
+    });
+  },
+);
 
 it.each([
   ['en', 'Could not confirm a difference', 'Specify route'],

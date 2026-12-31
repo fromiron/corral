@@ -2993,6 +2993,75 @@ browserTest(
   },
 );
 
+browserTest(
+  'keeps the desktop state when a proposed button is missing only on mobile',
+  async () => {
+    enableScreenProposals();
+    const page = (label: string) =>
+      `<style>@media(max-width:600px){button{display:none}}</style><h1>${label}</h1><button onclick="this.textContent='Discount'">Coupon</button>`;
+    const s = await setup({ 'index.html': page('Before') });
+    const run = await declaredRun(s, { 'index.html': page('After') }, [openCoupon]);
+    await approveCapture(s, run);
+    const result = await captureEnded(s, run);
+    const states = result.captures.filter((p) => p.screen);
+    expect(states.map((p) => p.viewport.label)).toEqual(['Desktop']);
+    expect(states[0]?.pixelDiffRatio).toBeGreaterThan(0);
+    expect(result.captures.some((p) => !p.screen && p.viewport.label === 'Mobile')).toBe(true);
+    expect(result.autoCapture?.screenFailure).toBe('missing');
+  },
+);
+
+it('prefers the last observed proposal path for a shared stylesheet edit without replaying past actions', async () => {
+  enableScreenProposals();
+  const { state, channel } = proofDesktop();
+  const page = '<link rel="stylesheet" href="style.css">';
+  const s = await setup(
+    { 'index.html': page, 'detail.html': page, 'style.css': 'body{}' },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(0, 255, 0, 255, 0);
+  const run = await declaredRun(s, { 'detail.html': page + 'detail' }, [
+    { ...openCoupon, route: '/detail.html' },
+  ]);
+  await approveCapture(s, run);
+  await captureEnded(s, run);
+  const second = await s.finishRun({ 'style.css': 'body{color:green}' });
+  const next = await captureEnded(s, second);
+  expect(next.autoCapture?.route).toBe('/detail.html');
+  expect(next.captures.every((pair) => !pair.screen)).toBe(true);
+});
+
+it('keeps a dynamic page unverified when a proposed literal sibling matches its pattern', async () => {
+  enableScreenProposals();
+  const { state, channel } = proofDesktop();
+  const literal = 'app/orders/new/page.tsx',
+    dynamic = 'app/orders/[id]/page.tsx';
+  const s = await setup(
+    { 'app.cjs': previewFiles['app.cjs'], [literal]: 'before', [dynamic]: 'before' },
+    true,
+    undefined,
+    channel,
+  );
+  s.files.configureProjectTools('default', 0, {
+    checks: [],
+    lspServers: [],
+    previewServices: [{ id: 'web', command: 'node app.cjs' }],
+  });
+  state.colors.push(0, 255);
+  const run = await declaredRun(s, { [literal]: 'after', [dynamic]: 'after' }, [
+    { ...openCoupon, route: '/orders/new', files: [literal, dynamic] },
+  ]);
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(result.autoCapture?.unselectedDetails).toContainEqual({
+    name: dynamic,
+    reason: 'not_captured',
+    claimed: true,
+  });
+});
+
 it('keeps identical proposed states alongside a changed fallback page after the longer check', async () => {
   enableScreenProposals();
   const { state, channel } = proofDesktop();
