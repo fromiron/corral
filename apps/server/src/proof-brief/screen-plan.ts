@@ -38,6 +38,7 @@ export function unselected(
       ? '/index.html'
       : screenPath(route).replace(/\/$/, '') || '/';
   const paths = observed.map(pathFor);
+  const reported = new Set(plan.missedScreens?.map(({ route }) => pathFor(route)));
   const missing = new Set(failed.filter((route) => !paths.includes(pathFor(route))));
   const literalRoutes = new Set(
     plan.inventory?.flatMap(({ route }) => (route ? [pathFor(route)] : [])),
@@ -47,7 +48,7 @@ export function unselected(
   for (const { name, file, route, pattern } of plan.inventory ?? []) {
     if (
       route
-        ? paths.includes(pathFor(route))
+        ? paths.includes(pathFor(route)) || reported.has(pathFor(route))
         : pattern && dynamicPaths.some((path) => matchesRoute([new RegExp(pattern)], path, false))
     )
       continue;

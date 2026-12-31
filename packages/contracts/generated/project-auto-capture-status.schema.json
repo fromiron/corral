@@ -101,6 +101,9 @@
         }
       ]
     },
+    "guidedScreens": {
+      "type": "boolean"
+    },
     "changedReasons": {
       "type": "array",
       "items": {
@@ -320,7 +323,7 @@
                     "maxLength": 2048
                   },
                   "actions": {
-                    "maxItems": 5,
+                    "maxItems": 8,
                     "type": "array",
                     "items": {
                       "anyOf": [
@@ -336,23 +339,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -379,23 +366,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -424,23 +395,7 @@
                             },
                             "role": {
                               "type": "string",
-                              "enum": [
-                                "button",
-                                "link",
-                                "checkbox",
-                                "radio",
-                                "tab",
-                                "textbox",
-                                "searchbox",
-                                "combobox",
-                                "option",
-                                "menuitem",
-                                "switch",
-                                "spinbutton",
-                                "slider",
-                                "dialog",
-                                "heading"
-                              ]
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                             },
                             "name": {
                               "type": "string",
@@ -497,23 +452,7 @@
                         "properties": {
                           "role": {
                             "type": "string",
-                            "enum": [
-                              "button",
-                              "link",
-                              "checkbox",
-                              "radio",
-                              "tab",
-                              "textbox",
-                              "searchbox",
-                              "combobox",
-                              "option",
-                              "menuitem",
-                              "switch",
-                              "spinbutton",
-                              "slider",
-                              "dialog",
-                              "heading"
-                            ]
+                            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
                           },
                           "name": {
                             "type": "string",
@@ -559,6 +498,9 @@
               }
             },
             "mayRetryScreens": {
+              "type": "boolean"
+            },
+            "guidedScreens": {
               "type": "boolean"
             }
           },

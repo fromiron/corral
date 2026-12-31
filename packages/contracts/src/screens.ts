@@ -24,7 +24,7 @@ const text = (max: number) =>
     .max(max)
     .refine((value) => value.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value));
 
-const target = {
+const proposalTarget = {
   role: z.enum([
     'button',
     'link',
@@ -45,46 +45,59 @@ const target = {
   name: text(160),
 };
 
-export const ScreenAction = z.union([
-  z.strictObject({ kind: z.enum(['click', 'hover']), ...target }),
-  z.strictObject({
-    kind: z.enum(['fill', 'select']),
-    ...target,
-    value: z
-      .string()
-      .max(80)
-      .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value)),
-  }),
-  z.strictObject({
-    kind: z.literal('press'),
-    ...target,
-    key: z.enum([
-      'Enter',
-      'Escape',
-      'Tab',
-      'Space',
-      'ArrowUp',
-      'ArrowDown',
-      'ArrowLeft',
-      'ArrowRight',
-      'Home',
-      'End',
-      'PageUp',
-      'PageDown',
-    ]),
-  }),
-]);
+const observedTarget = {
+  role: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
+  name: text(160),
+};
+
+function actions<T extends typeof proposalTarget | typeof observedTarget>(target: T) {
+  return z.union([
+    z.strictObject({ kind: z.enum(['click', 'hover']), ...target }),
+    z.strictObject({
+      kind: z.enum(['fill', 'select']),
+      ...target,
+      value: z
+        .string()
+        .max(80)
+        .refine((value) => !/[\p{Cc}\p{Cs}]/u.test(value)),
+    }),
+    z.strictObject({
+      kind: z.literal('press'),
+      ...target,
+      key: z.enum([
+        'Enter',
+        'Escape',
+        'Tab',
+        'Space',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+        'Home',
+        'End',
+        'PageUp',
+        'PageDown',
+      ]),
+    }),
+  ]);
+}
+export const ScreenAction = actions(observedTarget);
 export type ScreenAction = z.infer<typeof ScreenAction>;
 
 export const ScreenProposal = z.strictObject({
   route: z.string().min(1).max(2048).refine(localRoute),
-  actions: z.array(ScreenAction).max(5).optional(),
-  ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(target)]).optional(),
+  actions: z.array(ScreenAction).max(8).optional(),
+  ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(observedTarget)]).optional(),
   focus: text(120),
   reason: text(160),
   files: z.array(ResourcePath),
 });
 export type ScreenProposal = z.infer<typeof ScreenProposal>;
 
-export const ShowScreensArgs = z.strictObject({ screens: z.array(ScreenProposal).min(1).max(3) });
+export const ReplayScreensArgs = z.strictObject({ screens: z.array(ScreenProposal).min(1).max(3) });
+const proposed = ScreenProposal.extend({
+  actions: z.array(actions(proposalTarget)).max(5).optional(),
+  ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(proposalTarget)]).optional(),
+});
+export const ShowScreensArgs = z.strictObject({ screens: z.array(proposed).min(1).max(3) });
 export type ShowScreensArgs = z.infer<typeof ShowScreensArgs>;

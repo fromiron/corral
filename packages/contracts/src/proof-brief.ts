@@ -189,6 +189,7 @@ export const AutoCaptureOfferSchema = z.strictObject({
   previousRecipe: AutoCaptureRecipeSummarySchema.optional(),
   screens: z.array(ScreenProposal).min(1).max(3).optional(),
   mayRetryScreens: z.boolean().optional(),
+  guidedScreens: z.boolean().optional(),
 });
 export type AutoCaptureOffer = z.infer<typeof AutoCaptureOfferSchema>;
 
@@ -208,6 +209,22 @@ const CaptureFailureStage = z.enum([
   'readiness',
   'cleanup',
   'other',
+]);
+const ScreenFailure = z.enum([
+  'missing',
+  'ambiguous',
+  'unsafe',
+  'action',
+  'ready',
+  'navigation',
+  'identical',
+  'incompatible',
+  'unstable',
+  'limit',
+  'timeout',
+  'stopped',
+  'unavailable',
+  'replay',
 ]);
 export const ProofBriefAutoCaptureSchema = z
   .strictObject({
@@ -245,18 +262,22 @@ export const ProofBriefAutoCaptureSchema = z
     needsRoutePrompt: z.boolean().optional(),
     screenReport: z.enum(['present', 'missing', 'unavailable', 'not_offered']).optional(),
     screenRetried: z.boolean().optional(),
-    screenFailure: z
-      .enum([
-        'missing',
-        'ambiguous',
-        'unsafe',
-        'action',
-        'ready',
-        'navigation',
-        'identical',
-        'incompatible',
-        'unstable',
-      ])
+    guidedScreens: z.boolean().optional(),
+    guidanceNotice: z.boolean().optional(),
+    scopeHash: ContentHash.optional(),
+    screenCalls: z.int().min(0).max(6).optional(),
+    lastScreen: z
+      .strictObject({
+        captureId: Identifier,
+        route: CaptureSettings.shape.route,
+        width: Viewport.shape.width,
+        height: Viewport.shape.height,
+      })
+      .optional(),
+    screenFailure: ScreenFailure.optional(),
+    missedScreens: z
+      .array(ScreenProposal.pick({ route: true, focus: true }).extend({ reason: ScreenFailure }))
+      .max(3)
       .optional(),
     unselectedDetails: z
       .array(
@@ -304,6 +325,7 @@ export const ProjectAutoCaptureStatusSchema = z.strictObject({
   revision: z.int().nonnegative(),
   scopeHash: ContentHash.nullish(),
   approvedRecipe: AutoCaptureRecipeSummarySchema.nullish(),
+  guidedScreens: z.boolean().optional(),
   changedReasons: z.array(AutoCaptureChangeReasonSchema).optional(),
   currentOffer: AutoCaptureOfferSchema.nullish(),
   updatedAt: z.iso.datetime().nullish(),
@@ -318,7 +340,18 @@ const AutoCaptureDecision = z.strictObject({
   candidateId: Identifier,
 });
 export const ProjectAutoCaptureDecisionRequestSchema = z.discriminatedUnion('action', [
-  AutoCaptureDecision.extend({ action: z.literal('approve') }),
+  AutoCaptureDecision.extend({
+    action: z.literal('approve'),
+    guidedScreens: z.boolean().optional(),
+  }),
+  AutoCaptureDecision.pick({
+    operationId: true,
+    expectedRevision: true,
+    expectedHash: true,
+  }).extend({
+    action: z.literal('guidance'),
+    guidedScreens: z.boolean(),
+  }),
   AutoCaptureDecision.partial({ expectedHash: true, sessionId: true, candidateId: true }).extend({
     action: z.enum(['decline', 'off']),
   }),

@@ -1354,7 +1354,7 @@ export class ProofBriefService {
       /^capture_[a-f0-9-]{36}$/.test(id) &&
       this.deps.db
         .prepare<
-          [string, string, string, string],
+          [string, string, string, string, string, string, number],
           { restricted: number; png_sha256: string | null }
         >(
           `SELECT coalesce(json_extract(c.block_json,'$.private'),0) AS restricted,NULL AS png_sha256
@@ -1362,9 +1362,13 @@ export class ProofBriefService {
        JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL WHERE i.id=? AND c.session_id=?
        UNION ALL SELECT 0,i.png_sha256 FROM proof_visual_snapshots i JOIN proof_visual_conditions c ON c.id=i.condition_id
        JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
-       WHERE i.id=? AND c.session_id=?`,
+       WHERE i.id=? AND c.session_id=?
+       UNION ALL SELECT 0,i.png_sha256 FROM proof_screen_stops i
+       JOIN proof_auto_runs r ON r.run_id=i.run_id AND r.session_id=i.session_id
+       JOIN projects p ON p.id=r.project_id AND p.deleted_at IS NULL
+       WHERE i.id=? AND i.session_id=? AND ?=0 AND json_extract(r.plan_json,'$.failedRoute') IS NOT NULL`,
         )
-        .get(id, sessionId, id, sessionId);
+        .get(id, sessionId, id, sessionId, id, sessionId, Number(publish));
     if (!record || (publish && record.restricted))
       throw new WorkspaceError('TARGET_NOT_FOUND', 'No such capture');
     const bytes = await readFile(
