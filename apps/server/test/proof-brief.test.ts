@@ -30,6 +30,7 @@ import {
   type Stability,
   selectProofBrowser,
 } from '../src/proof-brief/browser.ts';
+import { comparePixels } from '../src/proof-brief/changed-regions.ts';
 import { createDesktopProofCaptureChannel } from '../src/proof-brief/desktop-channel.ts';
 import { CaptureFailure, capturePair, captureTree } from '../src/proof-brief/pair-capture.ts';
 import { proofReports } from '../src/proof-brief/reports.ts';
@@ -406,6 +407,22 @@ it('keeps the two component sizes and calculates a difference only on matching p
   expect(JSON.stringify(resized.block)).not.toContain('#pay');
   expect((await capture(30, true)).block.pairs[0]?.pixelDiffRatio).toBeCloseTo(1 / 600, 8);
   expect((await capture(30, false)).block.provenance).toMatchObject({ reason: 'fixture_mismatch' });
+});
+
+it('locates up to three separate changed areas and leaves a spread-out change unmarked', () => {
+  const image = (...points: [number, number][]) => {
+    const png = new PNG({ width: 400, height: 200 });
+    for (const [x, y] of points) png.data[(y * 400 + x) * 4] = 255;
+    return png;
+  };
+  const areas = (...points: [number, number][]) =>
+    comparePixels(image(), image(...points))?.regions;
+  expect(areas()).toBeUndefined();
+  expect(areas([10, 10], [30, 12], [399, 199])).toEqual([
+    { x: 8, y: 8, width: 24, height: 8 },
+    { x: 392, y: 192, width: 8, height: 8 },
+  ]);
+  expect(areas([0, 0], [100, 0], [200, 0], [300, 0])).toBeUndefined();
 });
 
 it('does not certify model chart values or invent diagram locations from a real artifact ID', async () => {

@@ -225,6 +225,23 @@ it('shows the changed behavior before imports and keeps the exact line on each s
   });
 });
 
+it('shows the difference in a long line whose shared start exceeds the excerpt budget', async () => {
+  const line = (price: string) => `notice = "${'가'.repeat(300)} ${price}원 할인"\n`;
+  const { sessionId, workspaces, copy } = await fixture(vi.fn(), line('3,000'), 'order.py');
+  await writeFile(join(copy, 'order.py'), line('5,000'));
+  const result = await workspaces.proofBrief(sessionId, 'ko', {
+    readOnly: true,
+    includeDetails: true,
+  });
+  const excerpt = result.details?.presentation?.excerpts.find(({ path }) => path === 'order.py');
+  expect(excerpt).toMatchObject({
+    before: [{ line: 1, text: expect.stringMatching(/^…가+ 3,000원 할인"$/) }],
+    after: [{ line: 1, text: expect.stringMatching(/^…가+ 5,000원 할인"$/) }],
+    partial: true,
+  });
+  expect(excerpt?.after[0]?.text.length).toBeLessThanOrEqual(242);
+});
+
 it('prefers a behavior change over a comment-only file, whitespace and a one-line comment', async () => {
   const original = '// old delay\nconst enabled = true;\nif (enabled) {\n  delay(500);\n}\n';
   const { sessionId, workspaces, copy } = await fixture(vi.fn(), original, 'timeout.ts');

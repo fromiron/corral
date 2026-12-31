@@ -518,9 +518,6 @@ export function ProofBriefPanel({
           }
           setupAction={reading.setupAction}
         />
-        {!desk && !readOnly ? (
-          <p className="m-0 text-caption text-muted-foreground">{t('decideInChanges')}</p>
-        ) : null}
         {editable ? (
           <div className="mx-auto flex w-full max-w-(--chat-content-max-width) min-w-0 flex-col gap-3 empty:hidden">
             <DecisionPanel

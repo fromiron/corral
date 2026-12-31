@@ -1,5 +1,5 @@
 import type { BriefExcerpt, BriefLine, BriefPresentation, FileChangeView } from '@corral/client';
-import type { ProofBriefView, RunResultBundle } from '@corral/contracts';
+import type { ProofBriefAutoCapture, ProofBriefView, RunResultBundle } from '@corral/contracts';
 import { isSecretName, type StoredRun } from '@corral/core';
 import { git } from '../files/git.ts';
 import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
@@ -150,6 +150,15 @@ function rangeExcerpt(
   script: boolean,
 ): BriefExcerpt | null {
   let partial = diff.ranges.length > 1;
+  const lead = (index: number) => {
+    const old = diff.base.get(range.base + index) ?? '';
+    const next = diff.head.get(range.head + index) ?? '';
+    if (range.removed !== range.added || Math.max(old.length, next.length) <= textBudget) return 0;
+    let same = 0;
+    while (same < old.length && old[same] === next[same]) same++;
+    const start = same - textBudget / 3;
+    return start < textBudget / 3 ? 0 : start - Number(/[\uDC00-\uDFFF]/.test(old[start] ?? ''));
+  };
   const lines = (map: Map<number, string>, start: number, count: number) => {
     const result: BriefLine[] = [];
     const end = start + count;
@@ -161,10 +170,16 @@ function rangeExcerpt(
       const source = map.get(line);
       if (source === undefined) return [];
       const text = source.replace(/\r$/, '');
+      const skipped = lead(line - start);
       if (text.length > textBudget) partial = true;
       result.push({
         line,
-        text: text.length > textBudget ? text.slice(0, textBudget) + '…' : text,
+        text:
+          text.length > textBudget
+            ? (skipped ? '…' : '') +
+              text.slice(skipped, skipped + textBudget) +
+              (text.length > skipped + textBudget ? '…' : '')
+            : text,
       });
     }
     if (count > lineBudget) partial = true;
@@ -194,10 +209,14 @@ function priority(file: FileChangeView) {
 export async function briefExcerpts(
   files: readonly FileChangeView[],
   diff: ReturnType<typeof briefDiff>,
+  capture?: ProofBriefAutoCapture,
 ) {
+  const unseen = capture?.missedScreens ?? capture?.offer?.screens ?? [];
+  const intended = new Set(unseen.flatMap((screen) => screen.files));
+  const other = ({ path }: Pick<BriefExcerpt, 'path'>) => Number(!intended.has(path));
   const selected = files
     .filter((file) => !file.binary && !isSecretName(file.path) && file.status !== 'type_changed')
-    .sort((a, b) => priority(a) - priority(b))
+    .sort((a, b) => other(a) - other(b) || priority(a) - priority(b))
     .slice(0, 4);
   const previews = await Promise.all(
     selected.map(async ({ path }) => {
@@ -207,7 +226,7 @@ export async function briefExcerpts(
   );
   return previews
     .filter((item) => item !== null)
-    .sort((a, b) => Number(incidental(a)) - Number(incidental(b)))
+    .sort((a, b) => Number(incidental(a)) - Number(incidental(b)) || other(a) - other(b))
     .slice(0, 3);
 }
 

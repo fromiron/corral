@@ -76,6 +76,7 @@ export async function findScreens(input: {
           runId,
           route,
           previous,
+          targets: [screen],
           reason: target.reason,
           signal,
           authorize,

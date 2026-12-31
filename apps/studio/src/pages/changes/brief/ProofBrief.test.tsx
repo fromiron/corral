@@ -9,7 +9,7 @@ import type {
 import type { WorkSession } from '@corral/core';
 import { AnswerHostContext, Provenance } from '@corral/react/components';
 import { act } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { assert, beforeEach, expect, it, vi } from 'vitest';
 import { CHECK_TURN_MS } from '../../../workbench/backgroundChecks.ts';
 import { resultBundle } from '../../../workbench/runResult.fixture.ts';
 import { useRunResultBundle } from '../../../workbench/runResultData.ts';
@@ -1966,8 +1966,8 @@ it('distinguishes two failed states on the same route from a captured screen', a
           screenFailure: 'missing',
           screenCalls: 2,
           missedScreens: [
-            { route: '/checkout', focus: 'Coupon dialog', reason: 'missing' },
-            { route: '/checkout', focus: 'Billing details', reason: 'replay' },
+            { route: '/checkout', focus: 'Coupon dialog', reason: 'missing', files: [] },
+            { route: '/checkout', focus: 'Billing details', reason: 'replay', files: [] },
           ],
         },
         visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
@@ -1978,6 +1978,94 @@ it('distinguishes two failed states on the same route from a captured screen', a
   expect(textOf(container)).toMatch(/Coupon dialog.*Billing details.*replay/i);
   expect(container.querySelector('[data-testid="brief-visual"]')).not.toBeNull();
 });
+
+it.each([
+  ['en', 'Not confirmed on screen', 'Captures of other screens', 'could not find the requested'],
+  ['ko', '화면에서 확인하지 못한 변경', '다른 화면을 찍은 사진', '지정한 요소를 찾지 못했습니다'],
+] as const)(
+  'leads with the changed source of an unreached dialog, not a changed photo of the same path (%s)',
+  async (locale, heading, others, cause) => {
+    services({ retryProofAutoCapture: vi.fn() });
+    const coupon = {
+      route: '/checkout',
+      actions: [{ kind: 'click' as const, role: 'button', name: 'Coupon' }],
+      focus: 'Larger coupon',
+      files: ['offer.js'],
+    };
+    const draw = (pairs: ReturnType<typeof pair>[]) => (
+      <ProofBrief
+        brief={withScreens({
+          autoCapture: {
+            ...auto,
+            status: 'completed',
+            canRetry: true,
+            screenReport: 'present',
+            screenFailure: 'missing',
+            routeSource: 'direct_file',
+            route: '/checkout',
+            missedScreens: [{ ...coupon, reason: 'missing', reached: true }],
+            lastScreen: { captureId: 'last', route: '/checkout', width: 800, height: 600 },
+          },
+          visualCompare: visualBlock({ pairs, provenance: observed() }),
+        })}
+        presentation={{
+          excerpts: [
+            {
+              path: 'offer.js',
+              before: [{ line: 1, text: "label.textContent = 'Save 3,000'" }],
+              after: [{ line: 1, text: "label.textContent = 'Save 5,000'" }],
+              partial: false,
+            },
+          ],
+          sources: [],
+          provisional: false,
+        }}
+        captureProjectId="project"
+        imageUrl={imageUrl}
+      />
+    );
+    const plain = pair({ route: '/checkout', routeSource: 'direct_file' });
+    const { container, rerender } = await render(draw([plain]), undefined, locale);
+    const lead = container.querySelector('[data-testid="brief-comparison"]');
+    expect(lead?.getAttribute('data-primary')).toBe('text');
+    expect([...lead!.querySelectorAll('figure dl dd')].slice(0, 2).map(textOf)).toEqual([
+      'Save 3,000',
+      'Save 5,000',
+    ]);
+    const gap = lead?.querySelector(`section[aria-label="${heading}"]`);
+    assert(gap);
+    expect(textOf(gap)).toContain('Larger coupon');
+    expect(textOf(gap)).toContain('/checkout → ');
+    expect(textOf(gap)).toContain(cause);
+    expect(gap.querySelector('img')?.getAttribute('src')).toBe('/captures/last.png');
+    expect(
+      lead!.querySelector('figure')!.compareDocumentPosition(gap) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const other = container
+      .querySelector('[data-testid="brief-visual"]')
+      ?.closest<HTMLDetailsElement>('details');
+    expect(other?.open).toBe(false);
+    expect(textOf(other?.querySelector('summary'))).toBe(others);
+
+    const confirmed = pair({
+      route: '/checkout',
+      routeSource: 'agent_proposal',
+      screen: { route: '/checkout', focus: 'New price', reason: 'Total', files: ['index.html'] },
+    });
+    await rerender(draw([plain, { ...confirmed, routeSource: 'agent_retry' }]));
+    expect(lead?.getAttribute('data-primary')).toBe('text');
+    await rerender(
+      draw([
+        plain,
+        { ...confirmed, screen: { ...confirmed.screen!, actions: orderScreen.actions } },
+      ]),
+    );
+    expect(lead?.getAttribute('data-primary')).toBe('visual');
+    expect(textOf(lead)).toContain('New price');
+    expect(textOf(lead)).toContain(heading);
+  },
+);
 
 it('does not attach the previous search failure to a newly queued route in a read-only Brief', async () => {
   services({ decideProjectAutoCapture: vi.fn(), retryProofAutoCapture: vi.fn() });
@@ -2174,7 +2262,10 @@ it.each([
             status: 'skipped',
             skipCode: 'no_visual_changes',
             screenReport: 'present',
-            uncapturedProposals: { runId: 'run_2', routes: ['/orders'] },
+            uncapturedProposals: {
+              runId: 'run_2',
+              screens: [{ route: '/orders', focus: 'Team filter' }],
+            },
           },
         })}
         imageUrl={imageUrl}
@@ -2566,7 +2657,10 @@ it.each([
   expect(textOf(slot)).toContain('Compare before and after for Checkout.');
   expect(textOf(slot)).toContain('/checkout · Desktop and Mobile');
   expect(textOf(slot)).toContain('const timeout = 1500;');
-  const details = slot?.querySelector('details');
+  const details = slot?.querySelector('section[aria-label="Automatic screen capture"] details') as
+    | HTMLDetailsElement
+    | null
+    | undefined;
   expect(details?.open).toBe(false);
   await click(details?.querySelector('summary'));
   for (const part of [offer.recipe.command, offer.recipe.cwd, offer.recipe.installCommand])
@@ -2876,6 +2970,37 @@ it('uses only captures verified for the current version and labels the real tree
     expect(container.querySelector('img')).toBeNull();
     expect(textOf(container)).not.toContain(label);
   }
+});
+
+it('leads with a state only the current version can open instead of an older change', async () => {
+  const older = pair({
+    screen: orderScreen,
+    capturedRunNumber: 2,
+    headTree: OLDER,
+    head: { ...pair().head, captureId: 'older', provenance: observed(OLDER) },
+    provenance: observed(OLDER),
+    reusedFrom: { runId: 'run_2', runNumber: 2, forTree: HEAD },
+  });
+  const current = pair({
+    screen: { ...orderScreen, actions: [{ kind: 'click', role: 'button', name: 'Get coupon' }] },
+    routeSource: 'agent_retry',
+    capturedRunNumber: 3,
+    previousStateUnavailable: true,
+    pixelDiffRatio: undefined,
+  });
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        visualCompare: visualBlock({ pairs: [older, current], provenance: observed() }),
+        autoCapture: { ...auto, status: 'completed' },
+      })}
+      imageUrl={imageUrl}
+    />,
+  );
+  const primary = container.querySelector('[data-primary="visual"]');
+  expect(textOf(primary)).toContain('Click Get coupon');
+  expect(textOf(primary)).toContain('The previous version could not open this state.');
+  expect(textOf(primary)).not.toContain('#2');
 });
 
 it.each([

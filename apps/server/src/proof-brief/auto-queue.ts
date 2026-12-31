@@ -15,6 +15,7 @@ import {
   recipeSummary,
 } from '../repo-config/auto-capture.ts';
 import type { BrowserIdentity } from './browser.ts';
+import { screenState } from './screen-plan.ts';
 
 export type Plan = {
   browser?: BrowserIdentity;
@@ -196,7 +197,7 @@ function unplannedScreenReport(db: Db, runId: string) {
   return {
     ...screenReportOf({ screenReport: status, noVisibleChange }),
     ...(screens.length
-      ? { uncapturedProposals: { runId, routes: [...new Set(screens.map(({ route }) => route))] } }
+      ? { uncapturedProposals: { runId, screens: screens.map(screenState) } }
       : {}),
   };
 }
@@ -240,7 +241,7 @@ export function captureStatus(
     )
     .get(row.run_id);
   const lastScreen =
-    plan?.failedRoute &&
+    plan?.missedScreens?.some(({ reached }) => reached) &&
     db
       .prepare<[string], NonNullable<ProofBriefAutoCapture['lastScreen']>>(
         'SELECT id AS captureId,width,height,route FROM proof_screen_stops WHERE run_id=?',
@@ -256,6 +257,14 @@ export function captureStatus(
           : row.state === 'failed' || row.state === 'cleanup_unconfirmed'
             ? 'failed'
             : 'skipped';
+  const missedScreens =
+    plan?.missedScreens ??
+    (status === 'failed'
+      ? plan?.screens?.map((screen) => ({
+          ...screenState(screen),
+          files: screen.files.slice(0, 8),
+        }))
+      : undefined);
   return {
     state,
     revision,
@@ -281,7 +290,7 @@ export function captureStatus(
             plan.definition.scenario.route,
           ...screenReportOf(plan),
           ...(plan.screenFailure ? { screenFailure: plan.screenFailure } : {}),
-          ...(plan.missedScreens?.length ? { missedScreens: plan.missedScreens } : {}),
+          ...(missedScreens?.length ? { missedScreens } : {}),
           ...(plan.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
           ...(retry ? { screenRetried: true } : {}),
           ...(plan.failedRoute || retry?.guided ? { screenCalls: retry?.call_count ?? 0 } : {}),

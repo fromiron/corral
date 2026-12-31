@@ -15,7 +15,7 @@ const semibold = { fontVariationSettings: fontWeights.semibold };
 function literalChange({ before, after, partial }: Excerpt) {
   if (partial || before.length !== 1 || after.length !== 1) return null;
   const literal =
-    /^(?<prefix>\s*(?:(?:export\s+)?(?:const|let|var)\s+)?(?<key>[a-zA-Z_$][\w$]*|"[\w.-]+")\s*[:=]\s*)(?<value>-?(?:0|[1-9]\d*)(?:\.\d+)?|true|false)(?<end>[,;]?\s*)$/u;
+    /^(?<prefix>\s*(?:(?:export\s+)?(?:const|let|var)\s+)?(?<key>[a-zA-Z_$][\w$.]*|"[\w.-]+")\s*[:=]\s*)(?<value>-?(?:0|[1-9]\d*)(?:\.\d+)?|true|false|'[^'\\]{1,80}'|"[^"\\]{1,80}")(?<end>[,;]?\s*)$/u;
   const old = before[0]?.text.match(literal)?.groups;
   const next = after[0]?.text.match(literal)?.groups;
   if (
@@ -26,7 +26,9 @@ function literalChange({ before, after, partial }: Excerpt) {
     old.value === next.value
   )
     return null;
-  return { key: old.key, before: old.value, after: next.value };
+  const text = /^['"]/.test(old.value ?? '');
+  const shown = (value = '') => value.replace(/^(['"])(.*)\1$/u, '$2');
+  return { key: old.key, before: shown(old.value), after: shown(next.value), text };
 }
 
 function sourceLabels({ path, before, after, partial }: Excerpt) {
@@ -257,7 +259,7 @@ export function BriefExcerpt({
                   dir="auto"
                   className={cn(
                     'm-0 tabular-nums whitespace-pre-line wrap-anywhere',
-                    literal ? 'font-mono text-title' : 'text-body',
+                    literal && !literal.text ? 'font-mono text-title' : 'text-body',
                   )}
                   style={semibold}
                 >

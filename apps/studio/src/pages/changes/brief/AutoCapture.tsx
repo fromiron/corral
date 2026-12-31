@@ -19,7 +19,11 @@ import {
   offerDecision,
   offerKey,
 } from '../../../workbench/AutoCaptureOffer.tsx';
-import { missingNpm, useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
+import {
+  missingNpm,
+  screenSequence,
+  useCaptureText,
+} from '../../../workbench/autoCaptureMessages.ts';
 import { capturePending } from '../../../workbench/backgroundChecks.ts';
 import type { visualFocus } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
@@ -137,13 +141,14 @@ export function AutoCaptureNotice({
       : undefined;
   const running = capturePending(auto);
   const { screenCalls, screenFailure, missedScreens, lastScreen } = auto ?? {};
-  const missed = new Map(missedScreens?.map((screen) => [JSON.stringify(screen), screen]));
+  const unresolved = !!missedScreens?.length;
   const failedSearch = screenCalls !== undefined && !!screenFailure;
   const { canRetry, correctRoute, prompt } = routeRequest(brief, screens, projectId, workspaces);
-  const showScreenResult = failedSearch ? !running : screens.unchanged;
+  const showScreenResult = unresolved || failedSearch ? !running : screens.unchanged;
   const canSpecify =
     canRetry &&
     (failedSearch ||
+      (unresolved && !correctRoute && !prompt) ||
       (screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt));
   const specifyRoute = prompt || correctRoute || (canSpecify && route !== undefined);
   const routeValue = route ?? (correctRoute ? auto?.route : undefined) ?? '';
@@ -259,11 +264,38 @@ export function AutoCaptureNotice({
       {t(prompt ? 'captureScreen' : 'retry')}
     </Button>
   ) : null;
+  const size = (label: string) => {
+    const name = label.toLowerCase();
+    return name === 'desktop' || name === 'mobile' ? t(name) : label;
+  };
+  const reached = (route?: string) =>
+    lastScreen && workspaces ? (
+      <figure className="m-0 flex min-w-0 flex-col gap-1 text-caption">
+        <figcaption className="wrap-anywhere">
+          {t('reached')}
+          {route ? (
+            <>
+              {' '}
+              · <code>{route}</code>
+            </>
+          ) : null}
+        </figcaption>
+        <img
+          src={workspaces.proofCaptureImageUrl(sessionId, lastScreen.captureId)}
+          alt={t('reached')}
+          width={lastScreen.width}
+          height={lastScreen.height}
+          loading="lazy"
+          className="max-h-40 w-auto max-w-full self-start rounded-lg border border-border object-contain"
+        />
+      </figure>
+    ) : null;
   const path = auto?.route?.split(/[?#]/)[0];
   const reused = screens.preferred?.reusedFrom;
   const routeSource = auto?.routeSource;
   const showRouteSource =
     !failedSearch &&
+    !unresolved &&
     (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
     (!prompt || auto?.status !== 'skipped') &&
     ((!screens.featured && !reused) || screens.preferred?.routeSource !== routeSource);
@@ -357,7 +389,9 @@ export function AutoCaptureNotice({
           {specifyRoute ? null : retry}
         </div>
       ) : null}
-      {auto && !failedSearch ? <SelectionReason auto={auto} screens={screens} /> : null}
+      {auto && !failedSearch && !unresolved ? (
+        <SelectionReason auto={auto} screens={screens} />
+      ) : null}
       {routeSource && showRouteSource ? (
         <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
           {path ? (
@@ -373,33 +407,56 @@ export function AutoCaptureNotice({
       ) : null}
       {showScreenResult ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground wrap-anywhere">
-          {failedSearch ? (
-            <p role="status" className="m-0 grid min-w-0 gap-1">
-              <span className="text-warning">
-                {t('searchFailed')}
-                {!missed.size && auto?.route ? (
-                  <>
-                    {' '}
-                    · <code>{auto.route}</code>
-                  </>
-                ) : null}
-              </span>
-              {missed.size ? (
-                [...missed].map(([key, { route, focus, reason }]) => (
-                  <span key={key}>
-                    <code>{route}</code> · {focus} ·{' '}
-                    {reason === 'identical' ? t('sameScreen') : t(`screenFailure.${reason}`)}
-                  </span>
-                ))
+          {unresolved || failedSearch ? (
+            <section
+              role="status"
+              aria-label={t('missed')}
+              className="flex min-w-0 basis-full flex-col gap-2"
+            >
+              <h3 className="m-0 text-body text-foreground">{t('missed')}</h3>
+              {unresolved ? (
+                <ul className="m-0 grid min-w-0 list-none gap-3 p-0">
+                  {missedScreens.map((screen) => (
+                    <ProposedScreen
+                      key={JSON.stringify([
+                        screen.focus,
+                        screen.route,
+                        screen.actions,
+                        screen.ready,
+                      ])}
+                      screen={screen}
+                      agent={auto?.screenReport === 'present'}
+                      confirmedElsewhere={!!screen.viewports}
+                    >
+                      <span>
+                        {[
+                          screen.viewports
+                            ? t('missedAt', { viewports: screen.viewports.map(size).join(' · ') })
+                            : null,
+                          screen.previousOnly ? t('previousUnavailable') : null,
+                          screen.reason ? t(`screenFailure.${screen.reason}`) : t('notCaptured'),
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      {screen.reached ? reached() : null}
+                    </ProposedScreen>
+                  ))}
+                </ul>
               ) : (
-                <span>
+                <p className="m-0">
+                  {auto?.route ? (
+                    <>
+                      <code>{auto.route}</code> ·{' '}
+                    </>
+                  ) : null}
                   {screenFailure === 'identical'
                     ? t('sameScreen')
-                    : t(`screenFailure.${screenFailure}`)}
-                </span>
+                    : t(`screenFailure.${screenFailure ?? 'unavailable'}`)}
+                </p>
               )}
-              <span>{t('screenCalls', { count: screenCalls })}</span>
-            </p>
+              {missedScreens?.some((screen) => screen.reached) ? null : reached(lastScreen?.route)}
+            </section>
           ) : (
             <span>
               {screens.related
@@ -411,6 +468,11 @@ export function AutoCaptureNotice({
                     : t('unchanged')}
             </span>
           )}
+          {unresolved || failedSearch ? (
+            screenCalls !== undefined ? (
+              <span>{t('screenCalls', { count: screenCalls })}</span>
+            ) : null
+          ) : null}
           {canSpecify ? (
             <Button
               variant="ghost"
@@ -463,21 +525,7 @@ export function AutoCaptureNotice({
           {error}
         </p>
       ) : null}
-      {!running && lastScreen && workspaces ? (
-        <figure className="m-0 flex min-w-0 flex-col gap-1 text-caption">
-          <figcaption className="wrap-anywhere">
-            {t('reached')} · <code>{lastScreen.route}</code>
-          </figcaption>
-          <img
-            src={workspaces.proofCaptureImageUrl(sessionId, lastScreen.captureId)}
-            alt={t('reached')}
-            width={lastScreen.width}
-            height={lastScreen.height}
-            loading="lazy"
-            className="max-h-64 w-auto max-w-full self-start rounded-lg border border-border object-contain"
-          />
-        </figure>
-      ) : null}
+      {!running && !unresolved && !failedSearch ? reached(lastScreen?.route) : null}
     </>
   );
 }
@@ -584,7 +632,14 @@ export function UncapturedScreens({
       {uncapturedProposals ? (
         <div className="grid min-w-0 gap-1">
           <p className="m-0 text-foreground">{t('uncapturedProposals')}</p>
-          <ScreenPaths paths={uncapturedProposals.routes} />
+          <ul className="m-0 grid min-w-0 list-none gap-2 p-0">
+            {uncapturedProposals.screens.map((screen) => (
+              <ProposedScreen
+                key={JSON.stringify([screen.route, screen.actions, screen.ready])}
+                screen={screen}
+              />
+            ))}
+          </ul>
         </div>
       ) : null}
       {count > 3 ? (
@@ -604,6 +659,41 @@ export function UncapturedScreens({
   );
 }
 
+type ProposedState = NonNullable<ProofBriefAutoCapture['uncapturedProposals']>['screens'][number];
+
+function ProposedScreen({
+  screen,
+  agent = false,
+  confirmedElsewhere = false,
+  children,
+}: {
+  screen: ProposedState;
+  agent?: boolean;
+  confirmedElsewhere?: boolean;
+  children?: ReactNode;
+}) {
+  const t = useCaptureText();
+  const change = useTranslations('BriefChange');
+  return (
+    <li className="grid min-w-0 gap-1">
+      {screen.focus === screen.route || confirmedElsewhere ? null : (
+        <span className="flex min-w-0 items-start gap-1.5 text-body text-foreground">
+          {agent ? (
+            <Bot
+              role="img"
+              aria-label={change('agent')}
+              className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+            />
+          ) : null}
+          {screen.focus}
+        </span>
+      )}
+      <span className="whitespace-pre-wrap">{screenSequence(t, screen, true)}</span>
+      {children}
+    </li>
+  );
+}
+
 function ScreenPaths({ paths }: { paths: readonly string[] }) {
   return (
     <ul className="m-0 grid min-w-0 list-none gap-1 p-0">
@@ -618,9 +708,12 @@ function ScreenPaths({ paths }: { paths: readonly string[] }) {
 
 export function SecondaryScreens({ screens, children }: { screens: Screens; children: ReactNode }) {
   const t = useTranslations('ProofBrief.visual');
+  const capture = useCaptureText();
   return screens.secondary ? (
     <details className="min-w-0">
-      <summary className="cursor-pointer py-2 text-body">{t('title')}</summary>
+      <summary className="cursor-pointer py-2 text-body">
+        {screens.otherState ? capture('otherStates') : t('title')}
+      </summary>
       {children}
     </details>
   ) : (

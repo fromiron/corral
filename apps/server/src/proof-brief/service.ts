@@ -361,19 +361,22 @@ export class ProofBriefService {
       ),
     };
     const diff = briefDiff(detailed, runGit, briefBlobs);
+    const project = this.project(sessionId, projectId, detailed, run, {
+      locale,
+      runGit,
+      diff,
+      config: { checks: base?.checks ?? [], visualScenarios: config?.visualScenarios },
+    });
     const [brief, files, head, excerpts, capture] = await Promise.allSettled([
-      this.project(sessionId, projectId, detailed, run, {
-        locale,
-        runGit,
-        diff,
-        config: { checks: base?.checks ?? [], visualScenarios: config?.visualScenarios },
-      }),
+      project,
       changes,
       workingRefs.then(
         (refs) =>
           refs?.head ?? gitText(trees.directory, ['rev-parse', '--verify', 'HEAD^{commit}'], env),
       ),
-      changes.then((files) => briefExcerpts(files, diff)),
+      Promise.all([changes, project]).then(([files, { view }]) =>
+        briefExcerpts(files, diff, view.autoCapture),
+      ),
       scope
         ? changes.then((files) =>
             captureCandidateAvailable(
@@ -495,15 +498,17 @@ export class ProofBriefService {
     if (!listed)
       throw new WorkspaceError('TARGET_NOT_FOUND', 'The recorded PR files are unavailable.');
     const diff = briefDiff(trees);
-    const [{ view, scenarios, comparison, explanation }, excerpts] = await Promise.all([
-      this.project(sessionId, target.projectId, trees, run, {
-        completion: bundle,
-        historical: true,
-        diff,
-      }),
-      briefExcerpts(listed, diff),
+    const { view, scenarios, comparison, explanation } = await this.project(
+      sessionId,
+      target.projectId,
+      trees,
+      run,
+      { completion: bundle, historical: true, diff },
+    );
+    const [excerpts, sources] = await Promise.all([
+      briefExcerpts(listed, diff, view.autoCapture),
+      briefSources(view.extraBlocks, diff),
     ]);
-    const sources = await briefSources(view.extraBlocks, diff);
     return {
       ...view,
       details: {

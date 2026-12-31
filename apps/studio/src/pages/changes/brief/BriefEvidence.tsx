@@ -18,6 +18,7 @@ import {
 } from '@corral/react/icons';
 import { Fragment, type ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
+import { useCaptureText } from '../../../workbench/autoCaptureMessages.ts';
 import { BriefComparison, BriefVisual, briefFocus } from '../../../workbench/BriefComparison.tsx';
 import type { BriefFileLink } from '../../../workbench/BriefExcerpt.tsx';
 import { CHECK_TONES, checkStanding, standingIcon } from '../../../workbench/briefStanding.ts';
@@ -279,6 +280,7 @@ function BriefRows({
   const t = useTranslations('ReviewEvidence');
   const { anchor, brief } = selection;
   const change = useTranslations('BriefChange');
+  const capture = useCaptureText();
   const tb = useTranslations('ProofBrief');
   const verdict = useTranslations('RunVerdict');
   const guideText = useGuideTranslations();
@@ -450,7 +452,7 @@ function BriefRows({
               : undefined
           }
           icon={<ImageIcon />}
-          title={tb('visual.title')}
+          title={focus.screens.otherState ? capture('otherStates') : tb('visual.title')}
           result={
             staleCapture
               ? t('guideStale')

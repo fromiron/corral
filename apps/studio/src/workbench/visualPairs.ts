@@ -101,25 +101,50 @@ export function runCaptures({ captures, changes }: RunResultBundle) {
   );
 }
 
+type MissedScreens = NonNullable<NonNullable<ProofBriefView['autoCapture']>['missedScreens']>;
+
+function showsProposedState(pair: VisualCapturePair, missed: MissedScreens) {
+  const { screen } = pair;
+  if (!screen) return false;
+  return !missed.some(
+    ({ route, actions }) =>
+      actions?.length &&
+      !screen.actions?.length &&
+      (route === screen.route || pair.routeSource === 'agent_retry'),
+  );
+}
+
 export function visualFocus(brief: ProofBriefView) {
   const block = briefVisualBlock(brief);
   const source = brief.autoCapture?.routeSource;
   const verified = block.pairs.filter((pair) =>
     currentVisualPair(pair, brief.baseTree, brief.headTree),
   );
-  const current = verified.filter((pair) => !pair.reusedFrom);
-  const changed = verified.filter((pair) => classifyVisualPair(pair) === 'changed');
-  const preferred = preferredVisualPair(changed.length ? changed : verified);
-  const difference = preferred && classifyVisualPair(preferred);
-  const secondary = difference === 'unchanged' || difference === 'uncertain';
+  const missed = brief.autoCapture?.missedScreens ?? [];
+  const relevant = verified.filter((pair) => !missed.length || showsProposedState(pair, missed));
+  const current = relevant.filter((pair) => !pair.reusedFrom);
+  const fresh = current.filter(
+    (pair) => classifyVisualPair(pair) === 'changed' || pair.previousStateUnavailable,
+  );
+  const changed = relevant.filter((pair) => classifyVisualPair(pair) === 'changed');
+  const lead = preferredVisualPair(fresh.length ? fresh : changed.length ? changed : relevant);
+  const preferred = lead ?? preferredVisualPair(verified);
+  const difference = lead && classifyVisualPair(lead);
+  const secondary =
+    difference === 'unchanged' || difference === 'uncertain' || (!lead && !!preferred);
   return {
     block,
     preferred,
     featured: difference === 'changed' || difference === 'unknown',
     secondary,
-    unchanged: secondary && current.some((pair) => classifyVisualPair(pair) === 'unchanged'),
+    otherState: !lead && !!preferred,
+    unchanged:
+      secondary &&
+      !missed.length &&
+      current.some((pair) => classifyVisualPair(pair) === 'unchanged'),
     related:
       secondary &&
+      !missed.length &&
       !brief.autoCapture?.needsRoutePrompt &&
       current.some(
         (pair) =>
@@ -127,6 +152,9 @@ export function visualFocus(brief: ProofBriefView) {
           (!source || pair.routeSource === source) &&
           classifyVisualPair(pair) === 'unchanged',
       ),
-    uncertain: secondary && current.some((pair) => classifyVisualPair(pair) === 'uncertain'),
+    uncertain:
+      secondary &&
+      !missed.length &&
+      current.some((pair) => classifyVisualPair(pair) === 'uncertain'),
   };
 }

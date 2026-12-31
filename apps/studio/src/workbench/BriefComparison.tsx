@@ -460,8 +460,12 @@ export function BriefComparison({
           ) : null}
         </div>
       ) : null}
-      {captureNotice}
-      {primary === 'visual' ? visual : null}
+      {primary === 'visual' ? (
+        <>
+          {visual}
+          {captureNotice}
+        </>
+      ) : null}
       {supporting === 'guide' ? (
         guide
       ) : block ? (
@@ -484,6 +488,7 @@ export function BriefComparison({
       ) : hasChanges && !heading && !primary ? (
         <p className="m-0 text-caption text-muted-foreground">{t('unavailable')}</p>
       ) : null}
+      {primary === 'visual' ? null : captureNotice}
       {extra.length || sampled ? (
         <div className="flex flex-col items-start gap-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">

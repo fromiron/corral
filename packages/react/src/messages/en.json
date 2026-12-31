@@ -5826,8 +5826,7 @@
     "noWorktree": "This conversation has no worktree, so there is no Brief.",
     "region": "{name}, scrolls sideways",
     "readingView": "Open reading view",
-    "backToChanges": "Back to Changes",
-    "decideInChanges": "Decide in Changes."
+    "backToChanges": "Back to Changes"
   },
   "GitHunks": {
     "reviewBasis": "Review basis",

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  type ChangedRegion,
   canonicalJson,
   PROOF_ORIGIN,
   type RouteDiscoverySource,
@@ -13,6 +14,7 @@ import type { Db } from '@corral/storage-sqlite';
 import { PNG } from 'pngjs';
 import { digest } from '../repo-config/content.ts';
 import type { BrowserIdentity, SessionClock, Stability } from './browser.ts';
+import { comparePixels } from './changed-regions.ts';
 import { CaptureFailure } from './pair-capture.ts';
 import { PROOF_STABILITY_VERSION } from './stability.ts';
 import type { visualHistory } from './visual-continuity.ts';
@@ -93,19 +95,15 @@ export function identicalScreens(before: Frame[], after: Frame[]) {
   );
 }
 function pixels(base: Buffer, head: Buffer) {
-  const left = PNG.sync.read(base),
-    right = PNG.sync.read(head);
-  if (left.width !== right.width || left.height !== right.height)
-    return { mismatch: 1, changed: null, ratio: null };
-  let changed = 0;
-  for (let i = 0; i < left.data.length; i += 4)
-    if (left.data.readUInt32LE(i) !== right.data.readUInt32LE(i)) changed++;
-  return { mismatch: 0, changed, ratio: changed / (left.width * left.height) };
+  const diff = comparePixels(PNG.sync.read(base), PNG.sync.read(head));
+  if (!diff) return { mismatch: 1, changed: null, ratio: null, regions: null };
+  const { changed, ratio, regions = null } = diff;
+  return { mismatch: 0, changed, ratio, regions };
 }
 type Diff = ReturnType<typeof pixels>;
 function cache(db: Db, condition: number, base: string, head: string, diff: Diff, now: string) {
-  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,created_at)
- SELECT ?,?,?,1,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
+  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,changed_regions_json,created_at)
+ SELECT ?,?,?,2,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
  AND EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)`).run(
     condition,
     base,
@@ -113,6 +111,7 @@ function cache(db: Db, condition: number, base: string, head: string, diff: Diff
     diff.mismatch,
     diff.changed,
     diff.ratio,
+    diff.regions && JSON.stringify(diff.regions),
     now,
     base,
     condition,
@@ -534,6 +533,7 @@ export class VisualSnapshots {
           recipe_json: string;
           pixel_diff_ratio: number | null;
           dimension_mismatch: number | null;
+          changed_regions_json: string | null;
           route_source: RouteDiscoverySource | null;
           related: number | null;
           blocked: number;
@@ -548,7 +548,7 @@ export class VisualSnapshots {
    FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
  )
  SELECT h.*,b.id base_id,v.run_id,n.run_number,coalesce(origin.run_number,n.run_number) captured_number,
- v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,r.route_source,
+ v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,d.changed_regions_json,r.route_source,
  json_extract(a.plan_json,'$.relatedScreen') related, r.screen_json,
  coalesce(bs.stopped_before_action,0) stopped,
  coalesce(bs.ready_missing,0) ready_missing,
@@ -566,7 +566,7 @@ export class VisualSnapshots {
  LEFT JOIN numbered origin ON origin.id=coalesce(hs.captured_run_id,(
    SELECT run_id FROM proof_visual_run_variants WHERE head_id=h.id ORDER BY rowid LIMIT 1
  ))
- LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=1
+ LEFT JOIN proof_visual_diffs d ON d.head_id=h.id AND d.base_id=b.id AND d.algorithm_version=2
  JOIN work_sessions s ON s.id=c.session_id JOIN projects p ON p.id=s.project_id AND p.deleted_at IS NULL
  WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=?
    AND (? IS NULL OR v.run_id=?)
@@ -623,9 +623,12 @@ export class VisualSnapshots {
       if (!left || !right) continue;
       seen.add(key);
       let ratio = head.pixel_diff_ratio;
+      let regions: ChangedRegion[] | null =
+        head.changed_regions_json && JSON.parse(head.changed_regions_json);
       if (!head.stopped && head.dimension_mismatch === null) {
         const diff = pixels(left, right);
         ratio = diff.ratio;
+        regions = diff.regions;
         cache(this.db, head.condition_id, base.id, head.id, diff, this.now());
         trimDiffs(this.db, sessionId);
       }
@@ -653,6 +656,7 @@ export class VisualSnapshots {
         stability:
           base.stability === 'unstable' || head.stability === 'unstable' ? 'unstable' : 'stable',
         ...(!head.stopped && ratio !== null ? { pixelDiffRatio: ratio } : {}),
+        ...(!head.stopped && regions ? { changedRegions: regions } : {}),
       });
     }
     return pairs;

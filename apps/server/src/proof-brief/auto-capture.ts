@@ -56,7 +56,16 @@ import { planPreparation, prepareCapture, prepareSuggestedCapture } from './capt
 import type { DesktopProofCapture } from './desktop-channel.ts';
 import { CaptureFailure, captureTree } from './pair-capture.ts';
 import { isStoryRoute, routeHistory } from './route-discovery.ts';
-import { compatibleScreens, observedFrames, sameProposals, unselected } from './screen-plan.ts';
+import {
+  compatibleScreens,
+  missedStates,
+  observedFrames,
+  recovers,
+  sameProposals,
+  sameState,
+  screenState,
+  unselected,
+} from './screen-plan.ts';
 import { canRetryScreens, mayOfferScreenRetry, type ScreenRetry } from './screen-retry.ts';
 import { type Exploration, findScreens, type MissedScreen } from './screen-search.ts';
 import { staticPath } from './static-tree.ts';
@@ -274,6 +283,7 @@ export class AutomaticCapture {
       candidateId: offer.candidateId,
       route: offer.screens?.[0]?.route ?? offer.route,
       ...(plan ? screenReportOf(plan) : {}),
+      ...(plan?.missedScreens?.length ? { missedScreens: plan.missedScreens } : {}),
       ...(plan?.unselectedDetails?.length ? { unselectedDetails: plan.unselectedDetails } : {}),
       routeSource: offer.routeSource,
       ...(plan?.unselectedScreens?.length ? { unselectedScreens: plan.unselectedScreens } : {}),
@@ -467,6 +477,15 @@ export class AutomaticCapture {
             if (mayOfferScreenRetry(this.db, row.run_id)) plan.mayRetryScreens = true;
             plan.screens = compatibleScreens(plan, proposals);
             if (declared.length && !plan.screens) plan.screenFailure = 'incompatible';
+            const left = declared.filter(
+              (screen) => !plan.screens?.some((s) => sameState(s, screen)),
+            );
+            if (left.length)
+              plan.missedScreens = left.map((screen) => ({
+                ...screenState(screen),
+                files: screen.files.slice(0, 8),
+                reason: 'incompatible',
+              }));
             if (!declared.length && observed) {
               plan.screens = compatibleScreens(plan, [{ ...observed, files: changed.slice(0, 8) }]);
               if (plan.screens) plan.replayMethod = 'agent_navigation';
@@ -1241,6 +1260,42 @@ export class AutomaticCapture {
       };
     };
     const declared = plan.screens;
+    const incompatible = plan.missedScreens ?? [];
+    const misses = new Map<ScreenProposal, MissedScreen>();
+    const replacements = new Map<ScreenProposal, ScreenProposal>();
+    const noteMisses = (items: MissedScreen[]) => {
+      for (const item of items) misses.set(item.screen, item);
+    };
+    const replace = (intended: ScreenProposal, screen: ScreenProposal) => {
+      if (recovers(intended, screen)) replacements.set(intended, screen);
+    };
+    let intended = declared ?? [];
+    const recordMissed = async (captured: Parameters<typeof missedStates>[3]) => {
+      const states = missedStates(
+        intended,
+        misses,
+        replacements,
+        captured,
+        scenario.viewports.flatMap(({ label }) => scenario.themes.map(() => label)),
+      );
+      const stop = states.find(
+        ({ entry, bytes }) => bytes?.length && (!captured.length || entry.reason !== 'identical'),
+      );
+      if (stop?.bytes) {
+        stop.entry.reached = true;
+        await this.snapshots.recordStop(sessionId, runId, live, {
+          route: stop.entry.route,
+          bytes: stop.bytes,
+        });
+      } else if (plan.manual && captured.length)
+        await this.snapshots.recordStop(sessionId, runId, live);
+      plan.missedScreens = [
+        ...states.map(({ entry }) =>
+          plan.replayMethod ? { ...entry, focus: entry.route.slice(0, 120) } : entry,
+        ),
+        ...incompatible,
+      ].slice(0, 3);
+    };
     const first = await captureBatch(declared, plan.replayMethod ? 'method' : undefined);
     live();
     if (
@@ -1267,6 +1322,7 @@ export class AutomaticCapture {
       for (const miss of first.missed)
         if (!miss.previousOnly && miss.reason !== 'identical' && miss.reason !== 'unstable')
           forgetScreen(db, row.project_id, scopeHash, miss.screen);
+    noteMisses(first.missed);
     let chosen = first;
     const batches = [first];
     const fallbackSource = plan.routeSource;
@@ -1285,6 +1341,7 @@ export class AutomaticCapture {
         .get(runId);
     if (reason && !row.route_override && (guided || external || plan.replayMethod)) {
       let unresolved = first.missed;
+      if (!declared) intended = first.missed.map(({ screen }) => screen);
       if (
         guided &&
         this.screenRetry?.guide &&
@@ -1312,6 +1369,7 @@ export class AutomaticCapture {
         });
         live();
         unresolved = result.missed;
+        noteMisses(result.missed);
         const revised = compatibleScreens(plan, [...result.found.keys()]);
         if (revised) {
           proposals.push(...revised);
@@ -1319,9 +1377,17 @@ export class AutomaticCapture {
           for (const screen of revised) {
             const reached = result.found.get(screen)!;
             const miss = replay.missed.find((entry) => entry.screen === screen);
-            if (miss)
-              unresolved.push({ ...miss, bytes: miss.bytes?.length ? miss.bytes : reached.bytes });
-            else if (replay.failure || !replay.images.has(end)) unresolved.push(reached);
+            const stopped = miss
+              ? { ...miss, bytes: miss.bytes?.length ? miss.bytes : reached.bytes }
+              : replay.failure || !replay.images.has(end)
+                ? { ...reached, screen }
+                : undefined;
+            replace(reached.screen, screen);
+            if (stopped) {
+              unresolved.push(stopped);
+              misses.set(screen, stopped);
+              if (!replay.images.has(end)) misses.set(reached.screen, stopped);
+            }
           }
           if (!replay.unchanged && !replay.failure && replay.images.has(end)) {
             chosen = replay;
@@ -1336,17 +1402,8 @@ export class AutomaticCapture {
         plan.screenFailure = miss.reason;
         plan.failedRoute = miss.screen.route;
         plan.needsRoutePrompt = true;
-        plan.missedScreens = unresolved.map(({ screen: { route, focus }, reason }) => ({
-          route,
-          focus: plan.replayMethod ? route.slice(0, 120) : focus,
-          reason,
-        }));
-        if (miss.bytes?.length)
-          await this.snapshots.recordStop(sessionId, runId, live, {
-            route: miss.screen.route,
-            bytes: miss.bytes,
-          });
         if (chosen.unchanged || !chosen.images.has(end)) {
+          await recordMissed([]);
           unselected(plan, [], proposals, failed);
           savePlan();
           this.finish(row, 'skipped', null, null);
@@ -1367,6 +1424,7 @@ export class AutomaticCapture {
           sessionId,
           runId,
           previous: declared ?? [],
+          targets: declared ? first.missed.map(({ screen }) => screen) : [],
           reason,
           signal,
           authorize: live,
@@ -1378,6 +1436,12 @@ export class AutomaticCapture {
         proposals.push(...revised);
         const next = await captureBatch(revised);
         batches.push(next);
+        noteMisses(next.missed);
+        for (const [i, { screen }] of first.missed.entries()) {
+          const answer = retry?.[i];
+          const taken = answer && revised.find((item) => sameState(item, answer));
+          if (declared && taken) replace(screen, taken);
+        }
         if (!next.rejected && !next.unchanged && !next.failure) {
           chosen = next;
           plan.routeSource = 'agent_retry';
@@ -1394,6 +1458,7 @@ export class AutomaticCapture {
             plan.needsRoutePrompt = true;
             delete plan.screens;
             plan.routeSource = fallbackSource;
+            await recordMissed([]);
             unselected(plan, [], proposals, failed);
             savePlan();
             this.finish(row, 'skipped', null, null);
@@ -1409,9 +1474,6 @@ export class AutomaticCapture {
       }
     }
     const { conditions, images, omissions, failure } = chosen;
-    if (plan.manual && !plan.failedRoute && images.has(end)) {
-      await this.snapshots.recordStop(sessionId, runId, live);
-    }
     plan.screens = chosen.screens;
     if (chosen.longWait) plan.longWait = true;
     if (Object.keys(omissions).length) plan.omitted = omissions;
@@ -1435,6 +1497,7 @@ export class AutomaticCapture {
         });
       }
     }
+    await recordMissed(images.has(end) ? groups : []);
     const observed = images.has(end)
       ? groups.map(({ screen }) => screen?.route ?? scenario.route)
       : [];

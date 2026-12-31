@@ -29,10 +29,54 @@ import {
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
-const MODES = ['side', 'curtain', 'before', 'after', 'diff'] as const;
+const MODES = ['detail', 'side', 'curtain', 'before', 'after', 'diff'] as const;
 const SIDES = ['base', 'head'] as const;
 
 type Shot = VisualCapturePair['head'];
+type Crop = NonNullable<VisualCapturePair['changedRegions']>[number];
+
+function around({ x, y, width, height }: Crop, shot: Shot): Crop {
+  const span = (start: number, length: number, least: number, padding: number, full: number) => {
+    const size = Math.min(full, Math.max(least, length + padding * 2));
+    return [Math.max(0, Math.min(full - size, start + (length - size) / 2)), size] as const;
+  };
+  const [left, wide] = span(x, width, 360, 48, shot.width);
+  const [top, tall] = span(y, height, 120, 32, shot.height);
+  return { x: left, y: top, width: wide, height: tall };
+}
+
+function changedDetail({ changedRegions, head }: VisualCapturePair) {
+  const crops: Crop[] = [];
+  for (const region of changedRegions ?? []) {
+    let crop = around(region, head);
+    for (let i = crops.length - 1; i >= 0; i--) {
+      const other = crops[i];
+      if (
+        !other ||
+        other.x > crop.x + crop.width ||
+        crop.x > other.x + other.width ||
+        other.y > crop.y + crop.height ||
+        crop.y > other.y + other.height
+      )
+        continue;
+      crops.splice(i, 1);
+      const x = Math.min(crop.x, other.x);
+      const y = Math.min(crop.y, other.y);
+      crop = {
+        x,
+        y,
+        width: Math.max(crop.x + crop.width, other.x + other.width) - x,
+        height: Math.max(crop.y + crop.height, other.y + other.height) - y,
+      };
+    }
+    crops.push(crop);
+  }
+  return crops.every(
+    ({ width, height }) => width <= head.width * 0.6 && height <= head.height * 0.7,
+  )
+    ? crops
+    : [];
+}
 
 export function ReferenceImages({
   images,
@@ -176,8 +220,11 @@ export function CaptureImages({
     !previousStateUnavailable &&
     pair.head.width === pair.base.width &&
     pair.head.height === pair.base.height;
-  const modes = MODES.filter((mode) => aligned || (mode !== 'curtain' && mode !== 'diff'));
-  const [mode, setMode] = useState('side');
+  const crops = aligned && !moving ? changedDetail(pair) : [];
+  const modes = MODES.filter((mode) =>
+    mode === 'detail' ? crops.length : aligned || (mode !== 'curtain' && mode !== 'diff'),
+  );
+  const [mode, setMode] = useState<string>(modes[0] ?? 'side');
   const [zoom, setZoom] = useState(100);
   const [split, setSplit] = useState(50);
   const [open, setOpen] = useState(false);
@@ -188,7 +235,7 @@ export function CaptureImages({
   const [shown, setShown] = useState(id);
   if (shown !== id) {
     setShown(id);
-    setMode('side');
+    setMode(modes[0] ?? 'side');
     setZoom(100);
     setSplit(50);
     setBroken(false);
@@ -289,11 +336,45 @@ export function CaptureImages({
       </figure>
     );
   };
+  const cropped = (side: (typeof SIDES)[number], crop: Crop, expanded: boolean) => {
+    const { width, height } = pair[side];
+    return (
+      <figure key={side} className="m-0 flex min-w-0 flex-col gap-1">
+        <figcaption className="text-caption text-muted-foreground wrap-anywhere">
+          {label(side)}
+        </figcaption>
+        <div
+          className="relative isolate max-w-full overflow-hidden rounded-lg border border-border bg-muted"
+          style={{
+            width: `min(${crop.width * 1.5}px, ${(60 * crop.width) / crop.height}dvh)`,
+            aspectRatio: `${crop.width} / ${crop.height}`,
+          }}
+        >
+          {fitted(
+            <span
+              className="absolute"
+              style={{
+                width: `${(width / crop.width) * 100}%`,
+                height: `${(height / crop.height) * 100}%`,
+                left: `${(-crop.x / crop.width) * 100}%`,
+                top: `${(-crop.y / crop.height) * 100}%`,
+              }}
+            >
+              {image(side)}
+            </span>,
+            sideLabel(side),
+            expanded,
+          )}
+        </div>
+      </figure>
+    );
+  };
   const changed = aligned ? pair.pixelDiffRatio : undefined;
   const size = (shot: Pick<Shot, 'width' | 'height'>) =>
     `${format.number(shot.width)}×${format.number(shot.height)}`;
   const modeLabel = (value: (typeof MODES)[number]) => {
     if (value === 'before' || value === 'after') return capture(value);
+    if (value === 'detail') return auto('changedArea');
     if (value !== 'side') return t(`modes.${value}`);
     return (
       <>
@@ -345,36 +426,40 @@ export function CaptureImages({
           ))}
         </TabsList>
         <fieldset aria-label={capture('zoom')} className="ml-auto flex min-w-0 items-center gap-1">
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={capture('zoomOut')}
-            title={capture('zoomOut')}
-            disabled={zoom === 100}
-            onClick={() => setZoom(zoom - 50)}
-          >
-            <Minus aria-hidden />
-          </Button>
-          <Button
-            variant="ghost"
-            title={capture('fit')}
-            aria-label={`${zoom}% · ${capture('fit')}`}
-            className="tabular-nums"
-            disabled={zoom === 100}
-            onClick={() => setZoom(100)}
-          >
-            <span aria-live="polite">{zoom}%</span>
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={capture('zoomIn')}
-            title={capture('zoomIn')}
-            disabled={zoom === 400}
-            onClick={() => setZoom(zoom + 50)}
-          >
-            <Plus aria-hidden />
-          </Button>
+          {mode === 'detail' ? null : (
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={capture('zoomOut')}
+                title={capture('zoomOut')}
+                disabled={zoom === 100}
+                onClick={() => setZoom(zoom - 50)}
+              >
+                <Minus aria-hidden />
+              </Button>
+              <Button
+                variant="ghost"
+                title={capture('fit')}
+                aria-label={`${zoom}% · ${capture('fit')}`}
+                className="tabular-nums"
+                disabled={zoom === 100}
+                onClick={() => setZoom(100)}
+              >
+                <span aria-live="polite">{zoom}%</span>
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={capture('zoomIn')}
+                title={capture('zoomIn')}
+                disabled={zoom === 400}
+                onClick={() => setZoom(zoom + 50)}
+              >
+                <Plus aria-hidden />
+              </Button>
+            </>
+          )}
           {expandable && !expanded ? (
             <Dialog open={open} onOpenChange={toggle}>
               <DialogTrigger asChild>
@@ -411,6 +496,45 @@ export function CaptureImages({
           ) : null}
         </fieldset>
       </div>
+      {crops.length ? (
+        <TabPanel value="detail" hidden={mode !== 'detail'}>
+          <div className="flex min-w-0 flex-col gap-3">
+            {crops.map((crop) => (
+              <div
+                key={`${crop.x}:${crop.y}`}
+                data-testid="changed-detail"
+                className={cn(
+                  'grid min-w-0 gap-3',
+                  crop.width < crop.height * 1.6 && '@min-[36rem]/block:grid-cols-2',
+                )}
+              >
+                {SIDES.map((side) => cropped(side, crop, expanded))}
+              </div>
+            ))}
+            <div className="flex min-w-0 items-center gap-3">
+              <div
+                aria-hidden
+                className="relative w-28 shrink-0 overflow-hidden rounded-md border border-border"
+              >
+                <img src={imageUrl(pair.head.captureId)} alt="" className="block w-full" />
+                {crops.map((crop) => (
+                  <span
+                    key={`${crop.x}:${crop.y}`}
+                    className="absolute border-2 border-foreground outline outline-background"
+                    style={{
+                      left: `${(crop.x / pair.head.width) * 100}%`,
+                      top: `${(crop.y / pair.head.height) * 100}%`,
+                      width: `${(crop.width / pair.head.width) * 100}%`,
+                      height: `${(crop.height / pair.head.height) * 100}%`,
+                    }}
+                  />
+                ))}
+              </div>
+              <p className="m-0 text-caption text-muted-foreground">{auto('restIdentical')}</p>
+            </div>
+          </div>
+        </TabPanel>
+      ) : null}
       {aligned ? (
         <TabPanel value="curtain" hidden={mode !== 'curtain'}>
           <div className="flex min-w-0 flex-col gap-2">

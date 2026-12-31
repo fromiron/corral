@@ -90,7 +90,12 @@ const en = {
   identical: '{route} · No visible difference',
   retried: 'Corral called the model one more time to choose screens again.',
   screenCalls: '{count, plural, one {# extra model call} other {# extra model calls}}',
-  searchFailed: 'Could not find the requested screen',
+  missed: 'Not confirmed on screen',
+  missedAt: 'Not confirmed at this size: {viewports}',
+  notCaptured: 'Not captured.',
+  otherStates: 'Captures of other screens',
+  changedArea: 'Changed area',
+  restIdentical: 'Every pixel outside the marked area is identical.',
   sameScreen: 'The search kept returning to the same screen.',
   fallback: 'Corral used its route selection rules.',
   reportMissing: 'The agent did not suggest a screen.',
@@ -301,7 +306,12 @@ const ko: typeof en = {
   identical: '{route} · 차이를 확인하지 못했습니다',
   retried: '화면을 다시 고르느라 모델을 1번 더 불렀습니다.',
   screenCalls: '모델 추가 호출 {count, number}회',
-  searchFailed: '요청한 화면을 찾지 못했습니다',
+  missed: '화면에서 확인하지 못한 변경',
+  missedAt: '이 크기에서는 확인하지 못했습니다: {viewports}',
+  notCaptured: '촬영하지 못했습니다.',
+  otherStates: '다른 화면을 찍은 사진',
+  changedArea: '달라진 부분',
+  restIdentical: '표시한 부분 밖은 픽셀이 모두 같습니다.',
   sameScreen: '화면을 찾는 동안 같은 화면이 반복됐습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
   reportMissing: '에이전트가 화면을 제안하지 않았습니다.',
@@ -475,7 +485,7 @@ export function useCaptureRunText() {
 
 export function screenSequence(
   t: ReturnType<typeof useCaptureText>,
-  screen: ScreenProposal,
+  screen: Pick<ScreenProposal, 'route' | 'actions' | 'ready'>,
   detailed = false,
 ) {
   const steps = [screen.route];

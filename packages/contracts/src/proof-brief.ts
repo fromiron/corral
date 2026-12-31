@@ -232,6 +232,7 @@ const ScreenFailure = z.enum([
   'unavailable',
   'replay',
 ]);
+const ScreenState = ScreenProposal.pick({ route: true, actions: true, ready: true, focus: true });
 export const ProofBriefAutoCaptureSchema = z
   .strictObject({
     state: AutoCaptureStateSchema,
@@ -275,7 +276,7 @@ export const ProofBriefAutoCaptureSchema = z
     uncapturedProposals: z
       .strictObject({
         runId: Identifier,
-        routes: z.array(z.string().min(1).max(2048)).min(1).max(3),
+        screens: z.array(ScreenState).min(1).max(3),
       })
       .optional(),
     screenRetried: z.boolean().optional(),
@@ -293,7 +294,15 @@ export const ProofBriefAutoCaptureSchema = z
       .optional(),
     screenFailure: ScreenFailure.optional(),
     missedScreens: z
-      .array(ScreenProposal.pick({ route: true, focus: true }).extend({ reason: ScreenFailure }))
+      .array(
+        ScreenState.extend({
+          reason: ScreenFailure.optional(),
+          files: ScreenProposal.shape.files.max(8),
+          viewports: z.array(Viewport.shape.label).min(1).max(8).optional(),
+          previousOnly: z.literal(true).optional(),
+          reached: z.literal(true).optional(),
+        }),
+      )
       .max(3)
       .optional(),
     unselectedDetails: z
@@ -393,6 +402,13 @@ const Image = z.strictObject({
   height: z.int().positive(),
   provenance: ProofProvenance,
 });
+const ChangedRegion = z.strictObject({
+  x: z.int().nonnegative(),
+  y: z.int().nonnegative(),
+  width: z.int().positive(),
+  height: z.int().positive(),
+});
+export type ChangedRegion = z.infer<typeof ChangedRegion>;
 export const VisualCapturePair = z.strictObject({
   private: z.literal(true).optional(),
   baseTree: TreeHash,
@@ -405,6 +421,7 @@ export const VisualCapturePair = z.strictObject({
   base: Image,
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
+  changedRegions: z.array(ChangedRegion).min(1).max(3).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
   relatedScreen: z.literal(true).optional(),
   screen: ScreenProposal.optional(),

@@ -5826,8 +5826,7 @@
     "noWorktree": "이 대화에는 워크트리가 없어 브리프가 없습니다.",
     "region": "{name}, 가로로 스크롤",
     "readingView": "읽기 화면으로 열기",
-    "backToChanges": "변경으로 돌아가기",
-    "decideInChanges": "판단은 변경 탭에서 하세요."
+    "backToChanges": "변경으로 돌아가기"
   },
   "GitHunks": {
     "reviewBasis": "검토 기준",

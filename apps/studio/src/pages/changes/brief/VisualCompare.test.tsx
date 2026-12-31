@@ -43,6 +43,33 @@ const tab = (name: string) =>
     textOf(item).includes(name),
   );
 
+it('opens on an enlarged pair of a small changed area and keeps the full captures one tab away', async () => {
+  const region = { x: 600, y: 300, width: 40, height: 24 };
+  const draw = (shot: ReturnType<typeof pair>) => (
+    <VisualCompare
+      block={visualBlock({ pairs: [shot], provenance: observed() })}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw(pair({ changedRegions: [region] })));
+  const detail = container.querySelector('[data-testid="changed-detail"]');
+  expect([...detail!.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([
+    '/captures/capture_base.png',
+    '/captures/capture_head.png',
+  ]);
+  expect(tab('Changed area')?.getAttribute('aria-selected')).toBe('true');
+  await click(tab('Side'));
+  expect(detail?.closest('[role="tabpanel"]')?.hasAttribute('hidden')).toBe(true);
+  for (const shot of [
+    pair({ changedRegions: [{ ...region, x: 100, width: 1000 }] }),
+    pair({ changedRegions: [region], stability: 'unstable' }),
+  ]) {
+    await rerender(draw({ ...shot, head: { ...shot.head, captureId: crypto.randomUUID() } }));
+    expect(tab('Changed area')).toBeUndefined();
+    expect(tab('Side')?.getAttribute('aria-selected')).toBe('true');
+  }
+});
+
 it('keeps the current route first and switches older sizes and themes inside the expanded view', async () => {
   const current = pair({ route: '/cart', capturedRunNumber: 3, pixelDiffRatio: 0 });
   const earlier = pair({

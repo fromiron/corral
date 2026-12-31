@@ -1684,6 +1684,10 @@ DROP TABLE proof_visual_run_route_sources;
 ALTER TABLE proof_visual_run_route_sources_v10 RENAME TO proof_visual_run_route_sources;
 `;
 
+export const V11_ADDITIONS = `
+ALTER TABLE proof_visual_diffs ADD COLUMN changed_regions_json TEXT CHECK(changed_regions_json IS NULL OR json_type(changed_regions_json)='array');
+`;
+
 export const SCHEMA =
   V1_SCHEMA +
   V2_ADDITIONS +
@@ -1694,4 +1698,5 @@ export const SCHEMA =
   V7_ADDITIONS +
   V8_ADDITIONS +
   V9_ADDITIONS +
-  V10_ADDITIONS;
+  V10_ADDITIONS +
+  V11_ADDITIONS;
