@@ -367,7 +367,7 @@ function Uncovered({
 }
 
 function Chapter({
-  chapter: { runId, number, title, files, part },
+  chapter: { runId, number, title, files, part, sources },
   sessionId,
   shared,
 }: {
@@ -376,6 +376,14 @@ function Chapter({
   shared: Shared;
 }) {
   const t = useTranslations('BriefChange');
+  const recorded = (file?: string) => (
+    <Link
+      to="/sessions/$sessionId"
+      params={{ sessionId }}
+      search={reviewSessionSearch({ scope: 'run', runId, ...(file ? { file } : {}) })}
+      state={reviewOpeningState(runId)}
+    />
+  );
   const standing = [
     files.later ? t('changedLater', files) : null,
     files.gone ? t('changeGone', files) : null,
@@ -397,20 +405,23 @@ function Chapter({
           size="compact"
           className="-ms-3"
           data-brief-run={runId}
-          render={
-            <Link
-              to="/sessions/$sessionId"
-              params={{ sessionId }}
-              search={reviewSessionSearch({ scope: 'run', runId })}
-              state={reviewOpeningState(runId)}
-            />
-          }
+          render={recorded()}
         >
           {t('recordedEdit', { number })}
           <ChevronRight aria-hidden />
         </Button>
       </div>
-      {part ? <PartView part={part} shared={{ ...shared, chapter: true }} /> : null}
+      {part ? (
+        <PartView
+          part={part}
+          shared={{
+            ...shared,
+            chapter: true,
+            fileLink: shared.fileLink && recorded,
+            presentation: { sources: sources ?? [], excerpts: [], provisional: false },
+          }}
+        />
+      ) : null}
     </li>
   );
 }

@@ -3146,6 +3146,52 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   expect(combined?.chapters?.[1]).not.toHaveProperty('part');
 });
 
+it('keeps diagram sources from the described run after an introductory section', async () => {
+  enableScreenProposals();
+  const s = await setup({ 'pay.ts': 'charge();\n' });
+  await s.finishRun({ 'pay.ts': 'retry();\n' });
+  const run = await reportedRun(
+    s,
+    { 'pay.ts': 'queue();\n' },
+    {
+      brief: {
+        title: 'Queue payments',
+        sections: [
+          { blocks: [{ id: 'intro', kind: 'text', text: 'No more synchronous retries.' }] },
+          {
+            blocks: [
+              {
+                id: 'payment',
+                kind: 'diagram',
+                nodes: [{ nodeId: 'pay', label: 'Queue', beforeLabel: 'Retry', change: 'changed' }],
+                edges: [],
+                fileBindings: ['base', 'head'].map((side) => ({
+                  nodeId: 'pay',
+                  path: 'pay.ts',
+                  line: 1,
+                  side,
+                })),
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  const combined = await readBrief(s);
+  expect(combined?.chapters).toMatchObject([
+    {
+      runId: run,
+      part: { kind: 'diagram' },
+      sources: [
+        { path: 'pay.ts', line: 1, side: 'base', text: 'retry();' },
+        { path: 'pay.ts', line: 1, side: 'head', text: 'queue();' },
+      ],
+    },
+  ]);
+  expect(combined?.excerpts[0]?.before[0]?.text).toBe('charge();');
+});
+
 it('keeps a proposed explanation out of an unchanged comparison', async () => {
   enableScreenProposals();
   const s = await setup({ 'limit.py': 'MAX_RETRIES = 2\n' });

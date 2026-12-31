@@ -2932,6 +2932,7 @@ export interface BriefChapter {
   title: string;
   files: { total: number; later: number; gone: number };
   part?: BriefPart;
+  sources?: BriefPresentation['sources'];
 }
 
 export interface BriefPresentation {

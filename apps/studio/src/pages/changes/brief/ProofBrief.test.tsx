@@ -3911,6 +3911,64 @@ describe('a brief the agent composed', () => {
     expect(textOf(rest)).toContain('src/other.ts');
   });
 
+  it('opens a chapter source and its file in the recorded run even if the session has a different baseline', async () => {
+    const anchor = { path: 'src/parser.ts', side: 'base', line: 12 } as const;
+    const { container } = await render(
+      <ProofBrief
+        brief={withScreens({})}
+        presentation={{
+          ...base,
+          combined: true,
+          sources: [{ ...anchor, text: 'parseOriginal()' }],
+          chapters: [
+            {
+              runId: 'run_2',
+              number: 2,
+              title: 'Queue parsing',
+              files: { total: 1, later: 0, gone: 0 },
+              part: {
+                id: 'parser',
+                kind: 'diagram',
+                block: {
+                  ...diagram,
+                  view: 'flow',
+                  fileBindings: [{ nodeId: 'parser', ...anchor }],
+                },
+              },
+              sources: [{ ...anchor, text: 'parseIntermediate()' }],
+            },
+          ],
+        }}
+        fileLink={() => <a href="/session-file">Code</a>}
+        imageUrl={imageUrl}
+      />,
+    );
+    const trigger = () =>
+      [...container.querySelectorAll('[data-brief-chapter] button')].find((button) =>
+        textOf(button).includes('src/parser.ts:12'),
+      );
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(trigger()).toBeDefined();
+      },
+      { timeout: 10000 },
+    );
+    await click(trigger());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(textOf(dialog)).toContain('parseIntermediate()');
+    expect(textOf(dialog)).not.toContain('parseOriginal()');
+    const link = new URL(
+      dialog?.querySelector('a')?.getAttribute('href') ?? '',
+      'http://corral.test',
+    );
+    expect(Object.fromEntries(link.searchParams)).toMatchObject({
+      scope: 'run',
+      runId: 'run_2',
+      file: 'src/parser.ts',
+    });
+  });
+
   it('tells a combined comparison run by run and says which files changed since', async () => {
     const { container } = await render(
       <ProofBrief

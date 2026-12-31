@@ -64,6 +64,7 @@ import {
   briefCoverage,
   compositionDiagrams,
   leadPart,
+  partDiagrams,
   resolveBrief,
 } from './composition.ts';
 import type { DesktopProofCapture } from './desktop-channel.ts';
@@ -308,12 +309,14 @@ export class ProofBriefService {
         };
         const part =
           count.later || count.gone ? undefined : await leadPart(found.brief, found.evidence);
+        const sources = part ? await briefSources(partDiagrams(part), found.evidence.diff) : [];
         const chapter: BriefChapter = {
           runId,
           number,
           title: found.brief.title,
           files: count,
           ...(part ? { part } : {}),
+          ...(sources.length ? { sources } : {}),
         };
         return chapter;
       }),
