@@ -7,6 +7,8 @@ import {
   fontWeights,
   Input,
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuSeparator,
@@ -16,25 +18,36 @@ import {
   MenuTrigger,
   Tooltip,
 } from '@corral/react/components';
-import { Check, CircleHelp, Ellipsis, Undo2, X } from '@corral/react/icons';
+import {
+  Check,
+  ChevronDown,
+  CircleHelp,
+  Ellipsis,
+  MessageSquare,
+  TriangleAlert,
+  Undo2,
+  X,
+} from '@corral/react/icons';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { FaceStack } from '../../../workbench/FaceStack.tsx';
 import type { useMeetingPeople } from '../../../workbench/meetingPeople.ts';
 import {
   ADOPT_FIELDS,
+  type AdoptField,
   type BoardCard,
   type BoardEntry,
   type CardEntry,
   cardName,
   conclusionOf,
   contestedName,
-  deferred,
+  type DecisionField,
   entryCards,
+  filingsOf,
+  filingTone,
   letter,
   type PointEntry,
   pinSource,
-  rulingWord,
 } from './boardModel.ts';
 
 export const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -132,13 +145,85 @@ function ChallengeLines({ tools, cards }: { tools: PanelTools; cards: readonly B
     });
 }
 
-function useCardMenu(tools: PanelTools) {
+function fileCard(
+  { send }: PanelTools,
+  cardId: string,
+  field: AdoptField | null,
+  entryId = cardId,
+) {
+  void send(
+    field
+      ? { kind: 'set_card_disposition', cardId, disposition: 'adopted', field }
+      : { kind: 'set_card_disposition', cardId, disposition: 'rejected' },
+    { id: entryId, selector: '[data-undo]' },
+  );
+}
+
+function useFieldItems(tools: PanelTools) {
+  const t = useTranslations('MeetingBoard');
+  return (cardId: string, skip: readonly DecisionField[], entryId = cardId) =>
+    ADOPT_FIELDS.filter((field) => !skip.includes(field)).map((field) => (
+      <MenuItem
+        key={field}
+        disabled={!tools.idle}
+        onClick={() => fileCard(tools, cardId, field, entryId)}
+      >
+        {t(`file.${field}`)}
+      </MenuItem>
+    ));
+}
+
+function FieldMenu({
+  tools,
+  card,
+  shortcuts = [],
+  current,
+  entryId,
+}: {
+  tools: PanelTools;
+  card: BoardCard;
+  shortcuts?: readonly AdoptField[];
+  current?: DecisionField;
+  entryId?: string;
+}) {
   const t = useTranslations('MeetingBoard');
   const fields = useTranslations('MeetingsDecisions');
+  const items = useFieldItems(tools);
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            variant="tertiary"
+            className="px-2"
+            trailingIcon={ChevronDown}
+            disabled={!tools.idle}
+          />
+        }
+      >
+        {t(current ? 'changeField' : 'otherField')}
+      </MenuTrigger>
+      <MenuPopup align="start">
+        <MenuGroup>
+          {current ? (
+            <MenuGroupLabel>{t('moveFrom', { field: fields(current) })}</MenuGroupLabel>
+          ) : null}
+          {items(card.cardId, current ? [current] : shortcuts, entryId)}
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function useCardMenu(tools: PanelTools) {
+  const t = useTranslations('MeetingBoard');
+  const items = useFieldItems(tools);
   const { view, people, idle, send, showAnswer } = tools;
-  return (card: BoardCard, ruled: boolean): ReactNode => {
+  return (
+    card: BoardCard,
+    { canFile = true, canReject = true, option = false } = {},
+  ): ReactNode => {
     const passage = pinSource(view, card);
-    const landing = { id: card.cardId, selector: '[data-undo]' };
     return (
       <>
         {card.sourceRefs.map((ref) => (
@@ -155,42 +240,17 @@ function useCardMenu(tools: PanelTools) {
           </MenuItem>
         ) : null}
         {card.sourceRefs.length ? <MenuSeparator /> : null}
-        <MenuSub>
-          <MenuSubTrigger disabled={!idle}>{t('adoptAs')}</MenuSubTrigger>
-          <MenuSubPopup>
-            {ADOPT_FIELDS.map((field) => (
-              <MenuItem
-                key={field}
-                onClick={() =>
-                  void send(
-                    {
-                      kind: 'set_card_disposition',
-                      cardId: card.cardId,
-                      disposition: 'adopted',
-                      field,
-                    },
-                    landing,
-                  )
-                }
-              >
-                {fields(field)}
-              </MenuItem>
-            ))}
-          </MenuSubPopup>
-        </MenuSub>
-        {ruled ? null : (
-          <MenuItem
-            disabled={!idle}
-            onClick={() =>
-              void send(
-                { kind: 'set_card_disposition', cardId: card.cardId, disposition: 'rejected' },
-                landing,
-              )
-            }
-          >
+        {canFile ? (
+          <MenuSub>
+            <MenuSubTrigger disabled={!idle}>{t(option ? 'adoptOnly' : 'adoptAs')}</MenuSubTrigger>
+            <MenuSubPopup>{items(card.cardId, [])}</MenuSubPopup>
+          </MenuSub>
+        ) : null}
+        {canReject ? (
+          <MenuItem disabled={!idle} onClick={() => fileCard(tools, card.cardId, null)}>
             {t('reject')}
           </MenuItem>
-        )}
+        ) : null}
       </>
     );
   };
@@ -247,14 +307,6 @@ function Contests({ tools, card }: { tools: PanelTools; card: BoardCard }) {
 const acts =
   'flex min-w-0 flex-wrap items-center gap-0.5 border-t border-border-subtle px-1.5 py-1';
 
-function Act({ label, disabled, onAct }: { label: string; disabled: boolean; onAct(): void }) {
-  return (
-    <Button variant="ghost" className="text-muted-foreground" disabled={disabled} onClick={onAct}>
-      {label}
-    </Button>
-  );
-}
-
 export function PointCard({ point, tools }: { point: PointEntry; tools: PanelTools }) {
   const t = useTranslations('MeetingBoard');
   const cardMenu = useCardMenu(tools);
@@ -283,7 +335,9 @@ export function PointCard({ point, tools }: { point: PointEntry; tools: PanelToo
                   {letter(index)}. {cardName(card)}
                 </span>
               </MenuSubTrigger>
-              <MenuSubPopup>{cardMenu(card, point.passed.has(card.cardId))}</MenuSubPopup>
+              <MenuSubPopup>
+                {cardMenu(card, { canReject: !point.passed.has(card.cardId), option: true })}
+              </MenuSubPopup>
             </MenuSub>
           ))}
           <MenuSeparator />
@@ -425,13 +479,8 @@ export function OpenCard({ entry, tools }: { entry: CardEntry; tools: PanelTools
   const cardMenu = useCardMenu(tools);
   const { idle, answering, mode, send, linked, cardRef } = tools;
   const { card } = entry;
-  const rule = (field: 'scope' | 'evidence' | 'risks' | null) =>
-    void send(
-      field
-        ? { kind: 'set_card_disposition', cardId: card.cardId, disposition: 'adopted', field }
-        : { kind: 'set_card_disposition', cardId: card.cardId, disposition: 'rejected' },
-      { id: card.cardId, selector: '[data-undo]' },
-    );
+  const shortcuts =
+    card.kind === 'unverified' ? (['evidence', 'risks'] as const) : (['scope'] as const);
   return (
     <Elevated
       offset={1}
@@ -454,26 +503,42 @@ export function OpenCard({ entry, tools }: { entry: CardEntry; tools: PanelTools
           ) : null}
         </div>
         <EntryTools beside>
-          <EntryMenu name={cardName(card)}>{cardMenu(card, false)}</EntryMenu>
+          <EntryMenu name={cardName(card)}>{cardMenu(card, { canFile: false })}</EntryMenu>
         </EntryTools>
         <Backers tools={tools} cards={[card]} />
       </div>
+      <fieldset
+        aria-label={t('adoptAs')}
+        className="flex min-w-0 flex-wrap items-center gap-1 px-3 pb-2"
+      >
+        {shortcuts.map((field) => (
+          <Button
+            key={field}
+            variant="secondary"
+            className="px-2"
+            disabled={!idle}
+            onClick={() => fileCard(tools, card.cardId, field)}
+          >
+            {t(`file.${field}`)}
+          </Button>
+        ))}
+        <FieldMenu tools={tools} card={card} shortcuts={shortcuts} />
+      </fieldset>
       <div className={acts}>
-        {card.kind === 'unverified' ? (
-          <>
-            <Act label={t('ruled.checked')} disabled={!idle} onAct={() => rule('evidence')} />
-            <Act label={t('ruled.later')} disabled={!idle} onAct={() => rule('risks')} />
-          </>
-        ) : (
-          <>
-            <Act label={t('accept')} disabled={!idle} onAct={() => rule('scope')} />
-            <Act label={t('pass')} disabled={!idle} onAct={() => rule(null)} />
-          </>
+        {card.kind === 'unverified' ? null : (
+          <Button
+            variant="ghost"
+            disabled={!idle}
+            onClick={() => fileCard(tools, card.cardId, null)}
+          >
+            {t('pass')}
+          </Button>
         )}
-        <Act
-          label={t('challenge')}
+        <Button
+          variant="ghost"
+          leadingIcon={MessageSquare}
           disabled={!idle || answering}
-          onAct={() =>
+          onClick={() =>
             void send({
               kind: 'challenge_card',
               cardId: card.cardId,
@@ -481,7 +546,9 @@ export function OpenCard({ entry, tools }: { entry: CardEntry; tools: PanelTools
               mode,
             })
           }
-        />
+        >
+          {t('challenge')}
+        </Button>
       </div>
       <ChallengeLines tools={tools} cards={[card]} />
     </Elevated>
@@ -493,30 +560,44 @@ export function useRulingWord() {
   const fields = useTranslations('MeetingsDecisions');
   return (entry: CardEntry) => {
     if (!entry.ruling) return '';
-    const word = rulingWord(entry.card, entry.ruling);
-    return word === 'accepted' ||
-      word === 'passed' ||
-      word === 'dropped' ||
-      word === 'checked' ||
-      word === 'later'
-      ? t(`ruled.${word}`)
-      : fields(word);
+    if (entry.ruling.disposition === 'adopted') return fields(entry.ruling.field);
+    return t(entry.card.kind === 'agreement' ? 'ruled.dropped' : 'ruled.passed');
   };
+}
+
+const filingIcons = {
+  risk: [TriangleAlert, 'text-warning'],
+  unresolved: [CircleHelp, 'text-muted-foreground'],
+  decided: [Check, 'text-success'],
+} as const;
+
+export function FilingIcon({
+  filings,
+  className,
+}: {
+  filings: ReturnType<typeof filingsOf>;
+  className: string;
+}) {
+  const [Icon, color] = filingIcons[filingTone(filings)];
+  return <Icon aria-hidden="true" className={cn('shrink-0', color, className)} />;
 }
 
 export function SettledCard({ entry, tools }: { entry: BoardEntry; tools: PanelTools }) {
   const t = useTranslations('MeetingBoard');
+  const fields = useTranslations('MeetingsDecisions');
   const word = useRulingWord();
   const cardMenu = useCardMenu(tools);
-  const { idle, send, linked, cardRef } = tools;
+  const { idle, send, linked, cardRef, view } = tools;
   const cards = entryCards(entry);
-  const first = cards[0];
-  if (!first) return null;
+  if (!cards.length) return null;
   const point = entry.kind === 'point';
-  const kept = point
-    ? entry.chosen.length > 0
-    : entry.ruling?.disposition === 'adopted' && !deferred(entry);
-  const label = point ? entry.topic : word(entry);
+  const filings = filingsOf(entry, view.board);
+  const adopted = filings.length > 0;
+  const label = point
+    ? entry.topic
+    : adopted
+      ? t('recordedAt', { field: word(entry) })
+      : word(entry);
   const said = point ? (conclusionOf(entry) ?? t('none')) : entry.card.text;
   return (
     <Elevated
@@ -527,57 +608,65 @@ export function SettledCard({ entry, tools }: { entry: BoardEntry; tools: PanelT
       aria-label={`${label}: ${said}`}
       data-decision={entry.id}
       data-decision-state="settled"
-      className={cn(
-        frame,
-        'flex items-start gap-2.5 py-2 px-3',
-        cards.some((card) => card.cardId === linked) && linkedClass,
-        focusRing,
-      )}
+      className={cn(frame, cards.some((card) => card.cardId === linked) && linkedClass, focusRing)}
     >
-      {kept ? (
-        <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-success" />
-      ) : (
-        <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      )}
-      <div className="grid min-w-0 flex-1">
-        <span className="flex min-w-0 gap-1.5 text-caption text-muted-foreground">
-          <span className="min-w-0 wrap-anywhere">{label}</span>
-          {entry.contested ? (
-            <span data-review className="shrink-0 text-warning">
-              {t('review')}
-            </span>
-          ) : null}
-        </span>
-        <span className={cn('wrap-anywhere', !kept && 'text-muted-foreground')}>{said}</span>
-      </div>
-      <Backers tools={tools} cards={point ? entry.chosen : cards} />
-      <EntryTools>
-        <Tooltip content={t('undo')}>
-          <Button
-            variant="ghost"
-            size="icon"
-            data-undo
-            aria-label={t('undoOf', { text: said })}
-            disabled={!idle}
-            onClick={() =>
-              void send(
-                { kind: 'clear_card_disposition', cardIds: cards.map((card) => card.cardId) },
-                {
-                  id: entry.id,
-                  selector: point ? '[data-decision-option]:enabled' : 'button',
-                },
-              )
-            }
-          >
-            <Undo2 />
-          </Button>
-        </Tooltip>
-        {point ? null : (
-          <EntryMenu name={cardName(entry.card)}>
-            {cardMenu(entry.card, entry.ruling?.disposition === 'rejected')}
-          </EntryMenu>
+      <div className="flex items-start gap-2.5 py-2 px-3">
+        {adopted ? (
+          <FilingIcon filings={filings} className="mt-0.5 size-4" />
+        ) : (
+          <CircleHelp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         )}
-      </EntryTools>
+        <div className="grid min-w-0 flex-1">
+          <span className="flex min-w-0 flex-wrap gap-x-1.5 text-caption text-muted-foreground">
+            <span className="min-w-0 wrap-anywhere">{label}</span>
+            {entry.contested ? (
+              <span data-review className="shrink-0 text-warning">
+                {t('review')}
+              </span>
+            ) : null}
+          </span>
+          <span className={cn('wrap-anywhere', !adopted && 'text-muted-foreground')}>{said}</span>
+        </div>
+        {point ? null : (
+          <EntryTools beside>
+            <EntryMenu name={cardName(entry.card)}>
+              {cardMenu(entry.card, { canFile: !adopted, canReject: adopted })}
+            </EntryMenu>
+          </EntryTools>
+        )}
+        <Backers tools={tools} cards={point ? entry.chosen : cards} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1 px-3 pb-2">
+        {filings.map(({ card, field }) => (
+          <div key={card.cardId} className="flex min-w-0 flex-wrap items-center gap-1">
+            {point ? (
+              <span className="text-caption text-muted-foreground wrap-anywhere">
+                {filings.length > 1 ? `${cardName(card)} · ` : null}
+                {t('recordedAt', { field: fields(field) })}
+              </span>
+            ) : null}
+            <FieldMenu tools={tools} card={card} current={field} entryId={entry.id} />
+          </div>
+        ))}
+        <Button
+          variant="ghost"
+          leadingIcon={Undo2}
+          data-undo
+          aria-label={t('undoOf', { text: said })}
+          disabled={!idle}
+          onClick={() =>
+            void send(
+              { kind: 'clear_card_disposition', cardIds: cards.map((card) => card.cardId) },
+              {
+                id: entry.id,
+                selector: point ? '[data-decision-option]:enabled' : 'button',
+              },
+            )
+          }
+        >
+          {t('undo')}
+        </Button>
+      </div>
     </Elevated>
   );
 }
@@ -591,7 +680,7 @@ export function AgreedList({
 }) {
   const t = useTranslations('MeetingBoard');
   const cardMenu = useCardMenu(tools);
-  const { idle, send, linked, cardRef } = tools;
+  const { idle, linked, cardRef } = tools;
   return (
     <Elevated offset={1} className="min-w-0 rounded-xl">
       <ul className="m-0 list-none divide-y divide-border-subtle p-0">
@@ -625,21 +714,12 @@ export function AgreedList({
                   data-drop
                   aria-label={t('dropOf', { text: card.text })}
                   disabled={!idle}
-                  onClick={() =>
-                    void send(
-                      {
-                        kind: 'set_card_disposition',
-                        cardId: card.cardId,
-                        disposition: 'rejected',
-                      },
-                      { id: card.cardId, selector: '[data-undo]' },
-                    )
-                  }
+                  onClick={() => fileCard(tools, card.cardId, null)}
                 >
                   <X />
                 </Button>
               </Tooltip>
-              <EntryMenu name={cardName(card)}>{cardMenu(card, true)}</EntryMenu>
+              <EntryMenu name={cardName(card)}>{cardMenu(card, { canReject: false })}</EntryMenu>
             </EntryTools>
           </li>
         ))}
@@ -669,7 +749,7 @@ export function RecordCards({ cards, tools }: { cards: readonly BoardCard[]; too
           >
             <span className="min-w-0 flex-1 py-0.5 wrap-anywhere">{card.text}</span>
             <EntryTools>
-              <EntryMenu name={cardName(card)}>{cardMenu(card, false)}</EntryMenu>
+              <EntryMenu name={cardName(card)}>{cardMenu(card)}</EntryMenu>
             </EntryTools>
           </li>
         ))}

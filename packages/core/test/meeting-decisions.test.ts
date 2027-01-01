@@ -298,6 +298,55 @@ describe('structured minutes and human decisions', () => {
     ).toMatchObject({ ok: false, error: 'invalid' });
   });
 
+  it('moves one fact between fields without duplicating it and clears its filing', async () => {
+    const f = await setup();
+    await f.record();
+    const meeting = await f.state();
+    const fact = meeting.board?.cards.find((card) => card.kind === 'unverified');
+    if (!fact) throw Error('Missing unverified card');
+    const { cardId } = fact;
+    let itemId: string | undefined;
+    for (const field of ['evidence', 'risks', 'actions', 'acceptanceCriteria'] as const) {
+      const result = editBoard(
+        meeting,
+        {
+          commandId: field,
+          expectedRevision: 1,
+          action: { kind: 'set_card_disposition', cardId, disposition: 'adopted', field },
+        },
+        null,
+        '',
+      );
+      if (!result.ok) throw Error(result.message);
+      meeting.board = result.board;
+      itemId ??= result.board.cardDispositions[0]?.itemId;
+      expect(result.board.cardDispositions).toMatchObject([
+        { cardId, itemId, field, disposition: 'adopted' },
+      ]);
+      const draft = meetingBoardDraft(content, result.board);
+      const sections = decisionSections(decisionBrief(draft.content))?.sections;
+      if (!sections) throw Error('Missing decision sections');
+      expect(
+        sections
+          .filter((section) => section.lines.includes('Actual latency'))
+          .map((section) => section.field),
+      ).toEqual([field]);
+    }
+    const cleared = editBoard(
+      meeting,
+      {
+        commandId: 'undo',
+        expectedRevision: 1,
+        action: { kind: 'clear_card_disposition', cardIds: [cardId] },
+      },
+      null,
+      '',
+    );
+    if (!cleared.ok) throw Error(cleared.message);
+    expect(cleared.board.cardDispositions).toEqual([]);
+    expect(cleared.board.cards).toContainEqual(fact);
+  });
+
   it('keeps the visible decision when a card is reopened after the click', async () => {
     const f = await setup();
     await f.record();
