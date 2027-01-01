@@ -146,6 +146,48 @@ describe('owned command runtime (real OS processes)', () => {
     },
     30000,
   );
+  it.skipIf(process.platform !== 'linux')(
+    'attests a server its launcher moved into another process group, as pnpm does',
+    async () => {
+      const directory = await folder();
+      const runtime = new CommandRuntime();
+      const server = `const s=require('node:net').createServer(c=>c.on('close',()=>process.exit()).on('error',()=>{}));setTimeout(()=>process.exit(),15000);s.listen(0,'127.0.0.1',()=>require('node:fs').writeFileSync('port.json',JSON.stringify(s.address().port)));`;
+      const service = runtime.startService(
+        {
+          operationId: 'regrouped',
+          owner: {
+            hostId: 'local',
+            sessionId: 's',
+            runId: 'r',
+            executionId: 'e',
+            attemptNo: 1,
+            effectId: 'regrouped',
+          },
+          directory,
+          command: {
+            shellId: 'bash',
+            executable: '/bin/bash',
+            // Job control gives each background job its own process group in the same session.
+            args: ['-c', 'set -m; "$0" -e "$1" & wait', process.execPath, server],
+          },
+          timeoutMs: 20000,
+        },
+        live(),
+      );
+      let socket: import('node:net').Socket | undefined;
+      try {
+        const port = await json(join(directory, 'port.json'));
+        socket = await ownedConnection(service.operationId, port, (...args) =>
+          runtime.attestConnection(...args),
+        );
+        expect(socket.destroyed).toBe(false);
+      } finally {
+        socket?.destroy();
+        await runtime.close();
+      }
+    },
+    30000,
+  );
   it.skipIf(!['win32', 'linux', 'darwin'].includes(process.platform))(
     'attests an established connection to this exact job and refuses foreign or stale endpoints',
     async () => {

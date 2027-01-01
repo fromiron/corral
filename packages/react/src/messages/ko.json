@@ -8594,7 +8594,8 @@
       "input_timeout": "입력의 시간이 다 됐습니다",
       "check_not_started": "검사를 시작하지 못했습니다",
       "check_capacity": "검사를 돌릴 자리가 없었습니다",
-      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다"
+      "termination_unconfirmed": "프로세스가 끝났는지 확인하지 못했습니다",
+      "service_unconfirmed": "이 실행이 띄운 서버인지 확인하지 못했습니다"
     }
   },
   "PermissionDefaults": {

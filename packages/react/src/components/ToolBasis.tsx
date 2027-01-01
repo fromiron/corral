@@ -33,6 +33,7 @@ const REASONS = new Set([
   'check_not_started',
   'check_capacity',
   'termination_unconfirmed',
+  'service_unconfirmed',
 ]);
 
 export function useToolBasis() {

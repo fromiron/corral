@@ -39,6 +39,7 @@ export {
   type OneShotCommandEnvironment,
   type RegisteredDispatch,
   RegisteredLaunchExpired,
+  ServiceOwnerUnconfirmed,
   SIMULATED_MODELS,
   type StartRunResult,
   type ToolCancellation,
