@@ -2,9 +2,10 @@
 import type { RunEvent } from '@corral/contracts';
 import { emptyProjection } from '@corral/core';
 import { ExecutionToolGroup } from '@corral/react/components';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IntlProvider } from 'use-intl';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { RunTabShownContext, showRunView } from './shownRunView.ts';
@@ -397,7 +398,7 @@ it('shows each request’s applied level and wire check without opening the row'
   expect(container.textContent).not.toContain('생략');
 });
 
-it('lists routine reads directly and folds model requests while keeping each result, source and failure reachable', async () => {
+it('lists routine reads directly and says the model requests in one line, keeping a helper’s source and a failure reachable', async () => {
   const { act } = await import('react');
   const { createRoot } = await import('react-dom/client');
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -517,11 +518,11 @@ it('lists routine reads directly and folds model requests while keeping each res
     await act(async () => button?.click());
   };
   expect(visible().some((b) => b.textContent?.includes('모델 요청 1'))).toBe(false);
+  const rows = () =>
+    [...container.querySelectorAll('.turn-process-row')].map((row) => row.textContent ?? '');
   expect(
-    visible().some(
-      (b) =>
-        b.textContent?.includes('error.ts') &&
-        b.textContent.includes(ko.Permission.reason.tool_timeout),
+    rows().some(
+      (row) => row.includes('error.ts') && row.includes(ko.Permission.reason.tool_timeout),
     ),
   ).toBe(true);
   const helper = () =>
@@ -531,27 +532,17 @@ it('lists routine reads directly and folds model requests while keeping each res
   expect(helper()).toBe(false);
   await click('helper');
   expect(helper()).toBe(true);
-  expect(
-    visible()
-      .filter((b) => b.textContent?.includes('.ts'))
-      .map((b) => b.textContent),
-  ).toEqual(['m1.ts 읽음', 'm2.ts 읽음', expect.stringContaining('error.ts')]);
-  const read = visible().find((b) => b.textContent === 'm2.ts 읽음');
-  expect(read?.getAttribute('aria-label')).toContain('m2.ts 읽음 · src/m2.ts');
-  expect(read?.querySelector('[title]')?.getAttribute('title')).toBe('src/m2.ts');
-  expect(visible().some((b) => b.textContent?.includes('읽기 2회'))).toBe(false);
+  expect(rows().filter((row) => row.includes('.ts'))).toEqual([
+    'm1.ts 읽음',
+    'm2.ts 읽음',
+    expect.stringContaining('error.ts'),
+  ]);
+  expect(container.querySelector('[title="src/m2.ts"]')?.textContent).toBe('m2.ts 읽음');
   expect(loaded).toEqual([]);
-  expect(visible().some((b) => b.textContent?.includes('other.ts'))).toBe(false);
-  await click('m2.ts');
-  expect(loaded).toEqual(['result_m2']);
-  await click('모델 요청 2건');
-  const notes = () =>
-    [...container.querySelectorAll('span')].filter(
-      (el) => el.textContent === 'notes' && !el.closest('[inert],[hidden]'),
-    );
-  expect(notes()).toHaveLength(0);
-  await click('모델 요청 1');
-  expect(notes().length).toBeGreaterThan(0);
+  expect(container.textContent).not.toContain('other.ts');
+  expect(container.textContent?.split('모델 요청 2건')).toHaveLength(2);
+  expect(container.textContent).not.toContain('모델 요청 1');
+  expect(container.textContent).not.toContain('a'.repeat(64));
   await act(async () => root.unmount());
   container.remove();
 });
@@ -579,15 +570,15 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
       actor: { kind: 'agent', id: 'lead' },
       payload: {
         executionId: 'lead',
-        toolCallId: 'read',
-        name: 'read_file',
-        validatedArgs: { path: 'README.md' },
+        toolCallId: 'test',
+        name: 'run_command',
+        validatedArgs: { command: 'pnpm test' },
       },
     },
     {
       type: 'tool.finished',
       actor: { kind: 'agent', id: 'lead' },
-      payload: { executionId: 'lead', toolCallId: 'read' },
+      payload: { executionId: 'lead', toolCallId: 'test', resultRef: 'result_test' },
     },
   ] as unknown as RunEvent[];
   const container = document.createElement('div');
@@ -603,6 +594,12 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
           label={(purpose, recorded) => recorded ?? purpose}
           open
           onOpenChange={() => {}}
+          toolBody={{
+            of: () => ({
+              text: JSON.stringify({ exitCode: 0, output: { text: '12 passed', hash: 'f00d' } }),
+            }),
+            load: () => {},
+          }}
         />
       </IntlProvider>,
     ),
@@ -610,7 +607,7 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
   const row = container.querySelector('.turn-process-row');
   expect(row?.textContent).not.toContain('Tool details');
   const opener = row?.querySelector<HTMLButtonElement>('button[aria-expanded]');
-  expect(opener?.getAttribute('aria-label')).toBe('Details of Read README.md · Done');
+  expect(opener?.getAttribute('aria-label')).toBe('Details of Run command · pnpm test · Done');
   // The chevron says it opens; the panel it controls is closed and out of the tab order.
   expect(opener?.querySelector('svg')).not.toBeNull();
   const panel = container.querySelector(
@@ -620,10 +617,11 @@ it('opens a step’s details from its row, by pointer or keyboard, with no detai
   await act(async () => opener?.click());
   expect(opener?.getAttribute('aria-expanded')).toBe('true');
   expect(panel?.hasAttribute('inert')).toBe(false);
-  expect(panel?.textContent).toContain('Arguments');
-  expect(panel?.textContent).toContain('README.md');
+  expect(panel?.textContent).toContain('12 passed');
+  expect(panel?.textContent).not.toContain('Arguments');
+  expect(panel?.textContent).not.toContain('f00d');
   expect(panel?.querySelector('button[aria-expanded]')).toBeNull();
-  expect(panel?.textContent).not.toContain('read_file');
+  expect(panel?.textContent).not.toContain('run_command');
   // A native button: Enter and Space toggle it from the keyboard.
   expect(opener?.tagName).toBe('BUTTON');
   expect(opener?.getAttribute('type')).toBe('button');
@@ -697,7 +695,6 @@ it.each(['en', 'ko'] as const)(
     );
     const messages = locale === 'en' ? en : ko;
     const ask = rows.find((row) => row.includes(messages.Turn.tool.ask_user));
-    const plan = rows.find((row) => row.includes(messages.Turn.tool.update_plan));
     // The pill and the notice above the composer say the run waits; the turn does not.
     expect(ask).not.toContain(messages.Presence.state.awaiting_user);
     expect(ask).not.toContain(messages.Transcript.question.open);
@@ -707,8 +704,7 @@ it.each(['en', 'ko'] as const)(
       row.querySelector('span')?.textContent?.includes(messages.Turn.tool.ask_user),
     );
     expect(askRow?.querySelector('button[aria-expanded]')).toBeNull();
-    expect(plan).toContain(messages.Turn.tool.update_plan);
-    expect(plan).not.toContain(messages.Transcript.tool.finished);
+    expect(rows).toHaveLength(1);
     // Like any other state, the head's time is the time the turn worked, to its last record.
     const header = container.querySelector('[data-testid="turn-process-header"]')?.textContent;
     expect(header).not.toContain(messages.Presence.state.awaiting_user);
@@ -793,4 +789,206 @@ it('opens the check log the model received as plain lines', () => {
   );
   expect(container.textContent).toContain('298: ok\n299: <b>broken</b>');
   expect(container.querySelector('b')).toBeNull();
+});
+
+async function mount(element: ReactNode) {
+  const { act } = await import('react');
+  const { createRoot } = await import('react-dom/client');
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(element));
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+  const click = async (text: RegExp) => {
+    const button = [...container.querySelectorAll('button')].find((one) =>
+      text.test(one.textContent ?? ''),
+    );
+    expect(button, String(text)).toBeTruthy();
+    await act(async () => button?.click());
+  };
+  return { container, click };
+}
+
+const lead = (toolCallId: string, name: string, error: string | null = null, resultRef = '') => [
+  {
+    type: 'tool.requested',
+    actor: { kind: 'agent', id: 'lead' },
+    payload: {
+      executionId: 'lead',
+      toolCallId,
+      name,
+      validatedArgs: { hash: 'a'.repeat(64), bytes: 70 },
+    },
+  },
+  {
+    type: 'tool.finished',
+    actor: { kind: 'agent', id: 'lead' },
+    payload: { executionId: 'lead', toolCallId, resultRef: resultRef || null, error },
+  },
+];
+
+it('folds quiet work between failures, leaves out housekeeping and says each failure once', async () => {
+  const projection = emptyProjection('run_folds');
+  projection.status = 'succeeded';
+  projection.executionOrder = ['lead'];
+  projection.executions.lead = {
+    executionId: 'lead',
+    purpose: 'main',
+    name: 'lead',
+    status: 'succeeded',
+  } as (typeof projection.executions)[string];
+  projection.toolCalls.gone = {
+    toolCallId: 'gone',
+    executionId: 'lead',
+    name: 'preview_app',
+    reason: 'the server never answered',
+    errorCode: null,
+  } as unknown as (typeof projection.toolCalls)[string];
+  const previews = ['open', 'click1', 'click2', 'see', 'shot'];
+  const events = [
+    ...lead('plan', 'update_plan'),
+    ...lead('tools', 'load_tools'),
+    ...lead('wait', 'await_tasks').slice(0, 1),
+    ...previews.flatMap((id) => lead(id, 'preview_action', null, `result_${id}`)),
+    ...lead('missing', 'preview_action', null, 'result_missing'),
+    ...lead('gone', 'preview_app', 'tool_failed'),
+    ...lead('search', 'run_command', null, 'result_search'),
+    ...lead('test', 'run_command', null, 'result_test'),
+  ] as unknown as RunEvent[];
+  const action = (toolCallId: string, name: string, target?: string, failed = false) =>
+    [
+      toolCallId,
+      {
+        toolCallId,
+        action: name,
+        ...(target ? { target } : {}),
+        ...(failed ? { failed: true as const } : {}),
+      },
+    ] as const;
+  const image = `/api/v1/sessions/session_row/preview-evidence/${'b'.repeat(64)}`;
+  const view = await mount(
+    <IntlProvider locale="ko" messages={ko}>
+      <TurnProcess
+        events={events}
+        projection={projection}
+        streams={{}}
+        label={(purpose, recorded) => recorded ?? purpose}
+        open
+        onOpenChange={() => {}}
+        toolTargets={
+          new Map([
+            ['click1', '확인 버튼'],
+            ['search', 'rg'],
+            ['test', 'pnpm test'],
+          ])
+        }
+        exitCodes={new Map([['test', 1]])}
+        actions={
+          new Map([
+            action('open', 'browser_navigate', '/board'),
+            action('click1', 'browser_click', '확인 버튼'),
+            action('click2', 'browser_click'),
+            action('see', 'browser_verify_text_visible'),
+            action('shot', 'browser_take_screenshot'),
+            action('missing', 'browser_verify_list_visible', undefined, true),
+          ])
+        }
+        toolBody={{
+          of: () => ({
+            text: JSON.stringify({ result: { content: [{ type: 'image', url: image }] } }),
+          }),
+          load: () => {},
+        }}
+      />
+    </IntlProvider>,
+  );
+  const rows = () =>
+    [...view.container.querySelectorAll('.turn-process-row')].map((row) => row.textContent ?? '');
+  expect(rows()).toEqual([
+    '미리보기 · 페이지 이동 1 · 클릭 2 · 화면 확인 1 · 화면 캡처 1',
+    expect.stringContaining('화면 확인 실패'),
+    expect.stringContaining('미리보기 열기'),
+    'rg',
+    expect.stringContaining('명령 실행 pnpm test · 종료 코드 1'),
+  ]);
+  expect(view.container.textContent).not.toContain('계획');
+  expect(view.container.textContent).not.toContain('도구 불러오기');
+  expect(view.container.textContent).not.toContain('a'.repeat(64));
+
+  await view.click(/^미리보기 · 페이지 이동/);
+  const group = view.container.querySelector('section[aria-label^="미리보기 · 페이지 이동"]');
+  expect(
+    [...(group?.querySelectorAll('button') ?? [])].map((button) => button.textContent),
+  ).toEqual(['화면 캡처']);
+  expect(group?.textContent).toContain('클릭 확인 버튼');
+  await view.click(/^화면 캡처/);
+  expect(group?.querySelector('img')?.getAttribute('src')).toBe(image);
+  await view.click(/^미리보기 열기/);
+  expect(view.container.textContent?.split('the server never answered')).toHaveLength(2);
+});
+
+it('says which models and levels answered in the one line of model requests', async () => {
+  const projection = emptyProjection('run_models');
+  projection.status = 'succeeded';
+  projection.executionOrder = ['lead'];
+  projection.executions.lead = {
+    executionId: 'lead',
+    purpose: 'main',
+    name: 'lead',
+    status: 'succeeded',
+  } as (typeof projection.executions)[string];
+  const request = (modelCallId: string, profile: string, resolved: string) => {
+    projection.modelCalls[modelCallId] = {
+      modelCallId,
+      executionId: 'lead',
+      finished: true,
+      profile,
+    } as unknown as (typeof projection.modelCalls)[string];
+    return {
+      type: 'model.request_prepared',
+      payload: {
+        executionId: 'lead',
+        modelCallId,
+        directiveIds: [],
+        inputArtifactVersionIds: [],
+        profile,
+        reasoning: {
+          preparationId: modelCallId,
+          requested: { mode: 'fixed', level: resolved },
+          resolved,
+          source: 'fixed',
+        },
+      },
+    };
+  };
+  const draw = async (events: unknown[]) =>
+    (
+      await mount(
+        <IntlProvider locale="ko" messages={ko}>
+          <TurnProcess
+            events={events as RunEvent[]}
+            projection={projection}
+            streams={{}}
+            label={(purpose, recorded) => recorded ?? purpose}
+            open
+            onOpenChange={() => {}}
+          />
+        </IntlProvider>,
+      )
+    ).container.textContent;
+  const same = [request('one', 'model-a', 'high'), request('two', 'model-a', 'high')];
+  expect(await draw([...same, ...lead('read', 'read_file')])).toContain(
+    '모델 요청 2건 model-a · 높음',
+  );
+  expect(
+    await draw([...same, request('three', 'model-b', 'low'), ...lead('read', 'read_file')]),
+  ).toContain('모델 요청 3건 model-a · 높음 2건, model-b · 낮음 1건');
 });

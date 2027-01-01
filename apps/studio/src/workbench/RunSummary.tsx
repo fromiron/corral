@@ -22,6 +22,7 @@ import { useRunNamedInChat } from './shownRunView.ts';
 import type { PreviewQuestion } from './TraceConsultations.tsx';
 import { TraceContext, TraceUsage } from './TraceTelemetry.tsx';
 import { TraceWaterfall } from './TraceWaterfall.tsx';
+import { toolActions } from './toolFacts.ts';
 import { useSpanText } from './trace-clock.ts';
 
 export interface RunSummaryProps {
@@ -37,6 +38,7 @@ export interface RunSummaryProps {
   modelObservation?: ObservationLevel | undefined;
   evidence?: RunEvidence | null | undefined;
   said?: SaidText | undefined;
+  hasWords?: ((modelCallId: string) => boolean) | undefined;
   callDetail?: ReactNode;
   handoff?: ReactNode;
   replayAt?: number | undefined;
@@ -64,6 +66,7 @@ export function RunSummary({
   modelObservation,
   evidence,
   said,
+  hasWords,
   callDetail,
   handoff,
   replayAt,
@@ -102,7 +105,13 @@ export function RunSummary({
     return (
       <div className={frame}>
         {trace?.steps.length && timing ? (
-          <TraceWaterfall {...controls} trace={trace} timing={timing} replayAt={replayAt} />
+          <TraceWaterfall
+            {...controls}
+            actions={toolActions(evidence ?? null)}
+            trace={trace}
+            timing={timing}
+            replayAt={replayAt}
+          />
         ) : (
           <EmptyView title={t('noSteps')} />
         )}
@@ -175,6 +184,7 @@ export function RunSummary({
           events={events}
           evidence={evidence}
           said={said}
+          hasWords={hasWords}
           callDetail={callDetail}
           compact={compact}
           stateShown={compact || stateShown}

@@ -5,10 +5,13 @@ import type { Page } from '@playwright/test';
 import {
   activityBar,
   activityLine,
+  chooseMoreView,
   newConversation,
   openPanelTab,
+  openTrace,
   overviewTrigger,
   requestBox,
+  restorePanel,
 } from '../workbench.ts';
 import { expect, type Harness, loadTools, test } from './harness.ts';
 
@@ -464,13 +467,11 @@ test('one trace lets people inspect an earlier step without switching their draf
   await expect(page.getByRole('tab', { name: 'Trace', exact: true })).toHaveCount(1);
   await expect(input).toHaveValue(draft);
   await expect(requests).toContainText('How does shipping work?');
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
-  const events = page.getByRole('tab', { name: /^Events \d+$/ });
-  await expect(events).toBeVisible();
+  await openTrace(page);
   await expect(page.getByTestId('run-header')).toContainText('How does shipping work?');
   await expect(requests).not.toContainText('How does shipping work?');
   await expect(requests).toContainText(/\d+:\d+/);
-  await events.click();
+  await chooseMoreView(page, /^Events \d+$/);
   const step = page.getByTestId('timeline-scroll').getByRole('button').first();
   await step.click();
   await page.getByRole('button', { name: 'View the run at this step' }).click();
@@ -481,7 +482,7 @@ test('one trace lets people inspect an earlier step without switching their draf
   await page.getByRole('button', { name: 'Back to live', exact: true }).click();
   await page.getByTestId('run-active-elsewhere').click();
   await expect.poll(() => query().get('run')).toBe(second);
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await restorePanel(page);
   await expect(input).toHaveValue(draft);
   corral.fake?.answerWith('Added a boundary test.');
   await input.press('Enter');

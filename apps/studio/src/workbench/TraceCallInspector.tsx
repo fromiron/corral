@@ -1,6 +1,13 @@
 import type { RunEvent } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { requestInputs, type TraceCall, TraceRequestEvidence, useAgentName } from '@corral/react';
+import {
+  requestInputs,
+  type TraceCall,
+  TraceRequestEvidence,
+  toolReading,
+  useAgentName,
+  withheldArguments,
+} from '@corral/react';
 import {
   Accordion,
   AccordionContent,
@@ -15,7 +22,7 @@ import { Ban, Check, CircleAlert, CircleHelp, Clock3 } from '@corral/react/icons
 import { type ReactNode, useMemo } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { approvalWaits, workedSpan } from './runRecord.ts';
-import { commandOutput } from './toolFacts.ts';
+import { EDITS } from './toolFacts.ts';
 import { useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceColors } from './trace-colors.ts';
@@ -53,9 +60,6 @@ export function traceProgressRef(projection: RunProjection | null, call: TraceCa
 const recordedText = (value: unknown) =>
   typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 
-const withheld = (args: Record<string, unknown>) =>
-  Object.keys(args).length === 2 && 'hash' in args && 'bytes' in args;
-
 function outputNote(call: TraceCall, output: CallOutput | null) {
   if (
     !output?.readable ||
@@ -90,6 +94,29 @@ function Excerpt({ text }: { text: string }) {
     <pre className="max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-lg bg-muted px-3 py-2 font-mono text-caption text-foreground">
       {text.length > limit ? `${text.slice(0, limit)}…` : text}
     </pre>
+  );
+}
+
+function Output({ name, text }: { name: string | null; text: string }) {
+  const t = useTranslations('RunSummary.call');
+  const reading = name ? toolReading(name, text) : null;
+  if (!reading || reading.raw) return <Excerpt text={text} />;
+  return (
+    <>
+      {reading.images.map((url) => (
+        <img
+          key={url}
+          src={url}
+          alt=""
+          className="max-h-80 max-w-full justify-self-start rounded-lg border border-border object-contain"
+        />
+      ))}
+      {reading.text ? (
+        <Excerpt text={reading.text} />
+      ) : reading.images.length || (name && EDITS.has(name)) ? null : (
+        <p className="text-caption text-muted-foreground">{t('nothingSaid')}</p>
+      )}
+    </>
   );
 }
 
@@ -246,11 +273,7 @@ export function TraceCallInspector({
           {!output.readable ? (
             <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
           ) : output.text !== undefined ? (
-            <Excerpt
-              text={
-                (call.name === 'run_command' ? commandOutput(output.text) : null) ?? output.text
-              }
-            />
+            <Output name={call.kind === 'tool' ? call.name : null} text={output.text} />
           ) : null}
         </section>
       ) : null}
@@ -285,7 +308,7 @@ export function TraceCallInspector({
         <p data-provenance="driver_reported" className="text-caption text-muted-foreground">
           {t('reportedEvidence')}
         </p>
-      ) : args && Object.keys(args).length && !withheld(args) ? (
+      ) : args && !withheldArguments(args) ? (
         <section data-trace-input className="grid min-w-0 gap-1.5">
           <h3 className="text-caption text-muted-foreground" style={semibold}>
             {tools('arguments')}

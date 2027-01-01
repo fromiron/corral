@@ -18,6 +18,7 @@ import {
   AgentStatusIcon,
   Button,
   cn,
+  DisclosureChevron,
   focusRing,
   focusRingOutside,
   fontWeights,
@@ -33,10 +34,11 @@ import { useStore } from 'zustand';
 import { useReading } from './reading.ts';
 import {
   type ApprovalWait,
-  actsNext,
   approvalWaits,
+  foldQuiet,
   type MixKind,
   mixTotals,
+  type QuietCalls,
   recordTurns,
   timeMix,
   workedSpan,
@@ -49,11 +51,18 @@ import {
 } from './TraceConsultations.tsx';
 import { useTraceReducedMotion } from './TraceFlow.tsx';
 import { STEP_ICONS } from './TurnProcess.tsx';
-import { failedCommands, toolTargets } from './toolFacts.ts';
+import {
+  emptySearches,
+  failedCommands,
+  type ToolActions,
+  toolActions,
+  toolTargets,
+} from './toolFacts.ts';
 import { traceCallKey, useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceColors } from './trace-colors.ts';
 import { type TraceFrame, traceGeometry } from './trace-geometry.ts';
+import { useWorkSummary } from './workKinds.ts';
 
 export type SaidText = (modelCallId: string, fallback: ReactNode) => ReactNode;
 
@@ -96,6 +105,8 @@ const INK: Record<MixKind, string> = {
   wait: 'bg-warning',
 };
 
+const LONGEST = 10;
+
 export interface RunRecordProps {
   trace: RunTrace;
   projection: RunProjection;
@@ -109,6 +120,7 @@ export interface RunRecordProps {
   onSelectExecution: (id: string) => void;
   onSelectCall: ((call: TraceCall) => void) | undefined;
   callDetail?: ReactNode;
+  hasWords?: ((modelCallId: string) => boolean) | undefined;
   compact?: boolean;
   stateShown?: boolean;
 }
@@ -126,6 +138,7 @@ export function RunRecord({
   onSelectExecution,
   onSelectCall,
   callDetail,
+  hasWords = () => true,
   compact = false,
   stateShown = false,
 }: RunRecordProps) {
@@ -158,6 +171,47 @@ export function RunRecord({
     () => failedCommands(evidence, projection.toolCalls),
     [evidence, projection.toolCalls],
   );
+  const actions = useMemo(() => toolActions(evidence), [evidence]);
+  const empty = useMemo(
+    () => emptySearches(evidence, projection.toolCalls),
+    [evidence, projection.toolCalls],
+  );
+  const broke = (call: TraceCall) =>
+    call.failed || exits.has(call.callId) || actions.get(call.callId)?.failed === true;
+  const [filter, setFilter] = useState<'failed' | 'longest' | null>(null);
+  const shownCalls = (kind: 'failed' | 'longest') => {
+    const calls = trace.steps.flatMap((step) => step.calls);
+    return new Set(
+      kind === 'failed'
+        ? calls.filter(broke)
+        : calls
+            .filter((call) => call.status !== 'running')
+            .sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs))
+            .slice(0, LONGEST),
+    );
+  };
+  const only = filter ? shownCalls(filter) : null;
+  const filters = (['failed', 'longest'] as const).flatMap((kind) => {
+    const count = shownCalls(kind).size;
+    return !compact &&
+      count &&
+      trace.steps.reduce((sum, step) => sum + step.calls.length, 0) > LONGEST
+      ? [
+          <Button
+            key={kind}
+            variant="tertiary"
+            size="compact"
+            aria-pressed={filter === kind}
+            onClick={() => setFilter(filter === kind ? null : kind)}
+          >
+            {t(`only.${kind}`, { count })}
+          </Button>,
+        ]
+      : [];
+  });
+  const filterBar = filters.length ? (
+    <div className="flex flex-wrap justify-end gap-1">{filters}</div>
+  ) : null;
   const ink = traceColors(projection.executionOrder);
   const consultations = consultationsByCaller(trace.steps, projection);
   const tasks = workTasks(trace, projection);
@@ -201,6 +255,11 @@ export function RunRecord({
       horizon={horizon}
       targets={targets}
       exits={exits}
+      actions={actions}
+      empty={empty}
+      broke={broke}
+      hasWords={hasWords}
+      only={only}
       said={said}
       selectedCall={selectedCall}
       onSelectCall={onSelectCall}
@@ -252,28 +311,28 @@ export function RunRecord({
       />
     ) : null;
   };
-  const only = sole ? work[0] : undefined;
-  if (only) {
-    const { name, suffix } = identity(only);
-    const execution = projection.executions[only.executionId];
-    const end = only.finished ? only.endMs : horizon;
+  const alone = sole ? work[0] : undefined;
+  if (alone) {
+    const { name, suffix } = identity(alone);
+    const execution = projection.executions[alone.executionId];
+    const end = alone.finished ? alone.endMs : horizon;
     return (
       <section
         aria-label={t('workLog')}
         data-testid="run-record"
         className="@container/record min-w-0"
       >
-        <div data-step-entry={only.executionId} className="grid min-w-0 gap-3">
-          <RunMix step={only} waits={waits.get(only.executionId) ?? []} end={end} exits={exits}>
+        <div data-step-entry={alone.executionId} className="grid min-w-0 gap-3">
+          <RunMix step={alone} waits={waits.get(alone.executionId) ?? []} end={end} failed={broke}>
             <button
               type="button"
-              aria-pressed={selectedExecution === only.executionId}
-              data-snapshot-key={only.executionId}
+              aria-pressed={selectedExecution === alone.executionId}
+              data-snapshot-key={alone.executionId}
               className={cn(
                 '-me-1.5 ml-auto inline-flex min-h-6 min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm px-1.5 hover:bg-hover hover:text-foreground aria-pressed:bg-active',
                 focusRing,
               )}
-              onClick={() => onSelectExecution(only.executionId)}
+              onClick={() => onSelectExecution(alone.executionId)}
             >
               <span className="min-w-0 trim-truncate">{[name, ...suffix].join(' · ')}</span>
               <ChevronRight aria-hidden className="size-3 shrink-0" />
@@ -282,16 +341,17 @@ export function RunRecord({
               <span className="inline-flex items-center gap-2 tabular-nums">
                 <PresenceLabel
                   presence={executionViewPresence(execution, projection)}
-                  {...(past ? {} : { target: `execution:${only.executionId}` as const })}
+                  {...(past ? {} : { target: `execution:${alone.executionId}` as const })}
                 />
-                {span(end - only.startMs)}
+                {span(end - alone.startMs)}
               </span>
             )}
           </RunMix>
           <div className="min-w-0">
-            {notes(only)}
-            {advice(only)}
-            {turns(only)}
+            {filterBar}
+            {notes(alone)}
+            {advice(alone)}
+            {turns(alone)}
           </div>
         </div>
       </section>
@@ -302,11 +362,12 @@ export function RunRecord({
     const { name, suffix } = identity(step);
     const presence = execution ? executionViewPresence(execution, projection) : null;
     const chosen = selectedExecution === step.executionId;
-    const failed = step.calls.filter((call) => call.failed || exits.has(call.callId)).length;
+    const failed = step.calls.filter(broke).length;
     const holds = Boolean(step.calls.length || step.waits.length || step.repeatedWaitRequests);
-    const open =
-      expanded[step.executionId] ??
-      (failed > 0 || step.calls.some((call) => call.status === 'running'));
+    const open = only
+      ? step.calls.some((call) => only.has(call))
+      : (expanded[step.executionId] ??
+        (failed > 0 || step.calls.some((call) => call.status === 'running')));
     const frame = { start: 0, extent: Math.max(1, horizon) };
     return (
       <div
@@ -428,6 +489,7 @@ export function RunRecord({
       data-testid="run-record"
       className="@container/record min-w-0"
     >
+      {filterBar}
       <ul className="m-0 grid min-w-0 list-none gap-0.5 p-0">
         {tasks.map((attempts) => {
           const current = attempts.at(-1);
@@ -493,18 +555,18 @@ function RunMix({
   step,
   waits,
   end,
-  exits,
+  failed,
   children,
 }: {
   step: TraceStep;
   waits: readonly ApprovalWait[];
   end: number;
-  exits: ReadonlyMap<string, number>;
+  failed: (call: TraceCall) => boolean;
   children: ReactNode;
 }) {
   const t = useTranslations('RunSummary');
   const span = useSpanText();
-  const parts = timeMix(step, waits, end, (call) => call.failed || exits.has(call.callId));
+  const parts = timeMix(step, waits, end, failed);
   const totals = mixTotals(parts);
   const frame = { start: step.startMs, extent: Math.max(1, end - step.startMs) };
   return (
@@ -547,6 +609,11 @@ function RecordTurns({
   horizon,
   targets,
   exits,
+  actions,
+  empty,
+  broke,
+  hasWords,
+  only,
   said,
   selectedCall,
   onSelectCall,
@@ -559,6 +626,11 @@ function RecordTurns({
   horizon: number;
   targets: ReadonlyMap<string, string>;
   exits: ReadonlyMap<string, number>;
+  actions: ToolActions;
+  empty: ReadonlySet<string>;
+  broke: (call: TraceCall) => boolean;
+  hasWords: (modelCallId: string) => boolean;
+  only: ReadonlySet<TraceCall> | null;
   said: SaidText | undefined;
   selectedCall: TraceCall | null;
   onSelectCall: ((call: TraceCall) => void) | undefined;
@@ -570,6 +642,7 @@ function RecordTurns({
   const span = useSpanText();
   const icons = useIcons();
   const callName = useTraceCallName();
+  const workSummary = useWorkSummary();
   const callState = useTraceCallState();
   const started = new Set(step.calls.map((call) => call.callId));
   const bar = (from: number, to: number, kind: MixKind) => (
@@ -607,16 +680,20 @@ function RecordTurns({
   const callRow = (call: TraceCall, asked = false) => {
     const model = call.kind === 'model';
     const target = model ? undefined : targets.get(call.callId);
-    const label = callName(call, Boolean(target));
+    const label = callName(call, Boolean(target), actions.get(call.callId)?.action);
     const exit = exits.get(call.callId);
     const running = call.status === 'running' && following;
-    const bad = call.failed || Boolean(exit);
+    const bad = broke(call);
     const state =
       call.status !== 'succeeded'
         ? callState(call.status)
         : exit
           ? processes('exitCode', { code: exit })
-          : null;
+          : bad
+            ? callState('failed')
+            : empty.has(call.callId)
+              ? t('noMatch')
+              : null;
     const worked = workedSpan(call, waits, horizon);
     const duration = call.durationMs === null && !running ? null : span(worked.durationMs);
     const chosen = selectedCall === call;
@@ -680,23 +757,114 @@ function RecordTurns({
       </div>
     );
   };
+  const line = (key: string, startMs: number, body: ReactNode) => (
+    <li
+      key={key}
+      data-record-turn=""
+      className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-1 py-1"
+    >
+      <span className="pt-1.5 text-caption text-muted-foreground tabular-nums">
+        {clockText(startMs - frame.start)}
+      </span>
+      <div className="min-w-0">{body}</div>
+    </li>
+  );
+  const chosen = selectedCall?.callId ?? null;
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  const quietCalls = ({ calls, startMs }: QuietCalls) => {
+    const key = calls[0]?.callId ?? '';
+    const tools = calls.filter((call) => call.kind === 'tool');
+    const sole = tools.length === 1 ? tools[0] : undefined;
+    const target = sole && targets.get(sole.callId);
+    const work = tools.map((call) => ({
+      name: call.name ?? '',
+      action: actions.get(call.callId)?.action,
+    }));
+    const { icon, label } = workSummary(work);
+    const Icon = icons[sole ? (STEP_ICONS[sole.name ?? ''] ?? 'dot') : icon];
+    const endMs = Math.max(...calls.map((call) => call.endMs));
+    const open = opened[key] ?? false;
+    return line(
+      key,
+      startMs,
+      <>
+        <button
+          type="button"
+          data-record-group={calls.length}
+          aria-expanded={open}
+          onClick={() => {
+            setOpened({ ...opened, [key]: !open });
+            if (sole && !open && selectedCall !== sole) onSelectCall?.(sole);
+          }}
+          className={cn(ROW, rowClass)}
+        >
+          <span className="inline-flex size-5 items-center justify-center text-muted-foreground">
+            <Icon aria-hidden size={14} strokeWidth={1.5} />
+          </span>
+          <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+            <span className="min-w-0 truncate">
+              {sole ? callName(sole, Boolean(target), work[0]?.action) : label}
+            </span>
+            {target ? (
+              <code className="min-w-0 truncate text-caption text-foreground">
+                {firstLine(target)}
+              </code>
+            ) : null}
+            <DisclosureChevron open={open} size={12} className="shrink-0 text-current" />
+          </span>
+          <span
+            aria-hidden
+            className="relative hidden h-1.5 rounded-full bg-muted @min-[28rem]/record:block"
+          >
+            {timeMix({ calls }, [], horizon).map((part) => (
+              <i
+                key={part.startMs}
+                className={cn('absolute inset-y-0 min-w-0.5', INK[part.kind])}
+                style={traceGeometry(part.startMs, part.endMs, frame) ?? undefined}
+              />
+            ))}
+          </span>
+          <span className="text-right text-caption text-muted-foreground tabular-nums">
+            {span(endMs - startMs)}
+          </span>
+        </button>
+        {open ? <div className="ps-4">{calls.map((call) => callRow(call))}</div> : null}
+      </>,
+    );
+  };
+  const shown = only
+    ? step.calls.filter((call) => only.has(call))
+    : foldQuiet(
+        recordTurns(step, waits),
+        (call, asked) =>
+          call.status === 'succeeded' &&
+          !broke(call) &&
+          (call.kind === 'tool' || !(asked && hasWords(call.callId))),
+      );
+  const [lastChosen, setLastChosen] = useState<string | null>(null);
+  if (chosen !== lastChosen) {
+    setLastChosen(chosen);
+    const group = shown.flatMap((item) =>
+      'calls' in item && item.calls.some((call) => call.callId === chosen) ? [item.calls] : [],
+    )[0]?.[0];
+    if (group) setOpened({ ...opened, [group.callId]: true });
+  }
   return (
     <ol className="m-0 min-w-0 list-none divide-y divide-border p-0">
-      {recordTurns(step, waits).map((turn) => (
-        <li
-          key={turn.model?.callId ?? turn.startMs}
-          data-record-turn=""
-          className="grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-1 py-1"
-        >
-          <span className="pt-1.5 text-caption text-muted-foreground tabular-nums">
-            {clockText(turn.startMs - frame.start)}
-          </span>
-          <div className="min-w-0">
-            {turn.model ? callRow(turn.model, actsNext(turn)) : null}
-            {turn.rows.map((row) => (row.kind === 'wait' ? waitRow(row) : callRow(row)))}
-          </div>
-        </li>
-      ))}
+      {shown.map((item) =>
+        'callId' in item
+          ? line(item.callId, item.startMs, callRow(item, true))
+          : 'calls' in item
+            ? quietCalls(item)
+            : line(
+                item.model?.callId ?? `${item.startMs}`,
+                item.startMs,
+                <>
+                  {item.model ? callRow(item.model, item.asked) : null}
+                  {item.rows.map((row) => (row.kind === 'wait' ? waitRow(row) : callRow(row)))}
+                </>,
+              ),
+      )}
     </ol>
   );
 }

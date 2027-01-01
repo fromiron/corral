@@ -1,10 +1,10 @@
-import type { RunEvent } from '@corral/contracts';
+import type { EvidenceToolAction, RunEvent } from '@corral/contracts';
 import { type ProcessRow, type TranscriptEntry, toolTarget } from '@corral/react';
 import { AgentStatusIcon, cn, RollNumber, useIcons } from '@corral/react/components';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
 import { STEP_ICONS, useElapsed, useStepName } from './TurnProcess.tsx';
-import { SAID_ELSEWHERE, type ToolTimes, toolTimes } from './toolFacts.ts';
+import { SAID_ELSEWHERE, type ToolActions, type ToolTimes, toolTimes } from './toolFacts.ts';
 
 type ToolRow = Extract<ProcessRow, { kind: 'tool' }>;
 export type ToolEntry = Extract<TranscriptEntry, { kind: 'tool' }>;
@@ -33,6 +33,7 @@ export function LiveSteps({
   events,
   toolTargets,
   exitCodeOf,
+  actions,
   simulated,
 }: {
   runId: string;
@@ -40,6 +41,7 @@ export function LiveSteps({
   events: readonly RunEvent[];
   toolTargets: ReadonlyMap<string, string>;
   exitCodeOf: (toolCallId: string) => number | undefined;
+  actions?: ToolActions;
   simulated: boolean;
 }) {
   const times = toolTimes(events);
@@ -57,6 +59,7 @@ export function LiveSteps({
           active={row.active}
           target={row.artifact?.name ?? row.target ?? toolTargets.get(row.id)}
           exitCode={exitCodeOf(row.id)}
+          done={actions?.get(row.id)}
           simulated={simulated}
         />
       ))}
@@ -70,6 +73,7 @@ export function StepLine({
   active = false,
   target = toolTarget(step.args) ?? undefined,
   exitCode,
+  done,
   simulated = false,
   children,
 }: {
@@ -78,6 +82,7 @@ export function StepLine({
   active?: boolean;
   target?: string | undefined;
   exitCode?: number | undefined;
+  done?: EvidenceToolAction | undefined;
   simulated?: boolean;
   children?: ReactNode;
 }) {
@@ -87,7 +92,7 @@ export function StepLine({
   const icons = useIcons();
   const seconds = useElapsed(times?.from ?? null, times?.to ?? null, active);
   const Icon = icons[STEP_ICONS[step.name] ?? 'dot'];
-  const failed = FAILED.has(step.status);
+  const failed = FAILED.has(step.status) || done?.failed === true;
   const line = target?.split('\n')[0]?.trim();
   return (
     <li
@@ -103,7 +108,7 @@ export function StepLine({
           )}
         </span>
         <span className={cn('shrink-0', active && 'shimmer-text')}>
-          {useStepName(simulated)(step)}
+          {useStepName(simulated)(step, done?.action)}
         </span>
         {line ? (
           <code className="min-w-0 truncate text-caption" title={target}>
@@ -113,7 +118,9 @@ export function StepLine({
         <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption text-muted-foreground tabular-nums">
           {failed || exitCode ? (
             <span className="text-destructive">
-              {failed ? tt(`tool.${step.status}`) : tc('exitCode', { code: exitCode ?? 1 })}
+              {failed
+                ? tt(`tool.${FAILED.has(step.status) ? step.status : 'failed'}`)
+                : tc('exitCode', { code: exitCode ?? 1 })}
             </span>
           ) : null}
           {seconds ? (

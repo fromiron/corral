@@ -8,6 +8,7 @@ import type { PresenceTone } from '../run/presence.ts';
 import { statusPresence } from '../run/projectionPresence.ts';
 import { externalTurnsOf, type RequestInputs, requestInputs } from '../run/request-inputs.ts';
 import type { RunSessionStore } from '../run/session.ts';
+import { toolReading, withheldArguments } from '../run/tool-result.ts';
 import { buildTranscript, type TranscriptEntry } from '../run/transcript.ts';
 import { FailureNotice } from './FailureNotice.tsx';
 import {
@@ -235,26 +236,30 @@ interface ToolGroupProps {
   callChanges?: ((toolCallId: string) => number) | undefined;
   onOpenCall?: ((toolCallId: string) => void) | undefined;
   defaultOpenIds?: string[] | undefined;
+  failure?: ((toolCallId: string) => ReactNode) | undefined;
   body?: { of: (ref: string) => ToolResultBody; load: (ref: string) => void } | undefined;
 }
 
-function parsed(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-}
-
-function shownResult(name: string, text: string): unknown {
-  const value = parsed(text);
-  return name === 'ci_logs' &&
-    value &&
-    typeof value === 'object' &&
-    'text' in value &&
-    typeof value.text === 'string'
-    ? value.text
-    : value;
+function readResult(name: string, body: string): Pick<ToolCall, 'result' | 'resultContent'> {
+  const { text, images } = toolReading(name, body);
+  return images.length
+    ? {
+        resultContent: (
+          <div className="flex flex-col items-start gap-2">
+            {images.map((url) => (
+              <img
+                key={url}
+                src={url}
+                alt=""
+                className="max-h-80 max-w-full rounded-lg border border-border object-contain"
+              />
+            ))}
+          </div>
+        ),
+      }
+    : text === null
+      ? {}
+      : { result: text };
 }
 
 /** A recorded call as a kit tool call. */
@@ -266,15 +271,28 @@ function useToolCalls({
   result,
   callChanges,
   onOpenCall,
+  failure,
+  detailsOnly = false,
   body,
 }: ToolGroupProps): ToolCall[] {
   const t = useTranslations('Transcript');
+  const turn = useTranslations('Turn');
   const to = useTranslations('Observation');
   const ta = useTranslations('Artifact');
   const basis = useToolBasis();
   return tools.map((tool) => {
     const changed = onOpenCall ? (callChanges?.(tool.toolCallId) ?? 0) : 0;
-    const said = ownBasis ? basis.detail(tool) : null;
+    const why = failure?.(tool.toolCallId);
+    const allowed = ownBasis ? basis.detail(tool) : null;
+    const said =
+      why && allowed ? (
+        <>
+          {allowed}
+          {why}
+        </>
+      ) : (
+        why || allowed
+      );
     const detailContent =
       changed && onOpenCall ? (
         <>
@@ -295,7 +313,7 @@ function useToolCalls({
     const inline = tool.resultRef?.startsWith('result_') ? body?.of(tool.resultRef) : undefined;
     const inlineResult =
       typeof inline === 'object'
-        ? { result: shownResult(tool.name, inline.text) }
+        ? readResult(tool.name, inline.text)
         : inline === 'loading'
           ? {
               resultContent: (
@@ -333,9 +351,11 @@ function useToolCalls({
           : ownBasis || declined
             ? basis.status(tool, t(`tool.${tool.status}`))
             : t(`tool.${tool.status}`),
-      args: tool.args,
+      ...(withheldArguments(tool.args) || (detailsOnly && turn.has(`tool.${tool.name}`))
+        ? {}
+        : { args: tool.args }),
       ...(detailContent ? { detailContent } : {}),
-      ...(ended ? { error: basis.saysWhy(tool) ? null : t('toolReason.other') } : {}),
+      ...(ended ? { error: why || basis.saysWhy(tool) ? null : t('toolReason.other') } : {}),
       ...(inlineResult ??
         (tool.resultRef
           ? {

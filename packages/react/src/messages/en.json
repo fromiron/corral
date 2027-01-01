@@ -4432,7 +4432,6 @@
     "more": "More",
     "planHeading": "Work plan",
     "planCount": "{done}/{total} done",
-    "planRunning": "{done}/{total} · run still going",
     "planClosed": "Plan {done}/{total}",
     "planAll": "Show all {total}",
     "planLoading": "Loading plan",
@@ -6973,8 +6972,8 @@
       "search": "Search",
       "read_document": "Read",
       "read_artifact": "Read",
-      "preview_file": "Preview",
-      "preview_app": "Preview",
+      "preview_file": "Open preview",
+      "preview_app": "Open preview",
       "preview_action": "Preview",
       "generate_image": "Image",
       "ask_user": "Ask",
@@ -6986,6 +6985,8 @@
       "ask_advisor": "Consult the advisor",
       "workspace_status": "Read work status",
       "propose": "Propose a next step",
+      "write_artifact": "Save result",
+      "submit_result": "Submit result",
       "external_read": "Read",
       "external_edit": "Edit",
       "external_delete": "Delete",
@@ -6996,6 +6997,23 @@
       "external_fetch": "Read web",
       "external_switch_mode": "Switch mode",
       "external_other": "Use tool"
+    },
+    "action": {
+      "browser_navigate": "Go to page",
+      "browser_snapshot": "Read screen",
+      "browser_click": "Click",
+      "browser_type": "Type",
+      "browser_select_option": "Select",
+      "browser_press_key": "Press key",
+      "browser_hover": "Hover",
+      "browser_resize": "Resize screen",
+      "browser_wait_for": "Wait for screen",
+      "browser_close": "Close preview",
+      "browser_take_screenshot": "Capture screen",
+      "browser_verify_element_visible": "Check screen",
+      "browser_verify_text_visible": "Check screen",
+      "browser_verify_list_visible": "Check screen",
+      "browser_verify_value": "Check value"
     },
     "statRuns": "{count, plural, one {# run} other {# runs}}",
     "statSteps": "{count, plural, one {# tool or agent step} other {# tool and agent steps}}",
@@ -7014,7 +7032,11 @@
     "edits": "{count, plural, one {# edit} other {# edits}}",
     "searches": "{count, plural, one {# lookup} other {# lookups}}",
     "commands": "{count, plural, one {# command} other {# commands}}",
+    "previews": "{count, plural, one {# preview action} other {# preview actions}}",
+    "others": "{count, plural, one {# other tool call} other {# other tool calls}}",
+    "actionCount": "{action} {count, number}",
     "requests": "{count, plural, one {# model request} other {# model requests}}",
+    "requestsWith": "{settings} ×{count, number}",
     "request": "Model request {no}",
     "now": {
       "thinking": "Thinking",
@@ -7079,7 +7101,6 @@
     "noteText": "Simulation: these notes are a fixed example and do not evaluate your conversation."
   },
   "RunMonitor": {
-    "waterfall": "Waterfall",
     "backToWork": "Back to work",
     "runInfo": "Run info",
     "steer": "Give instruction",
@@ -7134,7 +7155,6 @@
     "runWaiting": "{run} · Waiting for you",
     "respond": "{count, plural, =1 {Respond} other {Respond · #}}",
     "results": "Results",
-    "timeViews": "Timeline views",
     "byAgent": "By agent",
     "byTask": "By task",
     "taskTimeline": {
@@ -7179,7 +7199,8 @@
       "live": "Back to live",
       "currentStatus": "Current status"
     },
-    "summary": "Summary"
+    "summary": "Summary",
+    "timeViews": "Timeline views"
   },
   "Failure": {
     "external": {
@@ -8594,7 +8615,8 @@
       "input_timeout": "The input timed out",
       "check_not_started": "The check could not start",
       "check_capacity": "No capacity to run the check",
-      "termination_unconfirmed": "Could not confirm the process ended"
+      "termination_unconfirmed": "Could not confirm the process ended",
+      "service_unconfirmed": "Could not confirm that this run started the server"
     }
   },
   "PermissionDefaults": {
@@ -8649,7 +8671,8 @@
     "noExit": "no exit code",
     "seconds": "{value} s",
     "changed": "{count, plural, one {# file changed} other {# files changed}}",
-    "released": "Released at the storage limit · {date}"
+    "released": "Released at the storage limit · {date}",
+    "noMatch": "No matches"
   },
   "Attempts": {
     "ordinal": "#{number, number}",
@@ -8959,7 +8982,8 @@
       "status": "Status",
       "openExecution": "Open execution",
       "openRecord": "Open in Events",
-      "startedAt": "Started at {time}"
+      "startedAt": "Started at {time}",
+      "nothingSaid": "No output to show."
     },
     "seconds": "{value}s",
     "milliseconds": "{value}ms",
@@ -8976,7 +9000,12 @@
     "commandFailed": "Failed",
     "commandPassed": "Passed",
     "moreViews": "More",
-    "contextWindow": "Context window"
+    "contextWindow": "Context window",
+    "noMatch": "No matches",
+    "only": {
+      "failed": "Failed only · {count, number}",
+      "longest": "Longest {count, number} only"
+    }
   },
   "TraceProviderUsage": {
     "heading": "Provider metrics",

@@ -18,7 +18,7 @@ export async function attestProcessConnection(child: ChildProcess, port: number,
   if (!leader || !live() || !validPort(port) || !validPort(peerPort)) return false;
   if (process.platform === 'win32') return attestOwnedWindowsConnection(leader, port, peerPort);
   if (process.platform === 'darwin') return attestDarwinSocket(leader, port, peerPort, live);
-  return attestLinuxSocket(port, peerPort, live, (p) => p.group === leader);
+  return attestLinuxSocket(port, peerPort, live, (p) => p.session === leader);
 }
 
 async function darwinConnections(group: number, port: number) {

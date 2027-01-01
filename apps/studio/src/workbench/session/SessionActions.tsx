@@ -2,15 +2,7 @@ import { ApiError, type FileChangeView } from '@corral/client';
 import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type { WorkSession } from '@corral/core';
 import { Button, MenuItem, MenuSeparator, MenuShortcut, Tooltip } from '@corral/react/components';
-import {
-  Copy,
-  FileDiff,
-  History,
-  ListTree,
-  PanelBottom,
-  PanelRight,
-  ScanEye,
-} from '@corral/react/icons';
+import { Copy, FileDiff, History, PanelBottom, PanelRight, ScanEye } from '@corral/react/icons';
 import { Link, useNavigate, useRouter } from '@tanstack/react-router';
 import { useContext, useRef, useState } from 'react';
 import { useTranslations } from 'use-intl';
@@ -101,7 +93,7 @@ export function SessionActions({
   briefBusy = false,
   panelToggle,
   dockToggle,
-  traceToggle = null,
+  onOpenTrace = null,
   canOpenSubSession = false,
   activeCopy = null,
   previews = null,
@@ -122,12 +114,7 @@ export function SessionActions({
    * conversation has no tab open and nothing it could open (features/session-panel.md).
    */
   panelToggle: { pressed: boolean; onToggle: () => void } | null;
-  traceToggle?: {
-    chat: boolean;
-    trace: boolean;
-    onChat: () => void;
-    onTrace: () => void;
-  } | null;
+  onOpenTrace?: (() => void) | null;
   /**
    * The bottom dock under the conversation and the panel: pressed while it is open (withdrawn
    * included). Its dot says a running terminal, or one whose end needs confirming, is off
@@ -449,14 +436,14 @@ export function SessionActions({
           } satisfies AppCommand,
         ]
       : []),
-    ...(traceToggle
+    ...(onOpenTrace
       ? [
           {
             id: 'panel:trace',
             title: tpanel('openTrace'),
             group: panelGroup,
             keywords: ['trace', '트레이스', '실행 기록', 'waterfall', '폭포'],
-            run: traceToggle.onTrace,
+            run: onOpenTrace,
           } satisfies AppCommand,
         ]
       : []),
@@ -641,18 +628,6 @@ export function SessionActions({
             busy={briefBusy}
             onOpen={onOpenBrief}
           />
-        ) : null}
-        {traceToggle ? (
-          <Button
-            variant="ghost"
-            size="compact"
-            aria-pressed={traceToggle.trace}
-            data-session-trace-toggle=""
-            onClick={traceToggle.trace ? traceToggle.onChat : traceToggle.onTrace}
-          >
-            <ListTree />
-            {tpanel('trace')}
-          </Button>
         ) : null}
         {/* The bottom dock's button never folds into the menu, in any panel state. */}
         {dockToggle ? (

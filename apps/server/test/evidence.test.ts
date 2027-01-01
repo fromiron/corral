@@ -22,6 +22,7 @@ import {
   SequentialIdFactory,
 } from '@corral/testkit';
 import { afterEach, expect, it, vi } from 'vitest';
+import { commandLabel, foundNothing } from '../src/evidence/command-label.ts';
 import { EvidenceRecorder } from '../src/evidence/recorder.ts';
 import { startCorralServer } from '../src/index.ts';
 
@@ -866,4 +867,99 @@ it('distinguishes missing command captures and failed diffs from a confirmed emp
   expect(await read()).toBe(0);
   s.db.prepare('UPDATE command_operations SET after_tree=NULL WHERE run_id=?').run(runId);
   expect(await read()).toBeNull();
+});
+
+it('names the command a shell line was run for, without repeating its arguments', () => {
+  const label = (source: string, secret = false) => commandLabel(source, '/bin/sh', secret);
+  expect(label('cd apps/studio && pnpm typecheck 2>&1 | tail -5')).toEqual({
+    program: 'pnpm',
+    action: 'typecheck',
+  });
+  expect(label('cat notes.md; rg PRIVATE_WORD src')).toEqual({ program: 'rg' });
+  expect(label('CI=1 pnpm --filter studio test:e2e:extended')).toEqual({
+    program: 'pnpm',
+    action: 'test:e2e:extended',
+  });
+  expect(label('git status && git commit -m "PRIVATE_WORD && pnpm test"')).toEqual({
+    program: 'git',
+    action: 'commit',
+  });
+  expect(label('python3 - <<EOF\npnpm test PRIVATE_WORD\nEOF')).toEqual({ program: 'python3' });
+  expect(label('pnpm PRIVATE_WORD')).toEqual({ program: 'pnpm' });
+  expect(label('pnpm test', true)).toEqual({ program: 'pnpm' });
+});
+
+it('reads exit 1 as an empty search only when the line ends in that search', () => {
+  expect(foundNothing('cd src && rg needle', 1)).toBe(false);
+  expect(foundNothing('cd src; rg needle', 1)).toBe(true);
+  expect(foundNothing('cat notes.md | grep needle', 1)).toBe(true);
+  expect(foundNothing('rg needle', 2)).toBe(false);
+  expect(foundNothing('rg needle; pnpm test', 1)).toBe(false);
+  expect(foundNothing('pnpm test && rg needle', 1)).toBe(false);
+  expect(foundNothing('set -euo pipefail; pnpm test | rg needle', 1)).toBe(false);
+});
+
+it('names each preview action and its failure without what was typed or chosen', () => {
+  const { db, recorder, session, run } = ledger();
+  session('s');
+  run('run_a', 's');
+  const add = (toolCallId: string, args: object, body?: object) => {
+    const event = db.prepare(
+      'INSERT INTO run_events (run_id,seq,event_id,type,event_json) VALUES (?,?,?,?,?)',
+    );
+    const { seq } = db
+      .prepare("SELECT coalesce(max(seq),0)+1 seq FROM run_events WHERE run_id='run_a'")
+      .get() as { seq: number };
+    const resultRef = `result_${toolCallId}`;
+    event.run(
+      'run_a',
+      seq,
+      `${toolCallId}_requested`,
+      'tool.requested',
+      JSON.stringify({ payload: { toolCallId, name: 'preview_action' } }),
+    );
+    event.run(
+      'run_a',
+      seq + 1,
+      `${toolCallId}_finished`,
+      'tool.finished',
+      JSON.stringify({ payload: { toolCallId, resultRef } }),
+    );
+    db.prepare(
+      'INSERT INTO run_tool_args (run_id,tool_call_id,args_json,truncated) VALUES (?,?,?,0)',
+    ).run('run_a', toolCallId, JSON.stringify(args));
+    if (body)
+      db.prepare(
+        'INSERT INTO artifact_texts (run_id,artifact_version_id,text_body) VALUES (?,?,?)',
+      ).run('run_a', resultRef, JSON.stringify(body));
+  };
+  const element = 'Save button';
+  add('go', {
+    tool: 'browser_navigate',
+    args: { url: 'http://127.0.0.1:4173/board?token=PRIVATE_QUERY' },
+  });
+  add('type', { tool: 'browser_type', args: { element, text: 'PRIVATE_TEXT' } });
+  add('pick', { tool: 'browser_select_option', args: { element, values: ['PRIVATE_CHOICE'] } });
+  add('letter', { tool: 'browser_press_key', args: { key: 'q' } });
+  add('taken', { tool: 'browser_click', args: { element: 'PRIVATE_ELEMENT' }, expectedEpoch: 1 });
+  add(
+    'see',
+    { tool: 'browser_verify_element_visible', args: { accessibleName: 'Board' } },
+    { result: { content: [], isError: true } },
+  );
+  const actions = recorder.toolActions('run_a');
+  expect(actions).toEqual([
+    { toolCallId: 'go', action: 'browser_navigate', target: '/board' },
+    { toolCallId: 'type', action: 'browser_type', target: element },
+    { toolCallId: 'pick', action: 'browser_select_option', target: element },
+    { toolCallId: 'letter', action: 'browser_press_key' },
+    { toolCallId: 'taken', action: 'browser_click' },
+    {
+      toolCallId: 'see',
+      action: 'browser_verify_element_visible',
+      target: 'Board',
+      failed: true,
+    },
+  ]);
+  expect(JSON.stringify(actions)).not.toContain('PRIVATE');
 });

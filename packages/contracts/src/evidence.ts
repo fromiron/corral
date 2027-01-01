@@ -115,10 +115,18 @@ export interface EvidenceCommand {
   program: string;
   action?: string;
   exitCode: number | null;
+  noMatch?: true;
   durationMs: number | null;
   changedFiles: number | null;
   executionId: string | null;
   effectId: string | null;
+}
+
+export interface EvidenceToolAction {
+  toolCallId: string;
+  action: string;
+  target?: string;
+  failed?: true;
 }
 
 export interface EvidenceRead {
@@ -145,6 +153,7 @@ export interface RunEvidence {
   };
   reads: EvidenceRead[];
   toolPaths?: { toolCallId: string; path: string }[];
+  toolActions?: EvidenceToolAction[];
   commands: EvidenceCommand[];
   retention: { tierB: 'kept' | 'released'; releasedAt: string | null };
 }

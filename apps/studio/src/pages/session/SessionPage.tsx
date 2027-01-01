@@ -1655,23 +1655,15 @@ function WorkSessionPage({ markRead }: { markRead: (throughRunId: string | null)
           panel={search.panel}
           onPanel={(value) => showPanel({ panel: value })}
           panelToggle={toggleAvailable(state, ctx) ? { pressed: onScreen, onToggle: toggle } : null}
-          traceToggle={
+          onOpenTrace={
             traceRunId
-              ? {
-                  chat: operable,
-                  trace: state.presentation === 'maximized' && selectedKind === 'run',
-                  onChat: () => {
-                    if (!heldByConfirmation()) bringForward();
-                  },
-                  onTrace: () => {
-                    open({
-                      panel: 'run',
-                      run: traceRunId,
-                      trace: true,
-                      followRun: readingTrace ? state.followRun : true,
-                    });
-                  },
-                }
+              ? () =>
+                  open({
+                    panel: 'run',
+                    run: traceRunId,
+                    trace: true,
+                    followRun: readingTrace ? state.followRun : true,
+                  })
               : null
           }
           dockToggle={withAssistant ? undefined : dockArea.toggle}

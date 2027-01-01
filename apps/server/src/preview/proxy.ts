@@ -8,7 +8,7 @@ import {
 import { connect, type Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { ToolRefusal } from '@corral/core';
+import { ServiceOwnerUnconfirmed, ToolRefusal } from '@corral/core';
 
 export type ConnectionAttestation = (
   operationId: string,
@@ -43,11 +43,11 @@ export async function ownedConnection(
       }
       await delay(50, undefined, { signal: pending });
     }
-    throw new ToolRefusal('CAPABILITY_DENIED', 'Service does not own this connection');
+    throw new ServiceOwnerUnconfirmed('Service does not own this connection');
   } catch (error) {
     socket.destroy();
     if (pending.aborted)
-      throw new ToolRefusal('CAPABILITY_DENIED', 'Socket ownership could not be confirmed');
+      throw new ServiceOwnerUnconfirmed('Socket ownership could not be confirmed');
     throw error;
   }
 }

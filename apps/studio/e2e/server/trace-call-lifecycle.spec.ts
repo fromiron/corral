@@ -1,6 +1,6 @@
 import { Gate } from '@corral/testkit';
 import type { Page } from '@playwright/test';
-import { maximizePanel, restorePanel } from '../workbench.ts';
+import { maximizePanel, openTrace, restorePanel } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 let lateTitle = '';
@@ -94,7 +94,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     await expect(runningMark).toHaveRole('button');
     await expect(snapshot.locator('[data-snapshot-track]')).toHaveCount(0);
     await snapshot.screenshot({ path: info.outputPath('snapshot-running.png') });
-    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    await openTrace(page);
     await expect(page.getByTestId('run-record')).toBeVisible();
     await expect(page.getByTestId('trace-steps')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Timeline', exact: true }).click();
@@ -109,7 +109,7 @@ test('a dispatched call is selectable before completion and its Replay position 
           : Infinity;
       });
     await expect.poll(reachesNow).toBeLessThan(4);
-    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    await restorePanel(page);
     await runningMark.press('Enter');
     const detail = page.getByTestId('trace-call');
     await expect(detail).toHaveAttribute('data-call-status', 'running');
@@ -123,7 +123,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     await runningMark.press('Enter');
     await expect(detail).toHaveCount(0);
     await expect(runningMark).toBeFocused();
-    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    await openTrace(page);
     await live.click();
     await expect(detail).toHaveAttribute('data-call-status', 'running');
     await expect.poll(reachesNow).toBeLessThan(4);
@@ -139,7 +139,7 @@ test('a dispatched call is selectable before completion and its Replay position 
     await expect(detail).toHaveAttribute('data-call-status', 'succeeded');
     // Reopen the exact historical prefix, not a simulated new run; there is no finish in it.
     await corral.open(`/sessions/${sessionId}?panel=run&run=${runId}&trace=true&atSeq=${cursor}`);
-    await expect(page.getByRole('button', { name: 'Trace', exact: true })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: 'Maximize panel', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -173,15 +173,11 @@ for (const locale of ['en', 'ko'] as const) {
         ? '모바일 화면 성능 검증 담당자 (최종 확인)'
         : 'Performance verification (mobile)';
       lateTitle = name;
-      const { runId } = await startTrace(page, corral);
+      const { runId, sessionId } = await startTrace(page, corral);
       await page.evaluate((l) => localStorage.setItem('corral:locale', l), locale);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.setViewportSize({ width: 390, height: 844 });
-      await corral.open('/runs/' + runId);
-      await page
-        .getByRole('banner')
-        .getByRole('button', { name: ko ? '트레이스' : 'Trace', exact: true })
-        .click();
+      await corral.open(`/sessions/${sessionId}?panel=run&run=${runId}&trace=true`);
       await page.getByRole('tab', { name: ko ? '시간축' : 'Timeline', exact: true }).click();
       const chart = page.getByTestId('trace-steps');
       const board = chart.locator('[data-trace-board]');

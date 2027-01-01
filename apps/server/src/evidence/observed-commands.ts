@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
 import {
   CheckRegistrationCandidate,
   type CommandExecution,
@@ -16,6 +15,7 @@ import { type RunProjection, redactCredentials, redactPortableText } from '@corr
 import type { Db } from '@corral/storage-sqlite';
 import { unsafeVerification, verificationScriptKind } from '../files/check-candidates.ts';
 import type { RunEvidenceRow } from '../files/run-end-evidence.ts';
+import { commandLabel, foundNothing } from './command-label.ts';
 
 type Owner = Pick<CommandExecution, 'runId' | 'executionId' | 'attemptNo' | 'effectId'>;
 
@@ -121,19 +121,6 @@ function elapsed(row: CommandRow) {
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : null;
 }
 
-function commandAction(program: string, words: string[]) {
-  const prefix = words.slice(0, 3).join(' ');
-  const verbs =
-    program === 'git'
-      ? /^(?:status|log|branch|diff|show|add|commit|push|pull|fetch|ls-remote|rev-parse|switch|worktree|remote|config)\b(?= |$)/
-      : program === 'gh'
-        ? /^(?:pr (?:list|view|create|checks|status)|repo view|auth status)\b(?= |$)/
-        : ['pnpm', 'npm', 'yarn', 'bun'].includes(program)
-          ? /^(?:(?:run |exec )?(?:test|build|lint|format|typecheck|vitest(?: run)?|biome(?: check| format)?|tsc|install|dev))(?= |$)/
-          : null;
-  return verbs?.exec(prefix)?.[0];
-}
-
 export async function evidenceCommands(
   db: Db,
   sessionId: string,
@@ -144,16 +131,11 @@ export async function evidenceCommands(
   const rows = [...commandRows<Row>(db, sessionId, runId, evidenceFields)].reverse();
   return Promise.all(
     rows.map(async (row) => {
-      const words = row.command?.trim().split(/\s+/) ?? [];
-      const start = words.findIndex((token) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(token));
-      const program = basename(words[start] ?? row.executable);
-      const action =
-        !row.secret && start !== -1 ? commandAction(program, words.slice(start + 1)) : undefined;
       return {
         operationId: row.id,
-        program,
-        ...(action ? { action } : {}),
+        ...commandLabel(row.command, row.executable, Boolean(row.secret)),
         exitCode: row.exitCode,
+        ...(foundNothing(row.command, row.exitCode) ? { noMatch: true as const } : {}),
         durationMs: elapsed(row),
         changedFiles:
           !row.beforeTree || !row.afterTree || row.state === 'uncertain' || row.state === 'running'

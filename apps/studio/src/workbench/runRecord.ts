@@ -75,6 +75,56 @@ export function recordTurns(
   return turns;
 }
 
+export interface QuietCalls {
+  kind: 'quiet';
+  startMs: number;
+  calls: TraceCall[];
+}
+
+export interface ShownTurn extends RecordTurn {
+  asked: boolean;
+}
+
+const FOLD_TOOLS = 3;
+
+export function foldQuiet(
+  turns: readonly RecordTurn[],
+  quiet: (call: TraceCall, asked: boolean) => boolean,
+): (ShownTurn | QuietCalls)[] {
+  const out: (ShownTurn | QuietCalls)[] = [];
+  let held: { turn: RecordTurn; row: RecordRow }[] = [];
+  let open: { turn: RecordTurn; shown: ShownTurn } | null = null;
+  const show = (turn: RecordTurn, row: RecordRow) => {
+    if (open?.turn !== turn) {
+      open = {
+        turn,
+        shown: { startMs: row.startMs, model: null, asked: actsNext(turn), rows: [] },
+      };
+      out.push(open.shown);
+    }
+    if (row.kind === 'model') open.shown.model = row;
+    else open.shown.rows.push(row);
+  };
+  const settle = () => {
+    const calls = held.flatMap(({ row }) => (row.kind === 'wait' ? [] : [row]));
+    const tools = calls.filter((call) => call.kind === 'tool').length;
+    if (tools >= FOLD_TOOLS || (tools && tools < calls.length)) {
+      out.push({ kind: 'quiet', startMs: calls[0]?.startMs ?? 0, calls });
+      open = null;
+    } else for (const { turn, row } of held) show(turn, row);
+    held = [];
+  };
+  for (const turn of turns)
+    for (const row of [...(turn.model ? [turn.model] : []), ...turn.rows])
+      if (row.kind !== 'wait' && quiet(row, actsNext(turn))) held.push({ turn, row });
+      else {
+        settle();
+        show(turn, row);
+      }
+  settle();
+  return out;
+}
+
 const HANDING_OVER = new Set(['write_artifact', 'submit_result']);
 
 export const actsNext = (turn: RecordTurn) =>
@@ -159,7 +209,8 @@ export function mixTotals(parts: readonly MixPart[]) {
 export function recoveredCommand(evidence: RunEvidence | null): string | null {
   const last = new Map<string, { failedBefore: boolean; exitCode: number | null }>();
   let recovered: string | null = null;
-  for (const { program, action, exitCode } of evidence?.commands ?? []) {
+  for (const { program, action, exitCode: ended, noMatch } of evidence?.commands ?? []) {
+    const exitCode = noMatch ? 0 : ended;
     const name = [program, action].filter(Boolean).join(' ');
     const before = last.get(name);
     const failedBefore = Boolean(before?.failedBefore || before?.exitCode);

@@ -6,6 +6,7 @@ import { GitBranch, Maximize2, Pause, Play, ScanEye } from '@corral/react/icons'
 import { type CSSProperties, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { TraceFlow, useTraceReducedMotion } from './TraceFlow.tsx';
+import type { ToolActions } from './toolFacts.ts';
 import { useTraceCallName, useTraceCallState } from './trace-call-text.ts';
 import { clockText, useSpanText } from './trace-clock.ts';
 import { traceColors } from './trace-colors.ts';
@@ -53,6 +54,7 @@ export function TraceWaterfall({
   projection,
   timing,
   snapshot,
+  actions,
   replayAt,
   selectedExecution,
   selectedCall,
@@ -63,6 +65,7 @@ export function TraceWaterfall({
   projection: RunProjection;
   timing: TraceTiming;
   snapshot: RunSnapshot;
+  actions: ToolActions;
   replayAt: number | undefined;
   selectedExecution: string | undefined;
   selectedCall: TraceCall | null;
@@ -259,7 +262,9 @@ export function TraceWaterfall({
               const line = traceGeometry(step.startMs, end, frame);
               const actual = pieces.get(step.executionId) ?? [];
               const labelFor = (call: TraceCall) =>
-                call.kind === 'model' && step.label ? step.label : nameCall(call);
+                call.kind === 'model' && step.label
+                  ? step.label
+                  : nameCall(call, false, actions.get(call.callId)?.action);
               const shownLabels = new Set<string>();
               let lastCaption: string | null = null;
               for (const a of actual) {
@@ -365,7 +370,7 @@ export function TraceWaterfall({
                       const { startMs, call } = piece;
                       const geo = callPieceGeometry(piece, horizon, frame);
                       if (!geo) return null;
-                      const callName = nameCall(call);
+                      const callName = nameCall(call, false, actions.get(call.callId)?.action);
                       const caption = labelFor(call);
                       const callLabel = [
                         description,

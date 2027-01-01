@@ -70,6 +70,7 @@ import {
 } from '@corral/react/components';
 import {
   ArrowLeft,
+  Bot,
   Check,
   Copy,
   Ellipsis,
@@ -129,7 +130,7 @@ import {
   traceProgressRef,
 } from '../../workbench/TraceCallInspector.tsx';
 import { ConsultationRow, consultationNumbers } from '../../workbench/TraceConsultations.tsx';
-import { failedCommands, toolTargets } from '../../workbench/toolFacts.ts';
+import { failedCommands, toolActions, toolTargets } from '../../workbench/toolFacts.ts';
 import { toolMarks } from '../../workbench/toolMarks.ts';
 import { traceCallKey, useTraceCallName } from '../../workbench/trace-call-text.ts';
 import { useSpanText } from '../../workbench/trace-clock.ts';
@@ -475,6 +476,11 @@ function RunWorkspace({
       fallback
     );
   };
+  const hasWords = (modelCallId: string) =>
+    Boolean(
+      shown?.modelCalls[modelCallId]?.progressRef ||
+        session.getState().streams[modelCallId]?.text.trim(),
+    );
   const previewQuestion = (id: string) =>
     readableOutput(id) ? <ConsultationText session={session} id={id} preview /> : null;
   const outputLoad =
@@ -771,6 +777,7 @@ function RunWorkspace({
     embedded ? sessionId : null,
   );
   const ownCall = call?.kind === 'tool' && shown ? shown.toolCalls : null;
+  const callAction = call ? toolActions(evidence).get(call.callId)?.action : undefined;
   const callTarget = ownCall && call ? toolTargets(evidence, ownCall).get(call.callId) : undefined;
   const callExit = ownCall && call ? failedCommands(evidence, ownCall).get(call.callId) : undefined;
   const callDetail =
@@ -853,6 +860,49 @@ function RunWorkspace({
       </Button>
     ) : null;
   const related = graph.relations.some((r) => r.source !== r.target);
+  const leaveDocument = () => {
+    const sideCovered = !wide && panel !== 'closed';
+    if (sideCovered) {
+      setListed(null);
+      setPanel('closed');
+    }
+    setSearch({
+      artifact: undefined,
+      result: undefined,
+      view: undefined,
+      ...(sideCovered ? { execution: undefined } : {}),
+    });
+  };
+  const chooseView = (id: string) => {
+    showView(id);
+    if (search.event && id !== 'events') setSearch({ event: undefined }, { replace: true });
+  };
+  const openMore = (id: string) => {
+    chooseView(id);
+    if (documentOpen) leaveDocument();
+  };
+  const moreViews = (
+    <Menu>
+      <Tooltip content={summary('moreViews')}>
+        <MenuTrigger
+          render={<Button variant="ghost" size="icon" aria-label={summary('moreViews')} />}
+        >
+          <Ellipsis aria-hidden />
+        </MenuTrigger>
+      </Tooltip>
+      <MenuPopup align="end" className="min-w-48">
+        <MenuItem icon={List} onClick={() => openMore('events')}>
+          {`${m('events')} ${events.length}`}
+        </MenuItem>
+        <MenuItem icon={Bot} onClick={() => openMore('time')}>
+          {m('byAgent')}
+        </MenuItem>
+        <MenuItem icon={ListTree} onClick={() => openMore('time-tasks')}>
+          {m('byTask')}
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
   const recordMenu = (
     <Menu>
       <Tooltip content={summary('moreViews')}>
@@ -969,24 +1019,8 @@ function RunWorkspace({
             <RunDisplayProvider snapshot={past?.snapshot ?? null}>
               <RunViews
                 {...(past ? {} : { runId })}
-                groups={[
-                  {
-                    id: 'summary',
-                    label: m('overview'),
-                    views: ['summary'],
-                  },
-                  {
-                    id: 'timeline',
-                    label: m('time'),
-                    views: ['waterfall', 'time', 'time-tasks'],
-                  },
-                ]}
                 view={view ?? 'summary'}
-                onViewChange={(id) => {
-                  showView(id);
-                  if (search.event && id !== 'events')
-                    setSearch({ event: undefined }, { replace: true });
-                }}
+                onViewChange={chooseView}
                 visible={!showSummary && !documentOpen && (wide || !sideShown)}
                 cover={
                   showSummary
@@ -1033,6 +1067,7 @@ function RunWorkspace({
                             }
                             evidence={evidence}
                             said={said}
+                            hasWords={hasWords}
                             callDetail={unfolded ? callDetail : null}
                             trace={readTrace()}
                             projection={projection}
@@ -1058,7 +1093,10 @@ function RunWorkspace({
                 }
                 trailing={
                   past ? (
-                    runInfo
+                    <span className="flex items-center gap-2">
+                      {moreViews}
+                      {runInfo}
+                    </span>
                   ) : (
                     <span className="flex items-center gap-2">
                       <RunCounts
@@ -1068,6 +1106,7 @@ function RunWorkspace({
                         failedOnly={panel === 'run' && sideShown}
                       />
                       {wide || !sideShown ? replay : null}
+                      {moreViews}
                       {runInfo}
                     </span>
                   )
@@ -1077,19 +1116,7 @@ function RunWorkspace({
                 // for both, the side the reading covered closes too, so the chosen view shows.
                 reading={{
                   view: documentOpen ? 'results' : null,
-                  onLeave: () => {
-                    const sideCovered = !wide && panel !== 'closed';
-                    if (sideCovered) {
-                      setListed(null);
-                      setPanel('closed');
-                    }
-                    setSearch({
-                      artifact: undefined,
-                      result: undefined,
-                      view: undefined,
-                      ...(sideCovered ? { execution: undefined } : {}),
-                    });
-                  },
+                  onLeave: leaveDocument,
                   pane: (
                     <section
                       ref={documentPane}
@@ -1142,6 +1169,7 @@ function RunWorkspace({
                         stateShown={!operable && search.atSeq === undefined}
                         evidence={evidence}
                         said={said}
+                        hasWords={hasWords}
                         previewQuestion={previewQuestion}
                         bundle={resultBundle}
                         handoff={
@@ -1168,10 +1196,11 @@ function RunWorkspace({
                   },
                   {
                     id: 'waterfall',
-                    label: m('waterfall'),
+                    label: m('time'),
                     render: () => (
                       <RunSummary
                         waterfall
+                        evidence={evidence}
                         trace={readTrace()}
                         projection={shown}
                         events={shownEvents}
@@ -1248,6 +1277,7 @@ function RunWorkspace({
                   },
                   ...(['agents', 'tasks'] as const).map((group) => ({
                     id: group === 'tasks' ? 'time-tasks' : 'time',
+                    secondary: true,
                     label: group === 'agents' ? m('byAgent') : m('byTask'),
                     render: () => (
                       <RunTimeChart
@@ -1263,6 +1293,7 @@ function RunWorkspace({
                   })),
                   {
                     id: 'events',
+                    secondary: true,
                     label: `${m('events')} ${events.length}`,
                     render: () => (
                       <RunDisplayProvider>
@@ -1322,7 +1353,7 @@ function RunWorkspace({
                     m('runInfo')
                   ) : panel === 'call' && call ? (
                     <>
-                      {nameCall(call, Boolean(callTarget))}
+                      {nameCall(call, Boolean(callTarget), callAction)}
                       {callTarget ? (
                         <code className="ml-2 text-body">{callTarget.split('\n')[0]}</code>
                       ) : null}

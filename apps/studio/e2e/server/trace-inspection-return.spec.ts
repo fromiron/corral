@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Gate } from '@corral/testkit';
+import { inspectCall } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test('Trace inspection round trip preserves the selected comparison, recorded call, scroll and focus', async ({
@@ -120,7 +121,7 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
   const inspector = page.getByTestId('trace-call');
   const review = inspector.getByRole('button', { name: 'Review changes', exact: true });
   try {
-    await step.locator(`[data-trace-call="${recorded.toolCallId}"] button`).click();
+    await inspectCall(step, recorded.toolCallId);
     await expect(inspector).toContainText('Checking file changes');
     await review.scrollIntoViewIfNeeded();
     await review.focus();
@@ -274,7 +275,8 @@ test('Trace inspection round trip preserves the selected comparison, recorded ca
       !address.searchParams.has('atSeq'),
   );
   await expect(page.getByTestId('chat-timeline')).toBeVisible();
-  await expect(
-    page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }),
-  ).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: 'Maximize panel', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });

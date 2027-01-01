@@ -14,6 +14,7 @@ import {
   newConversation,
   openPanelTab,
   openResult,
+  openTrace,
   overviewTrigger,
   panelTabNamed,
   requestBox,
@@ -79,17 +80,18 @@ test('a completed run explains failed file steps and opens their reasons', async
   const head = page.locator('[data-chat-part="head"]');
   await expect(head).toContainText(/\d+ failed/);
   await head.getByRole('button', { expanded: false }).click();
-  const tools = page.getByRole('list', { name: /^Tools · \d+$/ });
-  await expect(tools).toContainText('The run completed, but some tool steps failed.');
   await expect(activityLine(page).getByText('some tool steps failed')).toHaveCount(0);
   await expect(activityLine(page).getByText('A failure needs attention')).toHaveCount(0);
-  const step = tools.getByRole('listitem').filter({ hasText: 'list_files' }).first();
+  const log = page.getByTestId('turn-process');
+  await log
+    .getByRole('button', { name: /^Details of List .*Failed/ })
+    .first()
+    .click();
   await expect(
-    step.getByText('The requested file, folder, or target is unavailable.'),
-  ).toBeVisible();
-  await expect(step.locator('details')).not.toHaveAttribute('open');
-  await step.getByText('Diagnostics', { exact: true }).click();
-  await expect(step.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
+    page.getByText('The requested file, folder, or target is unavailable.', { exact: true }),
+  ).toHaveCount(1);
+  await expect(log.locator('details code')).toBeVisible();
+  await expect(log.locator('details code')).toHaveText('TARGET_NOT_FOUND: tool_target_changed');
   // The run record keeps the same reasons on the execution that failed.
   await openPanelTab(page, 'Trace');
   const summaryFailures = page.locator('[data-trace-failures]:visible');
@@ -110,7 +112,7 @@ test('a completed run explains failed file steps and opens their reasons', async
   await expect(failedRow).toBeFocused();
   await failedRow.press('Enter');
   await expect(callDetail).toHaveCount(0);
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await openTrace(page);
   // The head says Completed; the failure line does not say it again (presence.md).
   await expect(summaryFailures).toContainText(unresolved);
   await expect(summaryFailures).not.toContainText('Completed');
@@ -319,7 +321,7 @@ async function finishedRun(page: Page, corral: Harness) {
   await corral.open(`/runs/${runId}`);
   // Beside the conversation the record does not say the run's state; the conversation does.
   await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await openTrace(page);
   const selected =
     corral.server.coordinator.getSnapshot(runId).projection.output?.artifactVersionIds[0];
   if (!selected) throw new Error('Missing final version');

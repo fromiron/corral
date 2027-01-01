@@ -28,6 +28,7 @@ import {
   activityBar,
   closePanel,
   closeSettings,
+  inspectCall,
   makeSessionWorktree,
   newConversation,
   openHarnessPart,
@@ -35,6 +36,7 @@ import {
   openPanelTab,
   openProjectSettings,
   openReviewFile,
+  openTrace,
   panelToggle,
   requestBox,
   saveHarness,
@@ -366,9 +368,9 @@ test('Ask approves a real command and a read-bound Hashline edit in the managed 
     (call) => call.name === 'run_command' && call.phase === 'finished',
   );
   if (!ran) throw new Error('Expected an observed command call');
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await openTrace(page);
   const entry = page.locator(`[data-step-entry="${ran.executionId}"]`);
-  await entry.locator(`[data-trace-call="${ran.toolCallId}"] button`).click();
+  await inspectCall(entry, ran.toolCallId);
   const inspector = page.getByTestId('trace-call');
   await expect(inspector).toContainText('before and after the command');
   await expect(inspector.locator('[data-trace-confirmed-files]')).toHaveCount(0);

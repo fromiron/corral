@@ -232,6 +232,24 @@ export class SqliteEvidenceStore {
       .all(runId, runId);
   }
 
+  previewActions(runId: string) {
+    return this.db
+      .prepare<[string], { toolCallId: string; argsJson: string; failed: number }>(`
+      SELECT a.tool_call_id toolCallId, a.args_json argsJson,
+        coalesce(instr(t.text_body,'"isError":true')>0,0) failed
+      FROM run_events e JOIN run_tool_args a
+        ON a.run_id=e.run_id AND a.tool_call_id=json_extract(e.event_json,'$.payload.toolCallId')
+      LEFT JOIN run_events f ON f.run_id=e.run_id AND f.type='tool.finished'
+        AND json_extract(f.event_json,'$.payload.toolCallId')=a.tool_call_id
+      LEFT JOIN artifact_texts t ON t.run_id=e.run_id
+        AND t.artifact_version_id=json_extract(f.event_json,'$.payload.resultRef')
+      WHERE e.run_id=? AND e.type='tool.requested'
+        AND json_extract(e.event_json,'$.payload.name')='preview_action'
+        AND a.truncated=0
+      ORDER BY e.seq`)
+      .all(runId);
+  }
+
   reads(runId: string): EvidenceRead[] {
     return this.db
       .prepare<[string], EvidenceRead>(

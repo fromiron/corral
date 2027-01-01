@@ -1,4 +1,4 @@
-import type { RunEvent, RunEvidence } from '@corral/contracts';
+import type { EvidenceToolAction, RunEvent, RunEvidence } from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 
 export const FILE_READS = new Set(['read', 'read_file', 'read_hashline']);
@@ -11,15 +11,24 @@ export const EDITS = new Set([
   'move_file',
 ]);
 export const SEARCHES = new Set(['search', 'grep', 'find', 'list_files']);
-export const SAID_ELSEWHERE = new Set(['ask_user', 'ask', 'update_plan', 'load_tools']);
+export const ASKS = new Set(['ask_user', 'ask']);
+export const HOUSEKEEPING = new Set(['update_plan', 'load_tools', 'await_tasks']);
+export const SAID_ELSEWHERE = new Set([...ASKS, ...HOUSEKEEPING]);
 
 type ToolCalls = RunProjection['toolCalls'];
+export type ToolActions = ReadonlyMap<string, EvidenceToolAction>;
+
+export function toolActions(evidence: RunEvidence | null): ToolActions {
+  return new Map((evidence?.toolActions ?? []).map((action) => [action.toolCallId, action]));
+}
 
 export function toolTargets(evidence: RunEvidence | null, calls: ToolCalls) {
   const targets = new Map<string, string>();
   for (const read of evidence?.reads ?? [])
     if (read.toolCallId) targets.set(read.toolCallId, read.path);
   for (const target of evidence?.toolPaths ?? []) targets.set(target.toolCallId, target.path);
+  for (const action of evidence?.toolActions ?? [])
+    if (action.target) targets.set(action.toolCallId, action.target);
   if (!evidence?.commands.length) return targets;
   const byEffect = new Map(evidence.commands.map((command) => [command.effectId, command]));
   for (const call of Object.values(calls)) {
@@ -33,7 +42,9 @@ export function toolTargets(evidence: RunEvidence | null, calls: ToolCalls) {
 export function failedCommands(evidence: RunEvidence | null, calls: ToolCalls) {
   const byEffect = new Map(
     (evidence?.commands ?? []).flatMap((command) =>
-      command.effectId && command.exitCode ? [[command.effectId, command.exitCode]] : [],
+      command.effectId && command.exitCode && !command.noMatch
+        ? [[command.effectId, command.exitCode]]
+        : [],
     ),
   );
   return new Map(
@@ -41,6 +52,17 @@ export function failedCommands(evidence: RunEvidence | null, calls: ToolCalls) {
       const exitCode = byEffect.get(call.effectId ?? '');
       return exitCode ? [[call.toolCallId, exitCode] as const] : [];
     }),
+  );
+}
+
+export function emptySearches(evidence: RunEvidence | null, calls: ToolCalls) {
+  const effects = new Set(
+    (evidence?.commands ?? []).flatMap((command) => (command.noMatch ? [command.effectId] : [])),
+  );
+  return new Set(
+    Object.values(calls).flatMap((call) =>
+      call.effectId && effects.has(call.effectId) ? [call.toolCallId] : [],
+    ),
   );
 }
 

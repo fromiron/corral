@@ -299,8 +299,12 @@ export function ObservedCommands({
               : null;
             const toolCallId = changed && onOpenCall ? callOf?.(command) : undefined;
             const words = [
-              command.program,
-              command.exitCode === null ? t('noExit') : t('exit', { code: command.exitCode }),
+              [command.program, command.action].filter(Boolean).join(' '),
+              command.noMatch
+                ? t('noMatch')
+                : command.exitCode === null
+                  ? t('noExit')
+                  : t('exit', { code: command.exitCode }),
               ...(command.durationMs === null
                 ? []
                 : [

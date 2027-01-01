@@ -7,6 +7,7 @@ import {
   type EvidenceRead,
   type EvidenceRef,
   type EvidenceSink,
+  type EvidenceToolAction,
   OBSERVATION_KEYS,
   type ObservationKey,
   type ObservationReason,
@@ -23,6 +24,7 @@ import {
   type RunEvidenceFacts,
   SqliteEvidenceStore,
 } from '@corral/storage-sqlite';
+import { previewAction } from './preview-action.ts';
 
 export const EVIDENCE_BUDGET_BYTES = 2 * 1024 ** 3;
 const QUEUE_ENTRIES = 4096;
@@ -243,6 +245,13 @@ export class EvidenceRecorder implements EvidenceSink {
     return Array.from(targets, ([toolCallId, path]) => ({ toolCallId, path }));
   }
 
+  toolActions(runId: string): EvidenceToolAction[] {
+    return this.store.previewActions(runId).flatMap(({ toolCallId, argsJson, failed }) => {
+      const call = previewAction(argsJson);
+      return call ? [{ toolCallId, ...call, ...(failed ? { failed: true as const } : {}) }] : [];
+    });
+  }
+
   read(runId: string, commands: EvidenceCommand[]): RunEvidence | null {
     const facts = this.store.facts(runId);
     if (!facts) return null;
@@ -268,8 +277,7 @@ export class EvidenceRecorder implements EvidenceSink {
         failed:
           facts.external && !commands.length
             ? null
-            : commands.filter((command) => command.exitCode !== null && command.exitCode !== 0)
-                .length,
+            : commands.filter((command) => command.exitCode && !command.noMatch).length,
       },
       ...(facts.external ? { reported: this.store.reportedTools(runId) } : {}),
       reads,

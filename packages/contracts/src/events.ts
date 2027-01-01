@@ -612,6 +612,7 @@ export const ToolFinishedReason = z.enum([
   'check_not_started',
   'check_capacity',
   'termination_unconfirmed',
+  'service_unconfirmed',
 ]);
 export type ToolFinishedReason = z.infer<typeof ToolFinishedReason>;
 export const ToolBlocked = event(

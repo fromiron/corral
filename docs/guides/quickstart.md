@@ -98,6 +98,6 @@ To try a different approach, start a new request from the result. The original r
 
 ## Optional follow-up
 
-Use **Trace → Request history** to inspect an earlier request. Select **Events**, open an event and choose **View the run at this step** to see the recorded state. The current draft and running task are unchanged.
+Use **Trace → Request history** to inspect an earlier request. Select **More → Events**, open an event and choose **View the run at this step** to see the recorded state. The current draft and running task are unchanged.
 
 Select a tool call to inspect its reported input and output. **Back to current work** takes you to the active request.

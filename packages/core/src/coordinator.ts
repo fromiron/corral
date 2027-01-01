@@ -561,6 +561,12 @@ export class LanguageServerMissing extends ToolRefusal {
   }
 }
 
+export class ServiceOwnerUnconfirmed extends ToolRefusal {
+  constructor(message: string) {
+    super('CAPABILITY_DENIED', message);
+  }
+}
+
 export class RegisteredLaunchExpired extends ToolRefusal {
   constructor() {
     super('REVISION_CONFLICT', 'The reviewed launch is no longer available.');
@@ -12938,6 +12944,7 @@ export class Coordinator {
             : 'check_not_started';
       else if (timedOut) terminalReason = 'tool_timeout';
       else if (cancellation.aborted) terminalReason = 'tool_cancelled';
+      else if (error instanceof ServiceOwnerUnconfirmed) terminalReason = 'service_unconfirmed';
       else if (
         !launchDispatched &&
         ['run_command', 'lsp_query'].includes(proposal.name) &&

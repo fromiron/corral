@@ -5,6 +5,7 @@ import {
   type ApprovalWait,
   actsNext,
   approvalWaits,
+  foldQuiet,
   mixTotals,
   recordTurns,
   recoveredCommand,
@@ -181,5 +182,57 @@ describe('a command that failed and then passed', () => {
     expect(recoveredCommand(evidence(['npm', 1], ['pnpm', 0]))).toBeNull();
     expect(recoveredCommand(evidence(['npm', 1], ['npm', 0], ['npm', 1]))).toBeNull();
     expect(recoveredCommand(null)).toBeNull();
+  });
+
+  it('does not take a search that found nothing for a failure', () => {
+    const found = (exitCode: number, noMatch?: true) => ({ program: 'rg', exitCode, noMatch });
+    const searched = { commands: [found(1, true), found(0)] } as unknown as RunEvidence;
+    expect(recoveredCommand(searched)).toBeNull();
+  });
+});
+
+describe('the quiet calls of a record', () => {
+  const quiet = (one: TraceCall, asked: boolean) =>
+    !one.failed && (one.kind === 'tool' || !(asked && one.callId.startsWith('says')));
+  const folded = (calls: TraceCall[], waits: ApprovalWait[] = []) =>
+    foldQuiet(recordTurns({ calls }, waits), quiet).map((item) =>
+      'calls' in item
+        ? { fold: item.calls.map((one) => one.callId) }
+        : [
+            item.model?.callId ?? null,
+            ...item.rows.map((row) => ('callId' in row ? row.callId : 'wait')),
+          ],
+    );
+
+  it('folds work across wordless requests and stops at words, failures and waits', () => {
+    expect(
+      folded(
+        [
+          call('says1', 'model', 0, 1),
+          call('read1', 'tool', 1, 2),
+          call('m2', 'model', 2, 3),
+          call('read2', 'tool', 3, 4),
+          call('m3', 'model', 4, 5),
+          call('broke', 'tool', 5, 6, { failed: true }),
+          call('read3', 'tool', 6, 7),
+          call('says2', 'model', 8, 9),
+          call('read4', 'tool', 9, 10),
+          call('asked', 'tool', 12, 20),
+        ],
+        [wait('asked', 12, 15)],
+      ),
+    ).toEqual([
+      ['says1'],
+      { fold: ['read1', 'm2', 'read2', 'm3'] },
+      [null, 'broke', 'read3'],
+      ['says2', 'read4', 'wait', 'asked'],
+    ]);
+  });
+
+  it('leaves a few tools of one request, and a request alone, as their own rows', () => {
+    expect(
+      folded([call('says', 'model', 0, 1), call('a', 'tool', 1, 2), call('b', 'tool', 2, 3)]),
+    ).toEqual([['says', 'a', 'b']]);
+    expect(folded([call('m', 'model', 0, 1)])).toEqual([['m']]);
   });
 });
