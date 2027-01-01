@@ -39,6 +39,7 @@ import { ADVISOR_COLLABORATION_TOOLS, advisorMayUse } from '../advisor/tools.ts'
 import type { InstallationPolicy } from '../config.ts';
 import { createsWaitCycle } from '../limits.ts';
 import type { RunProjection } from '../projection.ts';
+import { parseScreenReport } from '../screens.ts';
 
 // Admission gates and observers.
 //
@@ -88,9 +89,11 @@ export interface ToolGateView extends ModelGateView {
   reservedSpawns?: number;
   priorInvestigations?: number;
   pendingChildContinuation?: boolean;
+  waitPermission?: 'allow' | 'ask' | 'deny';
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
   externalClaims?: boolean;
+  externalScreens?: boolean;
   harnessRead?: boolean;
   descriptor?: import('@corral/contracts').ToolDescriptor;
   proposal: ToolProposal;
@@ -305,6 +308,30 @@ const agentAllowlist: Gate<ToolGateView> = {
         args.names.every((name) => typeof name === 'string' && offered.includes(name))
         ? allow
         : denied('select only tools offered for this execution');
+    }
+    if (proposal.name === 'show_screens') {
+      if (
+        !input.screenProposals ||
+        input.meeting ||
+        isAssistant(input.agent) ||
+        (input.agent.externalAgentId && !view.externalScreens) ||
+        (view.descriptor && view.descriptor.source !== 'corral')
+      )
+        return denied('show_screens is unavailable for this execution');
+      const parsed = parseScreenReport(args);
+      if (typeof parsed === 'string') return refuse('SCHEMA_INVALID', parsed);
+      const { launch } = parsed.report;
+      if (launch?.dependencyFiles && !launch.installCommand)
+        return refuse(
+          'SCHEMA_INVALID',
+          'Omit launch.dependencyFiles when there is no installCommand. List changed source files in screens[].files. Resend the full show_screens report.',
+        );
+      if (input.assignment.kind === 'main') return allow;
+      return parsed.report.noVisibleChange !== undefined
+        ? denied('only the main agent reports noVisibleChange')
+        : 'brief' in args
+          ? denied('only the main agent composes the brief')
+          : allow;
     }
     if (proposal.name === 'report_claims') {
       if (
@@ -692,9 +719,7 @@ const agentAllowlist: Gate<ToolGateView> = {
           return denied('agent may not submit results');
         }
         if (view.pendingChildContinuation)
-          return denied(
-            'answer pending child questions and finish the interrupted child wait before submitting',
-          );
+          return denied('answer child questions and collect delegated results before submitting');
         const ids = args.artifactVersionIds;
         const owned =
           Array.isArray(ids) &&
@@ -707,10 +732,19 @@ const agentAllowlist: Gate<ToolGateView> = {
       }
       case 'spawn_subagents': {
         const tasks = args.tasks;
-        if (args.mode !== undefined && args.mode !== 'items')
+        if (args.mode !== undefined && args.mode !== 'items' && args.mode !== 'wait')
           return refuse('SCHEMA_INVALID', 'unknown delegation mode');
         if (!input.canDelegate || input.purpose !== 'main' || input.item)
           return denied('investigation is disabled for this execution');
+        if (
+          args.mode !== 'items' &&
+          (!collaboration.includes('await_tasks') ||
+            (harness && !harness.allowedTools.includes('await_tasks')) ||
+            view.waitPermission === 'deny')
+        )
+          return denied('parallel investigations require await_tasks');
+        if (args.mode === 'wait' && view.waitPermission === 'ask')
+          return denied('omit mode and request permission for await_tasks separately');
         if (
           !Array.isArray(tasks) ||
           tasks.length === 0 ||

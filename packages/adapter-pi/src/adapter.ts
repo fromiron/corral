@@ -17,6 +17,7 @@ import type { Channel } from './channel.ts';
 import type { EndpointSpec } from './endpoint.ts';
 import { providerFailure } from './ported/dsh/retry.ts';
 import {
+  acceptsProjectInstructions,
   CORE_PROTOCOL_VERSION,
   SDK_PROTOCOL_VERSION,
   SdkResources,
@@ -24,6 +25,7 @@ import {
   WorkerFrame,
   type WorkerTool,
 } from './protocol.ts';
+import { checkpointForWorker } from './request-record.ts';
 
 // Host side of the Pi worker. The adapter turns worker frames into AgentHost calls,
 // in order, so request permits, observations and authorizations commit before tool invocation.
@@ -318,6 +320,18 @@ class WorkerExecution {
     }
   }
 
+  private async awaitDelegations(requestId: string, modelCallId: string) {
+    try {
+      if (!this.host.awaitDelegations) throw new Error('delegation wait unavailable');
+      await this.host.awaitDelegations(modelCallId);
+      if (this.transportExited || this.state !== 'running' || this.pendingSettlement) return;
+      this.send({ type: 'ack', requestId });
+    } catch (error) {
+      if (this.transportExited || this.state !== 'running' || this.pendingSettlement) return;
+      this.send({ type: 'refused', requestId, reason: reasonOf(error) });
+    }
+  }
+
   private async receive(raw: unknown) {
     if (this.state === 'done' || this.pendingSettlement) return;
     const parsed = (this.resources ? SdkWorkerFrame : WorkerFrame).safeParse(raw);
@@ -328,8 +342,16 @@ class WorkerExecution {
       this.state = 'running';
       const { agent } = this.input;
       const advisor = this.input.assignment.kind === 'advisor';
+      const projectInstructions =
+        this.input.mode === 'live' &&
+        !agent.externalAgentId &&
+        !this.input.model.workerIsolation &&
+        acceptsProjectInstructions(this.input)
+          ? this.host.projectInstructions?.()
+          : null;
       this.send({
         type: 'start',
+        ...(projectInstructions ? { projectInstructions } : {}),
         ...(this.input.meeting ? { meeting: this.input.meeting } : {}),
         model: this.model,
         ...(this.input.model.reasoning
@@ -358,7 +380,9 @@ class WorkerExecution {
           : {}),
         criteriaVersionId: this.input.criteriaVersionId,
         ...(this.input.resumeContext && !advisor
-          ? { resumeContext: this.input.resumeContext }
+          ? {
+              resumeContext: checkpointForWorker(this.input.resumeContext, projectInstructions),
+            }
           : {}),
         ...(this.input.conversation && !this.input.resumeContext && !advisor
           ? { conversation: this.input.conversation }
@@ -567,6 +591,8 @@ class WorkerExecution {
               modelCallId: frame.modelCallId,
               payloadHash: frame.payloadHash,
               payloadBytes: frame.payloadBytes,
+              ...(frame.inputChanges ? { inputChanges: frame.inputChanges } : {}),
+              ...(frame.toolOutputs ? { toolOutputs: frame.toolOutputs } : {}),
               ...(frame.skills ? { skills: frame.skills } : {}),
               ...(frame.reasoning ? { reasoning: frame.reasoning } : {}),
               ...(frame.contextUsage ? { contextUsage: frame.contextUsage } : {}),
@@ -627,6 +653,7 @@ class WorkerExecution {
             {
               ...(frame.presentQuestionIds ? { presentQuestionIds: frame.presentQuestionIds } : {}),
               ...(frame.claimReportOffered ? { claimReportOffered: true } : {}),
+              ...(frame.screenReportOffered ? { screenReportOffered: true } : {}),
             },
           );
           let apiKey: string | null;
@@ -660,6 +687,7 @@ class WorkerExecution {
             cacheRetention: this.input.model.cachePolicy?.retention ?? 'short',
             purpose: 'purpose' in frame ? frame.purpose : (frame.record?.purpose ?? 'turn'),
             directives: permit.directives,
+            ...(permit.pendingDelegations ? { pendingDelegations: true } : {}),
             ...(permit.parentQuestions ? { parentQuestions: permit.parentQuestions } : {}),
             ...(permit.reasoning ? { reasoning: permit.reasoning } : {}),
             apiKey,
@@ -704,6 +732,11 @@ class WorkerExecution {
         }
         return;
       }
+      case 'await_delegations':
+        void this.awaitDelegations(frame.requestId, frame.modelCallId).catch(() =>
+          this.violation(),
+        );
+        return;
       case 'execute_tool': {
         // Invoke after earlier observations/authorization, but let exit/settled frames pass
         // while ask or await_tasks is pending. The Coordinator owns effect cancellation.

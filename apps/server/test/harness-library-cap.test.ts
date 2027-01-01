@@ -144,7 +144,7 @@ it('a fixed library resolves to one recorded snapshot', async () => {
   ];
   const digest = (data: unknown) => createHash('sha256').update(canonicalJson(data)).digest('hex');
   const tools = staticToolDescriptors(allowedTools);
-  expect(digest(tools)).toBe('c21caca5e1fb36abcbf383f77ff644854639be10637f3e70ada84f7a62014fb3');
+  expect(digest(tools)).toBe('238163d419ef398205dd335b66375d725dc2d76dcae25a971568ec53f36f9380');
   const expected = {
     binding,
     policy: 'strict',

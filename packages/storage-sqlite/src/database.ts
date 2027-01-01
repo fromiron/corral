@@ -1,5 +1,18 @@
 import Database from 'better-sqlite3';
-import { SCHEMA, V1_SCHEMA, V2_ADDITIONS, V3_ADDITIONS } from './schema.ts';
+import {
+  SCHEMA,
+  V1_SCHEMA,
+  V2_ADDITIONS,
+  V3_ADDITIONS,
+  V4_ADDITIONS,
+  V5_ADDITIONS,
+  V6_ADDITIONS,
+  V7_ADDITIONS,
+  V8_ADDITIONS,
+  V9_ADDITIONS,
+  V10_ADDITIONS,
+  V11_ADDITIONS,
+} from './schema.ts';
 import { CURRENT_VERSION, MIN_MIGRATABLE_VERSION } from './schema-version.ts';
 
 export type Db = Database.Database;
@@ -40,6 +53,30 @@ const migrations: Migrations = {
   },
   3(db) {
     db.exec(V3_ADDITIONS);
+  },
+  4(db) {
+    db.exec(V4_ADDITIONS);
+  },
+  5(db) {
+    db.exec(V5_ADDITIONS);
+  },
+  6(db) {
+    db.exec(V6_ADDITIONS);
+  },
+  7(db) {
+    db.exec(V7_ADDITIONS);
+  },
+  8(db) {
+    db.exec(V8_ADDITIONS);
+  },
+  9(db) {
+    db.exec(V9_ADDITIONS);
+  },
+  10(db) {
+    db.exec(V10_ADDITIONS);
+  },
+  11(db) {
+    db.exec(V11_ADDITIONS);
   },
 };
 

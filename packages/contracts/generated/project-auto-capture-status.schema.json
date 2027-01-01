@@ -1,0 +1,660 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "ask",
+        "approved",
+        "declined",
+        "off"
+      ]
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "scopeHash": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "approvedRecipe": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "source": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "registered",
+                    "package",
+                    "static"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "const": "suggested"
+                }
+              ]
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32000
+            },
+            "cwd": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "."
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                }
+              ]
+            },
+            "installCommand": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "installCwd": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "const": "."
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                }
+              ]
+            },
+            "installMayRunCode": {
+              "type": "boolean"
+            },
+            "installMayUseNetwork": {
+              "type": "boolean"
+            },
+            "dependencyFiles": {
+              "maxItems": 256,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+              }
+            },
+            "preparation": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "pnpm_frozen",
+                    "npm_ci"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "command",
+            "cwd"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "guidedScreens": {
+      "type": "boolean"
+    },
+    "changedReasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "command_changed",
+          "cwd_changed",
+          "install_changed",
+          "dependencies_changed",
+          "project_folder_changed"
+        ]
+      }
+    },
+    "currentOffer": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "runId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "candidateId": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_.:-]{0,119}$"
+            },
+            "scenarioName": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "route": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^\\/(?!\\/)[^\\\\\\s\\p{Cc}]*$"
+            },
+            "routeSource": {
+              "type": "string",
+              "enum": [
+                "direct_file",
+                "agent_navigation",
+                "agent_proposal",
+                "agent_retry",
+                "component_import",
+                "recent_capture",
+                "saved_route",
+                "saved_method",
+                "home_fallback",
+                "configured"
+              ]
+            },
+            "viewports": {
+              "minItems": 1,
+              "maxItems": 4,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "recipe": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
+                  ]
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32000
+                },
+                "cwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installCommand": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
+                },
+                "preparation": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "pnpm_frozen",
+                        "npm_ci"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "command",
+                "cwd"
+              ],
+              "additionalProperties": false
+            },
+            "scopeHash": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "changedReasons": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "command_changed",
+                  "cwd_changed",
+                  "install_changed",
+                  "dependencies_changed",
+                  "project_folder_changed"
+                ]
+              }
+            },
+            "previousRecipe": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "registered",
+                        "package",
+                        "static"
+                      ]
+                    },
+                    {
+                      "type": "string",
+                      "const": "suggested"
+                    }
+                  ]
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32000
+                },
+                "cwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installCommand": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32000
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "installCwd": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "const": "."
+                    },
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  ]
+                },
+                "installMayRunCode": {
+                  "type": "boolean"
+                },
+                "installMayUseNetwork": {
+                  "type": "boolean"
+                },
+                "dependencyFiles": {
+                  "maxItems": 256,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                  }
+                },
+                "preparation": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "pnpm_frozen",
+                        "npm_ci"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "command",
+                "cwd"
+              ],
+              "additionalProperties": false
+            },
+            "screens": {
+              "minItems": 1,
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "route": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "actions": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "click",
+                                "hover"
+                              ]
+                            },
+                            "role": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "role",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "fill",
+                                "select"
+                              ]
+                            },
+                            "role": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            },
+                            "value": {
+                              "type": "string",
+                              "maxLength": 80
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "role",
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "press"
+                            },
+                            "role": {
+                              "type": "string",
+                              "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 160
+                            },
+                            "key": {
+                              "type": "string",
+                              "enum": [
+                                "Enter",
+                                "Escape",
+                                "Tab",
+                                "Space",
+                                "ArrowUp",
+                                "ArrowDown",
+                                "ArrowLeft",
+                                "ArrowRight",
+                                "Home",
+                                "End",
+                                "PageUp",
+                                "PageDown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "role",
+                            "name",
+                            "key"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "ready": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "text": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 160
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "focus": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "^(?!\\/)(?![A-Za-z]:)(?!.*(?:^|\\/)\\.{1,2}(?:\\/|$))(?!.*\\/\\/)[^\\\\\\p{Cc}]+$"
+                    }
+                  }
+                },
+                "required": [
+                  "route",
+                  "focus",
+                  "reason",
+                  "files"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "mayRetryScreens": {
+              "type": "boolean"
+            },
+            "guidedScreens": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "candidateId",
+            "scenarioName",
+            "route",
+            "viewports",
+            "recipe",
+            "scopeHash"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "updatedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "projectId",
+    "state",
+    "revision"
+  ],
+  "additionalProperties": false,
+  "$id": "urn:corral:project-auto-capture-status:1",
+  "title": "ProjectAutoCaptureStatus"
+}

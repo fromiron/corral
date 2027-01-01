@@ -203,7 +203,7 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     }),
   });
   expect(tools.status).toBe(200);
-  const brief = await workspaces.proofBrief(sessionId);
+  const brief = await workspaces.proofBrief(sessionId, 'en', { readOnly: true });
   expect(brief.headTree).toBe(git(copy, 'rev-parse', 'HEAD^{tree}'));
   expect(brief.baseTree).toBe(git(original, 'rev-parse', 'HEAD^{tree}'));
   expect(brief.visualCompare.provenance).toEqual({
@@ -351,7 +351,9 @@ it('reads the row, drafts from the commits and opens a PR once', async () => {
     }),
   );
   assert(recording.runId);
+  const opened = await workspaces.proofBrief(sessionId, 'en', { readOnly: true });
   const captured = await workspaces.proofBrief(sessionId);
+  expect(captured).toMatchObject({ baseTree: opened.baseTree, headTree: opened.headTree });
   const exported = await new HttpSseTransport(options).exportRun(recording.runId);
   if (exported.visibility !== 'public') throw new Error('Expected a redacted public record');
   expect(exported.proofBrief).toMatchObject({

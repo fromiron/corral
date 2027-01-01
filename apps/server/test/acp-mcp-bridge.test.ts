@@ -16,9 +16,11 @@ import {
   TERMINAL_RUN_STATUSES,
 } from '@corral/contracts';
 import { InProcessTransport, type RunProjection, waitForProjection } from '@corral/core';
+import { openDatabase } from '@corral/storage-sqlite';
 import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { startCorralServer } from '../src/app.ts';
+import { readScreenReport } from '../src/evidence/screens.ts';
 import { FAKE_PROFILES, fakeOpenAI } from '../src/testing.ts';
 
 const agentProgram = String.raw`
@@ -32,7 +34,7 @@ const agentProgram = String.raw`
   let opened;
   let mode = 'default';
   const modes = { currentModeId: mode, availableModes: [{ id: mode, name: 'Default' }, { id: 'read-only', name: 'Read-only' }] };
-  async function runTools() {
+  async function runTools(prompt) {
     if (!bridge) return 'MCP bridge missing';
     const relay = spawn(bridge.command, bridge.args, {
       cwd: process.cwd(), stdio: ['pipe', 'pipe', 'ignore'],
@@ -82,6 +84,20 @@ const agentProgram = String.raw`
       const report = await rpc('tools/call', { name: 'report_claims', arguments: {
         claims: [{ kind: 'files', text: 'Wrote the fixture result', cites: [{ ref: 'result.txt' }] }],
       } });
+      if (screenEdit && names.includes('show_screens')) {
+        const submit = (screens) => rpc('tools/call', { name: 'show_screens', arguments: { screens,
+          brief: { title: 'Updated title', sections: [{ blocks: [{ id: 'title', kind: 'screen', screen: 1 }] }] } } });
+        const screen = {route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt', 'unknown.txt']};
+        const declined = await rpc('tools/call', { name: 'show_screens',
+          arguments: { noVisibleChange: 'Only a text file changed.' } });
+        await submit([{ ...screen, route: '/older' }]);
+        const latest = await submit([screen, {...screen, route: '/second', files: ['unknown.txt']}]);
+        const refused = await submit([{...screen, route: '//outside.invalid'}]);
+        return JSON.stringify({
+          guidance: prompt.includes('show_screens') && prompt.includes('noVisibleChange'),
+          declined: !!declined.result && !declined.result.isError,
+          accepted: !!latest.result && !latest.result.isError, refused: !!refused.result?.isError });
+      }
       return JSON.stringify({ opened, names, selectedResult, siblingBlocked, claimAccepted: !!report.result && !report.result.isError, delegationBlocked });
     } finally {
       relay.stdin.end();
@@ -101,7 +117,7 @@ const agentProgram = String.raw`
     }
     if (method === 'session/set_mode') { mode = params.modeId; send({ id, result: {} }); }
     if (method === 'session/prompt') {
-      const text = await runTools();
+      const text = await runTools(params.prompt[0].text);
       send({ method: 'session/update', params: { sessionId, update: {
         sessionUpdate: 'agent_message_chunk', content: { type: 'text', text },
       } } });
@@ -134,7 +150,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture() {
+async function fixture(screenEdit = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-acp-mcp-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'source');
@@ -142,7 +158,7 @@ async function fixture() {
   const acpExecutable = join(root, 'fixture-acp.mjs');
   execFileSync('git', ['init', '-q', '-b', 'main', source]);
   writeFileSync(join(source, mcpExecutable), `(async () => {${stdioMcpProgram}})();\n`);
-  writeFileSync(acpExecutable, agentProgram);
+  writeFileSync(acpExecutable, `const screenEdit=${screenEdit};\n${agentProgram}`);
   execFileSync('git', ['-C', source, 'add', '--', mcpExecutable]);
   execFileSync('git', [
     '-C',
@@ -282,6 +298,7 @@ async function fixture() {
     };
   }
   return {
+    dbPath: join(serverOptions.workspace, '.corral-state', 'corral.db'),
     run,
     finish,
     transport: new HttpSseTransport(options),
@@ -355,7 +372,9 @@ function expectClaims(
   expect(result.answer).toBe(
     JSON.stringify({
       opened,
-      names: selected ? [selected.name, 'report_claims'] : ['report_claims'],
+      names: selected
+        ? [selected.name, 'report_claims', 'show_screens']
+        : ['report_claims', 'show_screens'],
       selectedResult: selected ? 'selected tool ran' : 'not selected',
       siblingBlocked: true,
       claimAccepted: true,
@@ -368,6 +387,59 @@ function expectClaims(
     changes: { kind: 'snapshot', files: [{ path: 'result.txt' }] },
   });
 }
+
+it('bridges optional ACP screen proposals and reads only the last successful private report after restart', async () => {
+  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', undefined);
+  cleanups.push(() => {
+    vi.unstubAllEnvs();
+  });
+  const current = await fixture(true);
+  const { runId, final, answer } = await current.run(false);
+  expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
+  expect(final.screenReportOffered).toBe(true);
+  expect(JSON.parse(answer ?? '{}')).toEqual({
+    guidance: true,
+    declined: true,
+    accepted: true,
+    refused: true,
+  });
+  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', '0');
+  await current.restart();
+  const disabled = await current.run(false);
+  const db = openDatabase(current.dbPath);
+  cleanups.push(() => {
+    db.close();
+  });
+  const changed = new Set(['result.txt']);
+  expect(readScreenReport(db, disabled.runId, changed)).toEqual({
+    status: 'not_offered',
+    screens: [],
+  });
+  expect(readScreenReport(db, runId, changed)).toEqual({
+    status: 'present',
+    screens: [
+      { route: '/', focus: 'Heading', reason: 'Updated title', files: ['result.txt'] },
+      { route: '/second', focus: 'Heading', reason: 'Updated title', files: [] },
+    ],
+    brief: {
+      title: 'Updated title',
+      sections: [{ blocks: [{ id: 'title', kind: 'screen', screen: 1 }] }],
+    },
+  });
+  const last = Object.values(final.toolCalls)
+    .filter((call) => call.name === 'show_screens' && call.phase === 'finished')
+    .sort((a, b) => (b.completedSeq ?? 0) - (a.completedSeq ?? 0))[0];
+  if (!last) throw new Error('No completed screen report');
+  db.prepare('UPDATE run_tool_args SET truncated=1 WHERE run_id=? AND tool_call_id=?').run(
+    runId,
+    last.toolCallId,
+  );
+  expect(readScreenReport(db, runId, changed)).toEqual({ status: 'unavailable', screens: [] });
+  db.prepare(
+    "UPDATE runs SET projection_json=json_set(projection_json,'$.toolCalls',json('{}')) WHERE id=?",
+  ).run(runId);
+  expect(readScreenReport(db, runId, changed)).toEqual({ status: 'missing', screens: [] });
+});
 
 it.each([false, true])(
   'bridges ACP claims with registered MCP explicitly selected: %s',

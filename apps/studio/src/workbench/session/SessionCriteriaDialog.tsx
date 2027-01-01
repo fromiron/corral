@@ -97,6 +97,7 @@ export function SessionCriteriaDialog({
                 value={text}
                 onChange={setText}
               />
+              <p className="m-0 text-caption text-muted-foreground">{t('criteriaAppliesNext')}</p>
               {outcome?.kind === 'failed' ? (
                 <p role="alert" className="text-body text-destructive">
                   {outcome.message}

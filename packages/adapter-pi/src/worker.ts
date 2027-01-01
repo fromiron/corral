@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { DeliveredDirective } from '@corral/contracts';
-import { canonicalJson, deferredPiTools, type ReasoningResolution } from '@corral/contracts';
+import {
+  canonicalJson,
+  deferredPiTools,
+  isReportTool,
+  type ReasoningResolution,
+  reportToolOffers,
+} from '@corral/contracts';
 import { accountModelStream } from '@corral/pi-runtime-port';
 import {
   automaticCompactionThresholdFor,
@@ -24,15 +30,10 @@ import {
 } from '@earendil-works/pi-ai';
 import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
-import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import type { EndpointSpec } from './endpoint.ts';
 import { modelDispatch } from './model-dispatch.ts';
-import {
-  ContextMeter,
-  pruneToolResults,
-  selectCompactableRange,
-  summarizeRegion,
-} from './ported/dsh/context.ts';
+import { PayloadAccounting } from './payload-accounting.ts';
+import { ContextMeter, selectCompactableRange, summarizeRegion } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
   CORE_PROTOCOL_VERSION,
@@ -52,8 +53,11 @@ import {
   assertProtectedPayload,
   checkpointContext,
   conversationMessages,
+  inspectRequest,
+  projectSummaries,
   requestRecord,
   resumedMessages,
+  windowSummaryMessage,
   withProtectedContext,
   withRequiredAnswerAttachments,
   withRequiredImages,
@@ -69,6 +73,7 @@ import { normalizeUsage } from './usage.ts';
 import {
   directiveText,
   isClaimReportReply,
+  isPlainStop,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -242,6 +247,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
 
     type ModelPermit = {
       modelCallId: string;
+      pendingDelegations?: true;
       apiKey: string | null;
       maxOutputTokens: number;
       reasoning?: ReasoningResolution;
@@ -256,13 +262,16 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       settle('failed', 'protected prompt limit exceeded');
       return;
     }
+    const project = protectedSections.find((section) => section.projectInstructions);
+    const summaries = projectSummaries(start);
     let completionAccepted = false;
     let invalidMeetingCall = false;
     let finalTextModelCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     const meter = new ContextMeter();
+    const accounting = new PayloadAccounting();
     let lastPrepared: Context | undefined;
-    let measuredContext: ReturnType<typeof inspectContext> | null = null;
+    let measuredContext: ReturnType<typeof inspectRequest> | null = null;
     // The text the call in flight streams, counted from its permit.
     let text: ReturnType<typeof streamedText> | null = null;
     const textOfCall = (modelCallId: string) => {
@@ -386,13 +395,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         const placed = new Set(directives.keys());
         const saved = await call({
           type: 'checkpoint_context',
-          ...checkpointContext(preparedContext, 'pi-core'),
+          ...checkpointContext(preparedContext, 'pi-core', project, summaries),
         });
         if (saved.type !== 'runtime_checkpoint') throw new Error('runtime checkpoint refused');
         const restoredHistory = sessionHistory.restore(
           normalizeContext({ messages: preparedContext.messages as Message[] }),
         );
-        preparedContext = pruneToolResults({
+        preparedContext = accounting.prune({
           ...preparedContext,
           messages: restoredHistory.messages,
         });
@@ -409,26 +418,26 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           !commandId &&
           !forceCompaction &&
           inputTokens > threshold &&
-          getCurrentTools(preparedContext.messages).some((tool) => tool.name === 'report_claims')
+          getCurrentTools(preparedContext.messages).some((tool) => isReportTool(tool.name))
         ) {
-          const withoutClaimTool = {
+          const withoutReports = {
             ...preparedContext,
             ...(preparedContext.tools
-              ? { tools: preparedContext.tools.filter((tool) => tool.name !== 'report_claims') }
+              ? { tools: preparedContext.tools.filter((tool) => !isReportTool(tool.name)) }
               : {}),
             messages: preparedContext.messages.map((message) =>
               message.role === 'system' && message.toolsAdded
                 ? {
                     ...message,
-                    toolsAdded: message.toolsAdded.filter((tool) => tool.name !== 'report_claims'),
+                    toolsAdded: message.toolsAdded.filter((tool) => !isReportTool(tool.name)),
                   }
                 : message,
             ),
           };
-          const withoutClaimToolTokens = meter.measure(withoutClaimTool, model).tokens;
-          if (withoutClaimToolTokens <= threshold) {
-            preparedContext = withoutClaimTool;
-            inputTokens = withoutClaimToolTokens;
+          const withoutReportTokens = meter.measure(withoutReports, model).tokens;
+          if (withoutReportTokens <= threshold) {
+            preparedContext = withoutReports;
+            inputTokens = withoutReportTokens;
           }
         }
         const beforeHash = createHash('sha256')
@@ -573,6 +582,11 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
             });
             if (confirmation.type !== 'ack') throw new Error('compaction report refused');
             if (checkpoint) sessionHistory.accept(checkpoint);
+            summaries?.add(
+              'checkpoint' in compacted
+                ? compacted.checkpoint
+                : windowSummaryMessage(compacted.summary.text),
+            );
           }
         } catch (error) {
           if (!owner) throw error;
@@ -595,17 +609,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         // Directives that arrived during preparation (a summary call, say) still go in now.
         preparedContext = withDirectives(preparedContext, placed);
         lastPrepared = normalizeContext({ messages: preparedContext.messages as Message[] });
-        measuredContext = inspectContext(preparedContext);
+        measuredContext = inspectRequest(preparedContext, protectedSections);
         directivesInPrepared = new Set(directives.keys());
         return call({
           type: 'prepare_request',
           logicalRequestId,
           retryIndex,
-          ...(getCurrentTools(preparedContext.messages).some(
-            (tool) => tool.name === 'report_claims',
-          )
-            ? { claimReportOffered: true }
-            : {}),
+          ...reportToolOffers(getCurrentTools(preparedContext.messages)),
           presentQuestionIds: presentQuestionIds(
             protectedSections.find((section) => section.name === 'corral_state')?.text,
           ),
@@ -633,6 +643,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       }
       permit = {
         modelCallId: reply.modelCallId,
+        pendingDelegations: reply.pendingDelegations,
         apiKey: reply.apiKey,
         maxOutputTokens: reply.maxOutputTokens,
         sessionId: reply.sessionId,
@@ -684,7 +695,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       checkUserSources = true,
     ): ReturnType<StreamFn> {
       sessionHistory.assertFits(context, !checkUserSources);
-      const measured = inspectContext(context);
+      const measured = inspectRequest(context, protectedSections);
       const answers = checkUserSources ? requiredAnswers : [];
       if (checkUserSources) lastPrepared = context;
       const delivery = modelDispatch(
@@ -752,18 +763,13 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
               start.model.auth,
             );
             if (active) {
-              const contextUsage = reconcileContextUsage(
-                measured.usage,
-                measured.probes,
-                serialized,
-              );
               const reply = await call({
                 type: 'request_record',
                 modelCallId: active.modelCallId,
                 payloadHash: createHash('sha256').update(serialized).digest('hex'),
                 payloadBytes: Buffer.byteLength(serialized),
                 skills: [],
-                ...(contextUsage ? { contextUsage } : {}),
+                ...accounting.record(active.modelCallId, measured, serialized, checkUserSources),
                 ...(wire ? { reasoning: wire } : {}),
               });
               if (reply.type !== 'ack' || cancelled || options?.signal?.aborted)
@@ -835,7 +841,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
         tools,
         messages: [
           ...conversationMessages(start.conversation),
-          ...resumedMessages(start.resumeContext, Boolean(start.meeting)),
+          ...resumedMessages(start.resumeContext, Boolean(start.meeting), summaries?.scope),
         ],
       },
       // Each request carries the token and output cap from its own permit.
@@ -899,7 +905,18 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
       toolExecution: 'sequential',
       prepareNextTurnWithContext: ({ context }) =>
         deferred.length ? { context: { ...context, tools } } : undefined,
-      finishTurn: () => (completionAccepted ? { action: 'end' } : undefined),
+      finishTurn: async ({ message }, signal) => {
+        if (completionAccepted) return { action: 'end' };
+        if (!cancelled && !signal?.aborted && permit?.pendingDelegations && isPlainStop(message)) {
+          finalTextModelCallId = undefined;
+          const { modelCallId } = permit;
+          permit = null;
+          const reply = await call({ type: 'await_delegations', modelCallId });
+          if (cancelled) return { action: 'end' };
+          if (reply.type !== 'ack') throw new Error('delegation wait refused');
+          return { action: 'continue' };
+        }
+      },
       prepareRequest: ({ context }) => prepareRequest(context),
       beforeToolCall: async ({ toolCall }) => {
         const raw = (toolCall.arguments ?? {}) as Record<string, unknown>;
@@ -951,9 +968,7 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
           invalidMeetingCall = true;
         const finalReply = start.assignment.kind !== 'question' && !invalidMeetingCall;
         finalTextModelCallId =
-          finalReply &&
-          message.stopReason === 'stop' &&
-          !message.content.some((part) => part.type === 'toolCall')
+          finalReply && isPlainStop(message)
             ? textOf(message).trim()
               ? permit.modelCallId
               : claimReplyModelCallId
@@ -1031,7 +1046,12 @@ export function runWorker(port: Channel, deps: WorkerDeps): void {
     if (!cancelled && !completionAccepted && last?.stopReason === 'stop' && lastPrepared)
       await call({
         type: 'checkpoint_context',
-        ...checkpointContext({ messages: [...lastPrepared.messages, last] }, 'pi-core'),
+        ...checkpointContext(
+          { messages: [...lastPrepared.messages, last] },
+          'pi-core',
+          project,
+          summaries,
+        ),
       });
     if (pendingCompaction && !cancelled)
       await call({

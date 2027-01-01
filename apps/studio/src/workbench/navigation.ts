@@ -184,11 +184,22 @@ export const usageProviderOf = (item: string | undefined) =>
 export function standaloneSettingsLink(section: SettingsSection, search: SettingsSearch = {}) {
   return { to: `/settings/${section}`, search: { ...search }, resetScroll: false as const };
 }
-export function libraryLink(
-  view: LibraryView,
-  search: { project?: string; returnTo?: string } = {},
-  item?: string,
-) {
+export interface LibrarySearch {
+  project?: string;
+  returnTo?: string;
+}
+
+export function validateLibrarySearch(search: Record<string, unknown>): LibrarySearch {
+  const returnTo = workHref(search.returnTo);
+  return {
+    ...(typeof search.project === 'string' && search.project && search.project.length <= 256
+      ? { project: search.project }
+      : {}),
+    ...(returnTo ? { returnTo } : {}),
+  };
+}
+
+export function libraryLink(view: LibraryView, search: LibrarySearch = {}, item?: string) {
   return {
     to: `/library/${view}`,
     search: { ...search },

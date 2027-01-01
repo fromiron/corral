@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { appendCheck, parseChecks } from './checkDraft.ts';
+import { appendCheck, appendChecks, parseChecks } from './checkDraft.ts';
 
 it('appends one line that reads back as the same command and leaves the draft as written', () => {
   const candidate = { name: 'test:unit', argv: ['node', '-e', `say "it's"`, "'x", '--a=b'] };
@@ -33,4 +33,21 @@ it('finds the same command under another name and stops at the limit', () => {
   });
   const full = Array.from({ length: 10 }, (_, i) => `C${i} = node ${i}.cjs`).join('\n\n');
   expect(appendCheck(full, test)).toEqual({ ok: false, reason: 'limit' });
+});
+
+it('adds only new valid commands after the current draft and warns when suggestions hit the limit', () => {
+  const draft = Array.from({ length: 9 }, (_, i) => `C${i} = node ${i}.cjs`).join('\n');
+  const added = appendChecks(draft, [
+    { name: 'other name', argv: ['node', '0.cjs'] },
+    { name: 'bad', argv: ['pnpm', 'run', 'test\nNew = other'] },
+    { name: 'test', argv: ['pnpm', 'run', 'test'] },
+    { name: 'build', argv: ['pnpm', 'run', 'build'] },
+  ]);
+  expect(added).toMatchObject({
+    ok: true,
+    text: draft + '\ntest = pnpm run test',
+    line: 9,
+    limited: true,
+    added: [{ name: 'test', argv: ['pnpm', 'run', 'test'] }],
+  });
 });

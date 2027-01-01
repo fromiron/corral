@@ -47,6 +47,7 @@ export function FileChangeRow({
   reserveReviewMark = true,
   unmarked = false,
   disclosed,
+  offscreen = false,
   onChoose,
   className,
   ...rest
@@ -59,6 +60,7 @@ export function FileChangeRow({
   reserveReviewMark?: boolean;
   unmarked?: boolean;
   disclosed?: boolean | undefined;
+  offscreen?: boolean;
   onChoose?: (path: string) => void;
 } & Omit<ButtonProps, 'children' | 'onClick' | 'variant' | 'title'>) {
   const t = useTranslations('Files');
@@ -86,9 +88,10 @@ export function FileChangeRow({
         className={cn(
           'grid min-w-0 flex-1 items-center gap-x-1.5 gap-y-0.5 px-2 @min-[19rem]/file:grid-flow-col',
           showMark ? 'grid-cols-[auto_minmax(0,1fr)_auto]' : 'grid-cols-[minmax(0,1fr)_auto]',
+          showMark && offscreen && 'before:size-3.5',
         )}
       >
-        {showMark ? (
+        {showMark && !offscreen ? (
           <span
             className="grid size-3.5 shrink-0 place-items-center"
             title={reviewed ? t('reviewedFile') : isRead ? t('readElsewhere') : undefined}
@@ -108,8 +111,8 @@ export function FileChangeRow({
           </span>
         ) : null}
         <span className="min-w-0 truncate font-mono text-foreground">
-          {file.path.slice(cut)}
-          {cut > 0 ? (
+          {offscreen ? file.path : file.path.slice(cut)}
+          {cut > 0 && !offscreen ? (
             <span className="text-muted-foreground"> {file.path.slice(0, cut - 1)}</span>
           ) : null}
         </span>
@@ -123,22 +126,26 @@ export function FileChangeRow({
             <ChangeOriginMark provenance={file.provenance} commandWindow={file.commandWindow} />
           </span>
         ) : null}
-        <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-          {status ? (
-            <span className={status.tone} title={t(`status.${file.status}`)}>
-              {status.letter}
-            </span>
-          ) : null}
-          {file.binary ? <span className="text-muted-foreground">bin</span> : null}
-          {whole && file.additions !== null ? (
-            <>
-              {file.additions > 0 || !file.deletions ? (
-                <span className="text-success">+{file.additions}</span>
-              ) : null}
-              {file.deletions ? <span className="text-destructive">−{file.deletions}</span> : null}
-            </>
-          ) : null}
-        </span>
+        {!offscreen ? (
+          <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+            {status ? (
+              <span className={status.tone} title={t(`status.${file.status}`)}>
+                {status.letter}
+              </span>
+            ) : null}
+            {file.binary ? <span className="text-muted-foreground">bin</span> : null}
+            {whole && file.additions !== null ? (
+              <>
+                {file.additions > 0 || !file.deletions ? (
+                  <span className="text-success">+{file.additions}</span>
+                ) : null}
+                {file.deletions ? (
+                  <span className="text-destructive">−{file.deletions}</span>
+                ) : null}
+              </>
+            ) : null}
+          </span>
+        ) : null}
       </span>
       <span className="sr-only">
         {[

@@ -12,11 +12,17 @@ In a conversation answer or a result body, put the block in a fenced code block 
 Catalog:
 - `data_chart`: `title` and `series`, each `{ name, points }` with points `{ label, value }`. Every series uses the same labels in the same order. Only five series are drawn, so put the ones that matter first. Values share one unit; name it in the title.
 - `metric_compare`: `title` and `metrics`, each `{ name, unit, base, head }`. `base` is the value before the change and `head` after, both in `unit`. A side that was not measured is `null`, never 0.
-- `diagram_diff`: `title`, `nodes` of `{ nodeId, label, change }` where change is `added`, `removed`, `changed` or `unchanged`, `edges` of `{ from, to }` naming node IDs, and `fileBindings` of `{ nodeId, path, line }` (line optional) for nodes that stand for one file. Show the parts the change touches and their direct neighbors, about a dozen nodes.
+- `diagram_diff` compares a flow or architecture before and after a Git change. Include it in the existing result only when it helps someone understand a nontrivial change. Skip it for a small edit or when you cannot cite changed lines.
+
+For `diagram_diff`, choose `view` as `flow` for decisions and outcomes or `architecture` for dependencies. Write a short `title`, a plain-text `explanation` of what changed (up to 800 characters) and optional `impact` on callers (up to 400). Keep titles and labels within 120 characters.
+
+- Give `nodes` in reading order, about a dozen and at most 20. Each has `nodeId`, `label` and `change` (`added`, `removed`, `changed` or `unchanged`). Use short IDs starting with a letter. Give a shared stage one ID and one entry. For a changed stage use `beforeLabel` for the previous behavior and `label` for the new one.
+- Give `edges` (up to 40) with `from` and `to` node IDs and the same `change` choices. Use `label` for a branch condition or dependency, plus `beforeLabel` for a previous condition. If a route moves, remove the old edge and add the new one. Label a removed node or edge as it was before.
+- Give `fileBindings` (up to 32), each like `{"nodeId":"dispatch","path":"src/router.ts","side":"head","line":14}`. Use actual repository-relative paths and 1-based changed lines from the exact comparison. Bind both sides when possible, using `base` for removed lines and `head` for added lines. Skip unknown locations, unchanged context, credential files and paths outside the comparison. Never reuse the current line number for a previous version without checking it.
 
 Every block carries `provenance`. Anything you computed, estimated, read off a log or wrote yourself is `{ "kind": "agent_summary" }`.
 In a Proof Brief, copy `observed` provenance only from a host measurement for a completed check. The source ID and the full block content must match the record. The host checks the target tree for staleness and treats unmatched blocks as agent summaries. Never invent a source ID, a tree hash or a measurement, and never round, fill in or extrapolate a measured value.
-The host checks file bindings against the tree and drops a path that does not exist or a line past its end. Bind only files you opened.
+The Brief checks bindings against the pinned Git changes. It omits unverified links. The diagram remains an agent explanation even when every link is verified.
 If a measurement could not be taken, say so in text. Do not emit a block with guessed values.
 
 Interactive canvas (`corral-canvas`):

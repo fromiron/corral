@@ -1,20 +1,60 @@
-import { type ContextUsageSnapshot, ModelProfileSnapshot, type RunEvent } from '@corral/contracts';
+import {
+  type ContextUsageSnapshot,
+  ModelProfileSnapshot,
+  type ModelRequestRecord,
+  type RunEvent,
+} from '@corral/contracts';
 import type { RunProjection } from '@corral/core';
 import { requestUsage } from '@corral/react';
 import type { ContextCall, ExecutionFact } from './selectors.ts';
+
+type RecordedCall = ContextCall & {
+  purpose: ModelRequestRecord['purpose'];
+  model: ModelProfileSnapshot | undefined;
+};
+
+export function lastTurnTools(calls: RecordedCall[], executionId: string) {
+  const turn = calls.findLast(
+    (call) => call.executionId === executionId && call.purpose === 'turn',
+  );
+  if (
+    !turn?.model?.provider ||
+    !turn.model.modelId ||
+    turn.measurementStage !== 'payload' ||
+    turn.coverage !== 'request' ||
+    (turn.completeness !== 'complete' && turn.completeness !== 'partial') ||
+    turn.omissions?.some((reason) => reason === 'unmeasured_tool' || reason === 'measurement_error')
+  )
+    return null;
+  const tools = turn.parts.filter(
+    (part) => part.category === 'system_tools' || part.category === 'mcp_tools',
+  );
+  if (
+    !tools.length ||
+    tools.some((part) => part.omission) ||
+    new Set(tools.map((part) => part.category)).size !== tools.length
+  )
+    return null;
+  return {
+    profile: turn.model.profile,
+    provider: turn.model.provider,
+    modelId: turn.model.modelId,
+    tokens: tools.reduce((sum, part) => sum + part.tokens, 0),
+  };
+}
 
 export function contextCalls(
   events: RunEvent[],
   modelCalls: RunProjection['modelCalls'] | undefined,
   modelProfiles: RunProjection['modelProfiles'] | undefined,
   executions: ExecutionFact[],
-): ContextCall[] {
+): RecordedCall[] {
   if (!modelCalls || !modelProfiles) return [];
   const sentUsage = new Map<string, ContextUsageSnapshot>();
   for (const event of events)
     if (event.type === 'model.payload_recorded' && event.payload.contextUsage)
       sentUsage.set(event.payload.modelCallId, event.payload.contextUsage);
-  const calls: ContextCall[] = [];
+  const calls: RecordedCall[] = [];
   const agents = new Map(executions.map((execution) => [execution.executionId, execution.name]));
   const purposeModels = new Map<string, ModelProfileSnapshot>();
   const patchModels = new Map<string, ModelProfileSnapshot>();
@@ -55,6 +95,8 @@ export function contextCalls(
     );
     const usage = measured?.usage;
     calls.push({
+      purpose: event.payload.purpose,
+      model,
       modelCallId: event.payload.modelCallId,
       executionId: call.executionId,
       recordedAt: event.recordedAt,

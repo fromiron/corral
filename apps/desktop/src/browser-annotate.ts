@@ -17,12 +17,13 @@ import {
 import type {
   AnnotateElement,
   AnnotateEvent,
+  AnnotateHoverDetail,
+  AnnotateOutline,
   AnnotatePage,
   AnnotatePick,
   AnnotatePoint,
   AnnotateRect,
   AnnotateSubmitResult,
-  AnnotateTarget,
   AnnotationMaterial,
   StyleChange,
   StyleProperty,
@@ -188,6 +189,17 @@ interface Mode {
   /** The overlay loaded while the still stood in: it takes the focus once it shows. */
   focusOwed: boolean;
   zoom: number;
+  hoverSerial: number;
+  detailRead?: Promise<unknown>;
+  hover: {
+    id: string;
+    agentId: string;
+    page: WebContents;
+    generation: number;
+    lease: LeaseOf;
+    zoom: number;
+    host: number;
+  } | null;
   styles: Map<string, Map<StyleProperty, Slot>>;
   submits: Set<Submit>;
   console: { level: string; message: string }[];
@@ -230,6 +242,69 @@ const property = (value: unknown): StyleProperty => {
     throw new Error('Invalid annotate request');
   return value as StyleProperty;
 };
+
+function checkedDetail(
+  value: AgentCalls['hoverDetail']['result'],
+  scale: number,
+  lease: LeaseOf,
+): AnnotateHoverDetail | null {
+  if (!value) return null;
+  const number = (n: unknown, min = 0) =>
+    typeof n === 'number' && Number.isFinite(n) && n >= min && n <= 100_000;
+  const sides = (values: unknown, min = 0) =>
+    Array.isArray(values) &&
+    values.length === 4 &&
+    Object.keys(values).length === 4 &&
+    [...values].every((n) => number(n, min));
+  const resolved = (text: unknown) =>
+    text === null || (typeof text === 'string' && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/.test(text));
+  const {
+    bands,
+    margin,
+    border,
+    padding,
+    radius,
+    fontSize,
+    fontWeight,
+    lineHeight,
+    color,
+    background,
+    tokens,
+    ...extra
+  } = value;
+  if (
+    !number(scale) ||
+    scale === 0 ||
+    typeof bands !== 'boolean' ||
+    !sides(margin, bands ? 0 : -100_000) ||
+    !sides(border) ||
+    !sides(padding) ||
+    (radius !== null && !sides(radius)) ||
+    ![fontSize, fontWeight, lineHeight].every((n) => n === null || number(n)) ||
+    !resolved(color) ||
+    !resolved(background) ||
+    !tokens ||
+    typeof tokens !== 'object' ||
+    Array.isArray(tokens) ||
+    Object.keys(extra).length > 0
+  )
+    return null;
+  const allowed = new Set([color, background]);
+  for (const n of [...margin, ...border, ...padding, ...(radius ?? []), fontSize, lineHeight])
+    if (n) allowed.add(`${n}px`);
+  const safe: Record<string, string> = {};
+  for (const [key, name] of Object.entries(tokens)) {
+    if (
+      key.length > 200 ||
+      !allowed.has(key) ||
+      typeof name !== 'string' ||
+      !/^--[\w-]{1,98}$/.test(name)
+    )
+      return null;
+    if (!lease || safeObservationText(name, lease.target) === name) safe[key] = name;
+  }
+  return { ...value, tokens: safe, scale };
+}
 
 export class TabAnnotation {
   private readonly host: AnnotationHost;
@@ -276,6 +351,8 @@ export class TabAnnotation {
       focused: false,
       focusOwed: false,
       zoom: this.host.hostZoom(),
+      hoverSerial: 0,
+      hover: null,
       styles: new Map(),
       submits: new Set(),
       console: [],
@@ -336,7 +413,15 @@ export class TabAnnotation {
     if (zoom !== mode.zoom) {
       mode.zoom = zoom;
       if (mode.ready) mode.contents.setZoomFactor(zoom);
+      this.zoomChanged();
     }
+  }
+
+  zoomChanged() {
+    const mode = this.mode;
+    if (!mode || mode.ending) return;
+    mode.hover = null;
+    if (mode.ready) this.tell(mode, { type: 'zoom-changed' });
   }
 
   /** The host gave keyboard focus back to the page area: it goes to the overlay. */
@@ -359,6 +444,8 @@ export class TabAnnotation {
     const mode = this.mode;
     if (!mode) return;
     mode.console = [];
+    mode.hover = null;
+    mode.detailRead = undefined;
     if (kind === 'in-page') {
       // The document stays: Corral's rules and the agent's picks are still in it.
       this.removeStyles(mode);
@@ -419,12 +506,19 @@ export class TabAnnotation {
       return;
     }
     if (mode.ending)
-      return name === 'frame' || name === 'walk' || name === 'inspect' || name === 'console-for'
+      return name === 'frame' ||
+        name === 'hover-detail' ||
+        name === 'walk' ||
+        name === 'inspect' ||
+        name === 'console-for'
         ? null
         : undefined;
     switch (name) {
       case 'frame':
         return this.frame(mode, args[0]);
+      case 'hover-detail':
+        if (args.length !== 1) throw new Error('Invalid annotate request');
+        return this.hoverDetail(mode, id(args[0]));
       case 'pick':
         return this.pick(mode, args[0]);
       case 'walk':
@@ -472,12 +566,10 @@ export class TabAnnotation {
     const generation = this.generation;
     const ids = track.filter((pickId) => this.picks.has(pickId));
     const scale = this.scale(page);
-    const result = await this.read(
-      mode,
-      'frame',
-      { pointer: pointer && scale.toPage(pointer), ids },
-      true,
-    );
+    const result = await this.read(mode, 'frame', {
+      pointer: pointer && scale.toPage(pointer),
+      ids,
+    });
     if (result.kind !== 'ok' || !this.same(mode, page, generation)) return null;
     const boxes: Record<string, AnnotateRect | null> = {};
     for (const pickId of track) {
@@ -486,7 +578,7 @@ export class TabAnnotation {
     }
     const view = scale.toOverlay({ x: 0, y: 0, ...result.value.view });
     return {
-      hover: this.target(result.value.hover, scale),
+      hover: pointer ? this.target(mode, page, result.value.hover, scale) : null,
       boxes,
       view: { width: view.width, height: view.height },
     };
@@ -546,7 +638,7 @@ export class TabAnnotation {
     };
   }
 
-  private async walk(mode: Mode, raw: unknown): Promise<AnnotateTarget | null> {
+  private async walk(mode: Mode, raw: unknown): Promise<AnnotateOutline | null> {
     if (raw !== 'up' && raw !== 'down' && raw !== 'left' && raw !== 'right')
       throw new Error('Invalid annotate request');
     const page = this.host.page();
@@ -555,7 +647,25 @@ export class TabAnnotation {
     const scale = this.scale(page);
     const result = await this.read(mode, 'walk', { direction: raw });
     if (result.kind !== 'ok' || !this.same(mode, page, generation)) return null;
-    return this.target(result.value, scale);
+    return result.value ? this.target(mode, page, result.value, scale) : null;
+  }
+
+  private async hoverDetail(mode: Mode, hoverId: string) {
+    const hover = mode.hover;
+    if (!hover || hover.id !== hoverId || mode.detailRead) return null;
+    const { page, generation, lease, agentId, zoom, host } = hover;
+    const current = () =>
+      mode.hover === hover &&
+      this.same(mode, page, generation) &&
+      this.host.shown() &&
+      this.host.lease() === lease &&
+      !page.isLoadingMainFrame() &&
+      page.getZoomFactor() === zoom &&
+      this.host.hostZoom() === host;
+    if (!current()) return null;
+    const read = await this.read(mode, 'hoverDetail', { hoverId: agentId, generation });
+    if (read.kind !== 'ok' || !current()) return null;
+    return checkedDetail(read.value, zoom / host, lease);
   }
 
   private wheel(mode: Mode, raw: unknown) {
@@ -593,7 +703,7 @@ export class TabAnnotation {
     const page = this.host.page();
     if (!page || !this.picks.has(pickId)) return null;
     const generation = this.generation;
-    const result = await this.read(mode, 'inspect', { pickId });
+    const result = await this.read(mode, 'inspect', { pickId, generation });
     if (result.kind !== 'ok' || !this.same(mode, page, generation)) return null;
     return result.value;
   }
@@ -1116,11 +1226,46 @@ export class TabAnnotation {
       width: (box.width * zoom) / host,
       height: (box.height * zoom) / host,
     });
-    return { toPage, toOverlay };
+    return { toPage, toOverlay, zoom, host };
   }
 
-  private target(value: AnnotateTarget | null, scale: ReturnType<TabAnnotation['scale']>) {
-    return value ? { label: value.label, name: value.name, box: scale.toOverlay(value.box) } : null;
+  private target(
+    mode: Mode,
+    page: WebContents,
+    value: AnnotateOutline | null,
+    scale: ReturnType<TabAnnotation['scale']>,
+  ) {
+    if (!value) {
+      mode.hover = null;
+      return null;
+    }
+    const { host, zoom } = scale;
+    const lease = this.host.lease();
+    const agentId = id(value.hoverId);
+    if (
+      !mode.hover ||
+      mode.hover.agentId !== agentId ||
+      mode.hover.page !== page ||
+      mode.hover.zoom !== zoom ||
+      mode.hover.host !== host ||
+      mode.hover.lease !== lease
+    ) {
+      mode.hover = {
+        id: String(++mode.hoverSerial),
+        agentId,
+        page,
+        generation: this.generation,
+        lease,
+        zoom,
+        host,
+      };
+    }
+    return {
+      hoverId: mode.hover.id,
+      label: value.label,
+      name: value.name,
+      box: scale.toOverlay(value.box),
+    };
   }
 
   /** One agent call as a limited read: the short call, the whole agent on a new document. */
@@ -1128,7 +1273,6 @@ export class TabAnnotation {
     mode: Mode,
     op: Op,
     args: AgentCalls[Op]['args'],
-    skippable = false,
   ): Promise<Outcome<AgentCalls[Op]['result']>> {
     const page = this.host.page();
     if (!page) return Promise.resolve({ kind: 'failed' });
@@ -1146,16 +1290,19 @@ export class TabAnnotation {
                 : value,
             ),
         ),
-      skippable,
+      op === 'frame' || op === 'hoverDetail' ? op : undefined,
     );
   }
 
   /**
-   * One page read at a time per tab, each with its limit. Past it the read is dropped (its late
-   * answer unused), the overlay hears the page doesn't answer, and until the page answers again
-   * every read answers 'busy' at once. A skippable read (a frame's) isn't queued behind another.
+   * Serialize reads and drop late answers. Frames and hover details never queue. A detail timeout
+   * suppresses only further details until the page answers, without raising the page-busy line.
    */
-  private limited<T>(mode: Mode, start: () => Promise<T>, skippable = false): Promise<Outcome<T>> {
+  private limited<T>(
+    mode: Mode,
+    start: () => Promise<T>,
+    skippable?: 'frame' | 'hoverDetail',
+  ): Promise<Outcome<T>> {
     if (mode.busy) return Promise.resolve({ kind: 'busy' });
     if (skippable && mode.pending > 0) return Promise.resolve({ kind: 'skipped' });
     mode.pending++;
@@ -1169,11 +1316,18 @@ export class TabAnnotation {
         } catch {
           return resolve({ kind: 'failed' });
         }
+        if (skippable === 'hoverDetail') {
+          mode.detailRead = work;
+          const done = () => {
+            if (mode.detailRead === work) mode.detailRead = undefined;
+          };
+          void work.then(done, done);
+        }
         let settled = false;
         const stop = this.host.after(READ_LIMIT_MS, () => {
           if (settled) return;
           settled = true;
-          this.stall(mode, work);
+          if (skippable !== 'hoverDetail') this.stall(mode, work);
           resolve({ kind: 'busy' });
         });
         work.then(

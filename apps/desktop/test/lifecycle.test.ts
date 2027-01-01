@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { desktopCommandPath } from '../src/command-path.ts';
 import {
+  createRendererReloadGuard,
   makeQuitShortcutHandler,
   openServerLog,
   QUIT_DOUBLE_PRESS_MS,
@@ -28,6 +29,14 @@ import {
   trayRunState,
 } from '../src/lifecycle.ts';
 import { recentWorkspaces } from '../src/security.ts';
+
+it('reloads the renderer once, then requires a minute without another crash', () => {
+  const reload = createRendererReloadGuard();
+  expect(reload(0)).toBe(true);
+  expect(reload(59_999)).toBe(false);
+  expect(reload(60_001)).toBe(false);
+  expect(reload(120_001)).toBe(true);
+});
 
 describe.skipIf(process.platform === 'win32')('desktop command discovery', () => {
   let home: string;

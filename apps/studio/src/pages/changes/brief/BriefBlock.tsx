@@ -4,8 +4,10 @@ import {
   BannerActions,
   BannerDescription,
   BannerTitle,
+  cn,
   fontWeights,
   Provenance,
+  widthBreakpoints,
 } from '@corral/react/components';
 import { type ReactNode, useId } from 'react';
 import { useTranslations } from 'use-intl';
@@ -14,6 +16,7 @@ import { useInEvidenceRow } from '../EvidenceRow.tsx';
 type BriefBlockKind = 'criteria' | 'checks' | 'visual';
 type Unavailable = Extract<ProofProvenance, { kind: 'unavailable' }>;
 
+export const captureWidth = widthBreakpoints(17, 21, 24, 26, 30, 36, 52);
 const semibold = { fontVariationSettings: fontWeights.semibold };
 
 export function UnavailableNotice({
@@ -50,22 +53,30 @@ export function UnavailableNotice({
 export function BriefBlock({
   title,
   provenance,
-  testId,
+  kind,
+  framed = true,
   children,
 }: {
   title: string;
   provenance: ProofProvenance;
-  testId: string;
+  kind: BriefBlockKind;
+  framed?: boolean;
   children: ReactNode;
 }) {
   const id = useId();
+  const layout = kind === 'visual' ? 'group/capture relative' : '@container/block';
+  const width = kind === 'visual' ? captureWidth : null;
   if (useInEvidenceRow())
     return (
       <section
         aria-label={title}
-        data-testid={testId}
-        className="@container/block flex min-w-0 flex-col items-start gap-3 [&>*]:max-w-full [&>*]:self-stretch"
+        data-testid={`brief-${kind}`}
+        className={cn(
+          layout,
+          'flex min-w-0 flex-col items-start gap-3 [&>*]:max-w-full [&>*]:self-stretch',
+        )}
       >
+        {width}
         <Provenance provenance={provenance} className="self-start!" />
         {children}
       </section>
@@ -73,9 +84,10 @@ export function BriefBlock({
   return (
     <section
       aria-labelledby={id}
-      data-testid={testId}
-      className="@container/block flex min-w-0 flex-col gap-3 fill-group p-3"
+      data-testid={`brief-${kind}`}
+      className={cn(layout, 'flex min-w-0 flex-col gap-3', framed && 'fill-group p-3')}
     >
+      {width}
       <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <h3 id={id} className="m-0 text-subtitle" style={semibold}>
           {title}

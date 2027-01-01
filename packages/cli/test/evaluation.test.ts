@@ -14,12 +14,13 @@ import {
 } from '@corral/core';
 import { startCorralServer } from '@corral/server';
 import { FakeClock, ScriptedAgentAdapter, SequentialIdFactory } from '@corral/testkit';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { loadSuite, runSuite } from '../src/exec.ts';
 import { requireApproval } from './fixtures/approval.ts';
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const choice = { modelProfile: 'model-a' };
@@ -164,6 +165,7 @@ it('scopes tool groups to editable managed evaluation mains and preserves ordina
 });
 
 it('rotates tool_access cases, offers only the group tools and edits independent pinned copies', async () => {
+  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', undefined);
   const root = mkdtempSync(join(tmpdir(), 'corral-tool-copies-'));
   roots.push(root);
   const repo = join(root, 'repo');
@@ -271,7 +273,7 @@ it('rotates tool_access cases, offers only the group tools and edits independent
       const graph = row.group === 'both' || row.group === 'code_graph';
       expect(row.workspace?.baseCommit).toBe(baseCommit);
       expect(observations[i]).toEqual({
-        initial: ['read_file', 'update_plan'],
+        initial: ['read_file', 'show_screens', 'update_plan'],
         deferred: [
           'list_files',
           'write_file',

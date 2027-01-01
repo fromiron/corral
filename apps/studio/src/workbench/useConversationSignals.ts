@@ -83,14 +83,20 @@ export function useSessionSidebar(projectId?: string, revision: number | string 
 }
 
 function onViewingChange(listener: () => void) {
-  window.addEventListener('focus', listener);
-  window.addEventListener('blur', listener);
-  document.addEventListener('visibilitychange', listener);
-  return () => {
+  function leave(event: PageTransitionEvent) {
+    if (!event.persisted) unsubscribe();
+  }
+  function unsubscribe() {
+    window.removeEventListener('pagehide', leave);
     window.removeEventListener('focus', listener);
     window.removeEventListener('blur', listener);
     document.removeEventListener('visibilitychange', listener);
-  };
+  }
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('focus', listener);
+  window.addEventListener('blur', listener);
+  document.addEventListener('visibilitychange', listener);
+  return unsubscribe;
 }
 const viewing = () => document.visibilityState === 'visible' && document.hasFocus();
 

@@ -13,8 +13,8 @@ import {
   closePanel,
   closeSettings,
   earlierRequests,
+  makeSessionWorktree,
   newConversation,
-  openPanelTab,
   openProjectSettings,
   requestBox,
 } from '../workbench.ts';
@@ -56,13 +56,7 @@ async function commandSession(page: Page, corral: Harness) {
   await folder.getByRole('button', { name: 'Link folder' }).click();
   await closeSettings(page);
   await newConversation(page);
-  const sessionId = new URL(page.url()).pathname.split('/')[2] as string;
-  await openPanelTab(page, 'Changes');
-  await page
-    .getByRole('region', { name: 'Worktree' })
-    .getByRole('button', { name: /Make a worktree from/ })
-    .click();
-  await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
+  const sessionId = await makeSessionWorktree(page);
   // The conversation alone again, so the scene measures it at its own width.
   await closePanel(page);
   await askBeforeTools(page);

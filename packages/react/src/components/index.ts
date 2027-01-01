@@ -11,6 +11,7 @@ export { SizeProvider, useSize } from '../lib/size-context.tsx';
 export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
+export { widthBreakpoints } from '../lib/width-breakpoints.tsx';
 export {
   ActivityBar,
   type ActivityBarLine,
@@ -187,6 +188,11 @@ export {
   useQueueCardHeight,
 } from './blocks/queued-stack.tsx';
 export { CommandReceipts, useOpenReceipts } from './CommandReceipts.tsx';
+export {
+  CompositionGrid,
+  type CompositionItem,
+  type CompositionSize,
+} from './CompositionGrid.tsx';
 export { ContinueDecisions, isContinueDecision } from './ContinueDecisions.tsx';
 export { CopyTextButton } from './CopyTextButton.tsx';
 export { CorralSymbol, CorralWordmark } from './CorralLogo.tsx';
@@ -269,7 +275,7 @@ export {
   RunView,
 } from './RunView.tsx';
 export { nextResponseTarget } from './responseFocus.ts';
-export { OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
+export { LazyAnswerBlocks, OpenMessageLinkContext, SafeMarkdown } from './SafeMarkdown.tsx';
 export { SecretRequestCard } from './SecretRequestCard.tsx';
 export { StatusBadge, StatusDot, statusTone } from './StatusBadge.tsx';
 export { SwapLabel } from './SwapLabel.tsx';
@@ -428,4 +434,5 @@ export {
 } from './ui/thinking-steps.tsx';
 export * from './ui/toast.tsx';
 export * from './ui/tooltip.tsx';
+export { ValueChange } from './ValueChange.tsx';
 export { primaryWorkPlan, useRunWorkPlan, WorkPlanPanel } from './WorkPlanPanel.tsx';

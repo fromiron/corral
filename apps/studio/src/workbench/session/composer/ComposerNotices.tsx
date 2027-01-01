@@ -85,6 +85,7 @@ export function ComposerNotices({
   busy,
   destinationId,
   destination,
+  advice,
 }: {
   sessionId: string;
   intent: SessionIntent;
@@ -126,6 +127,7 @@ export function ComposerNotices({
   busy: boolean;
   destinationId: string;
   destination: string;
+  advice?: ReactNode;
 }) {
   const t = useTranslations('Sessions');
   const tc = useTranslations('Composer');
@@ -284,7 +286,7 @@ export function ComposerNotices({
         }}
       />
       <ComposerAttachments
-        key={attachmentEpoch}
+        epoch={attachmentEpoch}
         sessionId={sessionId}
         images={plainImages}
         heldImages={shots.length}
@@ -299,13 +301,24 @@ export function ComposerNotices({
         onAttachments={draft.setAttachments}
         onImagesBusy={draft.setImagesBusy}
         onAttachmentsBusy={draft.setAttachmentsBusy}
-      />
-      <SourceAttachments
-        sessionId={sessionId}
-        value={captures}
-        onChange={changeCaptures}
-        disabled={busy || attachmentsBusy}
-      />
+        advice={
+          refusal ||
+          blockedModel !== null ||
+          modelRead ||
+          overLimit ||
+          count?.over ||
+          missingChipCount
+            ? null
+            : advice
+        }
+      >
+        <SourceAttachments
+          sessionId={sessionId}
+          value={captures}
+          onChange={changeCaptures}
+          disabled={busy || attachmentsBusy}
+        />
+      </ComposerAttachments>
       {/* Where Send goes, for assistive tech: the tool line's target and keys show it. */}
       <p id={destinationId} data-testid="composer-destination" className="sr-only">
         {destination}

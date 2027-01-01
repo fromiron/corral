@@ -7,7 +7,8 @@ interface RunFollowups {
   backgroundChecks: Pick<BackgroundChecks, 'runStarted' | 'runEnded'>;
   goalEnded(runId: string): void;
   queueEnded(runId: string): Promise<void> | undefined;
-  findRunSummary(runId: string): Pick<RunSummary, 'sessionId' | 'status'> | undefined;
+  findRunSummary(runId: string): Pick<RunSummary, 'sessionId' | 'status' | 'aside'> | undefined;
+  cancelCaptures?(sessionId: string): Promise<void> | undefined;
   refreshWatch(sessionId: string): Promise<void> | undefined;
   nameAfterAnswer(sessionId: string, runId: string): Promise<void>;
 }
@@ -35,6 +36,7 @@ export function createRunFollowups(deps: RunFollowups) {
       if (!run?.sessionId) return;
       const { sessionId, status } = run;
       startIndependently(
+        () => (status === 'cancelled' && !run.aside ? deps.cancelCaptures?.(sessionId) : undefined),
         () => deps.refreshWatch(sessionId),
         () => (status === 'succeeded' ? deps.nameAfterAnswer(sessionId, runId) : undefined),
       );

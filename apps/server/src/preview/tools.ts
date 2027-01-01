@@ -8,15 +8,24 @@ import {
   createSharedPreviewBrowserTransport,
 } from '@corral/adapter-pi';
 import {
+  type Clock,
   canonicalJson,
   Identifier,
+  PROOF_ORIGIN,
   PreviewControlRequest,
   PreviewControlViewer,
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import { redactCredentials, ToolExecutionError, ToolRefusal } from '@corral/core';
+import type { Db } from '@corral/storage-sqlite';
 import { McpClient, McpTimeoutError, type McpTransport } from '@earendil-works/pi-mcp';
 import { z } from 'zod';
+import {
+  initialTrace,
+  observePreviewAction,
+  type PreviewTrace,
+  recordPreviewMethod,
+} from './methods.ts';
 import { createPreviewBrowserVerifier } from './preflight.ts';
 import type { PreviewService } from './service.ts';
 import { BrowserControlInterrupted, type SessionControl } from './session-control.ts';
@@ -57,7 +66,9 @@ export class PreviewToolsBroker {
     directory: string;
     privateDirectory?: string;
     browserExecutable?: string;
+    proof?: { db: Db; clock: Clock; screenProposals?: boolean };
   };
+  private readonly navigated = new Map<string, string>();
   private readonly browsers = new Map<string, Promise<Browser>>();
   private readonly effects = new Map<
     string,
@@ -77,8 +88,10 @@ export class PreviewToolsBroker {
     {
       runId: string;
       executionId: string;
+      attemptNo: number;
       sessionId: string;
       workspaceRef?: Execution['workspaceRef'];
+      trace?: PreviewTrace;
     }
   >();
   readonly verifyBrowserPreflight: ReturnType<typeof createPreviewBrowserVerifier>;
@@ -206,6 +219,38 @@ export class PreviewToolsBroker {
     return ref;
   }
 
+  private recordNavigation(
+    runId: string,
+    sessionId: string,
+    leaseId: string,
+    raw: string,
+    origin?: string,
+  ) {
+    const proof = this.options.proof;
+    if (!proof) return;
+    const previous = this.navigated.get(leaseId);
+    this.navigated.delete(leaseId);
+    const url = URL.parse(raw, origin ? undefined : PROOF_ORIGIN);
+    if (!url || !['http:', 'https:'].includes(url.protocol) || (origin && url.origin !== origin))
+      return;
+    const route = url.pathname;
+    if (route.length > 2048 || route.startsWith('//') || /%2f|%5c/i.test(route)) return;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(route);
+    } catch {
+      return;
+    }
+    if (/[\\\p{Cc}]/u.test(decoded) || redactCredentials(decoded) !== decoded) return;
+    if (previous !== route)
+      proof.db
+        .prepare(
+          'INSERT INTO proof_run_navigated_routes(run_id,session_id,route,recorded_at) VALUES(?,?,?,?)',
+        )
+        .run(runId, sessionId, route, proof.clock.nowIso());
+    this.navigated.set(leaseId, route);
+  }
+
   private async perform(
     input: Execution,
     cancellation: ToolCancellation,
@@ -231,11 +276,32 @@ export class PreviewToolsBroker {
         await this.previews.stop(sessionId, lease.leaseId);
         throw new ToolRefusal('TARGET_TERMINAL', 'preview target is outside this run');
       }
+      const entryPath = lease.path || input.args.entryPath;
+      let trace: PreviewTrace | undefined;
+      if (
+        input.name === 'preview_app' &&
+        lease.kind === 'service' &&
+        typeof entryPath === 'string' &&
+        entryPath
+      ) {
+        this.recordNavigation(input.runId, sessionId, lease.leaseId, entryPath);
+        const proof = this.options.proof;
+        const start = proof?.screenProposals && initialTrace(entryPath, lease.origin);
+        const control = this.previews.sharedControl(sessionId, lease.leaseId, input.runId);
+        if (
+          proof &&
+          start &&
+          (!control || (control.state.epoch === 0 && control.state.phase === 'agent'))
+        )
+          trace = recordPreviewMethod(proof, input, lease, start);
+      }
       this.owners.set(lease.leaseId, {
         workspaceRef: input.workspaceRef,
         runId: input.runId,
         executionId: input.executionId,
+        attemptNo: input.attemptNo,
         sessionId,
+        ...(trace ? { trace } : {}),
       });
       return {
         leaseId: lease.leaseId,
@@ -245,10 +311,8 @@ export class PreviewToolsBroker {
       };
     }
     const leaseId = String(input.args.leaseId);
-    if (
-      canonicalJson(this.owners.get(leaseId)?.workspaceRef ?? null) !==
-      canonicalJson(input.workspaceRef ?? null)
-    )
+    const owner = this.owners.get(leaseId);
+    if (canonicalJson(owner?.workspaceRef ?? null) !== canonicalJson(input.workspaceRef ?? null))
       throw new ToolRefusal('CAPABILITY_DENIED', 'preview belongs to another branch');
     const tool = String(input.args.tool);
     const args = input.args.args;
@@ -311,6 +375,49 @@ export class PreviewToolsBroker {
       const browser = await this.browser(sessionId, leaseId, target);
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
+      const proof = this.options.proof;
+      const current = () =>
+        owner &&
+        owner.runId === input.runId &&
+        owner.sessionId === sessionId &&
+        owner.attemptNo === input.attemptNo &&
+        owner.executionId === input.executionId &&
+        this.owners.get(leaseId) === owner &&
+        !cancellation.aborted &&
+        this.options.sessionOfRun(input.runId) === sessionId &&
+        (!shared
+          ? !target.shared
+          : shared.epoch === 0 &&
+            shared.control.state.phase === 'agent' &&
+            shared.control.state.epoch === 0);
+      let observed: PreviewTrace | undefined;
+      if (
+        tool !== 'browser_take_screenshot' &&
+        tool !== 'browser_snapshot' &&
+        !tool.startsWith('browser_verify_')
+      ) {
+        this.navigated.delete(leaseId);
+        if (
+          owner &&
+          proof?.screenProposals &&
+          lease.kind === 'service' &&
+          tool !== 'browser_wait_for'
+        ) {
+          const trace = owner.trace;
+          delete owner.trace;
+          if (current()) {
+            observed = await observePreviewAction(
+              browser.client,
+              target.origin,
+              trace,
+              tool,
+              callArgs,
+            );
+            if (cancellation.aborted)
+              throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
+          }
+        }
+      }
       const result = returned?.result ?? (await browser.client.callTool(tool, callArgs));
       if (cancellation.aborted)
         throw new ToolRefusal('TARGET_TERMINAL', 'preview action cancelled');
@@ -341,10 +448,27 @@ export class PreviewToolsBroker {
       });
       const evidenceId = hash(evidence);
       await this.saveEvidence(sessionId, evidenceId, evidence, !!observation);
+      const recordable = !observation && !result.isError && !cancellation.aborted;
       const safe = structuredClone(result) as {
         content?: { type: string; data?: string; mimeType?: string; text?: string }[];
         isError?: boolean;
       };
+      if (recordable && lease.kind === 'service' && this.options.proof) {
+        let url =
+          tool === 'browser_navigate' && typeof callArgs.url === 'string'
+            ? callArgs.url
+            : undefined;
+        for (const item of safe.content ?? []) {
+          if (item.type !== 'text' || !item.text) continue;
+          const page = /^(?:- )?Page URL:[ \t]*(\S*)/m.exec(item.text);
+          if (page) {
+            url = page[1];
+            break;
+          }
+        }
+        if (url !== undefined)
+          this.recordNavigation(input.runId, sessionId, leaseId, url, target.origin);
+      }
       for (const item of safe.content ?? []) {
         if (item.type === 'image' && item.data) {
           const bytes = Buffer.from(item.data, 'base64');
@@ -362,6 +486,18 @@ export class PreviewToolsBroker {
             }),
             !!observation,
           );
+          const proof = this.options.proof;
+          if (proof && recordable && !cancellation.aborted && tool === 'browser_take_screenshot')
+            proof.db
+              .prepare(`INSERT INTO proof_run_reference_images(run_id,session_id,evidence_id,route,recorded_at)
+              VALUES(?,?,?,?,?) ON CONFLICT(run_id,evidence_id) DO NOTHING`)
+              .run(
+                input.runId,
+                sessionId,
+                imageId,
+                this.navigated.get(leaseId) ?? null,
+                proof.clock.nowIso(),
+              );
           delete item.data;
           Object.assign(item, {
             ...(observation ? { private: true } : {}),
@@ -379,6 +515,17 @@ export class PreviewToolsBroker {
         result: safe,
         ...(observation ? { private: true, recordedResult: { evidenceId, ...observation } } : {}),
       };
+      if (owner && proof && observed && recordable && current()) {
+        const confirmation =
+          shared && result.content.every((item) => item.type === 'text' && item.text === '')
+            ? await browser.client.callTool('browser_snapshot', {}).catch(() => null)
+            : result;
+        const live = await this.previews.desktopTarget(sessionId, leaseId);
+        if (confirmation && live && canonicalJson(live) === canonicalJson(target) && current()) {
+          const trace = recordPreviewMethod(proof, input, lease, observed, confirmation);
+          if (trace) owner.trace = trace;
+        }
+      }
       if (tool !== 'browser_snapshot') return response;
       const browserTools = z
         .object({
@@ -547,6 +694,8 @@ export class PreviewToolsBroker {
   }
 
   private async closeBrowser(leaseId: string) {
+    this.navigated.delete(leaseId);
+    this.owners.delete(leaseId);
     this.handoffSnapshots.delete(leaseId);
     for (const [key, effect] of this.effects)
       if (effect.sharedLeaseId === leaseId) this.effects.delete(key);

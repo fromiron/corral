@@ -52,6 +52,7 @@ function builtinTools(input: AgentStartInput, host: AgentHost): AcpMcpTool[] {
     [
       'ask_advisor',
       'report_claims',
+      'show_screens',
       'spawn_subagents',
       'await_tasks',
       'ask',

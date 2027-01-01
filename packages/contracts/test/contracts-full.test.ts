@@ -5,17 +5,30 @@ import commands from '../../../examples/commands.json' with { type: 'json' };
 import reviewPass from '../../../examples/review-pass.json' with { type: 'json' };
 import reviewRevise from '../../../examples/review-revise.json' with { type: 'json' };
 import generatedCommand from '../generated/command.schema.json' with { type: 'json' };
+import generatedDecision from '../generated/project-auto-capture-decision-request.schema.json' with {
+  type: 'json',
+};
+import generatedRetry from '../generated/proof-auto-capture-retry-request.schema.json' with {
+  type: 'json',
+};
+import generatedProof from '../generated/proof-brief.schema.json' with { type: 'json' };
 import generatedReview from '../generated/review-submission.schema.json' with { type: 'json' };
 import generatedEvent from '../generated/run-event.schema.json' with { type: 'json' };
 import secretResponse from '../generated/secret-response.schema.json' with { type: 'json' };
 import generatedWorkRequest from '../generated/work-request.schema.json' with { type: 'json' };
 import {
   generateJsonSchemas,
+  ProjectAutoCaptureDecisionRequestSchema,
+  ProofAutoCaptureRetryRequestSchema,
+  ProofBriefView,
+  ProofCaptureCandidate,
+  PublicProofBriefView,
   ReviewSubmission,
   RUN_EVENT_TYPES,
   RunCommand,
   RunEvent,
   SecretResponseSubmission,
+  ShowScreensArgs,
 } from '../src/index.ts';
 
 function compiler() {
@@ -55,6 +68,243 @@ it('enforces one-line NUL-free secret values on both sides of the wire', () => {
     ['embedded NUL', provide('a\0b'), false],
     ['embedded newline', provide('a\nb'), false],
   ]);
+});
+
+describe('automatic visual capture', () => {
+  const scopeHash = 'a'.repeat(64);
+  const recipe = { command: 'pnpm dev', cwd: '.', preparation: 'pnpm_frozen' };
+  const offer = {
+    candidateId: 'option_1',
+    scenarioName: 'Login',
+    route: '/login',
+    viewports: ['Desktop', 'Mobile'],
+    recipe,
+    scopeHash,
+  };
+
+  const baseTree = 'a'.repeat(40);
+  const headTree = 'b'.repeat(40);
+  const provenance = { kind: 'unavailable', reason: 'not_run' };
+  const viewport = { label: 'Desktop', width: 1440, height: 900 };
+  const image = { width: 1440, height: 900, provenance };
+  const pair = {
+    baseTree,
+    headTree,
+    scenarioId: 'login',
+    scenarioRevision: 1,
+    viewport,
+    theme: 'light',
+    base: { ...image, captureId: 'before' },
+    head: { ...image, captureId: 'after' },
+    provenance,
+  };
+  const saved = {
+    sessionId: 's1',
+    baseTree,
+    headTree,
+    latestVerdict: null,
+    overallProvenance: provenance,
+    criteriaMatrix: {
+      kind: 'criteria_matrix',
+      rows: [],
+      unlinkedChecks: [],
+      latestVerdict: null,
+      provenance,
+    },
+    checksCompare: { kind: 'checks_compare', rows: [], provenance },
+    visualCompare: { kind: 'visual_compare', pairs: [pair], provenance },
+    extraBlocks: [],
+  };
+
+  it('accepts a static HTML candidate with a nonempty command marker', () => {
+    const candidate = {
+      id: 'static_1',
+      source: 'static',
+      command: 'static',
+      route: '/index.html',
+      routeSource: 'direct_file',
+      viewports: [viewport],
+      themes: ['light'],
+      readiness: { kind: 'selector', value: 'body', timeoutMs: 1000 },
+    };
+    expect(ProofCaptureCandidate.parse(candidate)).toEqual(candidate);
+    expect(ProofCaptureCandidate.safeParse({ ...candidate, command: '' }).success).toBe(false);
+  });
+
+  it('validates route discovery and blocked request counts in captured briefs', () => {
+    const withPair = (routeSource: string, blockedExternalRequests: number) => ({
+      ...saved,
+      visualCompare: {
+        ...saved.visualCompare,
+        pairs: [{ ...pair, routeSource, blockedExternalRequests }],
+      },
+    });
+    const staticOffer = {
+      ...offer,
+      route: '/index.html',
+      routeSource: 'direct_file',
+      recipe: { source: 'static', command: 'static', cwd: '.', preparation: null },
+    };
+    const idle = { state: 'ask', revision: 0, status: 'idle' };
+    expectParity(generatedProof, ProofBriefView, [
+      ['static offer', { ...saved, autoCapture: { ...idle, offer: staticOffer } }, true],
+      [
+        'request a route',
+        {
+          ...saved,
+          autoCapture: { ...idle, routeSource: 'home_fallback', needsRoutePrompt: true },
+        },
+        true,
+      ],
+      ['blocked requests', withPair('agent_navigation', 2), true],
+      ['no blocked requests', withPair('component_import', 0), true],
+      ['unknown route source', withPair('unknown', 0), false],
+      ['negative count', withPair('configured', -1), false],
+      ['fractional count', withPair('saved_route', 1.5), false],
+    ]);
+  });
+
+  it('limits reference images to eight and excludes them from public briefs', () => {
+    const reference = {
+      evidenceId: 'evidence_1',
+      url: 'http://proof.test/login',
+      route: '/login',
+      runId: 'run_1',
+      recordedAt: '2026-01-01T00:00:00Z',
+    };
+    const brief = { ...saved, referenceImages: [reference] };
+    expectParity(generatedProof, ProofBriefView, [
+      ['reference image', brief, true],
+      ['too many images', { ...saved, referenceImages: Array(9).fill(reference) }, false],
+      ['external route', { ...saved, referenceImages: [{ ...reference, route: '//host' }] }, false],
+    ]);
+    expect(PublicProofBriefView.safeParse(brief).success).toBe(false);
+  });
+
+  it('reads saved captures unchanged and keeps approval details out of public briefs', () => {
+    const pending = { ...saved, autoCapture: { state: 'ask', revision: 0, status: 'idle', offer } };
+    const changed = {
+      ...pending,
+      visualCompare: { ...saved.visualCompare, pairs: [{ ...pair, stability: 'unstable' }] },
+      autoCapture: {
+        ...pending.autoCapture,
+        state: 'approved',
+        revision: 1,
+        offer: {
+          ...offer,
+          changedReasons: ['command_changed'],
+          previousRecipe: { ...recipe, command: 'pnpm preview' },
+        },
+      },
+    };
+    const failed = {
+      ...saved,
+      visualCompare: { ...saved.visualCompare, pairs: [], failureStage: 'install' },
+      autoCapture: {
+        state: 'approved',
+        revision: 1,
+        status: 'failed',
+        failureStage: 'install',
+        canRetry: true,
+      },
+    };
+    expect(ProofBriefView.parse(saved)).toEqual(saved);
+    expectParity(generatedProof, ProofBriefView, [
+      ['initial offer', pending, true],
+      [
+        'the host describes an install with changing dependency inputs',
+        mutate(changed, (b) => {
+          b.autoCapture.offer.changedReasons = ['dependencies_changed'];
+          b.autoCapture.offer.recipe = {
+            source: 'suggested',
+            command: 'python3 app.py',
+            cwd: 'shop',
+            preparation: null,
+            installCommand: 'pip install -r requirements.txt',
+            installCwd: 'shop',
+            installMayUseNetwork: true,
+            installMayRunCode: true,
+            dependencyFiles: ['shop/requirements.txt'],
+          };
+        }),
+        true,
+      ],
+      ['changed recipe and unstable pair', changed, true],
+      ['failed preparation', failed, true],
+      ['approved without drift', mutate(pending, (b) => (b.autoCapture.state = 'approved')), false],
+      ['offer after opting out', mutate(pending, (b) => (b.autoCapture.state = 'off')), false],
+      [
+        'unsupported preparation',
+        mutate(pending, (b) => (b.autoCapture.offer.recipe.preparation = 'other')),
+        false,
+      ],
+    ]);
+    expect(PublicProofBriefView.safeParse(saved).success).toBe(true);
+    expect(PublicProofBriefView.safeParse(pending).success).toBe(false);
+  });
+
+  it('replays observed roles and eight steps without exposing those privileges through show_screens', () => {
+    const step = { kind: 'click', role: 'DisclosureTriangle', name: 'Orders' };
+    const screen = {
+      route: '/orders',
+      focus: 'Total',
+      reason: 'New amount',
+      files: [],
+      actions: Array(8).fill(step),
+    };
+    const check = (actions: unknown[]) => ({
+      ...saved,
+      visualCompare: {
+        ...saved.visualCompare,
+        pairs: [{ ...pair, screen: { ...screen, actions } }],
+      },
+    });
+    expectParity(generatedProof, ProofBriefView, [
+      ['host-replayed menu', check(screen.actions), true],
+      ['over step budget', check([...screen.actions, step]), false],
+      ['no selectors', check([{ ...step, selector: 'summary' }]), false],
+    ]);
+    for (const actions of [[step], Array(6).fill({ ...step, role: 'button' })])
+      expect(ShowScreensArgs.safeParse({ screens: [{ ...screen, actions }] }).success).toBe(false);
+  });
+
+  it('binds approval to the proposed scope and all decisions to the last seen revision', () => {
+    const decision = { operationId: 'op_1', expectedRevision: 0 };
+    const approve = {
+      ...decision,
+      action: 'approve',
+      expectedHash: scopeHash,
+      sessionId: 's1',
+      candidateId: offer.candidateId,
+    };
+    expectParity(generatedDecision, ProjectAutoCaptureDecisionRequestSchema, [
+      ['approval', approve, true],
+      ['explicit sharing', { ...approve, guidedScreens: true }, true],
+      [
+        'scoped setting',
+        { ...decision, action: 'guidance', expectedHash: scopeHash, guidedScreens: false },
+        true,
+      ],
+      ['unscoped setting', { ...decision, action: 'guidance', guidedScreens: true }, false],
+      ['missing hash', mutate(approve, (d) => delete d.expectedHash), false],
+      ['missing session', mutate(approve, (d) => delete d.sessionId), false],
+      ['missing candidate', mutate(approve, (d) => delete d.candidateId), false],
+      ['client-supplied recipe', { ...approve, recipe }, false],
+      ['decline', { ...decision, action: 'decline' }, true],
+      ['off', { ...decision, action: 'off' }, true],
+      ['no revision', { operationId: 'op_1', action: 'off' }, false],
+    ]);
+  });
+
+  it('allows a retry to override only the local route', () => {
+    const retry = { operationId: 'op_2' };
+    expectParity(generatedRetry, ProofAutoCaptureRetryRequestSchema, [
+      ['retry', retry, true],
+      ['route for a run', { ...retry, runId: 'run_1', route: '/settings?tab=account' }, true],
+      ['external route', { ...retry, route: '//example.org' }, false],
+      ['command override', { ...retry, command: 'pnpm start' }, false],
+    ]);
+  });
 });
 
 describe('command contract', () => {

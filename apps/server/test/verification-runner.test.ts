@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { getPriority, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { VerificationReport } from '@corral/contracts';
 import { FakeClock } from '@corral/testkit';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CheckOutput, PreparationDiagnostics } from '../src/files/check-output.ts';
@@ -273,6 +274,7 @@ describe('owned verification runner', { timeout: 25000 }, () => {
       reason: 'isolation_unconfirmed',
     });
     expect(report.isolation).toBeUndefined();
+    expect(report.preparationRefusal).toBeUndefined();
   });
   it.skipIf(process.platform !== 'linux')(
     'isolated checks cannot read the host, Git administration or inherited secrets',
@@ -662,15 +664,23 @@ describe('frozen preparation', { timeout: 25000 }, () => {
     const authorizeDispatch = vi.fn(() => {
       throw Error('not authorized');
     });
+    const reports: VerificationReport[] = [];
     const report = await runner.run(
       { ...input, isolation: 'linux-bwrap', authorizeDispatch },
       cancellation().signal,
+      (record) => reports.push(VerificationReport.parse(JSON.parse(JSON.stringify(record)))),
     );
     expect(report).toMatchObject({
       state: 'error',
       reason: 'isolation_unconfirmed',
+      preparationRefusal: 'preparation_isolation_unsupported',
+      exitCode: null,
       verdict: 'inconclusive',
     });
+    expect(reports.map((record) => record.state)).toEqual(['queued', 'error']);
+    expect(reports.at(-1)).toEqual(report);
+    expect(report.isolation).toBeUndefined();
+    expect(report.preparation).toBeUndefined();
     expect(authorizeDispatch).not.toHaveBeenCalled();
     await expect(
       runner.run({ ...input, authorizeDispatch }, cancellation().signal),

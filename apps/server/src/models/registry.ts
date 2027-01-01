@@ -1097,6 +1097,8 @@ export class ModelRegistry implements ModelResolver {
       reasoning?: ReasoningPolicy;
       sessionId?: string;
       goalRunId?: string;
+      screenRetryRunId?: string;
+      screenPngBase64?: string;
       pinned?: ModelProfileSnapshot;
       review?: { runId: string; round: number; answer?: boolean };
       onDispatch?: () => (() => void) | null;
@@ -1112,7 +1114,14 @@ export class ModelRegistry implements ModelResolver {
       reviewSubmission?: unknown;
     }>
   > {
-    const { systemPrompt, operationId, review } = request;
+    const { systemPrompt, operationId, review, goalRunId, screenRetryRunId } = request;
+    const run = review
+      ? ({ runId: review.runId, kind: 'work_review', purpose: 'independent_review' } as const)
+      : goalRunId
+        ? ({ runId: goalRunId, kind: 'goal_judge', purpose: 'goal_judgement' } as const)
+        : screenRetryRunId
+          ? ({ runId: screenRetryRunId, kind: 'screen_retry', purpose: 'screen_retry' } as const)
+          : undefined;
     const profile = this.textProfile(request.profileId, request.exactProfile);
     const resolution = profile ? this.resolve(profile.profileId, 'live') : null;
     if (!resolution?.ok || !resolution.snapshot.provider || !resolution.snapshot.modelId) {
@@ -1129,6 +1138,15 @@ export class ModelRegistry implements ModelResolver {
         message: 'The selected model changed after the request started.',
       };
     const { provider, modelId } = resolution.snapshot;
+    const stillPinned = () => {
+      const current = this.resolve(resolution.snapshot.profile, 'live');
+      return current.ok && canonicalJson(current.snapshot) === canonicalJson(resolution.snapshot);
+    };
+    const onDispatch = screenRetryRunId
+      ? () => (stillPinned() ? (request.onDispatch?.() ?? null) : null)
+      : request.onDispatch;
+    const png =
+      run?.kind === 'screen_retry' && request.pinned?.imageInput && request.screenPngBase64;
     const model = this.models.getModel(provider, modelId);
     if (!model) return { ok: false, code: 'CAPABILITY_DENIED', message: 'no such model' };
     const unavailable = (message: string, uncertain = false) =>
@@ -1149,7 +1167,7 @@ export class ModelRegistry implements ModelResolver {
         maxTokens: Math.min(request.maxTokens ?? Infinity, TEXT_MAX_OUTPUT_TOKENS),
         ...(request.maxRetries === 0 ? { maxRetries: 0 } : {}),
         cacheRetention: resolution.snapshot.cachePolicy?.retention,
-        ...(request.goalRunId || review
+        ...(run
           ? { signal, sessionId: operationId }
           : {
               signal: signal
@@ -1168,7 +1186,18 @@ export class ModelRegistry implements ModelResolver {
         sent.model,
         {
           systemPrompt,
-          messages: [{ role: 'user', content: request.content, timestamp: this.now() }],
+          messages: [
+            {
+              role: 'user',
+              content: png
+                ? [
+                    { type: 'text', text: request.content },
+                    { type: 'image', data: png, mimeType: 'image/png' },
+                  ]
+                : request.content,
+              timestamp: this.now(),
+            },
+          ],
           ...(review
             ? {
                 tools: [
@@ -1189,23 +1218,18 @@ export class ModelRegistry implements ModelResolver {
         {
           requestId: operationId,
           owner: {
-            kind: review ? 'work_review' : request.goalRunId ? 'goal_judge' : 'draft',
-            ...(review ? { runId: review.runId, modelCallId: operationId } : {}),
-            ...(request.goalRunId ? { runId: request.goalRunId, modelCallId: operationId } : {}),
+            kind: run?.kind ?? 'draft',
+            ...(run ? { runId: run.runId, modelCallId: operationId } : {}),
             id: operationId,
             ...(request.sessionId && { sessionId: request.sessionId }),
           },
-          purpose: review
-            ? 'independent_review'
-            : request.goalRunId
-              ? 'goal_judgement'
-              : (request.meetingJudge ?? 'draft'),
+          purpose: run?.purpose ?? request.meetingJudge ?? 'draft',
           revision: review?.round ?? 0,
         },
         false,
         resolution.snapshot,
         undefined,
-        request.onDispatch,
+        onDispatch,
       ).result();
       if (answer.stopReason === 'error' || answer.stopReason === 'aborted') {
         const failure = providerFailure(answer.errorMessage ?? '');
@@ -1221,6 +1245,7 @@ export class ModelRegistry implements ModelResolver {
           uncertain,
         );
       }
+      if (screenRetryRunId && !stillPinned()) return unavailable('The selected model changed.');
       if (review) {
         const calls = answer.content.filter((part) => part.type === 'toolCall');
         const submission = calls[0];

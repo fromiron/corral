@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { ApiError, RestCorralRepository } from '@corral/client';
 import type {
+  ContextUsageSnapshot,
   ConversationBranchDraft,
   ImageAttachment,
   PermissionMode,
+  RunEvent,
   RunReference,
   TextAttachment,
 } from '@corral/contracts';
+import { ASSISTANT_PROJECT_ID } from '@corral/contracts';
 import type {
   RunProjection,
   RunSummary,
@@ -23,6 +26,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import korean from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import { runShortcut, setCommands } from '../../commandRegistry.ts';
 import { appendComposerAttachment, beginAttachmentCapture } from '../context/bridge.ts';
 import { permissionServer } from '../conversationPermission.testing.ts';
@@ -31,6 +35,7 @@ import { memoryPromptStash } from '../promptStash.testing.ts';
 import { editRequest } from '../RefusalHelp.tsx';
 import { readComposerDraft, writeComposerDraft } from '../sessionDraft.ts';
 import type { FolderState } from '../WorkFolderNotice.tsx';
+import { ChatWidgetProvider } from '../widgets/useChatWidgets.tsx';
 import { Composer } from './Composer.tsx';
 import { submissionRecovery } from './composer/recovery.ts';
 import { forgetSubmissions } from './composer/useSubmission.ts';
@@ -150,6 +155,7 @@ function projection(
 
 type RunState = {
   runId: string;
+  events: RunEvent[];
   projection: RunProjection | null;
   initialLoadSeq?: number | null | undefined;
   snapshot: ReturnType<typeof runSnapshot> | null;
@@ -166,6 +172,7 @@ async function mount({
   session = baseSession,
   queued = [] as SessionEntry[],
   sendKey,
+  locale = 'en',
   mode = 'server',
   runState = {},
   branchDraft,
@@ -182,6 +189,7 @@ async function mount({
   session?: WorkSession;
   queued?: SessionEntry[];
   sendKey?: 'enter' | 'mod-enter';
+  locale?: 'en' | 'ko';
   mode?: 'server' | 'browser';
   /** The run's record as the store holds it at first. */
   runState?: Partial<RunState>;
@@ -240,6 +248,7 @@ async function mount({
     streamError: null,
     missingRunId: null,
     events: [],
+    artifactTexts: {},
     open: vi.fn(async () => {}),
     pendingCommandIds: [],
     sendCommand: storeSend,
@@ -304,22 +313,37 @@ async function mount({
   });
   const render = async (run: RunSummary | null, next: WorkSession = current) => {
     current = next;
+    const withWidget = (composer: ReactNode) =>
+      runState.events && run ? (
+        <ChatWidgetProvider
+          sessionId={next.sessionId}
+          presentationRunId={run.runId}
+          live={run.status === 'running'}
+          runIds={[run.runId]}
+        >
+          {composer}
+        </ChatWidgetProvider>
+      ) : (
+        composer
+      );
     await act(async () =>
       root.render(
-        <IntlProvider locale="en" messages={messages} timeZone="UTC">
-          <Composer
-            answerRef={answerRef}
-            session={next}
-            {...(branchDraft ? { branchDraft } : {})}
-            runs={run ? [run] : []}
-            active={run}
-            queued={queued}
-            onChange={() => {}}
-            reference={null}
-            onReferenceUsed={() => {}}
-            {...(folder ? { folder } : {})}
-            {...(onGoalShown ? { onGoalShown } : {})}
-          />
+        <IntlProvider locale={locale} messages={locale === 'ko' ? korean : messages} timeZone="UTC">
+          {withWidget(
+            <Composer
+              answerRef={answerRef}
+              session={next}
+              {...(branchDraft ? { branchDraft } : {})}
+              runs={run ? [run] : []}
+              active={run}
+              queued={queued}
+              onChange={() => {}}
+              reference={null}
+              onReferenceUsed={() => {}}
+              {...(folder ? { folder } : {})}
+              {...(onGoalShown ? { onGoalShown } : {})}
+            />,
+          )}
         </IntlProvider>,
       ),
     );
@@ -1498,6 +1522,10 @@ describe('a run its record says ended, before the run list does', () => {
     const rested = await mount({ active: null });
     offer('2026-11-13T01:00:00Z');
     await rested.render(ended);
+    expect(advice(rested.container)?.textContent).toContain('Long history after a break');
+    expect(
+      advice(rested.container)?.querySelector('[data-testid="return-compaction"]'),
+    ).toBeTruthy();
     const pressed = () =>
       rested.container
         .querySelector('[data-testid="return-compaction"]')
@@ -2528,6 +2556,242 @@ const moveToDraft = (container: HTMLElement) => {
   return button;
 };
 const NOTE = createTextAttachment('notes.txt', 'text/plain', 'Keep it short.');
+const advice = (container: HTMLElement) =>
+  container.querySelector<HTMLElement>('[data-testid="send-advice"]');
+
+describe('send advice from the context widget', () => {
+  const profile = {
+    profileId: 'model-a',
+    provider: 'test',
+    modelId: 'test-model',
+    label: 'Test',
+    available: true,
+  };
+  function runWithTools(tokens: number, runId = 'run_live') {
+    const p = projection({ exec_writer: 'succeeded' }, runId, 'succeeded');
+    p.mode = 'live';
+    p.modelProfiles['model-a'] = {
+      profile: profile.profileId,
+      provider: profile.provider,
+      modelId: profile.modelId,
+      auth: 'api_key',
+    };
+    p.executions.exec_writer?.modelCallIds.push('call');
+    p.modelCalls.call = {
+      modelCallId: 'call',
+      executionId: 'exec_writer',
+      profile: 'model-a',
+      contextSnapshotId: 'ctx',
+      configRevision: 0,
+      directiveIds: [],
+      inputArtifactVersionIds: [],
+      finished: true,
+      usage: null,
+      rawUsage: null,
+      certainty: null,
+    };
+    const contextUsage: ContextUsageSnapshot = {
+      version: 1,
+      coverage: 'request',
+      completeness: 'partial',
+      method: 'pi-1.3.0-chars4',
+      usedTokens: tokens + 12_000,
+      parts: [
+        { category: 'messages', tokens: 12_000, omission: 'unmeasured_image' },
+        { category: 'system_tools', tokens: 15_000 },
+        { category: 'mcp_tools', tokens: tokens - 15_000 },
+      ],
+    };
+    const events = [
+      {
+        type: 'model.request_recorded',
+        payload: { modelCallId: 'call', purpose: 'turn', sections: [], contextUsage },
+      },
+      { type: 'model.payload_recorded', payload: { modelCallId: 'call', contextUsage } },
+    ] as RunEvent[];
+    return { runId, projection: p, events };
+  }
+
+  it('shows all three items in order, with no extra read or change to Enter, permissions or compact', async () => {
+    fixture.profiles = [profile];
+    const attachment = createTextAttachment('draft.txt', 'text/plain', '가'.repeat(14_000));
+    writeComposerDraft('session', { text: '', attachments: [attachment], references: [] });
+    const f = await mount({ active: null, runState: runWithTools(20_000), permission: 'ask' });
+    const offer = vi.fn(async () => ({
+      offer: { throughRunId: 'run_live', availableAt: '2026-11-13T01:00:00Z' },
+    }));
+    const transport = fixture.services.transport as Record<string, ReturnType<typeof vi.fn>>;
+    transport.returnCompaction = offer;
+    await f.render(ended);
+    expect(advice(f.container)?.textContent).toMatch(/^Attachments: about 21K tokens.*Compact$/);
+    await f.type('Continue');
+    const row = advice(f.container);
+    expect(row?.getAttribute('role')).toBe('status');
+    expect(row?.getAttribute('aria-relevant')).toBe('additions');
+    expect(row?.textContent).toMatch(
+      /Attachments: about 21K tokens.*Long history after a break.*Compact.*Tool definitions: about 20K tokens in the last request.*Request tools/,
+    );
+    expect(offer).toHaveBeenCalledOnce();
+    expect(f.store.getState().open).not.toHaveBeenCalled();
+    expect(transport.getSnapshot).not.toHaveBeenCalled();
+    expect(transport.getRunSnapshot).not.toHaveBeenCalled();
+    expect(transport.prepareRun).not.toHaveBeenCalled();
+    expect(
+      f.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled,
+    ).toBe(false);
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledOnce();
+    const request = f.startRun.mock.calls[0]?.[0];
+    expect(request).toMatchObject({
+      brief: 'Continue',
+      references: [attachment],
+      conversation: { throughRunId: 'run_live' },
+      choice: baseSession.choice,
+    });
+    expect(request).not.toHaveProperty('conversation.compact');
+    expect(request).not.toHaveProperty('permissionMode');
+  });
+
+  it('opens the existing tools dialog, hides on refusal and suppresses a repeat only after acceptance', async () => {
+    fixture.profiles = [profile];
+    const profiles = vi.fn(async () => []);
+    const f = await mount({
+      active: ended,
+      runState: runWithTools(20_000),
+      harnesses: { profiles, entries: async () => [], packages: async () => [] },
+    });
+    const row = () => advice(f.container);
+    await f.type('   ');
+    expect(row()).toBeNull();
+    await f.type('Continue');
+    expect(row()?.textContent).toContain('Tool definitions: about 20K tokens in the last request');
+    expect(profiles).not.toHaveBeenCalled();
+    await act(async () => row()?.querySelector('button')?.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog?.textContent).toContain(messages.RequestTools.editing);
+    await act(async () => buttonSaying(document.body, messages.RequestTools.cancel)?.click());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(f.box().value).toBe('Continue');
+    const transport = fixture.services.transport as { prepareRun: ReturnType<typeof vi.fn> };
+    transport.prepareRun.mockResolvedValueOnce({
+      ready: false,
+      problems: [{ code: 'SCHEMA_INVALID', message: 'Refused', field: 'input' }],
+    });
+    await f.press();
+    expect(f.startRun).not.toHaveBeenCalled();
+    expect(row()).toBeNull();
+    await f.type('Edited');
+    expect(f.container.textContent).toContain('Refused');
+    expect(row()).toBeNull();
+    await act(async () => editRequest('Edited'));
+    expect(row()?.textContent).toContain('20K tokens');
+    await f.press();
+    expect(f.startRun).toHaveBeenCalledOnce();
+    await act(async () => {
+      f.store.setState(runWithTools(29_999, 'run_new'));
+      await f.render({ ...ended, runId: 'run_new' });
+    });
+    await f.type('After acceptance');
+    expect(row()).toBeNull();
+    await act(async () => f.store.setState(runWithTools(30_000, 'run_new')));
+    expect(row()?.textContent).toContain('30K tokens');
+  });
+
+  it('uses the last measured turn only for the current model, without filling a payload gap', async () => {
+    fixture.profiles = [profile];
+    const state = runWithTools(20_000);
+    const f = await mount({ active: ended, runState: state });
+    await f.type('Continue');
+    const row = () => advice(f.container);
+    expect(row()?.textContent).toContain('20K tokens');
+    await act(async () => f.store.setState({ events: state.events.slice(0, 1) }));
+    expect(row()).toBeNull();
+    await act(async () => f.store.setState(runWithTools(19_999)));
+    expect(row()).toBeNull();
+    await act(async () => f.store.setState({ ...state, streamError: 'offline' }));
+    expect(row()).toBeNull();
+    await act(async () => f.store.setState({ streamError: null }));
+    expect(row()?.textContent).toContain('20K tokens');
+    await act(async () => f.store.setState({ initialLoadSeq: 50 }));
+    expect(row()).toBeNull();
+    await act(async () => f.store.setState({ initialLoadSeq: undefined }));
+    expect(row()?.textContent).toContain('20K tokens');
+    fixture.profiles = [{ ...profile, modelId: 'replacement' }];
+    await f.render(ended);
+    expect(row()).toBeNull();
+  });
+
+  it.each(['external', 'assistant', 'overridden tools'] as const)(
+    'keeps only the localized attachment estimate for %s',
+    async (kind) => {
+      fixture.profiles = [profile];
+      const attachment = createTextAttachment('memo.txt', 'text/plain', '가'.repeat(14_200));
+      writeComposerDraft('session', {
+        text: '첨부를 확인하세요',
+        references: [],
+        attachments: [attachment],
+        ...(kind === 'overridden tools' ? { editingMode: 'hashline' } : {}),
+      });
+      const f = await mount({
+        active: null,
+        locale: 'ko',
+        runState: runWithTools(22_000),
+        session: {
+          ...baseSession,
+          ...(kind === 'assistant' ? { projectId: ASSISTANT_PROJECT_ID } : {}),
+          ...(kind === 'external'
+            ? { choice: { modelProfile: 'model-a', externalAgent: { agentId: 'agent_test' } } }
+            : {}),
+        },
+      });
+      const offer = vi.fn(async () => ({ offer: null }));
+      Object.assign(fixture.services.transport as object, { returnCompaction: offer });
+      await f.render(ended);
+      expect(advice(f.container)?.textContent).toBe('첨부 약 2.1만토큰');
+      if (kind !== 'overridden tools') expect(offer).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it('counts text and collected page notes in send advice, leaves screenshots out and still steers', async () => {
+  const note = createTextAttachment(
+    'annotation-1.json',
+    'application/json',
+    JSON.stringify({ note: '가'.repeat(10_000) }),
+    {
+      kind: 'page',
+      origin: 'https://shop.example',
+      path: '/cart',
+      pickedAt: '2026-11-18T12:00:00.000Z',
+      generation: 2,
+      screenshotHash: IMAGE.sha256,
+    },
+  );
+  const file = createTextAttachment('notes.txt', 'text/plain', 'a'.repeat(20_000));
+  writeComposerDraft('session', {
+    text: 'Look at this page',
+    references: [],
+    attachments: [note, file],
+    images: [IMAGE],
+  });
+  const f = await mount({ workspaces: { imageUrl: () => '/screen.png' } });
+  const liveRegion = advice(f.container);
+  expect(liveRegion?.textContent).toBe('Attachments: about 20K tokens');
+  await f.type('x'.repeat(12_001));
+  expect(advice(f.container)).toBeNull();
+  expect(liveRegion?.textContent).toBe('');
+  await f.type('Keep going');
+  expect(advice(f.container)).toBe(liveRegion);
+  expect(advice(f.container)?.textContent).toBe('Attachments: about 20K tokens');
+  await f.press();
+  expect(steerPayload(f.sendCommand)).toMatchObject({
+    text: 'Keep going',
+    attachments: [note, file],
+  });
+  expect(readComposerDraft('session').images).toEqual([IMAGE]);
+  expect(advice(f.container)).toBeNull();
+});
+
 const HELD = messages.Composer.heldForNew.split('{items}')[0] ?? '';
 const FILE_REF: RunReference = { kind: 'file', path: 'src/a.ts', lines: { start: 2, end: 4 } };
 const withReferences = () =>
@@ -3032,7 +3296,7 @@ describe('files dropped on or pasted into the request box', () => {
   it('attaches what fits of a mixed drop and says which file it left and why', async () => {
     const f = await mount({ workspaces: uploads() });
     await drag('drop', card(f), [
-      new File(['Keep it short.'], 'notes.txt', { type: 'text/plain' }),
+      new File(['가'.repeat(14_000)], 'notes.txt', { type: 'text/plain' }),
       new File(['8BPS'], 'mock.psd', { type: 'image/vnd.adobe.photoshop' }),
     ]);
     expect(readComposerDraft('session').attachments?.map((item) => item.name)).toEqual([
@@ -3041,6 +3305,9 @@ describe('files dropped on or pasted into the request box', () => {
     expect(chipNames(f)).toEqual(['notes.txt']);
     expect(refusal(f)).toContain('mock.psd');
     expect(refusal(f)).toContain(messages.Composer.refused.unsupported);
+    expect(advice(f.container)).toBeNull();
+    await drag('drop', card(f), [new File(['more'], 'more.txt', { type: 'text/plain' })]);
+    expect(advice(f.container)?.textContent).toBe('Attachments: about 21K tokens');
   });
 
   it('with two pictures attached, takes one more of two dropped and names the other', async () => {
@@ -3170,6 +3437,30 @@ describe('a request taken back into the box', () => {
 
   const files = (prefix: string) =>
     [1, 2, 3].map((n) => createTextAttachment(`${prefix}${n}.txt`, 'text/plain', `${prefix}${n}`));
+
+  it('updates send advice without inspecting a retained source again when merging a queued draft', async () => {
+    const report = createTextAttachment('check.txt', 'text/plain', '가'.repeat(12_000), {
+      kind: 'check',
+      hostId: 'host',
+      projectId: 'project',
+      sessionId: 'session',
+      verificationId: 'verification',
+      commandId: 'test',
+      tree: 'b'.repeat(40),
+    });
+    const verifications = vi.fn(async () => []);
+    const extra = createTextAttachment('queued.txt', 'text/plain', 'q'.repeat(8_000));
+    writeComposerDraft('session', { text: 'Half typed', references: [], attachments: [report] });
+    const f = await mount({
+      queued: [{ ...saved, attachments: [extra] }],
+      workspaces: { verifications },
+    });
+    expect(advice(f.container)).toBeNull();
+    expect(verifications).toHaveBeenCalledOnce();
+    await act(async () => moveToDraft(f.container).click());
+    expect(advice(f.container)?.textContent).toBe('Attachments: about 20K tokens');
+    expect(verifications).toHaveBeenCalledOnce();
+  });
 
   it('checks the combined text attachment limit before moving, and lets the person fix the draft', async () => {
     const kept = files('draft');

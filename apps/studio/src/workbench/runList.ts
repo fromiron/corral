@@ -48,6 +48,20 @@ export interface RunListMark {
 
 const sources = new WeakMap<Transport, ReturnType<typeof createSource>>();
 
+export function runStates(runs: readonly RunSummary[]) {
+  return runs
+    .map((run) => `${run.runId}:${run.status}`)
+    .sort()
+    .join(',');
+}
+
+export function lastRunStates(transport: Transport, sessionId: string) {
+  const last = sources.get(transport)?.latest()?.result;
+  return last && 'runs' in last
+    ? runStates(last.runs.filter((run) => run.sessionId === sessionId))
+    : '';
+}
+
 /** One discovery cadence per server connection; consumers retain their own read fences. */
 export function watchRunList(transport: Transport, read: Reader, since?: RunListMark) {
   let source = sources.get(transport);

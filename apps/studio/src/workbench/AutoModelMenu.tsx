@@ -31,7 +31,7 @@ import type { ProfileInfo } from './useModels.ts';
 function labelSources(
   models: ModelOption[],
   profiles: ProfileInfo[],
-  labels: { apiKey: string; subscription: string },
+  labels: { apiKey: string; subscription: string; environment?: string },
 ) {
   const byId = new Map(profiles.map((profile) => [profile.profileId, profile]));
   const groups = Map.groupBy(models, (model) => model.name.trim().toLowerCase());
@@ -39,7 +39,9 @@ function labelSources(
     const subscriptions: ModelOption[] = [];
     for (const model of group) {
       const profile = byId.get(model.id);
-      if (profile?.credentialSource === 'codex-cli') model.sourceDetail = 'Codex CLI';
+      if (labels.environment && profile?.environmentCredential)
+        model.sourceDetail = labels.environment;
+      else if (profile?.credentialSource === 'codex-cli') model.sourceDetail = 'Codex CLI';
       else if (profile?.provider === 'openai' || profile?.provider === 'openai-codex') {
         if (profile.method === 'api_key') model.sourceDetail = labels.apiKey;
         else if (
@@ -69,6 +71,7 @@ export function AutoModelMenu({
   profiles,
   agents,
   showReasoning,
+  showEnvironmentCredential,
   limitShortcut,
   readOnly = false,
   field,
@@ -83,6 +86,7 @@ export function AutoModelMenu({
   profiles: ProfileInfo[];
   agents?: ExternalAgentView[];
   showReasoning: boolean;
+  showEnvironmentCredential?: boolean;
   limitShortcut?: boolean;
   readOnly?: boolean;
   disabled: boolean;
@@ -198,6 +202,7 @@ export function AutoModelMenu({
   labelSources(models, profiles, {
     apiKey: tc('modelPicker.openaiApiKey'),
     subscription: tc('modelPicker.chatgptSubscription'),
+    ...(showEnvironmentCredential ? { environment: tn('environmentCredential') } : {}),
   });
   if (chosen && chosenId && !chosenOption)
     models.push({

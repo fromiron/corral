@@ -17,6 +17,7 @@ import type {
 } from './events.ts';
 import type { ExternalAgentDetail } from './evidence.ts';
 import type {
+  ApprovedProjectInstructions,
   CompactionReport,
   EffectiveHarnessSnapshot,
   ExtensionUiNotice,
@@ -112,6 +113,7 @@ export type Assignment =
   | { kind: 'advisor' };
 
 export interface AgentStartInput {
+  screenProposals?: true;
   workspaceRef?: import('./workspace-ref.ts').WorkspaceRef;
   sessionId?: string;
   /** Host-owned provenance for a conversational response, never inferred from the role. */
@@ -172,11 +174,10 @@ export interface RequestPermit {
   maxOutputTokens: number;
   /** Directives fixed into this request's snapshot, in delivery order. */
   directives: DeliveredDirective[];
-  /**
-   * Open child questions for this execution that the request context does not hold yet; the
-   * worker appends exactly these.
-   */
+  /** The worker appends only these open child questions missing from the request context. */
   parentQuestions?: ParentQuestionMessage[];
+  /** A normal final reply must yield to the outstanding investigations first. */
+  pendingDelegations?: true;
 }
 
 /** Token counts as the provider reported them; null when it did not (never 0 by default). */
@@ -293,6 +294,7 @@ export interface AgentHost {
     bytes?: number,
   ): Promise<RuntimeCheckpointRecord | null>;
   protectedContext?(): ProtectedContext;
+  projectInstructions?(): ApprovedProjectInstructions | null;
   reportCompaction?(
     report: CompactionReport,
     summary?: import('./session-continuity.ts').ConversationSummary,
@@ -314,6 +316,7 @@ export interface AgentHost {
   recordProviderPayload?(record: ProviderPayloadRecord): Promise<void>;
   recordSentAttachments?(record: SentAttachments): Promise<void>;
   pendingDirectives?(): DeliveredDirective[];
+  awaitDelegations?(modelCallId: string): Promise<void>;
   beginNativeTool?(toolCallId: string, argsHash: string): Promise<void>;
   finishNativeTool?(toolCallId: string, outcome: 'succeeded' | 'failed'): Promise<void>;
   /** Reports local transport dispatch; a prepared request alone is never delivery. */

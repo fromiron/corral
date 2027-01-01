@@ -15,7 +15,7 @@ import {
   Spinner,
 } from '@corral/react/components';
 import { FileText, ImageIcon, Paperclip, X } from '@corral/react/icons';
-import { type ReactNode, type RefObject, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, type SetStateAction, useRef, useState } from 'react';
 import { useFormatter, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
 import {
@@ -27,6 +27,7 @@ import {
 import type { Intake } from '../../fileDrop.ts';
 import { useImageUploads } from '../../ImageAttachments.tsx';
 import { useTextReads } from '../../TextAttachments.tsx';
+import { SendAdviceStatus } from './SendAdvice.tsx';
 
 const ACCEPTED_FILES =
   'text/*,.txt,.md,.json,.csv,.ts,.tsx,.js,.jsx,.py,.css,.html,.xml,.yaml,.yml,.log,.toml,.sql,.go,.rs,.java,.c,.cpp,.h,.sh,.pdf,application/pdf';
@@ -37,22 +38,7 @@ const ARRIVED_BUSY: ReadonlySet<AttachRefusal> = new Set(['attachBusy', 'sendBus
 
 type Preview = { image: ImageAttachment } | { file: TextAttachment };
 
-export function ComposerAttachments({
-  sessionId,
-  images,
-  heldImages,
-  attachments,
-  files,
-  disabled,
-  dropping,
-  intake,
-  imageFiles,
-  textFiles,
-  onImages,
-  onAttachments,
-  onImagesBusy,
-  onAttachmentsBusy,
-}: {
+type AttachmentProps = {
   sessionId: string;
   images: ImageAttachment[];
   heldImages: number;
@@ -67,6 +53,55 @@ export function ComposerAttachments({
   onAttachments(value: TextAttachment[]): void;
   onImagesBusy(busy: boolean): void;
   onAttachmentsBusy(busy: boolean): void;
+};
+
+export function ComposerAttachments({
+  epoch = 0,
+  children,
+  advice,
+  ...props
+}: AttachmentProps & {
+  epoch?: number;
+  children?: ReactNode;
+  advice?: ReactNode;
+}) {
+  const [state, setState] = useState({ epoch, refused: [] as RefusedFile[] });
+  const refused = state.epoch === epoch ? state.refused : [];
+  const setRefused = (update: SetStateAction<RefusedFile[]>) =>
+    setState((current) => {
+      if (current.epoch > epoch) return current;
+      const previous = current.epoch === epoch ? current.refused : [];
+      return { epoch, refused: typeof update === 'function' ? update(previous) : update };
+    });
+  return (
+    <>
+      <AttachmentPickers key={epoch} {...props} refused={refused} setRefused={setRefused} />
+      {children}
+      <SendAdviceStatus>{refused.length ? null : advice}</SendAdviceStatus>
+    </>
+  );
+}
+
+function AttachmentPickers({
+  sessionId,
+  images,
+  heldImages,
+  attachments,
+  files,
+  disabled,
+  dropping,
+  intake,
+  imageFiles,
+  textFiles,
+  onImages,
+  onAttachments,
+  onImagesBusy,
+  onAttachmentsBusy,
+  refused,
+  setRefused,
+}: AttachmentProps & {
+  refused: RefusedFile[];
+  setRefused(value: SetStateAction<RefusedFile[]>): void;
 }) {
   const { workspaces } = useServices();
   const t = useTranslations('Composer');
@@ -84,7 +119,6 @@ export function ComposerAttachments({
   });
   const serial = useRef(0);
   const [pending, setPending] = useState<{ id: number; file: File }[]>([]);
-  const [refused, setRefused] = useState<RefusedFile[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const working = uploads.busy || reads.loading;
   const add = async (arrived: File[], pasted = false) => {

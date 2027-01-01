@@ -1,9 +1,4 @@
-// The annotation overlay's bridge (docs/specs/features/browser-annotate.md 계약, decision 44).
-//
-// The overlay is the studio's own entry, built with the kit: `apps/studio/annotate.html`, which
-// the studio's Vite build emits as `annotate.html` at the root of `apps/studio/dist`, its files
-// under `assets/` with root-absolute URLs (`/assets/…`, base `/`). The desktop serves exactly
-// those two (the page and `assets/**`) through `corral-overlay://overlay/` into the overlay view:
+// The desktop serves Studio's annotate.html and assets/** through corral-overlay://overlay/:
 // its own in-memory partition, no app cookies, no network (CSP connect-src 'none' and a request
 // filter), no `corralDesktop`. The overlay's preload exposes only `window.corralAnnotate`, below;
 // main checks every argument again and knows which tab an overlay belongs to.
@@ -52,6 +47,28 @@ export interface AnnotateTarget {
   name: string | null;
   /** Its border box (the overlay draws the outline 3px outside it). */
   box: AnnotateRect;
+}
+
+export interface AnnotateOutline extends AnnotateTarget {
+  hoverId: string;
+}
+
+export type AnnotateSides = [number, number, number, number];
+
+/** Ephemeral measurements in page CSS pixels. Only the drawing uses the page-to-overlay scale. */
+export interface AnnotateHoverDetail {
+  scale: number;
+  bands: boolean;
+  margin: AnnotateSides;
+  border: AnnotateSides;
+  padding: AnnotateSides;
+  radius: AnnotateSides | null;
+  fontSize: number | null;
+  lineHeight: number | null;
+  fontWeight: number | null;
+  color: string | null;
+  background: string | null;
+  tokens: Record<string, string>;
 }
 
 /** What a send carries of the element (보내는 것의 요소). */
@@ -147,6 +164,7 @@ export type AnnotateEvent =
   | { type: 'page'; kind: 'page' | 'preview'; generation: number }
   /** The page moved or reloaded: its picks are gone; close the note as the spec says. */
   | { type: 'navigated'; generation: number }
+  | { type: 'zoom-changed' }
   /**
    * Page reads stopped answering within 1,000 ms (`busy: true`), or answer again (`false`): the
    * one line of "페이지가 막을 때".
@@ -167,7 +185,7 @@ export interface AnnotateBridge {
    * in flight answers null at once.
    */
   frame(input: { pointer: AnnotatePoint | null; track: string[] }): Promise<{
-    hover: AnnotateTarget | null;
+    hover: AnnotateOutline | null;
     boxes: Record<string, AnnotateRect | null>;
     /**
      * The page's scroll area without its scrollbars, from the page area's top left: markers
@@ -175,6 +193,7 @@ export interface AnnotateBridge {
      */
     view: { width: number; height: number };
   } | null>;
+  hoverDetail(hoverId: string): Promise<AnnotateHoverDetail | null>;
   /** Picks the element at a point, or the keyboard outline's ('outline'). */
   pick(
     at: AnnotatePoint | 'outline',
@@ -183,7 +202,7 @@ export interface AnnotateBridge {
     | { ok: false; reason: 'nothing' | 'page-changed' | 'page-busy' }
   >;
   /** Moves the keyboard outline: ↑ parent, ↓ first child, ← · → siblings; none yet: the centre. */
-  walk(direction: 'up' | 'down' | 'left' | 'right'): Promise<AnnotateTarget | null>;
+  walk(direction: 'up' | 'down' | 'left' | 'right'): Promise<AnnotateOutline | null>;
   /**
    * A wheel outside the note field and the style view: the page scrolls. The DOM event's own
    * values (Chromium has already made Shift+wheel horizontal); dropped while the page is busy.

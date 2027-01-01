@@ -93,6 +93,7 @@ export function ReviewGuideNav({
   guide,
   shown,
   wide,
+  focused,
   current,
   actions,
   onStop,
@@ -102,6 +103,7 @@ export function ReviewGuideNav({
   guide: ReviewGuideView;
   shown: GuideComparison;
   wide: boolean;
+  focused: boolean;
   current: string | null;
   actions: GuideActions | undefined;
   onStop: (stop: ReviewGuideStop, key: string) => void;
@@ -114,9 +116,9 @@ export function ReviewGuideNav({
   const [chosen, choose] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<ReturnType<typeof generationFailure> | null>(null);
-  const open = chosen ?? wide;
   const stale = guide.status === 'stale';
   const linked = guideMatches(guide, shown);
+  const open = chosen ?? (wide || (focused && linked));
   const uncovered = guide.coverage.uncoveredFiles;
   const regenerate = async (keyboard: boolean) => {
     if (!actions?.ready || busy) return;

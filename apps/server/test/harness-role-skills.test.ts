@@ -248,7 +248,7 @@ it('keeps selections independent across requests with no saved defaults', async 
   expect(snapshots[0]!.allowedTools.toSorted()).toEqual(
     [
       ...WorkerTool.options.filter(
-        (tool) => !['report_claims', 'workspace_status', 'propose'].includes(tool),
+        (tool) => !['report_claims', 'show_screens', 'workspace_status', 'propose'].includes(tool),
       ),
       'read',
     ].sort(),

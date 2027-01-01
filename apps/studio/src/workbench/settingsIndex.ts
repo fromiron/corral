@@ -109,6 +109,12 @@ export function findSettings(query: string, available: Availability): SettingRow
             (m) => m.Desktop.appWorkspace,
             'switch workspace 작업공간',
           ),
+          row(
+            'crash-records',
+            'about',
+            (m) => m.CrashRecords.title,
+            'crash diagnostics export 진단 저장 장애',
+          ),
           row('about-workspace', 'about', (m) => m.Desktop.appWorkspace, 'folder 폴더'),
         ]
       : []),
@@ -131,6 +137,12 @@ export function findSettings(query: string, available: Availability): SettingRow
                   'project',
                   (m) => m.WorktreeCleanup.history,
                   'worktree cleanup receipts 워크트리 정리 기록',
+                ),
+                row(
+                  'project-instructions',
+                  'project',
+                  (m) => m.ProjectInstructions.title,
+                  'AGENTS.md CLAUDE.md project instructions trust Pi 지침 파일 신뢰',
                 ),
                 row(
                   'project-permissions',
@@ -168,6 +180,18 @@ export function findSettings(query: string, available: Availability): SettingRow
                   'registered checks 등록 검사',
                 ),
                 row('lsp', 'project', (m) => m.Harness.projectLsp, 'language servers 언어 서버'),
+                row(
+                  'preview-services',
+                  'project',
+                  (m) => m.BriefCapture.services,
+                  'brief preview command capture 브리프 미리보기 명령 캡처',
+                ),
+                row(
+                  'visual-scenarios',
+                  'project',
+                  (m) => m.BriefCapture.scenarios,
+                  'brief screen comparison capture component 브리프 화면 비교 캡처 컴포넌트',
+                ),
               ]
             : []),
         ]

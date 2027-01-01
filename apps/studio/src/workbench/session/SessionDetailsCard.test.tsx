@@ -5,9 +5,18 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { registeredCommands } from '../../commandRegistry.ts';
+import { useBriefReading, useHeldBrief } from '../briefReading.ts';
+import { checkStanding } from '../briefStanding.ts';
 import { SessionListUpdates } from '../useConversationSignals.ts';
-import { WORKSPACE_CHANGED } from '../workspaceEvents.ts';
+import { CHECKS_CHANGED, WORKSPACE_CHANGED } from '../workspaceEvents.ts';
 import { DETAILS_COMMAND, SessionDetailsCard } from './SessionDetailsCard.tsx';
+
+import { useSessionLinks } from './WorkEntry.tsx';
+
+function Details(props: Omit<React.ComponentProps<typeof SessionDetailsCard>, 'links'>) {
+  const links = useSessionLinks(props.sessionId, props.version);
+  return <SessionDetailsCard {...props} links={links} />;
+}
 
 Element.prototype.getAnimations ??= () => [];
 const fixture = vi.hoisted(() => ({ services: {} as Record<string, unknown> }));
@@ -86,7 +95,13 @@ async function render(
     mode = 'copy',
     childCount = 1,
     waiting = false,
-  }: { mode?: 'copy' | 'direct'; childCount?: number; waiting?: boolean } = {},
+    changes,
+  }: {
+    mode?: 'copy' | 'direct';
+    childCount?: number;
+    waiting?: boolean;
+    changes?: React.ReactNode;
+  } = {},
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({
@@ -126,7 +141,8 @@ async function render(
             runs: [{ sessionId: 'child', status: 'running' }] as never,
           }}
         >
-          <SessionDetailsCard
+          {changes}
+          <Details
             sessionId={sessionId}
             waiting={waiting}
             projectId="p1"
@@ -495,9 +511,18 @@ it('shows the workspace, latest evidence, Git, and children only, then routes Br
       latestVerdict: 'pass',
       checksCompare: {
         rows: [
-          { commandId: 'a', head: { verdict: 'pass' } },
-          { commandId: 'b', head: { verdict: 'fail' } },
-          { commandId: 'c', head: { verdict: 'fail' } },
+          {
+            commandId: 'a',
+            head: { verdict: 'pass', provenance: { kind: 'observed', tree: PR_HEAD } },
+          },
+          {
+            commandId: 'b',
+            head: { verdict: 'fail', provenance: { kind: 'observed', tree: PR_HEAD } },
+          },
+          {
+            commandId: 'c',
+            head: { verdict: 'fail', provenance: { kind: 'observed', tree: PR_HEAD } },
+          },
         ],
       },
       visualCompare: { pairs: [{}] },
@@ -541,6 +566,67 @@ const reviewed = {
 };
 const accepted = { from: reviewed.baseTree, to: PR_HEAD, decision: 'approved', stale: false };
 
+it.each(['poll', 'retry', 'notification'])(
+  'refreshes the shared Brief after a manual recheck finishes via %s',
+  async (via) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let running = true;
+    const verifications = vi.fn(async () => [
+      { verificationId: 'recheck', commandId: 'unit', state: running ? 'running' : 'failed' },
+    ]);
+    const proofBrief = vi.fn(async () => ({
+      ...reviewed,
+      checksCompare: {
+        provenance: reviewed.overallProvenance,
+        rows: [
+          {
+            commandId: 'unit',
+            name: 'Unit',
+            head: { verdict: running ? 'pass' : 'fail', provenance: { kind: 'observed' } },
+          },
+        ],
+      },
+    }));
+    function Changes() {
+      const { read } = useBriefReading('s1', '', true, 0);
+      const held = useHeldBrief('s1', '');
+      return (
+        <output>
+          {read.value && checkStanding(read.value).state}/{held && checkStanding(held).state}
+        </output>
+      );
+    }
+    try {
+      const f = await render(open, { proofBrief, verifications }, { changes: <Changes /> });
+      const standings = () => f.container.querySelector('output')?.textContent;
+      expect(standings()).toBe('pass/pass');
+      await f.reveal();
+      expect(f.card()?.textContent).toContain('SessionDetails.checks(0,0,1)');
+      expect(standings()).toBe('pass/');
+      if (via === 'retry') {
+        verifications.mockRejectedValueOnce(new Error('offline'));
+        await act(async () => vi.advanceTimersByTimeAsync(5_000));
+        expect(f.card()?.textContent).toContain('SessionDetails.checksFailed');
+      }
+      running = false;
+      if (via === 'retry') await act(async () => f.button('PullRequests.retry')?.click());
+      else if (via === 'notification')
+        await act(async () => window.dispatchEvent(new Event(CHECKS_CHANGED)));
+      else await act(async () => vi.advanceTimersByTimeAsync(5_000));
+      expect(f.card()?.textContent).toContain('RunResult.checks.fail(1)');
+      expect(standings()).toBe('fail/fail');
+      await act(async () => vi.advanceTimersByTimeAsync(10_000));
+      expect(verifications).toHaveBeenCalledTimes(via === 'retry' ? 3 : 2);
+      expect(proofBrief.mock.calls).toEqual([
+        ['s1', 'en', { readOnly: true }],
+        ['s1', 'en', { readOnly: true }],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 it.each([
   ['awaiting a response', [], 'waiting'],
   [
@@ -583,7 +669,8 @@ it('keeps the brief during a failed checks read and retries just the checks', as
   expect(f.card()?.textContent).not.toMatch(/briefFailed|unobserved|checks\(/);
   await act(async () => f.button('PullRequests.retry')?.click());
   await settle();
-  expect(f.card()?.textContent).toContain('SessionDetails.checks(0,0,0)');
+  expect(f.card()?.textContent).toContain('RunVerdict.unconfigured');
+  expect(f.card()?.textContent).not.toContain('SessionDetails.checks(0,0,0)');
   expect(f.card()?.textContent).not.toContain('SessionDetails.checksFailed');
   expect(proofBrief).toHaveBeenCalledTimes(1);
 });
@@ -705,6 +792,16 @@ it('offers to retry a failed lookup without guessing where the brief belongs', a
     pr: 12,
     prView: 'brief',
   });
+});
+
+it('lets a user choose local evidence after a PR read failure without implying the PR is absent', async () => {
+  const f = await render({ kind: 'read_failed' });
+  await f.reveal();
+  const local = f.button('SessionDetails.localBrief');
+  expect(local).toBeDefined();
+  await act(async () => local?.click());
+  expect(f.onOpen).toHaveBeenCalledExactlyOnceWith({ panel: 'changes', brief: true });
+  expect(f.pullRequestPassive).toHaveBeenCalledTimes(1);
 });
 
 it.each(['dismiss', 'navigate'])('cancels the requested brief on %s', async (action) => {

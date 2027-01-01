@@ -1,3 +1,4 @@
+import type { WorkspacesApi } from '@corral/client';
 import type { NeedsYouItem, RunCompletionFact, RunNotificationMode } from '@corral/contracts';
 import { redactPortableText } from '@corral/core';
 import type { ToastMessage } from '@corral/react/components';
@@ -5,10 +6,11 @@ import { modalConfirmationOpen } from './modalConfirmation.ts';
 import { sessionIdInPath, settingsInteractionBlocked } from './navigation.ts';
 import { inAppGeneration, preferences } from './preferences.ts';
 import { blockingDialogOpen } from './regionFocus.ts';
+import { type ReviewOpening, recordedBriefOpening } from './runReview.ts';
 
 export type NotificationTarget = Pick<NeedsYouItem, 'kind' | 'sessionId' | 'runId' | 'terminalId'>;
 export type CompletionTarget = { sessionId: string; kind: 'completion' } & (
-  | { runId: string }
+  | { runId: string; destination?: 'brief' }
   | { runId: null; roundId: string }
 );
 export type DesktopNotificationTarget = NotificationTarget | CompletionTarget;
@@ -98,13 +100,35 @@ export function destinationHref(destination: InboxDestination): string {
 export async function notificationDestination(
   target: DesktopNotificationTarget,
   source: {
-    getSession(id: string): Promise<{ projectId: string; archivedAt: string | null } | null>;
+    getSession(
+      id: string,
+    ): Promise<{ sessionId?: string; projectId: string; archivedAt: string | null } | null>;
     inbox(projectId: string): Promise<NeedsYouItem[]>;
+    runResultBundle?: WorkspacesApi['runResultBundle'];
   },
-): Promise<string | null> {
+): Promise<string | { href: string; opening?: ReviewOpening } | null> {
   const session = await source.getSession(target.sessionId);
-  if (!session || session.archivedAt) return null;
-  if (target.kind === 'completion') return completionHref(target);
+  if (
+    !session ||
+    session.archivedAt ||
+    (session.sessionId && session.sessionId !== target.sessionId)
+  )
+    return null;
+  if (target.kind === 'completion') {
+    const href = completionHref(target);
+    if (target.runId === null || target.destination !== 'brief') return href;
+    const { sessionId, runId } = target;
+    const run = await source.runResultBundle?.(sessionId, runId, { scope: 'run' });
+    if (run?.status !== 'succeeded' && run?.status !== 'failed') return null;
+    const opening = recordedBriefOpening(run, session.projectId, sessionId, runId);
+    if (!opening) return null;
+    const id = encodeURIComponent(runId);
+    if (opening === 'run') return { href: `${href}?panel=run&view=run&run=${id}` };
+    return {
+      href: `${href}?panel=changes&review=true&scope=run&runId=${id}`,
+      opening,
+    };
+  }
   const items = await source.inbox(session.projectId);
   const listed = items.find((item) => key(item) === key(target));
   if (!listed) return null;
@@ -133,6 +157,7 @@ interface NotificationSurface {
   toast?: {
     add: (message: ToastMessage) => void;
     actionLabel: string;
+    briefLabel?: string;
     pathname: () => string;
     activate: (target: DesktopNotificationTarget) => Promise<void>;
   };
@@ -174,7 +199,10 @@ async function presentToast(
     type,
     title,
     ...(body ? { description: body } : {}),
-    actionLabel: toast.actionLabel,
+    actionLabel:
+      target.kind === 'completion' && target.runId !== null && target.destination === 'brief'
+        ? (toast.briefLabel ?? toast.actionLabel)
+        : toast.actionLabel,
     onAction: () => toast.activate(target),
   });
 }
@@ -203,7 +231,12 @@ export async function presentRunCompletion(
   const target: CompletionTarget = {
     kind: 'completion',
     sessionId: fact.sessionId,
-    ...(fact.runId === null ? { runId: null, roundId: fact.roundId } : { runId: fact.runId }),
+    ...(fact.runId === null
+      ? { runId: null, roundId: fact.roundId }
+      : {
+          runId: fact.runId,
+          ...(fact.destination === 'brief' ? { destination: fact.destination } : {}),
+        }),
   };
   const title = surface.labels[fact.outcome];
   if (surface.focused())

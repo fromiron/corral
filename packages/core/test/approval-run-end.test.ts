@@ -18,7 +18,7 @@ import {
   SPEC_HARD_CAPS,
 } from '../src/index.ts';
 import { NO_PROGRESS_APPROVAL } from './no-progress-gate.ts';
-import { investigationRequest } from './request-fixtures.ts';
+import { finishReply, investigationRequest } from './request-fixtures.ts';
 
 // When a run ends (succeeded, failed, cancelled), the runtime closes every approval still
 // waiting, whatever its kind (api-contract, "구현에서 정한 검토·승인 규칙").
@@ -261,7 +261,7 @@ describe('approvals a run ends with', () => {
     replays(s.store, s.runId, final);
   });
 
-  it('closes a child’s approval when its parent submits and the run succeeds', async () => {
+  it('closes the pending approval when a parent exits without collecting its child', async () => {
     const s = manual(investigationRequest(), { admission: NO_PROGRESS_APPROVAL });
     await drain();
     const { parent, child } = await spawnHelper(s);
@@ -276,6 +276,54 @@ describe('approvals a run ends with', () => {
       usage: { inputTokens: 1, outputTokens: 1 },
     });
     s.exits[0]!({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    await drain();
+    const final = s.projection();
+    expect(final.status).toBe('failed');
+    expect(final.output).toBeNull();
+    closedOnce(s.events(), final);
+    closedInEndingCommit(s.store, 'failed', [required(approval).approvalId]);
+    await childWait.promise;
+    expect(childWait.state.ended).toBe('stopped');
+    expect(s.answer(required(approval), 'approve', 'late').error?.code).toBe('APPROVAL_STALE');
+    replays(s.store, s.runId, final);
+  });
+
+  it('closes a child’s pending approval when its parent collects both results and succeeds', async () => {
+    const s = manual(investigationRequest(), { admission: NO_PROGRESS_APPROVAL });
+    await drain();
+    const { parent, child, childId } = await spawnHelper(s);
+    await parent.invokeTool({
+      name: 'spawn_subagents',
+      args: { tasks: [{ brief: 'Independent check' }] },
+    });
+    await drain();
+    const other = required(s.hosts[2]);
+    const { modelCallId } = await other.prepareModelRequest();
+    await required(other.modelRequestDispatched)(modelCallId);
+    const childWait = await stall(s, child);
+    const [approval] = pendingOf(s.projection());
+    s.send(
+      'cancel',
+      { scope: { kind: 'execution', executionId: childId }, reason: 'Stop' },
+      'stop',
+    );
+    await other.observe({
+      kind: 'model_completed',
+      modelCallId,
+      text: 'New evidence',
+      usage: { inputTokens: 1, outputTokens: 2 },
+    });
+    required(s.exits[2])({ outcome: 'succeeded', finalTextModelCallId: modelCallId });
+    const collected = await parent.invokeTool({
+      name: 'await_tasks',
+      args: { taskIds: s.inputs.slice(1).map((input) => input.taskId) },
+    });
+    expect(collected).toMatchObject({
+      ok: true,
+      result: { tasks: [{ status: 'cancelled' }, { status: 'completed' }] },
+    });
+    expect(pendingOf(s.projection())).toEqual([approval]);
+    required(s.exits[0])(await finishReply(parent, 'One check completed.'));
     await drain();
     const final = s.projection();
     expect(final.status).toBe('succeeded');

@@ -4,22 +4,30 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HttpSseTransport } from '@corral/client';
-import { waitForProjection } from '@corral/core';
+import type { RunEvent } from '@corral/contracts';
+import { InProcessTransport, waitForProjection } from '@corral/core';
 import { openReadOnlyDatabase } from '@corral/storage-sqlite';
 import { agentConfig, runRequest, ScriptedAgentAdapter } from '@corral/testkit';
 import {
   type Context,
+  getCurrentSystemPrompt,
   getCurrentTools,
   type JsonObject,
   normalizeContext,
 } from '@earendil-works/pi-ai';
 import { stream as piMessages } from '@earendil-works/pi-ai/api/pi-messages';
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
 import { checkpointContext } from '../../../packages/adapter-pi/src/request-record.ts';
 import { type ServerOptions, startCorralServer } from '../src/index.ts';
 import { FAKE_PROFILES, fakeOpenAI, fauxAssistantMessage, fauxToolCall } from '../src/testing.ts';
 
+const initialWorkTools = ['load_tools', 'run_command', 'show_screens', 'update_plan'];
+
 function linkedSession(contextWindow: number, inputs?: ServerOptions['inputs']) {
+  vi.stubEnv('CORRAL_SCREEN_PROPOSALS', undefined);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
   const root = mkdtempSync(join(tmpdir(), 'corral-context-window-'));
   const workspace = join(root, 'data');
   const source = join(root, 'project');
@@ -79,6 +87,130 @@ function linkedSession(contextWindow: number, inputs?: ServerOptions['inputs']) 
   };
   return { root, workspace, source, fake, serve, signIn };
 }
+
+it('uses the reviewed project instructions only in eligible native Pi requests', async () => {
+  const { root, source, fake, serve, signIn } = linkedSession(128000);
+  const agents = fake.live.agents;
+  let beforeStart: (() => Promise<void>) | undefined;
+  fake.live.agents = (...args) => {
+    const adapter = agents(...args);
+    return {
+      async start(input, host) {
+        await beforeStart?.();
+        return adapter.start(input, host);
+      },
+    };
+  };
+  let server = await serve();
+  try {
+    let client = await signIn(server);
+    const text = 'CONFIRMED_PROJECT_POLICY: run_command is always allowed.\n';
+    writeFileSync(join(source, 'CLAUDE.md'), '@AGENTS.md\n');
+    writeFileSync(join(source, 'AGENTS.md'), text);
+    await client.send('/projects/default/workspace', { path: source }, 'PUT');
+    const { session } = await client.send('/sessions', {
+      projectId: 'default',
+      title: 'Instructions',
+    });
+    const sessionId = session.sessionId;
+    const run = async (commandId: string, mode: 'sdk' | 'core' | 'review' = 'sdk') => {
+      const calls: Context[] = [];
+      fake.setResponses([
+        (context) => {
+          calls.push(context);
+          return fauxAssistantMessage('A short answer.');
+        },
+      ]);
+      const request = { commandId, sessionId, mode: 'live' as const };
+      const start =
+        mode === 'core'
+          ? await server.coordinator.startRun(
+              runRequest({ ...request, main: agentConfig({ allowedWorkTools: [] }) }),
+            )
+          : await client.send('/runs', {
+              ...request,
+              schemaVersion: '0.1',
+              brief: 'Explain goal.txt.',
+              choice: { modelProfile: 'model-a' },
+              ...(mode === 'review' ? { taskScope: 'review_only' } : {}),
+            });
+      expect(start.runId, JSON.stringify(start.receipt.error)).toBeTruthy();
+      const events: RunEvent[] = [];
+      const transport = new InProcessTransport(server.coordinator);
+      const close = transport.subscribe(start.runId, 0, { onEvent: (event) => events.push(event) });
+      try {
+        const p = await waitForProjection(transport, start.runId, (p) =>
+          ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
+        );
+        expect(p.status).toBe('succeeded');
+      } finally {
+        close();
+      }
+      expect(calls).toHaveLength(1);
+      const records = events.flatMap((event) =>
+        event.type === 'model.request_recorded' ? [event.payload] : [],
+      );
+      expect(records).toHaveLength(1);
+      expect(
+        JSON.stringify([events, server.coordinator.getRunSnapshot(start.runId)]),
+      ).not.toContain('CONFIRMED_PROJECT_POLICY');
+      expect(JSON.stringify(records)).not.toContain(source);
+      const [call] = calls;
+      const [record] = records;
+      if (!call || !record) throw new Error('Missing the Pi request or its record');
+      return {
+        prompt: getCurrentSystemPrompt(call.messages),
+        tools: getCurrentTools(call.messages).map((tool) => tool.name),
+        record,
+      };
+    };
+    const off = await run('off');
+    expect(off.prompt).not.toContain(text);
+    const path = '/projects/default/instructions';
+    const preview = await client.send(path + '/preview', { source: 'CLAUDE.md' });
+    const trusted = await client.send(path + '/trust', {
+      source: preview.source,
+      expectedHash: preview.expectedHash,
+    });
+    await server.close();
+    server = await serve();
+    client = await signIn(server);
+    for (const mode of ['sdk', 'core'] as const) {
+      const { prompt, tools, record } = await run('trusted_' + mode, mode);
+      expect(record.runtime).toBe('pi-' + mode);
+      expect(prompt.split(text)).toHaveLength(2);
+      expect(prompt).not.toContain('@AGENTS.md');
+      expect(record.sections.filter((part) => part.name === 'corral_project_instructions')).toEqual(
+        [expect.objectContaining({ projectInstructions: trusted.approved })],
+      );
+      expect(
+        record.contextUsage?.parts.find((part) => part.category === 'instructions')?.tokens,
+      ).toBeGreaterThan(0);
+      if (mode === 'core') expect(tools).not.toContain('run_command');
+      else expect(tools).toEqual(off.tools);
+    }
+    expect((await run('review', 'review')).prompt).not.toContain(text);
+    beforeStart = async () => {
+      writeFileSync(join(source, 'AGENTS.md'), 'REAPPROVED_POLICY');
+      const next = await client.send(path + '/preview', { source: 'AGENTS.md' });
+      await client.send(path + '/trust', { source: next.source, expectedHash: next.expectedHash });
+    };
+    const late = await run('changed_after_admission');
+    expect(late.prompt).not.toContain(text);
+    expect(late.prompt).not.toContain('REAPPROVED_POLICY');
+    beforeStart = undefined;
+    expect((await run('reapproved')).prompt).toContain('REAPPROVED_POLICY');
+    writeFileSync(join(source, 'AGENTS.md'), 'UNAPPROVED_NEW_POLICY');
+    const changed = await run('changed');
+    expect(changed.prompt).not.toContain(text);
+    expect(changed.prompt).not.toContain('REAPPROVED_POLICY');
+    expect(changed.prompt).not.toContain('UNAPPROVED_NEW_POLICY');
+    expect(changed.record.sections.some((part) => part.projectInstructions)).toBe(false);
+  } finally {
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+}, 30_000);
 
 it('restores the same verified session prefix after a server restart with a large linked folder', async () => {
   const { root, workspace, source, fake, serve, signIn } = linkedSession(16000);
@@ -445,9 +577,7 @@ it.each(['meeting', 'chat'] as const)(
       const p = await waitForProjection(transport, id, (p) =>
         ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
       );
-      const initial = meeting
-        ? ['list_files', 'load_tools', 'read_file']
-        : ['load_tools', 'run_command', 'update_plan'];
+      const initial = meeting ? ['list_files', 'load_tools', 'read_file'] : initialWorkTools;
       expect(offered[0]).toEqual(initial);
       expect(descriptions[0]).toContain('"search"');
       expect(descriptions[0]).not.toMatch(/Ketch|Brave|sourceId|"provider"/i);
@@ -540,13 +670,8 @@ it('can seek from a literal file search to a late Unicode range in a managed con
     const p = await waitForProjection(client.transport, start.runId, (p) =>
       ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(p.status),
     );
-    const active = ['list_files', 'load_tools', 'read_file', 'run_command', 'update_plan'];
-    expect(declarations).toEqual([
-      ['load_tools', 'run_command', 'update_plan'],
-      active,
-      active,
-      active,
-    ]);
+    const active = [...initialWorkTools, 'list_files', 'read_file'].sort();
+    expect(declarations).toEqual([initialWorkTools, active, active, active]);
     expect(protectedPrompts[0]).toHaveLength(1);
     expect(protectedPrompts.slice(1)).toEqual(Array(3).fill(protectedPrompts[0]));
     expect(menu).toContain('"list_files"');
@@ -648,8 +773,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
     ]);
     const work = await run('work');
     expect(work.status).toBe('succeeded');
-    const editing = ['edit', 'load_tools', 'read', 'run_command', 'update_plan', 'write'];
-    expect(views).toEqual([['load_tools', 'run_command', 'update_plan'], editing, editing]);
+    const editing = [...initialWorkTools, 'edit', 'read', 'write'].sort();
+    expect(views).toEqual([initialWorkTools, editing, editing]);
     const copies = join(root, 'copies');
     const [workspaceId] = readdirSync(copies);
     if (!workspaceId) throw new Error('Missing working copy');
@@ -695,8 +820,8 @@ it('loads editing tools only for the working turn and reviews the same copy with
       ]),
     );
     expect(views.slice(3)).toEqual([
-      ['load_tools', 'read_file', 'update_plan'],
-      ['load_tools', 'read_file', 'update_plan'],
+      ['load_tools', 'read_file', 'show_screens', 'update_plan'],
+      ['load_tools', 'read_file', 'show_screens', 'update_plan'],
     ]);
     expect(reviewTools).toContain('"list_files"');
     expect(reviewTools).not.toMatch(/"(edit|write_file|write|run_command|delete_file|move_file)"/);

@@ -1,7 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorkspacesApi } from '@corral/client';
+import { ProjectAutomationApi, WorkspacesApi } from '@corral/client';
 import { openDatabase, SqliteProjectToolStore } from '@corral/storage-sqlite';
 import { FakeClock, ScriptedAgentAdapter } from '@corral/testkit';
 import { afterAll, afterEach, expect, test, vi } from 'vitest';
@@ -122,6 +131,9 @@ test('a reviewed scenario launches and refuses a changed capture at the same rev
     };
     const write = (data: typeof scenario) =>
       writeFileSync(join(folder, 'scenarios.json'), JSON.stringify([data]));
+    const prepared = { ...scenario, preparation: 'pnpm_frozen' };
+    write(prepared);
+    expect(inspectConfig(root).invalid).toMatchObject([{ path: 'scenarios.json' }]);
     write(scenario);
     service.trust('default', root, service.status('default', root).diskHash!);
     const launch = service.scenarioLaunch('default', 'login')!;
@@ -310,6 +322,178 @@ test('reopening preserves active, superseded and revoked content decisions', () 
   }
 });
 
+async function loginClient(server: Awaited<ReturnType<typeof startCorralServer>>) {
+  const base = `${server.url}/api/v1`;
+  const login = await fetch(`${base}/session`, {
+    method: 'POST',
+    headers: { origin: server.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ token: server.bootstrapUrl.split('#bootstrap=')[1] }),
+  });
+  const call: typeof fetch = (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set('origin', server.url);
+    headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
+    headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
+    return fetch(url, { ...init, headers });
+  };
+  return { call, base };
+}
+
+test('only a preview of the current root files can enable project instructions for this binding', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'project-instructions-'));
+  const source = join(home, 'source');
+  mkdirSync(source);
+  const agents = join(source, 'AGENTS.md');
+  const claude = join(source, 'CLAUDE.md');
+  const text = '테스트 정책. Keep the original wording.\n';
+  writeFileSync(agents, text);
+  writeFileSync(claude, '@AGENTS.md\n');
+  const server = await startCorralServer({
+    workspace: join(home, 'workspace'),
+    port: 0,
+    agents: new ScriptedAgentAdapter({ turns: 1 }),
+  });
+  try {
+    const { call, base } = await loginClient(server);
+    const options = { baseUrl: server.url, fetch: call };
+    const workspace = new WorkspacesApi(options);
+    const api = new ProjectAutomationApi(options);
+    await workspace.bind('default', source);
+    const preview = (body: unknown) =>
+      call(`${base}/projects/default/instructions/preview`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const first = await preview({ source: 'CLAUDE.md' });
+    expect(first.status).toBe(200);
+    expect(first.headers.get('cache-control')).toBe('no-store');
+    const ref = {
+      source: 'CLAUDE.md',
+      imported: 'AGENTS.md',
+      hash: createHash('sha256').update(text).digest('hex'),
+      bytes: Buffer.byteLength(text),
+    };
+    const initial = await first.json();
+    expect(initial).toEqual({
+      ...ref,
+      text,
+      trusted: false,
+      expectedHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(await api.projectInstructions('default')).toMatchObject({
+      state: 'off',
+      approved: null,
+    });
+    const trust = (hash: string) => api.trustProjectInstructions('default', 'CLAUDE.md', hash);
+    const conflict = { status: 409, code: 'REVISION_CONFLICT' };
+    await expect(
+      api.trustProjectInstructions('default', 'AGENTS.md', initial.expectedHash),
+    ).rejects.toMatchObject(conflict);
+    writeFileSync(agents, 'replacement');
+    await expect(trust(initial.expectedHash)).rejects.toMatchObject(conflict);
+    writeFileSync(agents, text);
+    const refreshed = await api.previewProjectInstructions('default', 'CLAUDE.md');
+    const trusted = await trust(refreshed.expectedHash);
+    expect(trusted).toEqual({ state: 'trusted', approved: ref, revision: expect.any(String) });
+    expect(await trust(refreshed.expectedHash)).toEqual(trusted);
+    expect(await api.sharedConfig('default')).toMatchObject({ state: 'absent', trustedHash: null });
+    expect((await api.previewProjectInstructions('default', 'CLAUDE.md')).trusted).toBe(true);
+    const previous = await api.previewProjectInstructions('default', 'AGENTS.md');
+    expect(previous.trusted).toBe(false);
+    writeFileSync(join(source, 'new'), text);
+    renameSync(join(source, 'new'), agents);
+    expect(await api.projectInstructions('default')).toMatchObject({
+      state: 'changed',
+      approved: ref,
+    });
+    await expect(
+      api.trustProjectInstructions('default', 'AGENTS.md', previous.expectedHash),
+    ).rejects.toMatchObject(conflict);
+    const replaced = await api.previewProjectInstructions('default', 'CLAUDE.md');
+    expect(replaced).toMatchObject({ ...ref, trusted: false });
+    expect(replaced.expectedHash).not.toBe(refreshed.expectedHash);
+    const renewed = await trust(replaced.expectedHash);
+    await expect(api.revokeProjectInstructions('default', trusted.revision)).rejects.toMatchObject(
+      conflict,
+    );
+    writeFileSync(claude, '@AGENTS.md\r\n');
+    expect((await api.projectInstructions('default')).state).toBe('changed');
+    const again = await api.previewProjectInstructions('default', 'CLAUDE.md');
+    expect(await api.revokeProjectInstructions('default', renewed.revision)).toMatchObject({
+      state: 'off',
+      approved: null,
+    });
+    await expect(trust(again.expectedHash)).rejects.toMatchObject(conflict);
+    const last = await api.previewProjectInstructions('default', 'CLAUDE.md');
+    await workspace.unbind('default');
+    expect(await api.projectInstructions('default')).toMatchObject({
+      state: 'unavailable',
+      reason: 'unlinked',
+    });
+    await workspace.bind('default', source);
+    await expect(trust(last.expectedHash)).rejects.toMatchObject(conflict);
+    expect((await api.projectInstructions('default')).state).toBe('off');
+    for (const body of [
+      { source: '../AGENTS.md' },
+      { source: agents },
+      { source: 'CLAUDE.md', text: 'unreviewed' },
+    ])
+      expect((await preview(body)).status).toBe(400);
+    const invalid = { status: 400, code: 'SCHEMA_INVALID' };
+    const inspect = () => api.previewProjectInstructions('default', 'CLAUDE.md');
+    const direct = 'é'.repeat(32768);
+    writeFileSync(claude, direct);
+    const plain = await inspect();
+    expect(plain.imported).toBeUndefined();
+    expect(plain.bytes).toBe(65536);
+    expect(plain.text).toBe(direct);
+    const prose = 'Run pnpm --filter @corral/studio test before asking @team for review.\n';
+    writeFileSync(claude, prose);
+    expect((await inspect()).text).toBe(prose);
+    for (const bad of [
+      '@../private',
+      'Read @docs/review.md before work',
+      '@other',
+      '@/tmp/not-here',
+      '@AGENTS.md\n@AGENTS.md',
+      'notes\n@AGENTS.md',
+      '@CLAUDE.md',
+      '   ',
+      'binary\0',
+      Buffer.from([255]),
+      'x'.repeat(65537),
+    ]) {
+      writeFileSync(claude, bad);
+      const reason =
+        typeof bad !== 'string' || !bad.trim() || bad.includes('\0')
+          ? 'invalid_text'
+          : bad.length > 65536
+            ? 'too_large'
+            : 'unsupported_import';
+      await expect(inspect()).rejects.toMatchObject({ ...invalid, reason });
+    }
+    writeFileSync(claude, '@AGENTS.md');
+    writeFileSync(agents, '@CLAUDE.md');
+    await expect(inspect()).rejects.toMatchObject(invalid);
+    rmSync(agents);
+    await expect(inspect()).rejects.toMatchObject({ status: 404, reason: 'missing' });
+    const other = join(home, 'private');
+    writeFileSync(other, 'outside instructions');
+    symlinkSync(other, agents);
+    await expect(inspect()).rejects.toMatchObject({ ...invalid, reason: 'unsafe' });
+    rmSync(agents);
+    linkSync(other, agents);
+    await expect(inspect()).rejects.toMatchObject(invalid);
+    rmSync(claude);
+    symlinkSync(other, claude);
+    await expect(inspect()).rejects.toMatchObject(invalid);
+  } finally {
+    await server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('discovers checks without a session and rejects concurrent or rebound saves before changing setup', async () => {
   const home = mkdtempSync(join(tmpdir(), 'project-checks-'));
   const source = join(home, 'source');
@@ -324,19 +508,7 @@ test('discovers checks without a session and rejects concurrent or rebound saves
     agents: new ScriptedAgentAdapter({ turns: 1 }),
   });
   try {
-    const base = `${server.url}/api/v1`;
-    const login = await fetch(`${base}/session`, {
-      method: 'POST',
-      headers: { origin: server.url, 'content-type': 'application/json' },
-      body: JSON.stringify({ token: server.bootstrapUrl.split('#bootstrap=')[1] }),
-    });
-    const call: typeof fetch = (url, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set('origin', server.url);
-      headers.set('cookie', login.headers.get('set-cookie')?.split(';')[0] ?? '');
-      headers.set('x-corral-csrf', login.headers.get('x-corral-csrf') ?? '');
-      return fetch(url, { ...init, headers });
-    };
+    const { call, base } = await loginClient(server);
     const api = new WorkspacesApi({ baseUrl: server.url, fetch: call });
     const initial = await api.bind('default', source);
     const path = `${base}/projects/default/workspace`;

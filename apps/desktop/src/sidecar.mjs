@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
   createDesktopPreviewChannel,
+  createDesktopProofCaptureChannel,
   createLiveModels,
   defaultLocalIntelligence,
   ketchWebSearch,
@@ -11,6 +12,7 @@ import {
   startupProblem,
 } from '@corral/server';
 import { ScriptedAgentAdapter, simulatedReply } from '@corral/testkit';
+import { watchPeer } from './diagnostic-watch.ts';
 
 // IPC is the only place the bootstrap capability leaves this process. Never print it.
 const [
@@ -49,12 +51,16 @@ const send = (message) => {
 const desktopPreviewBrowser = createDesktopPreviewChannel(send);
 process.on('message', desktopPreviewBrowser.receive);
 process.once('disconnect', desktopPreviewBrowser.disconnect);
+const desktopProofCapture = createDesktopProofCaptureChannel(send);
+process.on('message', desktopProofCapture.receive);
+process.once('disconnect', desktopProofCapture.disconnect);
 const retainFailedCleanup = (error) => {
   cleanupFailed ||= error?.code === 'RESOURCE_CLEANUP_FAILED';
   if (cleanupFailed && !cleanupHold) cleanupHold = setInterval(() => {}, 1000);
 };
 const options = {
   desktopPreviewBrowser,
+  desktopProofCapture,
   workspace,
   staticDir,
   worktreeRoot,
@@ -91,6 +97,11 @@ try {
     () => true,
     () => false,
   );
+  const mainWatch = watchPeer(send, () => {
+    if (!stopping) send({ type: 'main-unresponsive', at: Date.now() });
+  });
+  process.on('message', mainWatch.receive);
+  process.once('disconnect', mainWatch.dispose);
   send({
     type: 'ready',
     url: server.url,

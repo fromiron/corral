@@ -32,7 +32,13 @@
 | `GET /projects/:projectId/workspace` | 연결된 폴더의 `bindingId`와 함께 프로젝트 도구의 최신 설정 버전을 `checksRevision`으로 돌려준다. 저장한 설정이 없으면 0이다. |
 | `GET /projects/:projectId/workspace/check-candidates` | 세션 없이 [연결된 원본의 검사 후보](workbench.md#저장소가-제공하는-실행-내용)를 읽는다. 응답은 `bindingId`, `checksRevision`, `packageManager`, `candidates`다. 원본이 연결되지 않았으면 404다. 파일을 읽지 못하거나 패키지 관리자를 확인할 수 없으면 `packageManager`는 `null`이고 `candidates`는 빈 배열이다. `reason`은 각각 `manifest_unavailable`, `manager_ambiguous`다. |
 | `PATCH /projects/:projectId/workspace` | `verifyCommands`로 [로컬 검사](../../packages/contracts/src/project-tools.ts) 목록 전체를 교체할 때는 빈 목록이라도 `expectedBindingId`와 `expectedChecksRevision`을 함께 보낸다. 누락하면 400, 폴더 연결이나 등록 설정 버전이 달라지면 어떤 설정도 쓰기 전에 `409 REVISION_CONFLICT`로 거절한다. 목록을 생략하면 기존 검사를 유지한다. 준비 명령의 `setupRevision`과 검토한 내용의 `expectedHash`는 별도로 검사한다. |
-| `GET /sessions/:sessionId/runs/:runId/result-bundle` | [관측한 명령](features/proof-brief.md#실행-중-관측한-명령)은 로컬 Studio에서 사용자가 선택한 실행을 조회할 때만 제공한다. |
+| `GET /sessions?view=sidebar` | `readState.latestRunId`의 종료 시점 파일에 대해 [작업 현황](../../apps/server/src/workspace-status.ts)에서 검사 실패를 확인한 행에만 `checksFailed: true`를 포함한다. 현재 파일을 캡처하거나 응답 대기 항목을 만들지 않는다. |
+| `GET /notifications/run-completions` | [완료 알림](../../packages/contracts/src/conversation-signals.ts)의 `destination: "brief"`는 해당 `sessionId`와 `runId`로 종료된 실행의 근거를 연다. `runId`가 없는 협업 실패에는 목적지를 붙이지 않는다. 목적지가 없는 기존 알림은 대화를 연다. |
+| `GET /sessions/:sessionId/proof-brief` | `readOnly=true`로 [브리프](features/proof-brief.md)를 조회하면 공개 기록, 읽은 지점과 저장소를 바꾸지 않고 모델을 호출하지 않는다. 이때만 `includeDetails=true`로 로컬 비교에 쓰는 파일, 발췌와 출처를 함께 받을 수 있다. 일반 사본의 통합 비교에는 `details.presentation.recentEdits`로 최근 수정의 실행 ID와 대화 내 실행 번호를 함께 보낼 수 있다. 화면 관련 변경에는 `details.captureCandidateAvailable`로 새 캡처 후보 유무를 알린다. 필드가 없으면 후보 유무를 판단하지 않는다. 현재 작업 사본과 최신 실행의 보존된 비교가 일치하면 로컬 응답에 `details.target`을 포함한다. 고정한 과거 실행, PR 비교, 공개 기록과 내보내기에는 이 필드를 넣지 않는다. 두 옵션과 `runId`를 함께 보내면 그 실행에 고정한 비교를 읽는다. 보존된 비교를 찾지 못하면 404를 반환한다. `readOnly`를 생략하면 실행에 연결한 공개 브리프가 직전 기록과 다를 때 저장한다. |
+| `GET /sessions/:sessionId/proof-brief/capture-options` | 비교할 두 tree, 사본 세대, `fingerprint`, 저장 가능 여부와 [실행 후보](features/proof-brief.md#시각-비교와-로그인-상태)를 최대 32개 반환한다. 답변에서 연 승인 카드가 `runId`를 지정하면 해당 실행의 시작과 종료 tree를 사용한다. 서비스를 시작하거나 의존성을 설치하지 않는다. |
+| `POST /sessions/:sessionId/proof-brief/capture-once` | [요청](../../packages/contracts/src/proof-brief.ts)에 `operationId`, `fingerprint`, `candidateId`, 경로(`route`), 화면 크기(`viewports`), 테마(`themes`), 준비 조건(`readiness`)을 보낸다. 컴포넌트(`component`)와 저장할 이름(`saveAs`)은 선택 사항이다. 승인 카드의 **이번만 비교**에 `runId`를 지정하면 서버가 프로젝트의 최신 제안, 대화, 후보와 현재 사본의 종료 tree를 대조한다. 이때 `saveAs`는 허용하지 않는다. 서버가 후보와 비교를 다시 확인하고 바뀌었으면 409를 반환한다. 명령 문자열과 로그인 프로필은 받지 않는다. |
+| `POST /sessions/:sessionId/proof-brief/capture` | 등록된 `scenarioId`를 실행한다. [로그인 상태](features/proof-brief.md#로그인한-로컬-앱-비교)를 쓰려면 이 경로에서 명시적으로 선택한다. |
+| `GET /sessions/:sessionId/runs/:runId/result-bundle` | `scope=run`은 지정한 실행의 기록만 읽고 현재 작업 사본을 캡처하지 않는다. 이때 `sessionReview`는 `null`이다. [관측한 명령](features/proof-brief.md#실행-중-관측한-명령)은 로컬 Studio에서 사용자가 선택한 실행을 조회할 때만 제공한다. |
 | `POST /sessions/:sessionId/comments` | 저장 시점에 공개된 대화에만 검토 의견을 추가한다. 삭제됐거나 아직 공개되지 않은 대화에는 `404 TARGET_NOT_FOUND`를 반환한다. |
 | `POST /sessions/:sessionId/entries`, `PATCH /sessions/:sessionId/entries/:entryId` | 실행 연결은 생략할 수 있다. 지정한 실행이 그 대화에 없거나 실행 단위가 해당 실행에 없으면 `404 TARGET_NOT_FOUND`로 거절한다. 대기 요청은 자동 시작 후에도 같은 명령 ID와 원래 입력으로 재시도하면 기존 항목을 반환한다. |
 | `POST /sessions/:sessionId/feedback` | 검토 의견의 전송 결과를 기록한다. 실행 중 지시나 다음 실행에 쓴 `commandId`를 함께 보내면 같은 요청을 재시도할 때 최초의 `201 { batchId }`를 돌려준다. 의견 ID의 순서와 중복은 무시한다. 새 배치에서 대화나 의견을 찾을 수 없거나, 지정한 실행이 그 대화에 속하지 않거나 실행 단위가 해당 실행에 속하지 않으면 `404 TARGET_NOT_FOUND`로 거절하고 명령 ID를 사용하지 않는다. 같은 작업 공간에서 같은 명령 ID로 세션, 의견 ID 집합, `intent`, `runId`, `executionId`, `text`, `sent`, `detail` 중 하나라도 바꾸면 `409 IDEMPOTENCY_CONFLICT`다. `commandId`를 생략하면 호출마다 새 배치를 만든다. |
@@ -80,6 +86,8 @@
 실행에 연결해 저장한 마지막 [공개 브리프](../../packages/core/src/public-event.ts)를 쓴다. 없으면 없는 상태를 유지한다. [공개 보기](../../packages/contracts/src/proof-brief.ts)에서 인증 프로필과 비공개 캡처, 기준 출처, 내부 검토 지침·비교 정보를 제외한다. 로컬 결과를 조회하거나 원본에 반영하는 일만으로 해당 자료를 공개하지 않는다.
 
 ## CLI와 외부 에이전트
+
+[`GET /external-agents`](../../apps/server/src/acp-registry/routes.ts)는 등록한 에이전트와 내장 프리셋을 돌려준다. `?onPath=1`을 붙인 경우에만 각 프리셋의 `onPath`에 서버의 `PATH`에서 실행 파일을 찾았는지 표시한다. [내장 명령](../../packages/adapter-acp/src/provider.ts)만 확인하며 찾지 못하거나 확인에 실패하면 `false`다. 이 확인은 실행 파일 경로나 환경 변수 값을 돌려주지 않고 명령 실행·등록·모델 선택도 하지 않는다.
 
 [CLI 사용법](../../packages/cli/README.md)과 [MCP 도구](../../packages/cli/src/mcp.ts)는 같은 작업 공간에 대한 접근 권한을 전제로 한다. 표준 입출력 MCP는 stdout에 JSON-RPC 메시지만 내보낸다. 읽기와 작업 요청의 권한을 구분한다.
 

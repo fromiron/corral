@@ -31,28 +31,13 @@ import {
   SettingsNavigationContext,
   settingsItemOf,
   useSettingsNavigation,
-  workHref,
+  validateLibrarySearch,
 } from '../../workbench/navigation.ts';
 import { HarnessManager } from './HarnessManager.tsx';
 import { HookManager } from './HookManager.tsx';
 import { LibraryBots } from './LibraryBots.tsx';
 import { LibrarySkills } from './LibrarySkills.tsx';
 import { McpManager } from './McpManager.tsx';
-
-export interface LibrarySearch {
-  project?: string;
-  returnTo?: string;
-}
-
-export function validateLibrarySearch(search: Record<string, unknown>): LibrarySearch {
-  const returnTo = workHref(search.returnTo);
-  return {
-    ...(typeof search.project === 'string' && search.project && search.project.length <= 256
-      ? { project: search.project }
-      : {}),
-    ...(returnTo ? { returnTo } : {}),
-  };
-}
 
 type LibraryData =
   { state: 'loading' } | { state: 'failed' } | { state: 'ready'; projects: ProjectSummary[] };

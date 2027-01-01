@@ -38,9 +38,12 @@ import { canvasProcess } from './canvas-process.ts';
 import { createCliPath } from './cli-path.ts';
 import { commandLineReply, desktopProfilePath } from './command-line.ts';
 import { desktopCommandPath } from './command-path.ts';
+import { observeRenderer, observeServer } from './diagnostic-events.ts';
+import { createDesktopDiagnostics } from './diagnostics.ts';
 import type { EditorId } from './editor-bridge.ts';
 import { createEditorLauncher, parseEditorId } from './editor-launcher.ts';
 import {
+  createRendererReloadGuard,
   type DesktopRun,
   makeQuitShortcutHandler,
   openServerLog,
@@ -54,11 +57,13 @@ import { type DesktopLocale, nativeLocale, parseDesktopLocale } from './locale.t
 import { readBundledNotices } from './notices.ts';
 import { DesktopPreviews } from './preview.ts';
 import { forwardPreviewBrowser } from './preview-browser-ipc.ts';
+import { closeProofCaptures, forwardProofCapture } from './proof-capture.ts';
 import { withoutPageAddresses } from './quiet-warnings.ts';
 import {
   type DesktopCommand,
   desktopAccelerators,
   desktopIpcHandler,
+  desktopViews,
   externalUrl,
   localRoute,
   notificationTarget,
@@ -151,10 +156,17 @@ try {
 
 let window: BrowserWindow | null = null;
 let child: ChildProcess | null = null;
+let serverMonitor: ReturnType<typeof observeServer> | null = null;
+const diagnostics = createDesktopDiagnostics(
+  join(profilePath, 'diagnostics.json'),
+  app.getVersion(),
+  Date.now,
+);
 let serverPath: string | undefined;
 let pathPending = false;
 let origin: string | null = null;
-let reopenWorkspace: (() => Promise<void>) | null = null;
+let reopenWorkspace: ((reason: 'session' | 'crash' | 'retry') => Promise<void>) | null = null;
+let rendererFailed = false;
 let status: 'starting' | 'ready' | 'failed' = 'starting';
 let cleanupFailed = false;
 let failure: unknown = null;
@@ -172,6 +184,7 @@ let tray: Tray | null = null;
 let browserTabs: BrowserTabs | null = null;
 let updater: DesktopUpdater | null = null;
 let keybindings: Partial<Record<DesktopCommand, string>> | null = null;
+let sessionViews = desktopViews();
 let capturingShortcut = false;
 const accelerator = (id: DesktopCommand, fallback: string) =>
   keybindings === null ? fallback : keybindings[id];
@@ -341,14 +354,39 @@ async function confirmSwitch(nextWorkspace: string): Promise<boolean> {
   return result.response === 1;
 }
 
+function reportCleanupFailure() {
+  cleanupFailed = true;
+  status = 'failed';
+  origin = null;
+  if (window && !window.isDestroyed()) {
+    void window
+      .loadURL(STARTUP)
+      .catch(() =>
+        dialog.showErrorBox(
+          'Corral cleanup is incomplete',
+          'Some resources could not be stopped safely. The app will retain ownership and will not reopen or switch workspaces.',
+        ),
+      );
+    showWindow();
+  }
+}
+
+async function stopProofCaptures() {
+  const { cleanupConfirmed } = await closeProofCaptures();
+  if (!cleanupConfirmed && !cleanupFailed) reportCleanupFailure();
+  return !cleanupFailed;
+}
+
 async function stopServer(idleOnly = false) {
+  if (!idleOnly) await stopProofCaptures();
   if (cleanupFailed) return false;
   if (!idleOnly) {
     previews.closeAll();
     browserTabs?.closeAll();
   }
   const sidecar = child;
-  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode !== null) return true;
+  if (!sidecar || sidecar.exitCode !== null || sidecar.signalCode !== null)
+    return stopProofCaptures();
   const stopped = await new Promise<boolean>((done) => {
     const finish = (confirmed: boolean) => {
       clearTimeout(force);
@@ -366,20 +404,7 @@ async function stopServer(idleOnly = false) {
         'cleanupFailed' in message &&
         message.cleanupFailed === true
       ) {
-        cleanupFailed = true;
-        status = 'failed';
-        origin = null;
-        if (window && !window.isDestroyed()) {
-          void window
-            .loadURL(STARTUP)
-            .catch(() =>
-              dialog.showErrorBox(
-                'Corral cleanup is incomplete',
-                'Some resources could not be stopped safely. The app will retain ownership and will not reopen or switch workspaces.',
-              ),
-            );
-          showWindow();
-        }
+        reportCleanupFailure();
         finish(false);
         return;
       }
@@ -398,7 +423,10 @@ async function stopServer(idleOnly = false) {
     }, 15000);
     sidecar.once('exit', exited);
     sidecar.on('message', refused);
-    if (sidecar.connected) sidecar.send({ type: idleOnly ? 'stop-if-idle' : 'stop' }, () => {});
+    if (sidecar.connected) {
+      if (serverMonitor?.child === sidecar) serverMonitor.expectStop();
+      sidecar.send({ type: idleOnly ? 'stop-if-idle' : 'stop' }, () => {});
+    }
   });
   if (!stopped) {
     if (!idleOnly) {
@@ -412,6 +440,7 @@ async function stopServer(idleOnly = false) {
   }
   if (child === sidecar) child = null;
   generation++;
+  if (!(await stopProofCaptures())) return false;
   origin = null;
   previews.closeAll();
   browserTabs?.closeAll();
@@ -422,7 +451,10 @@ async function stopServer(idleOnly = false) {
 
 async function startServer() {
   if (!window || child) return;
+  diagnostics.step('start-server');
   status = 'starting';
+  reopenWorkspace = null;
+  rendererFailed = false;
   failure = null;
   startedAt = Date.now();
   nodeVersion = '';
@@ -432,6 +464,7 @@ async function startServer() {
     if (own !== generation || closing || status === 'failed') return;
     status = 'failed';
     origin = null;
+    diagnostics.step('recover-window');
     const recovering = window;
     if (recovering && !recovering.isDestroyed())
       void recovering.loadURL(STARTUP).catch(() => {
@@ -489,21 +522,24 @@ async function startServer() {
     );
     if (log) closeSync(log.fd);
     const sidecar = child;
+    serverMonitor = observeServer(
+      sidecar,
+      () => own === generation && child === sidecar,
+      diagnostics.record,
+    );
     const timer = setTimeout(() => {
       if (own === generation) {
         fail();
         void stopServer();
       }
     }, SERVER_START_LIMIT_MS);
+    const send = (message: object) => {
+      if (sidecar.connected) sidecar.send(message, () => {});
+    };
     sidecar.on('message', (value: unknown) => {
       if (own !== generation) return;
-      if (
-        browserTabs &&
-        forwardPreviewBrowser(browserTabs, value, (message) => {
-          if (sidecar.connected) sidecar.send(message, () => {});
-        })
-      )
-        return;
+      if (forwardProofCapture(value, send)) return;
+      if (browserTabs && forwardPreviewBrowser(browserTabs, value, send)) return;
       const message = value as {
         type?: string;
         cleanupFailed?: boolean;
@@ -542,8 +578,8 @@ async function startServer() {
       persist();
       const owner = window;
       if (owner && !owner.isDestroyed()) {
-        const openRoute = () =>
-          owner.loadURL(`${url.origin}${localRoute(saved.route)}${bootstrap.hash}`).catch(fail);
+        const canReload = createRendererReloadGuard();
+        let navigation = 0;
         const current = () =>
           window === owner &&
           !owner.isDestroyed() &&
@@ -552,20 +588,42 @@ async function startServer() {
           status === 'ready' &&
           !switching &&
           !closing;
-        reopenWorkspace = async () => {
+        const openRoute = async () => {
+          const attempt = ++navigation;
+          rendererFailed = false;
+          try {
+            await owner.loadURL(`${url.origin}${localRoute(saved.route)}${bootstrap.hash}`);
+          } catch {
+            if (attempt === navigation && current() && !owner.webContents.isCrashed()) fail();
+          }
+        };
+        reopenWorkspace = async (reason) => {
           if (!current()) return;
-          await owner.loadURL(STARTUP);
+          if (reason === 'crash' && !canReload(performance.now())) {
+            ++navigation;
+            rendererFailed = true;
+            await owner.loadURL(STARTUP);
+            return;
+          }
+          if (reason === 'session') await owner.loadURL(STARTUP);
           if (current()) await openRoute();
         };
         void openRoute();
       }
     });
+    const cancelCaptures = () => {
+      if (own === generation) void stopProofCaptures();
+    };
+    sidecar.once('disconnect', cancelCaptures);
     sidecar.once('error', () => {
+      cancelCaptures();
       clearTimeout(timer);
       fail();
     });
     sidecar.once('exit', () => {
+      cancelCaptures();
       clearTimeout(timer);
+      if (serverMonitor?.child === sidecar) serverMonitor = null;
       if (own === generation) browserTabs?.closeAll();
       if (child === sidecar) child = null;
       desktopRuns = [];
@@ -615,7 +673,9 @@ async function quit() {
 }
 
 async function hasUnsavedEdits() {
-  return hasWindowUnsavedEdits(BrowserWindow.getAllWindows());
+  return hasWindowUnsavedEdits(
+    BrowserWindow.getAllWindows().filter((item) => !item.webContents.isOffscreen()),
+  );
 }
 
 async function chooseWorkspace() {
@@ -857,6 +917,28 @@ function buildMenu() {
             label: say('Go to request box', '요청 입력칸으로'),
             accelerator: accelerator('composer.focus', 'CommandOrControl+L'),
             click: command('composer.focus'),
+          },
+          { type: 'separator' },
+          {
+            label: say('Changes', '변경'),
+            enabled: sessionViews.has('panel:changes'),
+            click: command('panel:changes'),
+          },
+          {
+            label: say('Brief', '브리프'),
+            enabled: sessionViews.has('view.brief'),
+            accelerator: accelerator('view.brief', 'CommandOrControl+Alt+E'),
+            click: command('view.brief'),
+          },
+          {
+            label: say('Checks', '검사'),
+            enabled: sessionViews.has('panel:checks'),
+            click: command('panel:checks'),
+          },
+          {
+            label: say('Trace', '트레이스'),
+            enabled: sessionViews.has('panel:trace'),
+            click: command('panel:trace'),
           },
           { type: 'separator' },
           {
@@ -1118,13 +1200,27 @@ else {
       ];
       if (items.length && window) Menu.buildFromTemplate(items).popup({ window });
     });
+    observeRenderer(
+      contents,
+      () => !closing && window?.webContents === contents && !contents.isDestroyed(),
+      diagnostics.record,
+    );
     contents.on('render-process-gone', () => {
       browserTabs?.unloadAll();
-      if (closing) return;
-      status = 'failed';
-      origin = null;
-      void contents.loadURL(STARTUP).catch(() => {
-        dialog.showErrorBox('Corral could not recover', 'Restart Corral to reopen this workspace.');
+      if (closing || switching || contents.isDestroyed() || window?.webContents !== contents)
+        return;
+      diagnostics.step('recover-window');
+      const own = generation;
+      const recovery =
+        status === 'ready' && child?.connected && reopenWorkspace
+          ? reopenWorkspace('crash')
+          : contents.loadURL(STARTUP);
+      void recovery.catch(() => {
+        if (own === generation && !closing && !switching && !contents.isDestroyed())
+          dialog.showErrorBox(
+            'Corral could not recover',
+            'Restart Corral to reopen this workspace.',
+          );
       });
     });
     contents.session.setPermissionCheckHandler(() => false);
@@ -1148,12 +1244,19 @@ else {
     contents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument) browserTabs?.unloadAll();
     });
-    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame && origin && new URL(url).origin === origin) {
-        const parsed = new URL(url);
-        saved.route = localRoute(`${parsed.pathname}${parsed.search}`);
+    const rememberRoute = (url: string) => {
+      const parsed = new URL(url);
+      if (!origin || parsed.origin !== origin) return;
+      diagnostics.navigate(parsed);
+      const route = localRoute(`${parsed.pathname}${parsed.search}`);
+      if (saved.route !== route) {
+        saved.route = route;
         persist();
       }
+    };
+    contents.on('did-navigate', (_event, url) => rememberRoute(url));
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) rememberRoute(url);
     });
     window.on('close', (event) => {
       if (!allowQuit) {
@@ -1175,6 +1278,30 @@ else {
           action,
         ),
       );
+    const diagnosticBridge = diagnostics.bridge(
+      () =>
+        status === 'ready' &&
+        origin &&
+        !closing &&
+        !switching &&
+        window?.webContents === contents &&
+        !contents.isDestroyed() &&
+        contents.getURL().startsWith(`${origin}/`)
+          ? contents.mainFrame
+          : null,
+      async () => {
+        if (!window) return null;
+        const choice = await dialog.showSaveDialog(window, {
+          title: korean() ? '진단 기록 저장' : 'Save diagnostics',
+          defaultPath: 'corral-diagnostics.json',
+          filters: [{ name: 'JSON', extensions: ['json'] }],
+          properties: ['showOverwriteConfirmation', 'dontAddToRecent'],
+        });
+        return choice.canceled ? null : choice.filePath;
+      },
+    );
+    handle('diagnostics-preview', diagnosticBridge.preview);
+    handle('diagnostics-export', diagnosticBridge.export);
     const editors = createEditorLauncher({
       async resolveTarget(sessionId, expectedGeneration, expectedBindingId) {
         const owner = window;
@@ -1211,6 +1338,7 @@ else {
       platform: process.platform,
       overlay: process.platform !== 'darwin',
       status,
+      rendererFailed: status === 'ready' && rendererFailed,
       failure: status === 'failed' ? failure : null,
       slowFor: status === 'starting' ? slowStartSeconds(startedAt, Date.now()) : null,
       serverLog,
@@ -1285,15 +1413,17 @@ else {
       return selected.canceled ? null : (selected.filePaths[0] ?? null);
     });
     handle('open-workspace', chooseWorkspace);
-    handle('reopen-workspace', () => reopenWorkspace?.());
+    handle('reopen-workspace', () => reopenWorkspace?.('session'));
     handle('notices', () => readBundledNotices(join(runtime, 'THIRD-PARTY-NOTICES')));
     handle('cli-path', (action) => {
       if (cliPath && action === 'install') return cliPath.install();
       if (cliPath && action === 'remove') return cliPath.remove();
       throw new Error('Packaged CLI unavailable');
     });
-    handle('shortcuts', (value) => {
+    handle('shortcuts', (value, views) => {
+      const enabled = desktopViews(views);
       keybindings = desktopAccelerators(value);
+      sessionViews = enabled;
       capturingShortcut = Object.keys(value as object).length === 0;
       window?.webContents.setIgnoreMenuShortcuts(capturingShortcut);
       buildMenu();
@@ -1379,6 +1509,10 @@ else {
     });
     handle('retry', async () => {
       if (switching || closing) return;
+      if (status === 'ready' && child?.connected && reopenWorkspace) {
+        if (rendererFailed) await reopenWorkspace('retry');
+        return;
+      }
       switching = true;
       try {
         if (!(await stopServer())) return;

@@ -213,6 +213,7 @@ export interface ExternalAgentList {
     preset: Exclude<ExternalAgent['preset'], 'custom'>;
     name: string;
     command: string[];
+    onPath?: boolean;
   }[];
 }
 

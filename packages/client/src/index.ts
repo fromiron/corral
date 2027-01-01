@@ -85,6 +85,9 @@ import type {
   ProfileContextPolicy,
   ProfileContextResolution,
   ProjectGitAuthor,
+  ProjectInstructionSource,
+  ProjectInstructionsPreview,
+  ProjectInstructionsStatus,
   ProjectPullRequestFilter,
   ProjectPullRequestList,
   PullRequestDraft,
@@ -2853,6 +2856,125 @@ export interface VerificationResultView {
   report?: VerificationReport | null;
 }
 
+export type BriefReportView = Pick<
+  VerificationResultView,
+  'verificationId' | 'durationMs' | 'output'
+> & {
+  report?: Pick<VerificationReport, 'sourceHead'> | null;
+};
+
+export type BriefScenarioView = Pick<
+  import('@corral/contracts').VisualScenarioConfig,
+  'scenarioId' | 'revision' | 'name'
+>;
+
+export interface BriefLine {
+  line: number;
+  text: string;
+}
+
+export interface BriefExcerpt {
+  path: string;
+  before: BriefLine[];
+  after: BriefLine[];
+  partial: boolean;
+}
+
+type ScreenState = NonNullable<
+  import('@corral/contracts').ProofBriefAutoCapture['missedScreens']
+>[number];
+
+export type BriefScreenGap = Pick<ScreenState, 'reason' | 'viewports' | 'previousOnly'> & {
+  state: 'pending' | 'approval' | 'missed' | 'identical' | 'not_captured';
+  reached?: { captureId: string; width: number; height: number };
+};
+
+export type BriefValueRow = {
+  label: string;
+  before?: string;
+  after?: string;
+  source?: BriefLine & { path: string; side: 'base' | 'head' };
+};
+
+export type BriefPart = Pick<
+  import('@corral/contracts').BriefPlanBlock,
+  'id' | 'caption' | 'emphasis'
+> &
+  (
+    | {
+        kind: 'screen';
+        view: 'change' | 'compare' | 'before' | 'after';
+        screen: Pick<ScreenState, 'route' | 'actions' | 'ready' | 'focus'>;
+        pairs: import('@corral/contracts').VisualCapturePair[];
+        gap?: BriefScreenGap;
+        fallback?: BriefPart;
+      }
+    | { kind: 'values'; rows: BriefValueRow[] }
+    | { kind: 'code'; path: string; excerpt: BriefExcerpt | null }
+    | { kind: 'diagram'; block: import('@corral/contracts').DiagramDiffBlock }
+    | { kind: 'text'; text: string }
+  );
+
+export function hasBriefEvidence(part: BriefPart): boolean {
+  switch (part.kind) {
+    case 'screen':
+      return part.fallback ? hasBriefEvidence(part.fallback) : part.pairs.length > 0;
+    case 'values':
+      return part.rows.some(({ source }) => !!source);
+    case 'code':
+      return !!part.excerpt;
+    case 'diagram':
+      return part.block.fileBindings.length > 0;
+    case 'text':
+      return false;
+  }
+}
+
+export interface BriefComposition {
+  title: string;
+  summary?: string;
+  sections: {
+    title?: string;
+    text?: string;
+    columns: number;
+    cells: { column: [number, number]; row: [number, number]; part: BriefPart }[];
+  }[];
+}
+
+export interface BriefChapter {
+  runId: string;
+  number: number;
+  title: string;
+  files: { total: number; later: number; gone: number };
+  part?: BriefPart;
+  sources?: BriefPresentation['sources'];
+}
+
+export interface BriefPresentation {
+  composition?: BriefComposition;
+  chapters?: BriefChapter[];
+  uncovered?: { paths: string[]; count: number };
+  excerpts: BriefExcerpt[];
+  explanation?: string;
+  sources: (BriefLine & { path: string; side: 'base' | 'head' })[];
+  provisional: boolean;
+  combined?: true;
+  recentEdits?: { runId: string; number: number }[];
+  ownerUnconfirmed?: true;
+  run?: { runId: string; status: import('@corral/contracts').RunStatus; matches: boolean };
+}
+
+export interface ProofBriefDetails {
+  target?: WorkspaceTarget;
+  worktree?: WorktreeView;
+  presentation?: BriefPresentation;
+  captureCandidateAvailable?: boolean;
+  workingHead: string | null;
+  reports: BriefReportView[];
+  scenarios: BriefScenarioView[];
+  files?: FileChangeView[];
+}
+
 export interface FileOperationView {
   id: string;
   run_id: string;
@@ -3216,6 +3338,35 @@ export class ProjectAutomationApi {
   savePrBody(projectId: string, settings: PrBodySettings): Promise<PrBodySettingsView> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/pr-body`, 'PUT', settings);
   }
+  projectInstructions(projectId: string): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions`);
+  }
+  previewProjectInstructions(
+    projectId: string,
+    source: ProjectInstructionSource,
+  ): Promise<ProjectInstructionsPreview> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/preview`, 'POST', {
+      source,
+    });
+  }
+  trustProjectInstructions(
+    projectId: string,
+    source: ProjectInstructionSource,
+    expectedHash: string,
+  ): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/trust`, 'POST', {
+      source,
+      expectedHash,
+    });
+  }
+  revokeProjectInstructions(
+    projectId: string,
+    revision: string,
+  ): Promise<ProjectInstructionsStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/instructions/revoke`, 'POST', {
+      revision,
+    });
+  }
   sharedConfig(projectId: string): Promise<SharedConfigStatus> {
     return this.send(`/projects/${encodeURIComponent(projectId)}/shared-config`);
   }
@@ -3290,8 +3441,8 @@ export class ProjectAutomationApi {
   createRegressionEval(sessionId: string, input: CreateRegressionEval): Promise<RegressionEval> {
     return this.send(`/sessions/${encodeURIComponent(sessionId)}/regression-evals`, 'POST', input);
   }
-  externalAgents(): Promise<ExternalAgentList> {
-    return this.send(`/external-agents`);
+  externalAgents(includePath = false): Promise<ExternalAgentList> {
+    return this.send(`/external-agents${includePath ? '?onPath=1' : ''}`);
   }
   externalAgentRegistry(): Promise<AcpRegistryCatalog> {
     return this.send(`/external-agents/registry`);
@@ -3379,9 +3530,31 @@ export class WorkspacesApi {
   proofBrief(
     sessionId: string,
     locale?: import('@corral/contracts').ReviewGuideLocale,
-  ): Promise<import('@corral/contracts').ProofBriefView> {
-    const query = locale ? `?locale=${locale}` : '';
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief${query}`);
+    options?: { readOnly: true; includeDetails?: true; runId?: string },
+  ): Promise<import('@corral/contracts').ProofBriefView & { details?: ProofBriefDetails }> {
+    const query = new URLSearchParams();
+    if (locale) query.set('locale', locale);
+    if (options?.readOnly) query.set('readOnly', 'true');
+    if (options?.includeDetails) query.set('includeDetails', 'true');
+    if (options?.runId !== undefined) query.set('runId', options.runId);
+    return this.send(`${this.s(sessionId)}/proof-brief` + (query.size ? '?' + query : ''));
+  }
+  projectAutoCapture?(
+    projectId: string,
+  ): Promise<import('@corral/contracts').ProjectAutoCaptureStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/auto-capture`);
+  }
+  decideProjectAutoCapture?(
+    projectId: string,
+    body: import('@corral/contracts').ProjectAutoCaptureDecisionRequest,
+  ): Promise<import('@corral/contracts').ProjectAutoCaptureStatus> {
+    return this.send(`/projects/${encodeURIComponent(projectId)}/auto-capture`, 'POST', body);
+  }
+  retryProofAutoCapture?(
+    sessionId: string,
+    body: import('@corral/contracts').ProofAutoCaptureRetryRequest,
+  ): Promise<import('@corral/contracts').ProofBriefAutoCapture> {
+    return this.send(`${this.s(sessionId)}/proof/auto-capture/retry`, 'POST', body);
   }
   generateReviewGuide(
     sessionId: string,
@@ -3404,16 +3577,36 @@ export class WorkspacesApi {
       `/sessions/${encodeURIComponent(sessionId)}/proof-brief/review-guide/file?${query}`,
     );
   }
+  proofCaptureOptions(
+    sessionId: string,
+    signal?: AbortSignal,
+    runId?: string,
+  ): Promise<import('@corral/contracts').ProofCaptureOptions> {
+    const query = runId ? '?runId=' + encodeURIComponent(runId) : '';
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-options${query}`, { signal });
+  }
+  captureProofBriefOnce(
+    sessionId: string,
+    input: import('@corral/contracts').ProofCaptureOnceRequest,
+    signal?: AbortSignal,
+  ): Promise<import('@corral/contracts').VisualCompareBlock> {
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture-once`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
   captureProofBrief(
     sessionId: string,
     scenarioId: string,
     operationId?: string,
     authState?: import('@corral/contracts').ProofCaptureRequest['authState'],
+    signal?: AbortSignal,
   ): Promise<import('@corral/contracts').VisualCompareBlock> {
-    return this.send(`/sessions/${encodeURIComponent(sessionId)}/proof-brief/capture`, 'POST', {
-      scenarioId,
-      operationId,
-      authState,
+    return this.http.json(`${this.s(sessionId)}/proof-brief/capture`, {
+      method: 'POST',
+      body: JSON.stringify({ scenarioId, operationId, authState }),
+      signal,
     });
   }
   forgetProofSignIn(sessionId: string, scenarioId: string, profileId: string): Promise<void> {
@@ -4412,8 +4605,12 @@ export class WorkspacesApi {
   runResultBundle?(
     sessionId: string,
     runId: string,
+    options?: { scope: 'run' },
   ): Promise<import('@corral/contracts').RunResultBundle> {
-    return this.send(`${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle`);
+    const query = options?.scope === 'run' ? '?scope=run' : '';
+    return this.send(
+      `${this.s(sessionId)}/runs/${encodeURIComponent(runId)}/result-bundle${query}`,
+    );
   }
   changesSinceCheck?(
     sessionId: string,

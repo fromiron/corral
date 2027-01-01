@@ -1,7 +1,20 @@
-import { HashlineEditInput, PreviewFileArgs, RunCommandArgs } from '@corral/contracts';
+import { createHash } from 'node:crypto';
+import {
+  HashlineEditInput,
+  PreviewFileArgs,
+  RunCommandArgs,
+  ShowScreensArgs,
+} from '@corral/contracts';
 import Ajv from 'ajv';
 import { expect, it } from 'vitest';
-import { assertImagePayload, assertProtectedPayload } from '../src/request-record.ts';
+import { reconcileContextUsage } from '../src/context-usage.ts';
+import {
+  assertImagePayload,
+  assertProtectedPayload,
+  checkpointContext,
+  inspectRequest,
+  requestRecord,
+} from '../src/request-record.ts';
 import {
   parametersOf,
   promptSections,
@@ -35,6 +48,68 @@ it('keeps the request in user input and the agent instructions in the system pre
   expect(userPrompt(input)).toContain(guidance);
   expect(userPrompt(start)).not.toContain(guidance);
   expect(userPrompt(start)).not.toContain(start.agent.prompt);
+});
+
+it('protects approved project instructions once and reports their source without the body', () => {
+  const text = 'Only use these test instructions.\n';
+  const ref = {
+    source: 'CLAUDE.md' as const,
+    imported: 'AGENTS.md' as const,
+    hash: createHash('sha256').update(text).digest('hex'),
+    bytes: Buffer.byteLength(text),
+  };
+  const approved = { ...start, projectInstructions: { ref, text } };
+  const content = systemPrompt(approved);
+  expect(content.split(text)).toHaveLength(2);
+  expect(userPrompt(approved)).not.toContain(text);
+  const sections = promptSections(approved);
+  const project = sections.find((part) => part.projectInstructions);
+  if (!project) throw new Error('Missing project instruction section');
+  const record = requestRecord(
+    { messages: [{ role: 'system', content, timestamp: 0 }] },
+    'turn',
+    'pi-core',
+    [],
+    sections,
+  );
+  expect(record.sections.find((part) => part.name === 'corral_project_instructions')).toMatchObject(
+    {
+      source: 'corral',
+      projectInstructions: ref,
+      estimatedTokens: Math.ceil(project.text.length / 4),
+    },
+  );
+  expect(JSON.stringify(record)).not.toContain(text.trim());
+  const counted = Math.ceil(project.text.length / 4);
+  expect(record.contextUsage?.parts.find((part) => part.category === 'instructions')?.tokens).toBe(
+    counted,
+  );
+  const measured = inspectRequest({ messages: [{ role: 'system', content }] }, sections);
+  const usage = reconcileContextUsage(
+    measured.usage,
+    measured.probes,
+    JSON.stringify({ messages: [{ role: 'system', content }] }),
+  );
+  expect(usage.parts.find((part) => part.category === 'instructions')).toEqual({
+    category: 'instructions',
+    tokens: counted,
+  });
+  for (const runtime of ['pi-core', 'pi-sdk'] as const) {
+    const message =
+      runtime === 'pi-core'
+        ? { role: 'system', content }
+        : { role: 'system', content: '', sections: { [project.name]: project.text } };
+    const checkpoint = checkpointContext({ messages: [message] }, runtime, project);
+    expect(JSON.stringify(checkpoint)).not.toContain(text.trim());
+    expect(JSON.stringify(message)).toContain(text.trim());
+  }
+  expect(() => assertProtectedPayload({ system: systemPrompt(start) }, sections)).toThrow(
+    /protected/,
+  );
+  expect(() =>
+    systemPrompt({ ...approved, projectInstructions: { ref, text: 'replaced' } }),
+  ).toThrow();
+  expect(() => systemPrompt({ ...approved, purpose: 'review' })).toThrow(/project instructions/i);
 });
 
 it('requests at most two investigations by brief and addresses questions only to their parent', () => {
@@ -112,6 +187,7 @@ it('exports the same resource path constraints to providers without regex flags'
   const preview = ajv.compile(parametersOf('preview_file', start, 'provider'));
   const command = ajv.compile(parametersOf('run_command', start, 'provider'));
   const edit = ajv.compile(parametersOf('edit_hashline', start, 'provider'));
+  const screens = ajv.compile(parametersOf('show_screens', start, 'provider'));
   const paths = [
     ['chapter/그림.png', true],
     ['notes/🖼️.md', true],
@@ -128,14 +204,51 @@ it('exports the same resource path constraints to providers without regex flags'
     const previewArgs = { path };
     const commandArgs = { command: 'check', cwd: path };
     const editArgs = { version: 1, path, tag: 'abcd', ops: 'CUT 1.abcd' };
+    const screenArgs = {
+      screens: [{ route: '/', focus: 'Page', reason: 'New layout', files: [path] }],
+    };
     expect(PreviewFileArgs.safeParse(previewArgs).success, path).toBe(accepted);
     expect(RunCommandArgs.safeParse(commandArgs).success, path).toBe(accepted);
     expect(HashlineEditInput.safeParse(editArgs).success, path).toBe(accepted);
     expect(preview(previewArgs), path).toBe(accepted);
     expect(command(commandArgs), path).toBe(accepted);
     expect(edit(editArgs), path).toBe(accepted);
+    expect(ShowScreensArgs.safeParse(screenArgs).success, path).toBe(accepted);
+    expect(screens(screenArgs), path).toBe(accepted);
   }
   expect(command({ command: 'check', cwd: '.' })).toBe(true);
+});
+
+it('offers the no visible change report without breaking earlier screen proposals or strict providers', () => {
+  const schema = parametersOf('show_screens', start, 'provider');
+  // Some providers refuse a combinator at the top level of a tool schema.
+  expect(schema).toMatchObject({ type: 'object', additionalProperties: false });
+  for (const key of ['anyOf', 'oneOf', 'allOf', 'not']) expect(schema).not.toHaveProperty(key);
+  const accepts = new Ajv({ unicodeRegExp: false }).compile(schema);
+  const screens = [{ route: '/', focus: 'Page', reason: 'New layout', files: ['app.py'] }];
+  const brief = {
+    title: 'Main point',
+    sections: [{ grid: ['a a'], blocks: [{ id: 'a', kind: 'screen', screen: 1 }] }],
+  };
+  for (const args of [
+    { screens },
+    { noVisibleChange: 'Only a log level changed.' },
+    { screens, brief },
+  ]) {
+    expect(accepts(args)).toBe(true);
+    expect(ShowScreensArgs.safeParse(args).success).toBe(true);
+  }
+  expect(accepts({ noVisibleChange: 'x'.repeat(161) })).toBe(false);
+  expect(accepts({ screens, brief: { ...brief, css: 'color: red' } })).toBe(false);
+  const small = { ...start, model: { ...start.model, contextWindow: 16_000 } };
+  const short = new Ajv({ unicodeRegExp: false }).compile(
+    parametersOf('show_screens', small, 'provider'),
+  );
+  expect(short({ screens })).toBe(true);
+  expect(short({ screens, brief })).toBe(false);
+  const prompt = systemPrompt({ ...start, tools: ['show_screens'] });
+  expect(prompt).toContain('noVisibleChange');
+  expect(TOOL_TEXT.show_screens).toContain('noVisibleChange');
 });
 
 it('describes update_plan as a plain checklist with no verification fields', () => {

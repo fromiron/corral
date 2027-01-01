@@ -82,6 +82,17 @@ async function update() {
     document.getElementById('actions').hidden = false;
     return;
   }
+  if (info.rendererFailed) {
+    document.getElementById('title').textContent = ko
+      ? '화면이 예기치 않게 종료됐습니다'
+      : 'The screen closed unexpectedly';
+    document.getElementById('message').textContent = ko
+      ? '다시 시도하면 보던 화면을 엽니다. 진행 중인 실행은 그대로 이어집니다.'
+      : 'Try again to reopen the previous screen. Work in progress continues.';
+    showDetail(null);
+    document.getElementById('actions').hidden = false;
+    return;
+  }
   if (info.status === 'failed') {
     document.getElementById('title').textContent = ko
       ? '작업 공간을 열지 못했습니다'

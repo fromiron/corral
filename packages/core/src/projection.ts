@@ -22,7 +22,7 @@ import type {
   TextAttachment,
   WaitingOn,
 } from '@corral/contracts';
-import { TERMINAL_RUN_STATUSES } from '@corral/contracts';
+import { isReportTool, TERMINAL_RUN_STATUSES } from '@corral/contracts';
 import { applyProgressEvent, emptyProgress, type ProgressState } from './limits.ts';
 import { applyUsageRecord, type UsageRecordView } from './usage.ts';
 
@@ -228,6 +228,7 @@ export function acceptsPreviewControl(
 export interface RunProjection {
   permissionMode?: EventPayload<'run.started'>['permissionMode'];
   claimReportOffered?: true;
+  screenReportOffered?: true;
   recoveryOf?: EventPayload<'run.started'>['recoveryOf'];
   recovery?: EventPayload<'run.recovery_decided'>;
   /** When run.started and the terminal state change were recorded; null until then. */
@@ -507,6 +508,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
       const withCall = {
         ...p,
         ...(event.payload.claimReportOffered ? { claimReportOffered: true as const } : {}),
+        ...(event.payload.screenReportOffered ? { screenReportOffered: true as const } : {}),
         modelCalls: { ...p.modelCalls, [modelCallId]: call },
       };
       if (!execution) return withCall;
@@ -677,7 +679,7 @@ function reduce(p: RunProjection, event: RunEvent): RunProjection {
           [call.toolCallId]: {
             ...call,
             phase: event.payload.error ? 'failed' : 'finished',
-            ...(call.name === 'report_claims' ? { completedSeq: event.runSeq } : {}),
+            ...(isReportTool(call.name) ? { completedSeq: event.runSeq } : {}),
             ...(call.name === 'read_file' && !event.payload.error && event.payload.meetingReadPath
               ? { readPath: event.payload.meetingReadPath }
               : {}),

@@ -5,11 +5,58 @@ import type {
   RunNotificationMode,
   RunNotificationSettings,
 } from '@corral/contracts';
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { changePreferences } from './preferences.ts';
-import { useRunNotifications, useSessionSettle } from './useConversationSignals.ts';
+import {
+  useRunNotifications,
+  useSessionSettle,
+  useViewingConversation,
+} from './useConversationSignals.ts';
+
+it('resumes a cached conversation but avoids repainting a departing conversation on document navigation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  let commits = 0;
+  function Conversation() {
+    return useViewingConversation() ? 'foreground' : 'background';
+  }
+  const hide = (persisted: boolean) =>
+    act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted }));
+      visibility.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  try {
+    await act(async () =>
+      root.render(
+        <Profiler id="conversation" onRender={() => commits++}>
+          <Conversation />
+        </Profiler>,
+      ),
+    );
+    expect(container.textContent).toBe('foreground');
+    await hide(true);
+    expect(container.textContent).toBe('background');
+    await act(async () => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(container.textContent).toBe('foreground');
+    const lastVisible = commits;
+    await hide(false);
+    expect(commits).toBe(lastVisible);
+  } finally {
+    await act(async () => root.unmount());
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('delivers each new completion once after the initial read and exposes the current mode after a stale settings save', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

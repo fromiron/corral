@@ -1,6 +1,6 @@
 import type { RunEvent } from '@corral/contracts';
 import type { RunProjection, RunSnapshot } from '@corral/core';
-import { type TraceCall, useAgentName } from '@corral/react';
+import { requestInputs, type TraceCall, TraceRequestEvidence, useAgentName } from '@corral/react';
 import {
   Accordion,
   AccordionContent,
@@ -66,9 +66,18 @@ function outputNote(call: TraceCall, output: CallOutput | null) {
     return null;
   try {
     const report = JSON.parse(output.text);
-    if (report?.output?.truncated === true) return 'outputTruncated';
+    if (report?.output?.truncated === true) {
+      const { bytes, text } = report.output;
+      return {
+        key: 'outputTruncated' as const,
+        sizes:
+          Number.isSafeInteger(bytes) && bytes >= 0 && typeof text === 'string'
+            ? { captured: bytes, retained: new TextEncoder().encode(text).length }
+            : null,
+      };
+    }
     if (call.name === 'run_command' && report?.operationId && !Object.hasOwn(report, 'output'))
-      return 'outputSuppressed';
+      return { key: 'outputSuppressed' as const, sizes: null };
   } catch {
     return null;
   }
@@ -125,6 +134,10 @@ export function TraceCallInspector({
   const outputLink = useTranslations('Composer.workPlace');
   const tools = useTranslations('Transcript.tools');
   const note = outputNote(call, output);
+  const requests = useMemo(
+    () => requestInputs(events, projection, null, call.executionId),
+    [events, projection, call.executionId],
+  );
   const callState = useTraceCallState();
   const nameOf = useAgentName(snapshot);
   const spanText = useSpanText();
@@ -221,9 +234,15 @@ export function TraceCallInspector({
           <Fact name={t('output')} value={showTokens(reported?.outputTokens)} />
         </dl>
       ) : null}
+      <TraceRequestEvidence requests={requests} call={call} />
       {output ? (
         <section data-trace-output className="grid min-w-0 gap-1.5">
-          {note && <p className="text-caption text-muted-foreground">{t(note)}</p>}
+          {note && (
+            <p className="text-caption text-muted-foreground tabular-nums">
+              {t(note.key)}
+              {note.sizes ? ` ${t('outputBytes', note.sizes)}` : null}
+            </p>
+          )}
           {!output.readable ? (
             <p className="text-caption text-muted-foreground">{artifact('unavailable')}</p>
           ) : output.text !== undefined ? (

@@ -1,11 +1,133 @@
 import { ModelRequestRecord } from '@corral/contracts';
+import { fauxAssistantMessage } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 import { inspectContext, reconcileContextUsage } from '../src/context-usage.ts';
+import { PayloadAccounting } from '../src/payload-accounting.ts';
 import { requestRecord } from '../src/request-record.ts';
 
 const hash = 'a'.repeat(64);
 
 describe('context usage measurement', () => {
+  it('keeps the observed original size when a duplicate read is pruned again before sending', () => {
+    const accounting = new PayloadAccounting();
+    const text = '자료'.repeat(700);
+    const read = (id: string) => ({
+      role: 'toolResult' as const,
+      toolName: 'read',
+      toolCallId: `pi_${id}`,
+      isError: false,
+      timestamp: 1,
+      content: [{ type: 'text' as const, text }],
+      details: {
+        path: 'notes.md',
+        sha256: hash,
+        startLine: 1,
+        endLine: 1,
+        totalLines: 1,
+        truncated: false,
+        text,
+        contextSource: { toolCallId: `host_${id}`, scope: 'attempt' },
+      },
+    });
+    const prepared = accounting.prune({
+      messages: [read('first'), fauxAssistantMessage('Read again.'), read('latest')],
+    });
+    const reference = prepared.messages[0]?.content[0];
+    if (reference?.type !== 'text') throw new Error('Expected a duplicate read reference');
+    const serialized = JSON.stringify({
+      messages: [
+        { role: 'tool', content: reference.text },
+        { role: 'tool', content: text },
+      ],
+    });
+    const record = (tracker: PayloadAccounting) => {
+      const context = tracker.prune(structuredClone(prepared));
+      return tracker.record('a', inspectContext(context), serialized, true);
+    };
+    expect(record(accounting).toolOutputs).toEqual([
+      {
+        toolCallId: 'host_first',
+        kind: 'duplicate',
+        originalBytes: Buffer.byteLength(text),
+        projectedBytes: Buffer.byteLength(reference.text),
+      },
+    ]);
+    expect(record(new PayloadAccounting()).toolOutputs).toBeUndefined();
+  });
+
+  it('requires the matching shortened result in this request and the final tool output field', () => {
+    const accounting = new PayloadAccounting();
+    const result = {
+      role: 'toolResult' as const,
+      toolName: 'search',
+      toolCallId: 'pi_id',
+      isError: false,
+      timestamp: 0,
+      content: [{ type: 'text' as const, text: 'actual evidence'.repeat(3000) }],
+      details: { contextSource: { toolCallId: 'tool_source' } },
+    };
+    const context = accounting.prune({ messages: [result] });
+    const content = context.messages[0]?.content;
+    const text = content?.[0]?.text;
+    if (!content || !text) throw new Error('Expected a projected text result');
+    const payload = (role: string, content: string) =>
+      JSON.stringify({ messages: [{ role, content }] });
+    const measured = inspectContext(context);
+    const included = accounting.record('a', measured, payload('tool', text), true);
+    expect(included.toolOutputs).toEqual([
+      {
+        toolCallId: 'tool_source',
+        kind: 'excerpt',
+        originalBytes: 45000,
+        projectedBytes: Buffer.byteLength(text),
+      },
+    ]);
+    expect(
+      accounting.record('b', measured, payload('tool', 'replaced'), true).toolOutputs,
+    ).toBeUndefined();
+    expect(
+      accounting.record('c', measured, payload('user', text), true).toolOutputs,
+    ).toBeUndefined();
+    for (const details of [{}, { contextSource: { toolCallId: 'tool_other' } }]) {
+      const copied = inspectContext({ messages: [{ ...result, details, content }] });
+      expect(
+        accounting.record('d', copied, payload('tool', text), true).toolOutputs,
+      ).toBeUndefined();
+    }
+  });
+
+  it('detects equal-size schema and skill replacements, skips summary calls and stops at incomplete payloads', () => {
+    const accounting = new PayloadAccounting();
+    const record = (id: string, name: string, skill: string, turn = true, partial = false) => {
+      const tool = { name, parameters: { type: 'object' } };
+      const measured = inspectContext(
+        { messages: [{ role: 'system', content: skill }], tools: [tool] },
+        { skillTexts: [skill] },
+      );
+      return accounting.record(
+        id,
+        measured,
+        JSON.stringify({
+          system: skill,
+          tools: [tool],
+          messages: [{ role: 'user', content: partial ? [{ type: 'image' }] : 'same' }],
+        }),
+        turn,
+      );
+    };
+    expect(record('a', 'list', 'read').inputChanges).toBeUndefined();
+    expect(record('summary', 'compact', 'summarize', false).inputChanges).toBeUndefined();
+    expect(record('b', 'edit', 'save').inputChanges).toEqual({
+      previousModelCallId: 'a',
+      addedMessageTokens: 0,
+      removedMessageTokens: 0,
+      toolSchemasChanged: true,
+      skillsChanged: true,
+    });
+    expect(record('c', 'edit', 'save', true, true).inputChanges).toBeUndefined();
+    expect(record('d', 'edit', 'save').inputChanges).toBeUndefined();
+  });
+
   it('keeps Google configuration system and tool input in the measured request', () => {
     const inspected = inspectContext(
       {

@@ -28,11 +28,14 @@ import { buildRunRequest } from '../src/execution.ts';
 import {
   Coordinator,
   type CoordinatorDeps,
+  exportRunArchive,
   type FileTools,
   InMemoryRunStore,
   InProcessTransport,
   type ModelResolver,
+  openRunArchive,
   type RunProjection,
+  sha256Hex,
   usageTotals,
   waitForProjection,
 } from '../src/index.ts';
@@ -92,6 +95,179 @@ function collect(transport: InProcessTransport, runId: string) {
 }
 
 describe('tool authorization and execution', () => {
+  it('accepts only safe screen proposals on an enabled host and keeps their content private', async () => {
+    const agent = new ManualAgent();
+    const transport = setup(agent, { screenProposals: true });
+    const { runId } = await runOnce(transport);
+    if (!runId) throw new Error('Expected a run');
+    const { events } = collect(transport, runId);
+    await agent.started.wait();
+    const host = agent.host;
+    if (!host) throw new Error('Expected an active agent');
+    const submit = (screens: unknown[]) =>
+      host.invokeTool({ name: 'show_screens', args: { screens } });
+    const screen = {
+      route: '/café%20bar',
+      focus: 'New filters',
+      reason: 'The filter panel now shows counts.',
+      files: ['src/filters.tsx'],
+    };
+    const target = { role: 'button', name: 'Filters' };
+    const click = { ...target, kind: 'click' };
+    const launch = {
+      command: 'python3 app.py',
+      cwd: 'shop',
+      installCommand: 'pip install -r requirements.txt',
+      dependencyFiles: ['shop/requirements.txt'],
+    };
+    const suggest = (proposal: unknown) =>
+      host.invokeTool({ name: 'show_screens', args: { screens: [screen], launch: proposal } });
+    expect(await suggest(launch)).toMatchObject({ ok: true, result: { accepted: true } });
+    expect(
+      await suggest({
+        command: 'python3 app.py',
+        dependencyFiles: ['app.py', 'templates/orders.html'],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: 'SCHEMA_INVALID',
+        message: expect.stringMatching(/dependencyFiles.*installCommand.*screens\[\]\.files/),
+      },
+    });
+    expect(await suggest({ command: 'python3 app.py' })).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
+    for (const bad of [
+      { ...launch, cwd: '../outside' },
+      { ...launch, command: 'python3 app.py\nother' },
+      { ...launch, dependencyFiles: ['/etc/demo'] },
+      { ...launch, command: 'python3 app.py --token=private' },
+      { ...launch, approved: true },
+      { ...launch, installMayRunCode: false },
+    ])
+      expect(await suggest(bad)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+    expect(
+      await submit([
+        { ...screen, actions: [click], ready: { text: 'All filters' } },
+        { ...screen, route: '/iframe.html?id=controls-filter--open&viewMode=story', ready: target },
+      ]),
+    ).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
+    for (const invalid of [
+      { route: 'https://example.com/path' },
+      { route: '//example.com/path' },
+      { route: '/café bar' },
+      { route: '/a?token=x' },
+      { route: '/a#b' },
+      { route: '/a%2Fb' },
+      { route: '/a%5cb' },
+      { route: '/%2e%2e/path' },
+      { route: '/bad%zz' },
+      { route: '/line%0Abreak' },
+      { route: '/iframe.html?id=controls-filter--open&viewMode=story&args=x' },
+      { route: '/%73k-abcdefghijk' },
+      { reason: 'token=private' },
+      { files: ['../private'] },
+      { actions: [{ ...click, selector: '.filters' }] },
+      { actions: [{ ...click, role: 'other' }] },
+      { actions: [{ ...click, kind: 'press', key: 'Control+L' }] },
+      { actions: [{ ...click, kind: 'fill', value: 'Bearer private' }] },
+      { actions: [{ ...click, kind: 'fill', value: 'x'.repeat(81) }] },
+      { actions: Array(6).fill(click) },
+      { ready: { ...target, text: 'Both' } },
+      { ready: { ...target, name: 'Bearer private' } },
+      { focus: 'x'.repeat(121) },
+      { reason: 'x'.repeat(161) },
+      { command: 'start' },
+      { port: 3000 },
+      { tolerance: 2 },
+      { image: 'capture' },
+    ]) {
+      expect(await submit([{ ...screen, ...invalid }]), JSON.stringify(invalid)).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('show_screens') },
+      });
+    }
+    for (const screens of [[], Array(4).fill(screen)])
+      expect(await submit(screens)).toMatchObject({ ok: false, error: { code: 'SCHEMA_INVALID' } });
+    const noVisibleChange = 'Only the retry interval of the queue changed.';
+    const decline = (args: Record<string, unknown>) =>
+      host.invokeTool({ name: 'show_screens', args });
+    expect(await decline({ noVisibleChange })).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
+    for (const invalid of [
+      {},
+      { noVisibleChange, screens: [screen] },
+      { noVisibleChange: ' ' },
+      { noVisibleChange: 'two\nlines' },
+      { noVisibleChange: 'x'.repeat(161) },
+      { noVisibleChange: 'token=private' },
+      { noVisibleChange, files: ['src/filters.tsx'] },
+    ])
+      expect(await decline(invalid), JSON.stringify(invalid)).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('show_screens') },
+      });
+    const brief = {
+      title: 'Filters show their counts',
+      sections: [
+        {
+          grid: ['panel rule', 'panel .'],
+          blocks: [
+            { id: 'panel', kind: 'screen', screen: 1, fallback: 'words' },
+            { id: 'rule', kind: 'values', rows: [{ label: 'Shown', before: '3', after: '7' }] },
+            { id: 'words', kind: 'text', text: 'Each filter shows a count.' },
+          ],
+        },
+      ],
+    };
+    const words = { ...brief, sections: [{ blocks: [{ id: 'a', kind: 'text', text: 'Why' }] }] };
+    for (const args of [
+      { screens: [screen], brief },
+      { noVisibleChange, brief: words },
+      { brief: words },
+    ]) {
+      const accepted = await decline(args);
+      expect(accepted).toMatchObject({ ok: true, result: { accepted: true } });
+      expect(accepted).not.toHaveProperty('result.briefNotUsed');
+    }
+    expect(await decline({ screens: [screen], brief: { title: '가'.repeat(5500) } })).toMatchObject(
+      {
+        ok: false,
+        error: { code: 'SCHEMA_INVALID', message: expect.stringContaining('15000') },
+      },
+    );
+    const [section] = brief.sections;
+    for (const invalid of [
+      { ...brief, sections: [{ ...section, grid: ['panel rule', 'rule panel'] }] },
+      { ...brief, sections: [{ ...section, grid: ['panel missing'] }] },
+      { ...brief, sections: [{ blocks: [{ id: 'panel', kind: 'screen', screen: 2 }] }] },
+      { ...brief, html: '<b>Bold</b>' },
+    ]) {
+      expect(await decline({ screens: [screen], brief: invalid })).toMatchObject({
+        ok: true,
+        result: { accepted: true, briefNotUsed: expect.any(String) },
+      });
+      expect(await decline({ brief: invalid })).toMatchObject({
+        ok: false,
+        error: { code: 'SCHEMA_INVALID' },
+      });
+    }
+    agent.finish('failed');
+    await waitForProjection(transport, runId, settled);
+    expect(JSON.stringify(events)).not.toContain(brief.title);
+    expect(JSON.stringify(events)).not.toContain(screen.reason);
+    expect(JSON.stringify(events)).not.toContain(noVisibleChange);
+    expect(JSON.stringify(events)).not.toContain(launch.command);
+    expect(JSON.stringify(events)).not.toContain('Bearer private');
+  });
+
   it('a blocked tool never starts', async () => {
     const agent = new ManualAgent();
     const transport = setup(agent);
@@ -278,6 +454,135 @@ describe('text stream frames', () => {
 });
 
 describe('model profiles per run mode', () => {
+  it('refuses a project instruction claim from an isolated worker', async () => {
+    const agent = new ManualAgent();
+    const transport = setup(agent, {
+      models: {
+        resolve: (profile) => ({
+          ok: true,
+          snapshot: {
+            profile,
+            provider: 'openai',
+            modelId: 'fixture',
+            auth: 'api_key',
+            workerIsolation: 'linux-bwrap',
+          },
+        }),
+      },
+    });
+    const { runId } = await runOnce(transport, 'live');
+    if (!runId) throw new Error('fixture run was refused');
+    await agent.started.wait();
+    const hash = 'a'.repeat(64);
+    if (!agent.host) throw new Error('fixture agent has no host');
+    const claimed = agent.host.prepareModelRequest({
+      runtime: 'pi-core',
+      purpose: 'turn',
+      directiveIds: [],
+      contextHash: hash,
+      contextBytes: 128,
+      sections: [
+        {
+          name: 'corral_project_instructions',
+          source: 'corral',
+          hash,
+          bytes: 64,
+          projectInstructions: { source: 'AGENTS.md', hash, bytes: 16 },
+        },
+      ],
+    });
+    try {
+      await expect(claimed).rejects.toThrow(/project instructions/i);
+    } finally {
+      agent.finish('failed');
+      await waitForProjection(transport, runId, settled);
+    }
+  });
+
+  it.each(['host', 'isolated', 'isolated inspection'] as const)(
+    'only exposes project instructions to eligible workers (%s)',
+    async (mode) => {
+      const entered = new Gate();
+      const release = new Gate();
+      const instructions = {
+        text: 'Project guidance',
+        ref: { source: 'AGENTS.md' as const, hash: sha256Hex('Project guidance'), bytes: 16 },
+      };
+      const revision = 'b'.repeat(64);
+      const projectInstructions = vi.fn(() => ({ revision, instructions }));
+      const received = new Map<string, string | undefined>();
+      const store = new InMemoryRunStore();
+      const coordinator = new Coordinator({
+        store,
+        clock: new FakeClock(),
+        ids: new SequentialIdFactory(),
+        harnesses: { resolve: () => null, projectInstructions },
+        models: {
+          resolve: (profile) => ({
+            ok: true,
+            snapshot: {
+              profile,
+              provider: 'openai',
+              modelId: 'fixture',
+              auth: 'api_key',
+              ...(mode === 'isolated' || profile === 'isolated'
+                ? { workerIsolation: 'linux-bwrap' as const }
+                : {}),
+            },
+          }),
+        },
+        agents: new ScriptedAgentAdapter({
+          collaborate: true,
+          turns: 1,
+          script: async (input, host) => {
+            received.set(input.purpose, host.projectInstructions?.()?.text);
+            if (input.purpose === 'main') {
+              entered.open();
+              await release.wait();
+            }
+            return null;
+          },
+        }),
+      });
+      const { runId, receipt } = coordinator.startRun(
+        investigationRequest({ mode: 'live', sessionId: 'session_instructions' }),
+      );
+      if (!runId) throw new Error(receipt.error?.message);
+      await entered.wait();
+      if (mode === 'isolated inspection')
+        expect(
+          coordinator.submit({
+            schemaVersion: '0.1',
+            commandId: 'patch_inspection',
+            runId,
+            type: 'patch',
+            expectedControlRevision: coordinator.getSnapshot(runId).projection.controlRevision,
+            payload: { kind: 'execution_future', purpose: 'inspect', modelProfile: 'isolated' },
+          }).status,
+        ).toBe('applied');
+      release.open();
+      await waitForProjection(new InProcessTransport(coordinator), runId, settled);
+      expect(coordinator.getRunSnapshot(runId)?.projectInstructionsRevision).toBe(
+        mode === 'isolated' ? undefined : revision,
+      );
+      expect(received).toEqual(
+        new Map([
+          ['main', mode === 'isolated' ? undefined : instructions.text],
+          ['inspect', mode === 'host' ? instructions.text : undefined],
+        ]),
+      );
+      if (mode === 'isolated') expect(projectInstructions).not.toHaveBeenCalled();
+      if (mode === 'host') {
+        const archive = exportRunArchive(store, runId, { privateTranscript: true });
+        expect(JSON.stringify(archive)).not.toContain(instructions.text);
+        const history = openRunArchive(archive);
+        expect(history.visibility === 'private' && history.projection).toEqual(
+          coordinator.getSnapshot(runId).projection,
+        );
+      }
+    },
+  );
+
   it('later executions use the Run model snapshot, while explicit model patches pin their own resolution', async () => {
     for (const patch of [false, true]) {
       let modelId = 'initial';
@@ -1099,6 +1404,34 @@ describe('external agent driver host', () => {
     s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
     expect((await s.ended()).status).toBe('succeeded');
   });
+
+  it.each([false, true])(
+    'scopes screen proposals to an active ACP offer with the host flag %s',
+    async (enabled) => {
+      const s = await external({ deps: { screenProposals: enabled } });
+      const call = {
+        name: 'show_screens',
+        args: {
+          screens: [{ route: '/', focus: 'Header', reason: 'Shows the new title', files: [] }],
+        },
+      };
+      const denied = { ok: false, error: { code: 'CAPABILITY_DENIED' } };
+      const permit = await s.host.prepareModelRequest(undefined, { screenReportOffered: true });
+      expect(await s.host.invokeTool(call)).toMatchObject(denied);
+      await s.host.modelRequestDispatched?.(permit.modelCallId);
+      expect(Boolean(s.projection().screenReportOffered)).toBe(enabled);
+      expect(await s.host.invokeTool(call)).toMatchObject(enabled ? { ok: true } : denied);
+      await s.host.observe({
+        kind: 'model_completed',
+        modelCallId: permit.modelCallId,
+        text: 'ACP answer',
+        usage: { inputTokens: null, outputTokens: null },
+      });
+      expect(await s.host.invokeTool(call)).toMatchObject(denied);
+      s.settle({ outcome: 'succeeded', finalTextModelCallId: permit.modelCallId });
+      expect((await s.ended()).status).toBe('succeeded');
+    },
+  );
 
   it('does not turn a failed ACP tool into a permission decision', async () => {
     const s = await external();

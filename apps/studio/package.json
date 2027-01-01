@@ -19,7 +19,7 @@
     "@corral/testkit": "workspace:*",
     "@pierre/diffs": "1.7.3",
     "@tanstack/react-router": "1.172.1",
-    "@tanstack/react-virtual": "3.15.4",
+    "@tanstack/react-virtual": "3.15.6",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
     "monaco-editor": "0.58.0",

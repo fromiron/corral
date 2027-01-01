@@ -15,7 +15,9 @@ import type {
   UserInputRequest,
   WorkTool,
 } from '@corral/contracts';
+import { DiagramDiffBlock } from '@corral/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { investigationRequest } from '../../core/test/request-fixtures.ts';
 import {
   type AcpConversation,
   type AcpConversationOptions,
@@ -547,6 +549,41 @@ describe('acpConversation', () => {
         items: [{ title: 'Review', status }],
       })),
     );
+  });
+
+  it('delivers a usable diagram example to an external editor without a Pi skill', async () => {
+    const { conversation, logFile } = open();
+    const brief = 'Change the checkout flow.\n@say Updated checkout.';
+    const { main } = investigationRequest(
+      {
+        mode: 'live',
+        brief,
+        choice: { modelProfile: 'default', externalAgent: { agentId: 'fixture' } },
+      },
+      { workspace: { mode: 'copy' }, advisor: { modelProfile: 'advisor' } },
+    );
+    const handle = await conversation.adapter.start(
+      { ...startInput(brief), agent: main },
+      fakeHost().host,
+    );
+    expect(await handle.waitForSettlement()).toMatchObject({ outcome: 'succeeded' });
+    const prompts = entries(logFile).filter((entry) => entry.event === 'prompt');
+    expect(prompts).toHaveLength(1);
+    const text = String(prompts[0]?.text);
+    expect(text).toContain(brief);
+    expect(text).not.toContain('corral-visual-blocks');
+    for (const change of ['added', 'removed', 'changed', 'unchanged'])
+      expect(text).toContain(change);
+    const example = /^```corral-visual\n([\s\S]+?)\n```$/m.exec(text)?.[1];
+    if (!example) throw new Error('The ACP prompt has no fenced corral-visual example.');
+    const diagram = DiagramDiffBlock.parse(JSON.parse(example));
+    expect(diagram.provenance.kind).toBe('agent_summary');
+    expect(diagram.view).toBeDefined();
+    expect(diagram.fileBindings[0]).toMatchObject({
+      nodeId: diagram.nodes[0]?.nodeId,
+      side: 'head',
+      line: expect.any(Number),
+    });
   });
 
   it('keeps one process and one session for two requests', async () => {

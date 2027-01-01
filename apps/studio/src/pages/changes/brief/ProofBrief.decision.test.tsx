@@ -132,11 +132,19 @@ it('warns of stale evidence beside the decision and drops Approve from primary',
   expect(isPrimary(approve)).toBe(false);
 });
 
-it('is one line, with no decision, while base and head are the same tree', async () => {
+it('keeps check and review status without a decision while base and head are the same tree', async () => {
   const workspaces = services(
     briefView({
       headTree: BASE,
       latestVerdict: null,
+      autoCapture: {
+        revision: 1,
+        state: 'approved',
+        status: 'completed',
+        route: '/checkout',
+        routeSource: 'agent_proposal',
+        unselectedDetails: [{ name: 'checkout.html', reason: 'not_verified', claimed: true }],
+      },
       criteriaMatrix: criteriaBlock({ provenance: unavailable('not_run') }),
       checksCompare: checksBlock({ provenance: unavailable('not_run') }),
       visualCompare: visualBlock({ provenance: unavailable('scenario_not_configured') }),
@@ -145,7 +153,13 @@ it('is one line, with no decision, while base and head are the same tree', async
   const { container } = await render(<ProofBriefPanel session={session} />);
   await settle();
   expect(bar(container)).toBeNull();
-  expect(textOf(container)).toBe('No changes to judge yet.');
+  const summary = container.querySelector('[data-testid="proof-brief"] > header');
+  expect(textOf(container)).not.toContain('/checkout');
+  expect(textOf(container)).not.toContain('checkout.html');
+  expect(textOf(summary?.firstElementChild)).toBe('No differences between these versions.');
+  expect(textOf(summary)).toContain('Checks not configured');
+  expect(textOf(summary)).toContain('No review yet');
+  expect(textOf(container)).toBe(textOf(summary));
   expect(container.querySelectorAll('button')).toHaveLength(0);
   expect(workspaces.decide).not.toHaveBeenCalled();
 });
@@ -157,6 +171,7 @@ it('shows the read-only sentence in place of the decision when the brief is read
   const decision = bar(container);
   expect(textOf(decision)).toBe('Read only on this device. Decide on the computer running Corral.');
   expect(decision?.querySelectorAll('button')).toHaveLength(0);
+  expect(button(container, messages.ProofBrief.visual.capture)).toBeUndefined();
   expect(container.querySelector('[data-testid="review-decision"]')).toBeNull();
   expect(workspaces.decisions).not.toHaveBeenCalled();
 });
@@ -312,7 +327,7 @@ it('leads to project tools from the panel frame only when no scenario is set up'
     [...(scope?.querySelectorAll('a') ?? [])].find(
       (link) => textOf(link) === messages.Checks.openProjectTools,
     );
-  expect(textOf(panel.container)).toContain('Not configured · Visual comparison');
+  expect(tools(panel.container)?.closest('details')?.open).toBe(false);
   expect(tools(panel.container)?.getAttribute('href')?.split('?')[0]).toBe(
     '/projects/project/tools',
   );
@@ -320,7 +335,7 @@ it('leads to project tools from the panel frame only when no scenario is set up'
   services(brief);
   const page = await render(<ProofBriefPanel session={session} frame="page" />);
   await settle();
-  expect(textOf(page.container)).toContain('Not configured · Visual comparison');
+  expect(textOf(page.container)).not.toContain('Not configured · Visual comparison');
   expect(tools(page.container)).toBeUndefined();
 });
 

@@ -24,6 +24,7 @@ export interface SessionSidebarState {
   sessionId: string;
   revision: number;
   readState: SessionReadState;
+  checksFailed?: true;
   collaborationStatus?: CollaborationStatus;
 }
 const ThroughQuestion = z.strictObject({ throughRoundId: Identifier });
@@ -57,6 +58,7 @@ export const RunCompletionFact = z.union([
   z.strictObject({
     sessionId: Identifier,
     runId: Identifier,
+    destination: z.literal('brief').optional(),
     outcome: z.enum(['succeeded', 'failed']),
   }),
   z.strictObject({

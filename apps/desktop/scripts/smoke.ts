@@ -23,6 +23,10 @@ import {
   runGoing,
   slash,
 } from '../../studio/e2e/workbench.ts';
+import type {
+  DesktopDiagnosticEvent,
+  DesktopDiagnosticsBridge,
+} from '../src/diagnostics-bridge.ts';
 
 // An isolated app-data directory: this test never opens a person's Corral workspace.
 const desktop = resolve(import.meta.dirname, '..');
@@ -192,6 +196,17 @@ try {
     )
     .toBe(initialWorkspace);
   await expect(page.getByTestId('app-sidebar')).toBeVisible();
+  const diagnosticPreview = (tab: Page) =>
+    tab.evaluate(() =>
+      (
+        window as unknown as { corralDesktop: { diagnostics: DesktopDiagnosticsBridge } }
+      ).corralDesktop.diagnostics.preview(),
+    );
+  assert.deepEqual(
+    await diagnosticPreview(page),
+    [],
+    'Normal workspace switches are not incidents',
+  );
   console.log('Idle workspace switch confirmation, cancel and reopen passed');
   // Double-clicking the empty top bar maximizes, as a system title bar does.
   await page.getByRole('banner').dispatchEvent('dblclick');
@@ -379,6 +394,11 @@ try {
     .getByText('The local server restarted', { exact: true });
   await expect(ended).toHaveCount(1);
   await expect(ended).toBeVisible();
+  const serverEvents = await diagnosticPreview(restored);
+  assert.deepEqual(
+    serverEvents.map(({ process, reason }) => [process, reason]),
+    [['server', 'killed']],
+  );
   console.log('Interrupted turn notice passed');
   await expect(runGoing(restored)).toHaveCount(0);
   await restored.getByRole('textbox', { name: 'Request', exact: true }).fill('Quit while paused');
@@ -432,14 +452,54 @@ try {
   // Both unfinished turns have a terminal status in their own conversation rows.
   await expect(recovery.locator(stoppedRunSelector)).toHaveCount(2);
   console.log('Checking renderer recovery');
-  const rendererPid = await application.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId(),
-  );
-  assert(rendererPid);
+  const route = recovery.url();
+  await requestBox(recovery).fill('Continue while the renderer recovers');
+  await recovery.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(runGoing(recovery)).toBeAttached();
+  const readRuns = async () => {
+    const { backendSessionId } = await (await fetch('/api/v1/health')).json();
+    const runs: { runId: string; status: string }[] = await (await fetch('/api/v1/runs')).json();
+    return { backendSessionId, runs: runs.map(({ runId, status }) => ({ runId, status })) };
+  };
+  const beforeCrash = await recovery.evaluate(readRuns);
+  assert(beforeCrash.backendSessionId);
+  assert.equal(beforeCrash.runs.filter((run) => run.status === 'running').length, 1);
+  const finished = {
+    ...beforeCrash,
+    runs: beforeCrash.runs.map((run) =>
+      run.status === 'running' ? { ...run, status: 'succeeded' } : run,
+    ),
+  };
+  const killRenderer = async () => {
+    const pid = await application?.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId(),
+    );
+    assert(pid);
+    process.kill(pid, 'SIGKILL');
+  };
+  // Playwright marks a crashed target permanently. Inspect each replacement through Electron.
+  const expectConversation = () =>
+    expect
+      .poll(
+        () =>
+          application?.evaluate(
+            async ({ BrowserWindow }, { route, selector, read }) => {
+              const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+              if (!contents || contents.isLoading() || contents.getURL() !== route) return null;
+              return contents.executeJavaScript(
+                `document.querySelectorAll(${JSON.stringify(selector)}).length === 2 && (${read})()`,
+              );
+            },
+            { route, selector: stoppedRunSelector, read: readRuns.toString() },
+          ),
+        { timeout: 30000 },
+      )
+      .toEqual(finished);
   const crashed = recovery.waitForEvent('crash');
-  process.kill(rendererPid, 'SIGKILL');
+  await killRenderer();
   await crashed;
-  // Playwright marks the crashed target permanently; inspect the recovered renderer through Electron.
+  await expectConversation();
+  await killRenderer();
   await expect
     .poll(
       () =>
@@ -451,30 +511,45 @@ try {
         }),
       { timeout: 15000 },
     )
-    .toBe('Could not open this workspace');
+    .toBe('The screen closed unexpectedly');
   await application.evaluate(async ({ BrowserWindow }) => {
     await BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(
       'document.getElementById("retry").click()',
     );
   });
-  await expect
-    .poll(
-      () =>
-        application?.evaluate(async ({ BrowserWindow }, selector) => {
-          const contents = BrowserWindow.getAllWindows()[0]?.webContents;
-          if (
-            !contents ||
-            contents.isLoading() ||
-            !contents.getURL().includes('/sessions/session_')
-          )
-            return false;
-          return contents.executeJavaScript(
-            `document.querySelectorAll(${JSON.stringify(selector)}).length === 2`,
-          );
-        }, stoppedRunSelector),
-      { timeout: 30000 },
-    )
-    .toBe(true);
+  await expectConversation();
+  const report = join(data, 'diagnostic-export.json');
+  const incidents: DesktopDiagnosticEvent[] = await application.evaluate(
+    async ({ BrowserWindow, dialog }, path) => {
+      const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+      if (!contents) throw new Error('Missing recovered renderer');
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+      return contents.executeJavaScript(`(async () => {
+      const api = window.corralDesktop.diagnostics;
+      const preview = await api.preview();
+      if (await api.export(preview) !== 'saved') throw new Error('Diagnostic export failed');
+      return preview;
+    })()`);
+    },
+    report,
+  );
+  assert.equal(incidents.length, 3);
+  for (const incident of incidents.slice(0, 2)) {
+    assert.equal(incident.process, 'renderer');
+    assert(['killed', 'crashed', 'unexpected-exit'].includes(incident.reason));
+  }
+  assert.deepEqual(incidents.slice(2), serverEvents);
+  assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), incidents);
+  for (const incident of incidents) {
+    assert.deepEqual(Object.keys(incident).sort(), [
+      'lastStep',
+      'process',
+      'reason',
+      'timestamp',
+      'version',
+    ]);
+    assert.equal(incident.lastStep, 'open-conversation');
+  }
   assert.deepEqual(errors, []);
   console.log(
     'Smoke passed: isolated desktop, SQLite history, draft/theme/route, single instance, quit while runs go, renderer/sidecar recovery, startup retry and workspace reopening; no host Node/pnpm.',

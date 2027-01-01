@@ -118,6 +118,25 @@ export async function openAllProjects(page: Page) {
   await expect(page).toHaveURL(/\/projects(?:[?#].*)?$/);
 }
 
+export async function createProjectFromList(page: Page, name: string) {
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  const created = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/api/v1/projects',
+  );
+  await dialog.getByRole('button', { name: 'Create project', exact: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const { project } = await response.json();
+  expect(project).toMatchObject({ name, projectId: expect.stringMatching(/^project_[a-z0-9-]+$/) });
+  const path = '/projects/' + project.projectId;
+  await expect(page).toHaveURL(new URL(path, response.url()).href);
+  return path;
+}
+
 /** Opens a project tab (Sessions, Runs, Environment, Instructions & memory) on a project page. */
 export async function projectTab(page: Page, name: string) {
   const tab = page
@@ -581,6 +600,23 @@ export async function expectWorktreeHint(page: Page, title: Locator) {
   await page.keyboard.press('Escape');
   await expect(popup(page)).toHaveCount(0);
   expect(await icons(page)).toEqual({ paddock: 1 });
+}
+
+/** After creation the Worktree offer is replaced by the conversation's review. */
+export async function makeSessionWorktree(page: Page) {
+  await expect(page).toHaveURL(/\/sessions\/session_/);
+  const sessionId = new URL(page.url()).pathname.split('/')[2];
+  if (!sessionId) throw new Error('The UI did not create a session');
+  await openPanelTab(page, 'Changes');
+  const panel = panelContent(page, 'Changes');
+  await panel
+    .getByRole('region', { name: 'Worktree' })
+    .getByRole('button', { name: /Make a worktree from/ })
+    .click();
+  const reader = panel.getByRole('link', { name: en.ProofBrief.readingView, exact: true });
+  await expect(reader).toBeVisible();
+  await expect(reader).toHaveAttribute('href', `/review/${sessionId}`);
+  return sessionId;
 }
 
 /** Opens the Changes tab from "+" and, from its menu, another view of the same changes. */

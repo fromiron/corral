@@ -1506,7 +1506,7 @@ test('a meeting deleted after a rename conflict no longer offers to overwrite it
       async ({ method, id }) => {
         const { csrfToken } = await (await fetch('/api/v1/session')).json();
         const path = '/api/v1/sessions/' + id;
-        const current = await (await fetch(path)).json();
+        const current = await (await fetch(method === 'DELETE' ? path + '/deletion' : path)).json();
         const response = await fetch(path, {
           method,
           headers: { 'content-type': 'application/json', 'x-corral-csrf': csrfToken },

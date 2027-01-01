@@ -13,7 +13,7 @@ export function PathCrumb({ children }: { children: ReactNode }) {
       aria-current="page"
       data-crumb="current"
       data-crumb-label=""
-      className={cn(size.type.body, 'min-w-0 truncate px-2 text-foreground')}
+      className={cn(size.type.body, 'shrink-0 whitespace-nowrap px-2 text-foreground')}
       style={{ fontVariationSettings: fontWeights.semibold }}
     >
       {children}

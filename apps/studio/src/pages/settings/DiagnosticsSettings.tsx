@@ -4,6 +4,7 @@ import { Badge, Button } from '@corral/react/components';
 import { Link, useRouter } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
+import { desktop } from '../../desktop.tsx';
 import { projectsChanged } from '../../projects.ts';
 import { useServices } from '../../services.tsx';
 import {
@@ -22,6 +23,7 @@ import { writeDraft } from '../../workbench/sessionDraft.ts';
 import { useSettingsRowTarget } from '../../workbench/settingsRowTarget.ts';
 import { readWorkspaceAgain } from '../../workbench/workspaceEvents.ts';
 import { useBinding } from '../FilesViews.tsx';
+import { CrashRecords } from './CrashRecords.tsx';
 
 const TONE_COLOR = {
   ok: 'green',
@@ -294,6 +296,7 @@ export function DiagnosticsSettings() {
             </div>
           </section>
         ))}
+        {desktop?.diagnostics ? <CrashRecords bridge={desktop.diagnostics} /> : null}
       </div>
     </SettingsGroup>
   );

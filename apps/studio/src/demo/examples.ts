@@ -1,6 +1,15 @@
 import type { CorralRepository } from '@corral/core';
 import type { WorkspacesClient } from './workspaces-client.ts';
 
+export const EXAMPLE_FOLDER_PATH = 'demo://example-repo';
+
+export const loginBug = 'export const logout = (session: string) => ({ session });\n';
+
+export const loginFix = {
+  path: 'src/logout.ts',
+  text: 'export const logout = () => ({ session: null });\n',
+};
+
 export async function createDemoExamples(
   repository: CorralRepository,
   workspaces: WorkspacesClient | null,
@@ -21,7 +30,7 @@ export async function createDemoExamples(
       if (result.ok) sessions.push(result.session.sessionId);
     }
     if (index === 1 && workspaces) {
-      await workspaces.bind(projectId, 'demo://example-repo').catch(() => null);
+      await workspaces.bind(projectId, EXAMPLE_FOLDER_PATH).catch(() => null);
       if (sessions[0]) await workspaces.createWorktree(sessions[0]).catch(() => null);
     }
   }

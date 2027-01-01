@@ -74,8 +74,12 @@
     border-bottom: 1px solid var(--border);
     padding-block: 16px;
   }
-  [data-settings-match] {
+  [data-settings-match]:not(:has(:focus)) {
+    scroll-margin-block: min(20dvh, 10rem);
     @apply focus-ring;
+  }
+  section[data-settings-match]:not(:has(:focus)) {
+    @apply focus-ring-outside;
   }
   .settings-row:last-child {
     border-bottom: 0;
@@ -200,6 +204,12 @@
   --composer-h: 0px;
   --timeline-gutter: 0px;
 }
+.chat-timeline > div > *,
+.chat-composer > * {
+  --composer-h: initial;
+  --timeline-gutter: initial;
+  --inline-composer-h: initial;
+}
 /* The floor the work sits on (RootLayout's .app-main): the page background, one surface up
    beside the inset sidebar. The composer zone is painted with it, so the conversation passes
    under the composer without a second surface. */
@@ -208,6 +218,10 @@
 }
 :where(.peer)[data-variant="inset"] ~ .app-main {
   --chat-floor: var(--surface-2);
+}
+:where(.peer)[data-variant="inset"] ~ .app-main .brief-reader .fill-group {
+  background: var(--surface-3);
+  box-shadow: var(--shadow-surface-3);
 }
 [data-chat-view][data-empty-centered] {
   --chat-composer-width: 672px;

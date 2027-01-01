@@ -167,7 +167,7 @@ export interface ComparedFile {
 }
 
 const noComments: ReviewCommentView[] = [];
-const coarseIcon = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
+const coarseIcon = 'pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]';
 
 export function FileDiff({
   path,

@@ -168,6 +168,26 @@ type Departure = 'end' | { id: string; offset: number };
 /** A row's height until it is measured. */
 const ESTIMATED_ROW = 260;
 
+function savedPosition(sessionId: string) {
+  try {
+    const raw = sessionStorage.getItem(`corral:chat-scroll:${sessionId}`);
+    const stored = raw === null ? null : JSON.parse(raw);
+    const top = typeof stored === 'number' ? stored : stored?.top;
+    if (typeof top !== 'number' || !Number.isFinite(top) || top < 0 || stored?.follow === true)
+      return null;
+    const anchor = stored?.anchor;
+    return {
+      top,
+      anchor:
+        typeof anchor?.id === 'string' && Number.isFinite(anchor.offset)
+          ? { id: String(anchor.id), offset: Number(anchor.offset) }
+          : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function chatPart(row: HTMLElement | undefined, part: string) {
   return [...(row?.querySelectorAll<HTMLElement>('[data-chat-part]') ?? [])].find(
     (element) => element.dataset.chatPart === part,
@@ -335,18 +355,25 @@ export function ChatView({
   }, [selfFocused]);
   // Rows' last real heights; a hidden or not yet laid out row reads 0 and keeps its last size.
   const sizes = useRef(new Map<string, number>());
-  // The timeline is always virtualized, whatever its length: one layout for one row or a
-  // thousand, and only the rows in and near the view are mounted.
+  // Seed the intended window before mounting its rows. Layout then corrects their actual heights.
+  const initialHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
   const rows = useVirtualizer({
     count: items.length,
     getScrollElement: () => timeline.current,
     estimateSize: () => ESTIMATED_ROW,
     getItemKey: (index) => items[index]?.id ?? index,
-    overscan: 4,
+    overscan: atEnd && !messageId ? 1 : 4,
     // Following the end is this view's own (position below); the list only places rows.
     // A hidden timeline (another view in front, the expanded records) measures 0. It keeps
     // its rows mounted at their last size instead of unmounting the conversation.
-    initialRect: { width: 0, height: typeof window === 'undefined' ? 800 : window.innerHeight },
+    initialRect: { width: 0, height: initialHeight },
+    initialOffset: () => {
+      const saved = savedPosition(sessionId);
+      const id = messageId ?? saved?.anchor?.id;
+      const index = id ? items.findIndex((item) => item.id === id) : -1;
+      const end = Math.max(0, items.length * ESTIMATED_ROW - initialHeight);
+      return Math.min(end, index >= 0 ? index * ESTIMATED_ROW : (saved?.top ?? end));
+    },
     observeElementRect: (instance, notify) =>
       observeElementRect(instance, (rect) => {
         if (rect.width > 0 && rect.height > 0) notify(rect);
@@ -396,26 +423,12 @@ export function ChatView({
     const body = content.current;
     if (!box || !body) return;
     const key = `corral:chat-scroll:${sessionId}`;
-    follow.current = true;
+    const saved = savedPosition(sessionId);
+    follow.current = saved === null;
     followedTop.current = Number.POSITIVE_INFINITY;
-    restoreTop.current = null;
-    restoreAnchor.current = null;
+    restoreTop.current = saved?.top ?? null;
+    restoreAnchor.current = saved?.anchor ?? null;
     readingAnchor.current = null;
-    try {
-      const raw = sessionStorage.getItem(key);
-      const stored = raw === null ? null : JSON.parse(raw);
-      const top = typeof stored === 'number' ? stored : stored?.top;
-      if (typeof top === 'number' && Number.isFinite(top) && top >= 0) {
-        follow.current = stored?.follow === true;
-        if (!follow.current) {
-          restoreTop.current = top;
-          if (typeof stored?.anchor?.id === 'string' && Number.isFinite(stored?.anchor?.offset))
-            restoreAnchor.current = stored.anchor;
-        }
-      }
-    } catch {
-      /* A missing preference does not block the conversation. */
-    }
     landPending.current = follow.current;
     position.current = () => {
       if (box.hidden) return;

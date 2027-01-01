@@ -10,9 +10,11 @@ import { createTextAttachment } from '@corral/core';
 import { Button, Kbd, Popover, PopoverPopup, PopoverTrigger } from '@corral/react/components';
 import { CircleAlert, Quote, Users } from '@corral/react/icons';
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { useTranslations } from 'use-intl';
 import { useRegisterCommands } from '../commandRegistry.ts';
 import { shortcutLabel } from '../shortcuts.ts';
+import { foldedAnswer } from './briefChat.ts';
 import { followChatEnd, holdPointer, type PlacedRow, placeChatRow } from './ChatView.tsx';
 import {
   type AttachmentResult,
@@ -57,10 +59,14 @@ const bodyOf = (node: Node | null) =>
     '[data-reply-body]',
   ) ?? null;
 
-const replyBodyOf = ({ runId, modelCallId }: ReplySource) =>
-  [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
+function replyBodyOf({ runId, modelCallId }: ReplySource) {
+  const body = [...document.querySelectorAll<HTMLElement>('[data-reply-body]')].find(
     (node) => node.dataset.runId === runId && node.dataset.modelCallId === modelCallId,
   );
+  const fold = body && foldedAnswer(body);
+  if (fold) flushSync(() => fold.click());
+  return body;
+}
 
 const staticRange = ({ startContainer, startOffset, endContainer, endOffset }: Range) =>
   new StaticRange({ startContainer, startOffset, endContainer, endOffset });

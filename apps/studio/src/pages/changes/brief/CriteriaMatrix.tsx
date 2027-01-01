@@ -41,13 +41,14 @@ export function CriteriaMatrix({
   source?: MeetingCriteriaSource | undefined;
   renderCriterionEnd?: (row: CriterionRow) => ReactNode;
   criterionActions?: ((row: CriterionRow) => ReactNode) | undefined;
-  anchor?: { at: number; criterion?: number } | null;
+  anchor?: { at: number; criterion?: number; reveal?: (node: HTMLElement | null) => void } | null;
 }) {
   const t = useTranslations('ProofBrief.criteria');
   const tp = useTranslations('Projects.column');
   const brought = useRef<{ at: number; rows: WeakSet<HTMLElement> } | null>(null);
   const bring = (node: HTMLElement | null) => {
     if (!node || !anchor) return;
+    if (anchor.reveal) return anchor.reveal(node);
     if (brought.current?.at !== anchor.at) brought.current = { at: anchor.at, rows: new WeakSet() };
     if (brought.current.rows.has(node)) return;
     brought.current.rows.add(node);
@@ -55,7 +56,7 @@ export function CriteriaMatrix({
   };
   const anchored = (row: CriterionRow) =>
     anchor?.criterion === row.index
-      ? { ref: bring, 'aria-current': 'true' as const }
+      ? { ref: bring, tabIndex: -1, 'aria-current': 'true' as const }
       : { ref: undefined };
   const end = (row: CriterionRow) =>
     renderCriterionEnd ? (
@@ -97,7 +98,7 @@ export function CriteriaMatrix({
         ),
     }));
   return (
-    <BriefBlock title={title ?? t('title')} provenance={block.provenance} testId="brief-criteria">
+    <BriefBlock title={title ?? t('title')} provenance={block.provenance} kind="criteria">
       {block.provenance.kind === 'unavailable' &&
       (!block.rows.length || block.provenance.reason !== 'not_run') ? (
         <UnavailableNotice provenance={block.provenance} block="criteria" />

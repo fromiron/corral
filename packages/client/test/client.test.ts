@@ -713,6 +713,42 @@ it('parses explicit new goal text into the same read, clear and typed set intent
   expect(parseGoalCommand('> /goal quoted')).toBeNull();
 });
 
+it('keeps automatic visual capture decisions project-scoped and retries session-scoped', async () => {
+  const { WorkspacesApi } = await import('../src/index.ts');
+  const project = { projectId: 'p:id', state: 'ask', revision: 0 };
+  const approved = { ...project, state: 'approved', revision: 1 };
+  const queued = { state: 'approved', revision: 1, status: 'queued', runId: 'run_1' };
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(project))
+    .mockResolvedValueOnce(Response.json({ csrfToken: 'csrf' }))
+    .mockResolvedValueOnce(Response.json(approved))
+    .mockResolvedValueOnce(Response.json(queued, { status: 202 }));
+  const client = new WorkspacesApi({ baseUrl: '', fetch: fetcher });
+  const decision = {
+    operationId: 'approve_1',
+    action: 'approve' as const,
+    expectedRevision: 0,
+    expectedHash: 'a'.repeat(64),
+    sessionId: 's:id',
+    candidateId: 'option_1',
+  };
+  const retry = { operationId: 'retry_1', runId: 'run_1', route: '/account?tab=profile' };
+  expect(await client.projectAutoCapture?.(project.projectId)).toEqual(project);
+  expect(await client.decideProjectAutoCapture?.(project.projectId, decision)).toEqual(approved);
+  expect(await client.retryProofAutoCapture?.(decision.sessionId, retry)).toEqual(queued);
+  const url = '/api/v1/projects/p%3Aid/auto-capture';
+  expect(fetcher.mock.calls[0]).toMatchObject([url, { method: 'GET' }]);
+  expect(fetcher.mock.calls[2]).toMatchObject([
+    url,
+    { method: 'POST', body: JSON.stringify(decision) },
+  ]);
+  expect(fetcher.mock.calls[3]).toMatchObject([
+    '/api/v1/sessions/s%3Aid/proof/auto-capture/retry',
+    { method: 'POST', body: JSON.stringify(retry) },
+  ]);
+});
+
 it('keeps direct snapshot listing and the exact launch intent on the session route', async () => {
   const { WorkspacesApi } = await import('../src/index.ts');
   const target = { bindingId: 'binding_a', identity: 'a'.repeat(64), checksRevision: 3 };

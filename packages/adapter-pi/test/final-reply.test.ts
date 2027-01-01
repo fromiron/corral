@@ -1,4 +1,4 @@
-import type { PermissionMode, RunEvent } from '@corral/contracts';
+import type { PermissionMode, RunEvent, ScreenProposal } from '@corral/contracts';
 import { type RunProjection, waitForProjection } from '@corral/core';
 import { agentConfig, runRequest } from '@corral/testkit';
 import {
@@ -229,4 +229,104 @@ it('does not publish interim text after a refused claim report', async () => {
   const final = await waitForProjection(transport, await start(transport), terminal);
   expect(final.status).toBe('failed');
   expect(final.output).toBeNull();
+});
+
+it('records an offered screen proposal privately without accepting its accompanying text as a final answer', async () => {
+  const screen: ScreenProposal = {
+    route: '/search',
+    focus: 'Matching results',
+    reason: 'Highlights now mark matches',
+    files: ['src/search.tsx'],
+    actions: [
+      { kind: 'fill', role: 'searchbox', name: 'Search', value: 'pear' },
+      { kind: 'press', role: 'searchbox', name: 'Search', key: 'Enter' },
+    ],
+  };
+  const { transport } = liveRuntime(
+    [
+      fauxAssistantMessage(
+        [
+          { type: 'text', text: 'Interim answer' },
+          fauxToolCall('show_screens', { screens: [screen] }),
+        ],
+        { stopReason: 'toolUse' },
+      ),
+      fauxAssistantMessage(''),
+    ],
+    { screenProposals: true },
+  );
+  const runId = await start(transport);
+  const events: RunEvent[] = [];
+  const unsubscribe = transport.subscribe(runId, 0, { onEvent: (event) => events.push(event) });
+  try {
+    const final = await waitForProjection(transport, runId, terminal);
+    expect(
+      events
+        .filter((e) => e.type === 'model.request_prepared')
+        .map((e) => !!e.payload.screenReportOffered),
+    ).toEqual([true, true]);
+    expect(final.screenReportOffered).toBe(true);
+    expect(Object.values(final.toolCalls)).toContainEqual(
+      expect.objectContaining({
+        name: 'show_screens',
+        phase: 'finished',
+        completedSeq: expect.any(Number),
+      }),
+    );
+    expect(JSON.stringify(events)).not.toContain(screen.reason);
+    expect(final.status).toBe('failed');
+    expect(final.output).toBeNull();
+  } finally {
+    unsubscribe();
+  }
+});
+
+it('shows the reminder in the edit result the model reads, then accepts its report and plain answer', async () => {
+  const seen: Context[] = [];
+  const step = (name: string, args: Parameters<typeof fauxToolCall>[1]) => (context: Context) => {
+    seen.push(structuredClone(context));
+    return fauxAssistantMessage([fauxToolCall(name, args)], { stopReason: 'toolUse' });
+  };
+  const { transport, credentialCalls } = liveRuntime(
+    [
+      step('load_tools', { names: ['write_file'] }),
+      step('write_file', { path: 'app.py', text: 'page = "new"' }),
+      step('show_screens', { noVisibleChange: 'Only an unused value changed.' }),
+      step('write_file', { path: 'app.py', text: 'page = "newer"' }),
+      (context) => {
+        seen.push(structuredClone(context));
+        return fauxAssistantMessage('Done.');
+      },
+    ],
+    {
+      screenProposals: true,
+      files: {
+        available: () => true,
+        ownedWorktree: () => 'copy_one',
+        execute: async (_input, _cancellation, dispatch) => {
+          dispatch?.();
+          return { path: 'app.py', created: false };
+        },
+      },
+    },
+  );
+  const main = agentConfig({
+    allowedWorkTools: ['read_file', 'write_file'],
+    allowedCollaborationTools: ['update_plan'],
+  });
+  const final = await waitForProjection(transport, await start(transport, 'auto', main), terminal);
+  expect(final.status, final.statusReason ?? undefined).toBe('succeeded');
+  const result = (index: number) => {
+    const message = seen[index]?.messages.findLast((m) => m.role === 'toolResult');
+    const [part] = message?.role === 'toolResult' ? message.content : [];
+    return JSON.parse(part?.type === 'text' ? part.text : 'null');
+  };
+  expect(result(2)).toEqual({
+    path: 'app.py',
+    created: false,
+    screenReminder: expect.stringMatching(/show_screens.*noVisibleChange/s),
+  });
+  expect(result(4)).toEqual({ path: 'app.py', created: false });
+  // Five scripted replies and no request added by the reminder.
+  expect(credentialCalls).toHaveLength(5);
 });

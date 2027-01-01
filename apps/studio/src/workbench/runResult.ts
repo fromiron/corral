@@ -11,6 +11,7 @@ import type {
 } from '@corral/contracts';
 import { shownCriteria } from '@corral/contracts';
 import { summarizeChecks } from '@corral/core';
+import { runCaptures } from './visualPairs.ts';
 
 export type BundleCheck = RunResultBundle['checks'][number];
 export type CheckTone = 'pass' | 'fail' | 'open' | 'running' | 'waiting';
@@ -171,7 +172,7 @@ export function resultSummary(bundle: RunResultBundle): ResultSummary {
     checks: checkSummary(bundle),
     verdict: bundle.criteria.latestVerdict,
     criteria: shownCriteria(bundle.criteria.rows).length,
-    captures: bundle.captures.length,
+    captures: runCaptures(bundle).length,
     integration: bundle.integrations.at(-1)?.state ?? null,
     proposals: bundle.proposals.filter((proposal) => proposal.state === 'pending').length,
     review: reviewNeeds(bundle.sessionReview),
@@ -206,7 +207,7 @@ export function hasResult(bundle: RunResultBundle): boolean {
     bundle.criteria.rows.some(
       (row) => row.reviewFindings.length || row.counterFindings.length || row.linkedChecks.length,
     ) ||
-    bundle.captures.length > 0 ||
+    runCaptures(bundle).length > 0 ||
     bundle.integrations.length > 0 ||
     bundle.proposals.length > 0 ||
     Object.values(reviewNeeds(bundle.sessionReview)).some(Boolean)

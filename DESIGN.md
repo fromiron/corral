@@ -96,6 +96,8 @@ Keep ligatures off where exact code characters matter.
 | A key | [Kbd](packages/react/src/components/ui/kbd.tsx): `plain` beside an action, `cap` in a hint line, `tone="inverse"` on a tooltip |
 | Waiting | [Spinner](packages/react/src/components/ui/spinner.tsx) for a short wait beside text, [Skeleton](packages/react/src/components/ui/skeleton.tsx) for content whose shape is known |
 | An empty list or view | [EmptyView](packages/react/src/components/EmptyView.tsx) with at most one next step |
+| Items placed by content | [CompositionGrid](packages/react/src/components/CompositionGrid.tsx) takes columns, cells and how much width each item needs. It shows the full grid only where every item stays readable, pairs small neighbors below that and stacks them in reading order in a narrow column. |
+| A value before and after | [ValueChange](packages/react/src/components/ValueChange.tsx), with `claimed` when nothing recorded backs the values |
 | A row that is one button or link | [`rowClass`](packages/react/src/components/interactive.ts) for pointer, press and focus; the caller adds layout and radius |
 | A link in text or beside a value | [`linkClass`](packages/react/src/components/interactive.ts): underlined, in the color of its text. A record's own title underlines on hover instead. |
 | Keyboard focus | The base rule draws one 2px ring just inside the control's edge, so no scroller or clipped container can cut it. Use [`focusRing`](packages/react/src/lib/focus.ts) to beat an outline utility, `has-focus-visible:focus-ring` on a box around its field and [`FluidFocusRing`](packages/react/src/components/ui/fluid-focus-ring.tsx) for a list that shares one ring. Use `focusRingOutside` only where nothing inside has room, such as bare text, a switch or a color swatch, and keep 4px clear around it. A filled surface leaves a gap to the ring. Never draw a ring by hand. |
@@ -117,7 +119,10 @@ Keep the description available to screen readers even while closed. Escape dismi
 
 Keep the kit's motion tiers: `duration-(--duration-fast)`, `-moderate` and `-slow` with `ease-(--ease-out-soft)`,
 and the matching [springs](packages/react/src/lib/springs.ts). Loops use the classes in
-[effects.css](packages/react/src/effects.css), such as `pulse-soft`. The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
+[effects.css](packages/react/src/effects.css), such as `pulse-soft`. Prefer transform or opacity for loops.
+A dashed curve needs to follow its path, so `flow-dash` advances 20 steps per second.
+Reduced motion leaves each loop in a complete, readable resting state.
+The [provider](packages/react/src/lib/ui-provider.tsx) follows system reduced motion.
 Read the setting with the kit's [hook](packages/react/src/hooks/use-reduced-motion.ts), which also follows a change on an open screen.
 Switches and sliders track the pointer during drag and settle immediately with reduced motion.
 Preserve keyboard alternatives, IME composition and recovery paths. Recheck focus, contrast and reflow in the actual UI,

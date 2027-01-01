@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import type { ProjectAutomationClient } from '../../workbench/automation.ts';
 import { readSharedConfigAgain } from '../../workbench/workspaceEvents.ts';
+import { ProjectInstructions } from './ProjectInstructions.tsx';
 import { SharedConfigSettings } from './SharedConfigSettings.tsx';
 
 const services = vi.hoisted(() => ({ automation: undefined as unknown }));
@@ -74,7 +75,11 @@ async function mount(projectId: string, automation: Partial<ProjectAutomationCli
   await act(async () => {
     root.render(
       <IntlProvider locale="en" messages={messages} timeZone="UTC">
-        <SharedConfigSettings projectId={projectId} />
+        {automation.projectInstructions ? (
+          <ProjectInstructions key={projectId} projectId={projectId} />
+        ) : (
+          <SharedConfigSettings projectId={projectId} />
+        )}
       </IntlProvider>,
     );
   });
@@ -163,4 +168,161 @@ it('revokes trust from the trusted list', async () => {
   await act(async () => button(messages.Harness.revoke)?.click());
   expect(revokeSharedConfig).toHaveBeenCalledWith('trusted');
   expect(document.body.textContent).toContain(messages.SharedConfig.revoked);
+});
+
+const off = { state: 'off' as const, approved: null, revision: '1'.repeat(64) };
+const approved = {
+  source: 'CLAUDE.md' as const,
+  imported: 'AGENTS.md' as const,
+  hash: HASH,
+  bytes: 42,
+};
+const trusted = { state: 'trusted' as const, approved, revision: NEXT };
+const sample = {
+  ...approved,
+  trusted: false,
+  text: '<b>Review this text</b>\nNo file changes.',
+  expectedHash: 'c'.repeat(64),
+};
+const radio = (name: string) =>
+  document.querySelector<HTMLElement>(`[role="radio"][aria-label="${name}"]`);
+async function choose(item: HTMLElement | null | undefined) {
+  if (!item) throw new Error('Missing control');
+  await act(async () => {
+    item.focus();
+    item.click();
+  });
+}
+
+it('keeps project instructions off until the exact reviewed preview is trusted, and revokes against the shown revision', async () => {
+  const projectInstructions = vi.fn().mockResolvedValueOnce(off).mockResolvedValue(trusted);
+  const previewProjectInstructions = vi.fn(async () => sample);
+  const trustProjectInstructions = vi.fn(async () => trusted);
+  const revokeProjectInstructions = vi.fn(async () => off);
+  await mount('project', {
+    projectInstructions,
+    previewProjectInstructions,
+    trustProjectInstructions,
+    revokeProjectInstructions,
+  });
+  expect(radio('Off')?.getAttribute('aria-checked')).toBe('true');
+  expect(previewProjectInstructions).not.toHaveBeenCalled();
+  await choose(radio('CLAUDE.md'));
+  const dialog = () => document.querySelector('[role=dialog]');
+  expect(dialog()?.textContent).toContain('CLAUDE.md → AGENTS.md');
+  expect(dialog()?.querySelector('pre')?.textContent).toBe(sample.text);
+  expect(dialog()?.querySelector('pre b')).toBeNull();
+  expect(
+    dialog()
+      ?.querySelector('[role="region"][aria-label="AGENTS.md"] [data-slot="scroll-area-viewport"]')
+      ?.getAttribute('tabindex'),
+  ).toBe('0');
+  expect(dialog()?.textContent).toContain(HASH.slice(0, 7));
+  expect(
+    button('Copy SHA-256 ' + HASH) ??
+      dialog()?.querySelector('[aria-label="Copy SHA-256 ' + HASH + '"]'),
+  ).toBeTruthy();
+  await choose(button('Not now'));
+  expect(trustProjectInstructions).not.toHaveBeenCalled();
+  expect(radio('Off')?.getAttribute('aria-checked')).toBe('true');
+  await choose(radio('CLAUDE.md'));
+  await choose(button('Trust and use this version'));
+  expect(trustProjectInstructions).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    'CLAUDE.md',
+    sample.expectedHash,
+  );
+  expect(dialog()).toBeNull();
+  expect(radio('CLAUDE.md')?.getAttribute('aria-checked')).toBe('true');
+  previewProjectInstructions.mockResolvedValueOnce({ ...sample, trusted: true });
+  await choose(button('View'));
+  expect(dialog()?.querySelector('pre')?.textContent).toBe(sample.text);
+  expect(dialog()?.querySelector('button[type="submit"]')).toBeNull();
+  await choose(button('Close'));
+  projectInstructions.mockResolvedValue(off);
+  await choose(radio('Off'));
+  expect(revokeProjectInstructions).toHaveBeenCalledExactlyOnceWith('project', trusted.revision);
+  expect(radio('Off')?.getAttribute('aria-checked')).toBe('true');
+});
+
+it('offers reapproval for a replaced file with the same body while settings are open', async () => {
+  const trustProjectInstructions = vi.fn(async () => trusted);
+  const projectInstructions = vi
+    .fn()
+    .mockResolvedValueOnce(trusted)
+    .mockResolvedValue({ ...trusted, state: 'changed' });
+  await mount('project', {
+    projectInstructions,
+    previewProjectInstructions: async () => sample,
+    trustProjectInstructions,
+  });
+  await choose(button('View'));
+  expect(document.querySelector('[role=dialog] pre')?.textContent).toBe(sample.text);
+  expect(button('Trust and use this version')?.disabled).toBe(false);
+  await choose(button('Not now'));
+  expect(trustProjectInstructions).not.toHaveBeenCalled();
+  expect(button('Review changes')).toBeDefined();
+  await choose(button('Review changes'));
+  await choose(button('Trust and use this version'));
+  expect(trustProjectInstructions).toHaveBeenCalledExactlyOnceWith(
+    'project',
+    'CLAUDE.md',
+    sample.expectedHash,
+  );
+});
+
+it('explains the rejected instruction preview without exposing raw details or changing trust', async () => {
+  const trustProjectInstructions = vi.fn();
+  await mount('project', {
+    projectInstructions: async () => off,
+    previewProjectInstructions: async () => {
+      throw new ApiError(400, 'SCHEMA_INVALID', 'private file', { reason: 'unsupported_import' });
+    },
+    trustProjectInstructions,
+  });
+  await choose(radio('CLAUDE.md'));
+  const alert = document.querySelector('[role=dialog] [role=alert]');
+  expect(alert?.textContent).toBe(messages.ProjectInstructions.unsupported_import);
+  expect(document.querySelector('[role=dialog]')?.textContent).not.toContain('private file');
+  expect(radio('Off')?.getAttribute('aria-checked')).toBe('true');
+  expect(trustProjectInstructions).not.toHaveBeenCalled();
+});
+
+it('never retries trust with changed project instructions without re-reading and a new explicit decision', async () => {
+  const latest = { ...sample, hash: NEXT, expectedHash: 'd'.repeat(64), text: 'New rules' };
+  const previewProjectInstructions = vi
+    .fn()
+    .mockResolvedValueOnce(sample)
+    .mockResolvedValue(latest);
+  const trustProjectInstructions = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(409, 'REVISION_CONFLICT', 'private/message'))
+    .mockResolvedValue(trusted);
+  await mount('project', {
+    projectInstructions: async () => ({ ...trusted, state: 'changed' }),
+    previewProjectInstructions,
+    trustProjectInstructions,
+    revokeProjectInstructions: async () => off,
+  });
+  await choose(button('Review changes'));
+  await choose(button('Trust and use this version'));
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    messages.SharedConfig.dialog.moved,
+  );
+  expect(button('Trust and use this version')?.disabled).toBe(true);
+  expect(previewProjectInstructions).toHaveBeenCalledTimes(1);
+  expect(document.body.textContent).not.toContain('private/message');
+  await choose(
+    [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(
+      (b) => b.textContent === 'Check again',
+    ),
+  );
+  expect(document.querySelector('[role=dialog] pre')?.textContent).toBe(latest.text);
+  expect(trustProjectInstructions).toHaveBeenCalledTimes(1);
+  await choose(button('Trust and use this version'));
+  expect(trustProjectInstructions).toHaveBeenLastCalledWith(
+    'project',
+    'CLAUDE.md',
+    latest.expectedHash,
+  );
 });

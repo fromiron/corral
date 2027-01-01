@@ -23,6 +23,7 @@ import type { SessionPanel } from '../panels/registry.ts';
 import type { SessionSearch } from '../panels/routes.ts';
 import { READING_TOP_PAD } from '../ported/readingLanding.ts';
 import { ReplySelection, runRow } from '../ReplySelection.tsx';
+import { runStates } from '../runList.ts';
 import { useFolderAccess } from '../WorkFolderNotice.tsx';
 import { AttemptGroupRow, sentFrom, useAttemptGroups } from './AttemptGroups.tsx';
 import { Composer } from './Composer.tsx';
@@ -75,6 +76,7 @@ export function WorkTab({
   branch,
   session,
   runs,
+  runVersion = runStates(runs),
   active,
   liveRunId,
   canOpenDelegation = false,
@@ -94,6 +96,7 @@ export function WorkTab({
   session: WorkSession;
   seenAtEntry?: SeenMemory | null;
   runs: RunSummary[];
+  runVersion?: string;
   active: RunSummary | null;
   /** The run the conversation presents while it goes: the conversation follows it. */
   liveRunId: string | null;
@@ -120,7 +123,6 @@ export function WorkTab({
   const answers = useRef<AnswerAsRequest>(null);
   const resultRef = useRef<ResultActions>(null);
   const { runFor, sessionFor, retainRun, workspaces, workspaceId } = useServices();
-  const { binding } = useBinding(session.projectId);
   const liveSession = liveRunId ? runFor(liveRunId) : sessionFor(session.sessionId);
   const currentSearch = sessionRoute.useSearch();
   const [departure, setDeparture] = useState(() => readDelegationReturn(session.sessionId));
@@ -184,10 +186,9 @@ export function WorkTab({
   const artifactMetadataVersion = runs.findLast((run) => run.status === 'succeeded')?.runId ?? '';
   const td = useTranslations('Desktop');
   const size = useSize();
-  const groups = useAttemptGroups(
-    session.sessionId,
-    `${session.revision}:${runs.map((run) => `${run.runId}:${run.status}`).join(',')}`,
-  ).filter((reading) => sentFrom(session.sessionId, reading));
+  const groups = useAttemptGroups(session.sessionId, `${session.revision}:${runVersion}`).filter(
+    (reading) => sentFrom(session.sessionId, reading),
+  );
   // Nothing asked and nothing run: the conversation is the kit home composition.
   const { sent, onSent, outgoing, commandId } = useOutgoingMessage(session.sessionId, (id) =>
     session.entries.some((entry) => entry.commandId === id),
@@ -200,11 +201,8 @@ export function WorkTab({
     loose.length === 0 &&
     groups.length === 0;
   const [goalOpen, setGoalOpen] = useState(false);
-  const folder = useFolderAccess(
-    session.sessionId,
-    session.projectId,
-    runs.map((run) => `${run.runId}:${run.status}`).join(','),
-  );
+  const { binding } = useBinding(home ? session.projectId : null);
+  const folder = useFolderAccess(session.sessionId, session.projectId, runVersion);
   const folderAccess = folder.access;
   const folderAction = folderAccess === 'unlinked' || folderAccess === 'missing';
   const rowOf = (runId: string) => runRow(anchors, loose, runId);

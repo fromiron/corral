@@ -107,7 +107,7 @@ test.describe('visual review guide', () => {
           title: 'Layout changes',
           nodes: [{ nodeId: 'readme', label: 'Layout "A" < B', change: 'changed' }],
           edges: [],
-          fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 35 }],
+          fileBindings: [{ nodeId: 'readme', path: 'README.md', line: 1 }],
         },
       }),
     );
@@ -136,10 +136,12 @@ test.describe('visual review guide', () => {
     await expect
       .poll(() => large.evaluate((img) => img.getBoundingClientRect().width))
       .toBeGreaterThan(previewWidth);
-    const diagramFile = expanded.getByRole('button', { name: 'README.md:35', exact: true });
+    const diagramFile = expanded.getByRole('button', { name: 'README.md:1', exact: true });
     await diagramFile.press('Enter');
-    const file = page.getByRole('dialog', { name: 'README.md:35', exact: true });
-    await expect(file.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    const file = page.getByRole('dialog', { name: 'README.md:1', exact: true });
+    await expect(
+      file.getByText('Changed line 1: layout marker 1', { exact: true }),
+    ).toBeInViewport();
     await page.keyboard.press('Escape');
     await expect(file).toBeHidden();
     await expect(diagramFile).toBeFocused();
@@ -178,9 +180,11 @@ test.describe('visual review guide', () => {
       }),
     ).toHaveCount(0);
     writeFileSync(readme, `Reader worktree-only line\n${compared}`);
-    await guide.getByRole('button', { name: 'README.md:35', exact: true }).click();
-    const pinned = page.getByRole('dialog', { name: 'README.md:35', exact: true });
-    await expect(pinned.getByText('Line 35: layout marker 35', { exact: true })).toBeInViewport();
+    await guide.getByRole('button', { name: 'README.md:1', exact: true }).click();
+    const pinned = page.getByRole('dialog', { name: 'README.md:1', exact: true });
+    await expect(
+      pinned.getByText('Changed line 1: layout marker 1', { exact: true }),
+    ).toBeInViewport();
     await expect(pinned.getByText('Reader worktree-only line', { exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(pinned).toBeHidden();

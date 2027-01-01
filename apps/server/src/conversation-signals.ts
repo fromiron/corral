@@ -20,6 +20,7 @@ import {
   type SessionNavigation,
 } from '@corral/core';
 import { type Db, publishedWorkSessions } from '@corral/storage-sqlite';
+import { sidebarCheckFailures } from './workspace-status.ts';
 
 const listedSession =
   's.archived_at IS NULL AND s.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL AND deleted_at IS NULL)';
@@ -39,6 +40,7 @@ export class ConversationSignals {
   private readonly clock: Clock;
   private readonly selectInventory;
   private readonly selectLatest;
+  private readonly selectFailed;
   private readonly readQueries = new Map<string, ReturnType<ConversationSignals['prepareRows']>>();
   private readonly activeCollaboration: (id: string) => 'running' | 'cancelling' | undefined;
   constructor(
@@ -49,6 +51,9 @@ export class ConversationSignals {
     this.activeCollaboration = activeCollaboration;
     this.db = db;
     this.clock = clock;
+    this.selectFailed = db.prepare<[string], { sessionId: string; runId: string }>(
+      sidebarCheckFailures,
+    );
     this.selectLatest = db.prepare<[], { at: string }>(
       `SELECT e.at ${fromCompletions} ORDER BY e.at DESC LIMIT 1`,
     );
@@ -60,6 +65,20 @@ export class ConversationSignals {
 
   inventory() {
     return this.selectInventory.all();
+  }
+
+  sidebar(projectId: string | null): SessionSidebarState[] {
+    const rows = this.rows(projectId, null, true);
+    const ids = rows.flatMap(({ readState }) =>
+      readState.latestRunId ? [readState.latestRunId] : [],
+    );
+    if (!ids.length) return rows;
+    const failures = new Map(
+      this.selectFailed.all(JSON.stringify(ids)).map(({ sessionId, runId }) => [sessionId, runId]),
+    );
+    for (const row of rows)
+      if (failures.get(row.sessionId) === row.readState.latestRunId) row.checksFailed = true;
+    return rows;
   }
 
   navigation(): SessionNavigation[] {
@@ -300,7 +319,7 @@ export class ConversationSignals {
         if (at === latest.at) latest.ids.push(id);
         if (at === start.at && known.has(id)) continue;
         let fact: RunCompletionFact;
-        if (runId) fact = { sessionId, runId, outcome };
+        if (runId) fact = { sessionId, runId, outcome, destination: 'brief' };
         else if (roundId) fact = { sessionId, runId: null, roundId, outcome: 'failed' };
         else continue;
         if (inApp) inAppFacts.push(fact);

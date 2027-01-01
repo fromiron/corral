@@ -7,8 +7,11 @@ import { createRoot } from 'react-dom/client';
 import { IntlProvider } from 'use-intl';
 import { expect, it, vi } from 'vitest';
 import en from '../../../../packages/react/src/messages/en.json' with { type: 'json' };
+import type { CompletionTarget } from './notifications.ts';
 import { changePreferences } from './preferences.ts';
 import { watchRunList } from './runList.ts';
+import { resultBundle } from './runResult.fixture.ts';
+import { heldReview } from './runReview.ts';
 import { useCorralSidebar } from './Sidebar.tsx';
 import { sessionListState, uncertainSessionTerminal } from './sessionList.ts';
 import { useConversationVisit } from './useConversationSignals.ts';
@@ -142,11 +145,14 @@ it('updates visits without reloading all projects and keeps fresh run state if t
     unread: true,
   };
   let offline = false;
+  let revision = 1;
   const api = {
     ...services.workspaces,
     async sessionSidebar() {
       if (offline) throw new Error('Unavailable');
-      return [{ sessionId: otherSession.sessionId, revision: 1, readState: state }];
+      return [
+        { sessionId: otherSession.sessionId, revision, readState: state, checksFailed: true },
+      ];
     },
     async markSessionOpened() {
       state = { ...state, openedAt, seenRunId: 'last', unread: false };
@@ -165,7 +171,11 @@ it('updates visits without reloading all projects and keeps fresh run state if t
     const visit = useConversationVisit(api, otherSession.sessionId);
     const read = sidebar.sessions[0]?.readState;
     return (
-      <button type="button" onClick={() => visit('last')}>
+      <button
+        type="button"
+        data-failed-run={sidebar.failedChecks?.get(otherSession.sessionId)}
+        onClick={() => visit('last')}
+      >
         {read?.unread ? 'Unread' : read?.openedAt}
       </button>
     );
@@ -179,16 +189,23 @@ it('updates visits without reloading all projects and keeps fresh run state if t
       ),
     );
     expect(container.textContent).toBe('Unread');
+    expect(container.querySelector('button')?.dataset.failedRun).toBe('last');
     services.repository.listSessions.mockClear();
     await act(async () => container.querySelector('button')?.click());
     expect(container.textContent).toBe(openedAt);
     expect(services.repository.listSessions).not.toHaveBeenCalled();
+    revision++;
+    await act(async () => {
+      window.dispatchEvent(new Event('online'));
+    });
+    expect(container.querySelector('button')?.dataset.failedRun).toBeUndefined();
     offline = true;
     state = { ...state, latestRunId: 'next', unread: true };
     await act(async () => {
       window.dispatchEvent(new Event('online'));
     });
     expect(container.textContent).toBe('Unread');
+    expect(container.querySelector('button')?.dataset.failedRun).toBeUndefined();
   } finally {
     vi.useRealTimers();
     await act(async () => root.unmount());
@@ -375,6 +392,117 @@ it('presents new completion facts once from the mounted sidebar and opens their 
     await act(async () => root.unmount());
     Reflect.deleteProperty(services.repository, 'getSession');
     for (const key of Object.keys(settings)) Reflect.deleteProperty(services.workspaces, key);
+    Reflect.deleteProperty(fixture.desktop, 'onNotification');
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
+it('opens only the most recently activated completion and keeps its evidence out of history and IPC', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  changePreferences({ inAppNotifications: true });
+  const { sessionId, projectId } = otherSession;
+  const target = {
+    kind: 'completion',
+    sessionId,
+    runId: 'finished',
+    destination: 'brief',
+  } as const;
+  const bundle = (runId: string) =>
+    resultBundle({
+      runId,
+      sessionId,
+      target: { sessionId, projectId, hostId: 'host', bindingId: 'binding', copyGeneration: 1 },
+    });
+  const slow = Promise.withResolvers<ReturnType<typeof bundle>>();
+  const runResultBundle = vi.fn(async (_session: string, id: string) =>
+    id === 'slow' ? slow.promise : bundle(id),
+  );
+  let cursor = 'before';
+  const listener = vi.fn<(target: CompletionTarget) => void>();
+  freshInbox();
+  Object.assign(services.workspaces, {
+    runResultBundle,
+    runNotificationSettings: async () => ({ mode: 'notifications', revision: 1 }),
+    runCompletions: async (after?: string) => {
+      const facts =
+        after && after !== cursor
+          ? [{ sessionId, runId: cursor, outcome: 'succeeded', destination: 'brief' }]
+          : [];
+      return { mode: 'notifications', cursor, facts, inAppFacts: facts };
+    },
+  });
+  Object.assign(services.repository, { getSession: async () => otherSession });
+  Object.assign(fixture.desktop, {
+    onNotification: (callback: typeof listener) => {
+      listener.mockImplementation(callback);
+      return () => listener.mockReset();
+    },
+  });
+  fixture.allInbox.mockResolvedValue([]);
+  fixture.desktop.notify.mockClear();
+  navigate.mockClear();
+  const messages: ToastMessage[] = [];
+  function View() {
+    useCorralSidebar((message) => messages.push(message));
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  try {
+    await act(async () =>
+      root.render(
+        <IntlProvider locale="en" messages={en}>
+          <View />
+        </IntlProvider>,
+      ),
+    );
+    cursor = 'finished';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(fixture.desktop.notify.mock.calls).toEqual([
+      ['Run finished', otherSession.title, target],
+    ]);
+    focus.mockReturnValue(true);
+    cursor = 'other';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(messages).toMatchObject([{ actionLabel: 'View Brief' }]);
+    expect(runResultBundle).not.toHaveBeenCalled();
+    await act(async () => listener({ ...target, runId: 'slow' }));
+    await act(async () => listener(target));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    const first = navigate.mock.lastCall?.[0];
+    expect(first).toEqual({
+      href: '/sessions/other_session?panel=changes&review=true&scope=run&runId=finished',
+      state: { corralEntry: 'outside', corralReviewOpening: expect.any(String) },
+    });
+    expect(heldReview(first.state, sessionId)).toMatchObject({ runId: 'finished', evidence: true });
+    const [other] = messages;
+    if (!other) throw new Error('Missing in-app completion');
+    await act(async () => other.onAction());
+    const second = navigate.mock.lastCall?.[0];
+    expect(second).toEqual({
+      href: '/sessions/other_session?panel=changes&review=true&scope=run&runId=other',
+      state: { corralReviewOpening: expect.any(String) },
+    });
+    expect(second.state.corralReviewOpening).not.toBe(first.state.corralReviewOpening);
+    await act(async () => slow.resolve(bundle('slow')));
+    expect(navigate).toHaveBeenCalledTimes(2);
+    expect(heldReview(second.state, sessionId)).toMatchObject({ runId: 'other', evidence: true });
+    expect(heldReview(first.state, sessionId)).toBeUndefined();
+    runResultBundle.mockRejectedValueOnce(new Error('gone'));
+    await act(async () => listener(target));
+    expect(navigate).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    freshInbox();
+    Reflect.deleteProperty(services.repository, 'getSession');
     Reflect.deleteProperty(fixture.desktop, 'onNotification');
     vi.useRealTimers();
     vi.unstubAllGlobals();

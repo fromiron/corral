@@ -1,4 +1,5 @@
 import {
+  ApprovedProjectInstructions,
   CompactionReport,
   ContentHash,
   ConversationSummary,
@@ -42,8 +43,8 @@ import { EndpointSpec } from './endpoint.ts';
 // mismatch. Nothing the model writes decides which execution or permission a frame belongs to.
 // Frames can carry an access token (`permit.apiKey`): they are never logged or stored.
 
-export const SDK_PROTOCOL_VERSION = 11;
-export const CORE_PROTOCOL_VERSION = 10;
+export const SDK_PROTOCOL_VERSION = 13;
+export const CORE_PROTOCOL_VERSION = 12;
 
 const head = {
   protocolVersion: z.literal(CORE_PROTOCOL_VERSION),
@@ -135,6 +136,12 @@ export const WorkerFrame = z.discriminatedUnion('type', [
     toolCallId: Identifier,
   }),
   z.strictObject({
+    type: z.literal('await_delegations'),
+    ...head,
+    requestId: RequestId,
+    modelCallId: Identifier,
+  }),
+  z.strictObject({
     type: z.literal('observe'),
     ...head,
     modelCallId: Identifier,
@@ -207,6 +214,7 @@ export const WorkerTool = z.enum([
   'ask_user',
   'update_plan',
   'report_claims',
+  'show_screens',
   'spawn_subagents',
   'await_tasks',
   'ask',
@@ -230,6 +238,7 @@ const WorkAssignment = z.discriminatedUnion('kind', [
 export const StartFrame = z.strictObject({
   type: z.literal('start'),
   ...head,
+  projectInstructions: ApprovedProjectInstructions.optional(),
   meeting: MeetingRunOrigin.optional(),
   reasoningCapabilities: ReasoningCapabilities.optional(),
   model: z.strictObject({
@@ -321,6 +330,7 @@ export const HostFrame = z.discriminatedUnion('type', [
     cacheRetention: z.enum(['none', 'short', 'long']).optional(),
     purpose: z.enum(['turn', 'retry', 'compaction', 'extension']).optional(),
     directives: z.array(z.strictObject(directive)),
+    pendingDelegations: z.literal(true).optional(),
     parentQuestions: z
       .array(
         z.strictObject({
@@ -361,6 +371,17 @@ export const HostFrame = z.discriminatedUnion('type', [
 ]);
 export type HostFrame = z.infer<typeof HostFrame>;
 export type StartFrame = z.infer<typeof StartFrame>;
+
+export function acceptsProjectInstructions(
+  start: Pick<StartFrame, 'purpose' | 'assignment' | 'meeting' | 'taskBrief'>,
+) {
+  return (
+    (start.purpose === 'main' || start.purpose === 'inspect') &&
+    start.assignment.kind !== 'advisor' &&
+    !start.meeting &&
+    start.taskBrief?.taskScope !== 'review_only'
+  );
+}
 
 /** Private IPC configuration. Never persisted in run events or exports. */
 export const SdkResources = z.strictObject({

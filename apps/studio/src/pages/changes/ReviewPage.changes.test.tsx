@@ -2093,6 +2093,20 @@ it('keeps pulled-in files out of the run groups of the whole conversation', asyn
   expect(foldsShown(view.container)).toEqual([['Files.pulledIn:{"count":1}', ['up/one.ts']]]);
 });
 
+it('reads one comparison when the folder settles after a worktree is available', async () => {
+  fixture.folder = { binding: undefined, failed: null };
+  cleanups.push(async () => {
+    fixture.folder = { binding: null };
+  });
+  const view = await mount({ embedded: true, search: { scope: 'session' }, files: ['one.ts'] });
+  fixture.folder = { binding: { isGit: true }, failed: null };
+  await view.host({ shown: true });
+  expect(view.fileButton('one.ts')).toBeDefined();
+  expect(view.changes.changes).toHaveBeenCalledTimes(1);
+  await view.host({ shown: true, copyChanged: 'new-record' });
+  expect(view.changes.changes).toHaveBeenCalledTimes(2);
+});
+
 it('keeps only worktree setup before the first run, without hiding a recorded direct comparison', async () => {
   fixture.folder = { binding: { isGit: true }, failed: null };
   cleanups.push(async () => {

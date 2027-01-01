@@ -7,6 +7,7 @@ import { useTranslations } from 'use-intl';
 import { INSTALL, touchTarget } from '../workbench/CheckPreparation.tsx';
 import {
   appendCheck,
+  appendChecks,
   formatChecks,
   type InvalidChecks,
   keepSavedChecks,
@@ -25,6 +26,7 @@ type Notice = Extract<ReturnType<typeof appendCheck>, { ok: false }>['reason'];
 export function ChecksEditor({
   projectId,
   bindingId,
+  checksRevision,
   saved,
   draft,
   pending,
@@ -38,6 +40,7 @@ export function ChecksEditor({
 }: {
   projectId: string;
   bindingId: string;
+  checksRevision: number;
   saved: VerifyCommand[];
   draft: string | null;
   pending: boolean;
@@ -58,6 +61,7 @@ export function ChecksEditor({
   const { candidate: reference } = useSettingsNavigation();
   const [errors, setErrors] = useState<InvalidChecks | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [inserted, setInserted] = useState(0);
   const [prepared, setPrepared] = useState<VerifyCommand[] | null>(null);
   const known = (draft !== null && prepared) || saved;
   const checks = draft === null ? saved : keepSavedChecks(parseChecks(draft).commands, known);
@@ -77,17 +81,20 @@ export function ChecksEditor({
   function edit(value: string) {
     if (draft === null) setPrepared(null);
     onChange(value);
+    setInserted(0);
     setNotice(null);
     if (errors) setErrors(parseChecks(value).invalid);
   }
-  function append(candidate: CheckRegistrationCandidate) {
-    const added = appendCheck(text, candidate);
+  function append(offered: readonly CheckRegistrationCandidate[], manifest = false) {
+    const added = appendChecks(text, offered);
     if (added.ok) {
       flushSync(() => {
         edit(added.text);
+        if (manifest) setInserted(added.added.length);
+        if (added.limited) setNotice('limit');
         setPrepared(
           known.map((check) => {
-            if (!sameArguments(check, candidate)) return check;
+            if (!added.added.some((candidate) => sameArguments(check, candidate))) return check;
             const { preparation: _preparation, ...rest } = check;
             return rest;
           }),
@@ -101,10 +108,14 @@ export function ChecksEditor({
   }
   function arrive(node: HTMLTextAreaElement | null) {
     field.current = node;
-    const candidate = node && takeCheck(reference, projectId, bindingId);
-    if (candidate) queueMicrotask(() => append(candidate));
+    const offer = node && takeCheck(reference, projectId, bindingId, checksRevision);
+    if (offer && !pending && !conflict)
+      queueMicrotask(() => {
+        if (field.current === node && node?.isConnected) append(offer.candidates, offer.manifest);
+      });
   }
   function togglePreparation(id: string) {
+    setInserted(0);
     const next = checks.map((check) => {
       if (check.id !== id) return check;
       const { preparation, ...rest } = check;
@@ -114,16 +125,22 @@ export function ChecksEditor({
     if (draft === null) onChange(formatChecks(saved));
   }
   function save() {
-    if (draft === null) return;
+    if (draft === null || pending) return;
+    setInserted(0);
     setNotice(null);
     const { invalid } = parseChecks(draft);
     if (!invalid) return onSave(checks);
     setErrors(invalid);
     selectLine(invalid.firstLine - 1);
   }
-  function settle(choose: () => void) {
+  function settle(choice: 'keep' | 'discard') {
     flushSync(() => {
-      choose();
+      if (choice === 'keep') onKeep();
+      else {
+        onDiscard();
+        setPrepared(null);
+      }
+      setInserted(0);
       setErrors(null);
       setNotice(null);
     });
@@ -135,14 +152,26 @@ export function ChecksEditor({
       title={t('checksHeading')}
       bare
       aside={
-        <Button
-          variant="tertiary"
-          type="button"
-          disabled={draft === null || conflict !== null}
-          onClick={save}
-        >
-          {t('saveChecks')}
-        </Button>
+        <div className="flex flex-wrap gap-1">
+          {draft !== null && !conflict ? (
+            <Button
+              variant="ghost"
+              type="button"
+              disabled={pending}
+              onClick={() => settle('discard')}
+            >
+              {t('discardDraft')}
+            </Button>
+          ) : null}
+          <Button
+            variant="tertiary"
+            type="button"
+            disabled={pending || draft === null || conflict !== null}
+            onClick={save}
+          >
+            {t('saveChecks')}
+          </Button>
+        </div>
       }
     >
       <p className="text-caption text-muted-foreground">{t('checksHint')}</p>
@@ -172,7 +201,7 @@ export function ChecksEditor({
               variant="secondary"
               type="button"
               className={touchTarget}
-              onClick={() => settle(onKeep)}
+              onClick={() => settle('keep')}
             >
               {t('checkConflict.keep')}
             </Button>
@@ -180,7 +209,7 @@ export function ChecksEditor({
               variant="tertiary"
               type="button"
               className={touchTarget}
-              onClick={() => settle(onDiscard)}
+              onClick={() => settle('discard')}
             >
               {t('checkConflict.discard')}
             </Button>
@@ -226,9 +255,16 @@ export function ChecksEditor({
           ) : null}
         </div>
       ) : null}
-      {notice ? (
-        <p role="status" className="m-0 text-caption text-warning wrap-anywhere">
-          {t(`checkNotice.${notice}`, { max: WORKSPACE_CHECKS_MAX })}
+      {notice || inserted ? (
+        <p
+          role="status"
+          className={cn(
+            'm-0 text-caption wrap-anywhere',
+            notice ? 'text-warning' : 'text-muted-foreground',
+          )}
+        >
+          {inserted ? t('draftAdded', { count: inserted, manifest: INSTALL.manifest }) : null}
+          {notice ? ' ' + t(`checkNotice.${notice}`, { max: WORKSPACE_CHECKS_MAX }) : null}
         </p>
       ) : null}
       {suggested.length ? (
@@ -250,7 +286,7 @@ export function ChecksEditor({
                     'h-auto min-h-8 max-w-full whitespace-normal py-1 text-left wrap-anywhere',
                     touchTarget,
                   )}
-                  onClick={() => append(candidate)}
+                  onClick={() => append([candidate])}
                 >
                   {t('addCheck', { command: commandLine(candidate.argv) })}
                 </Button>

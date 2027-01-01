@@ -110,10 +110,7 @@ it('says on the project page that the folder link could not be read, and reads i
 });
 
 it('Try again reads the folder link again for every view that shows it', async () => {
-  fixture.binding
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValue(null);
+  fixture.binding.mockRejectedValue(new Error('offline'));
   function Elsewhere() {
     const { failed } = useBinding('project');
     return <output>{failed ?? 'read'}</output>;
@@ -124,9 +121,13 @@ it('Try again reads the folder link again for every view that shows it', async (
       <Elsewhere />
     </>,
   );
+  expect(fixture.binding).toHaveBeenCalledOnce();
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain('offline');
   expect(container.querySelector('output')?.textContent).toBe('offline');
+  fixture.binding.mockResolvedValue(null);
   await act(async () => named(container, 'Try again')?.click());
   for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(fixture.binding).toHaveBeenCalledTimes(2);
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.querySelector('output')?.textContent).toBe('read');
 });

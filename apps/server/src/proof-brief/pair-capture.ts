@@ -2,23 +2,53 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
-import type { ProofProvenance, VisualCompareBlock, VisualScenarioConfig } from '@corral/contracts';
+import type {
+  ProofBriefAutoCapture,
+  ProofProvenance,
+  RouteDiscoverySource,
+  VisualCompareBlock,
+  VisualScenarioConfig,
+} from '@corral/contracts';
 import { PNG } from 'pngjs';
 import { checkGitEnvironment, git } from '../files/git.ts';
 import { disposableTreeCommit } from '../files/verification.ts';
 
 import type { ProofLogin } from './auth-state.ts';
+import { comparePixels } from './changed-regions.ts';
 
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
   readonly reason: Reason;
-  constructor(reason: Reason) {
+  readonly detail?: 'missing_npm';
+  readonly stage: NonNullable<ProofBriefAutoCapture['failureStage']>;
+  constructor(
+    reason: Reason,
+    stage: CaptureFailure['stage'] = reason === 'cleanup_unconfirmed'
+      ? 'cleanup'
+      : reason === 'browser_unavailable'
+        ? 'browser'
+        : reason === 'readiness_failed'
+          ? 'readiness'
+          : reason === 'build_failed'
+            ? 'start'
+            : 'other',
+    detail?: CaptureFailure['detail'],
+  ) {
     super(reason);
     this.reason = reason;
+    this.stage = stage;
+    this.detail = detail;
+  }
+}
+export class DesktopCleanupFailure extends CaptureFailure {
+  constructor() {
+    super('cleanup_unconfirmed');
   }
 }
 export interface CaptureInput {
   authState?: ProofLogin;
+  staticTree?: boolean;
+  routeSource?: RouteDiscoverySource;
   scenario: VisualScenarioConfig | undefined;
   baseTree: string;
   headTree: string;
@@ -30,6 +60,8 @@ export interface CaptureInput {
   current: () => Promise<boolean>;
   capture: (input: {
     authState?: ProofLogin;
+    staticTree?: boolean;
+    blockedExternalRequests: number[];
     tree: string;
     side: 'base' | 'head';
     directory: string;
@@ -38,8 +70,12 @@ export interface CaptureInput {
     scenario: VisualScenarioConfig;
   }) => Promise<Buffer[]>;
 }
-export function unavailable(reason: Reason): VisualCompareBlock {
-  return { kind: 'visual_compare', pairs: [], provenance: { kind: 'unavailable', reason } };
+export function unavailable(reason: Reason, detail?: CaptureFailure['detail']): VisualCompareBlock {
+  return {
+    kind: 'visual_compare',
+    pairs: [],
+    provenance: { kind: 'unavailable', reason, ...(detail ? { detail } : {}) },
+  };
 }
 async function reservePort() {
   const server = createServer();
@@ -54,15 +90,31 @@ async function reservePort() {
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
+type TreeCapture = Omit<CaptureInput, 'baseTree' | 'headTree' | 'scenario' | 'preflight'>;
+export async function captureTree(
+  input: TreeCapture,
+  scenario: VisualScenarioConfig,
+  tree: string,
+  blockedExternalRequests: number[] = [],
+) {
+  await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
+  if (input.staticTree)
+    return captureSide(input, scenario, tree, 0, 'head', blockedExternalRequests);
+  const reservation = await reservePort();
+  await reservation.close();
+  return captureSide(input, scenario, tree, reservation.port, 'head', blockedExternalRequests);
+}
 async function captureSide(
-  input: CaptureInput,
+  input: TreeCapture,
   scenario: VisualScenarioConfig,
   tree: string,
   port: number,
   side: 'base' | 'head',
+  blockedExternalRequests: number[],
 ) {
-  const env = await checkGitEnvironment(input.sourceDirectory);
-  const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
+  if (input.staticTree && (input.authState || scenario.preparation))
+    throw new CaptureFailure('fixture_mismatch');
+  const env = input.staticTree ? undefined : await checkGitEnvironment(input.sourceDirectory);
   const root = await mkdtemp(join(input.copyRoot, 'side-'));
   const directory = join(root, 'copy'),
     home = join(root, 'home');
@@ -79,12 +131,17 @@ async function captureSide(
   };
   try {
     await mkdir(home, { mode: 0o700 });
-    await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], { env });
-    added = true;
+    if (env) {
+      const commit = await disposableTreeCommit(input.sourceDirectory, tree, input.now(), env);
+      await git(input.sourceDirectory, ['worktree', 'add', '--detach', directory, commit], { env });
+      added = true;
+    }
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
     if (!(await input.current())) throw new CaptureFailure('source_drift');
     return await input.capture({
-      directory,
+      directory: input.staticTree ? input.sourceDirectory : directory,
+      staticTree: input.staticTree,
+      blockedExternalRequests,
       home,
       port,
       scenario,
@@ -93,7 +150,9 @@ async function captureSide(
       ...(input.authState ? { authState: structuredClone(input.authState) } : {}),
     });
   } catch (error) {
-    processClean = !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
+    processClean =
+      error instanceof DesktopCleanupFailure ||
+      !(error instanceof CaptureFailure && error.reason === 'cleanup_unconfirmed');
     throw error;
   } finally {
     if (processClean) {
@@ -109,22 +168,40 @@ export async function capturePair(
   const images = new Map<string, Buffer>();
   try {
     if (!scenario) throw new CaptureFailure('scenario_not_configured');
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
     const ready = await input.preflight().catch((error) => {
       throw error instanceof CaptureFailure ? error : new CaptureFailure('browser_unavailable');
     });
     if (!ready) throw new CaptureFailure('browser_unavailable');
+    if (input.signal?.aborted) throw new CaptureFailure('not_run');
     await mkdir(input.copyRoot, { recursive: true, mode: 0o700 });
-    const first = await reservePort();
+    const baseBlocked: number[] = [],
+      headBlocked: number[] = [];
+    const first = input.staticTree ? undefined : await reservePort();
     let second: Awaited<ReturnType<typeof reservePort>> | undefined;
     let base: Buffer[], head: Buffer[];
     try {
-      second = await reservePort();
-      await first.close();
-      base = await captureSide(input, scenario, input.baseTree, first.port, 'base');
-      await second.close();
-      head = await captureSide(input, scenario, input.headTree, second.port, 'head');
+      if (!input.staticTree) second = await reservePort();
+      await first?.close();
+      base = await captureSide(
+        input,
+        scenario,
+        input.baseTree,
+        first?.port ?? 0,
+        'base',
+        baseBlocked,
+      );
+      await second?.close();
+      head = await captureSide(
+        input,
+        scenario,
+        input.headTree,
+        second?.port ?? 0,
+        'head',
+        headBlocked,
+      );
     } finally {
-      await first.close();
+      await first?.close();
       await second?.close();
     }
     if (input.signal?.aborted) throw new CaptureFailure('not_run');
@@ -136,7 +213,11 @@ export async function capturePair(
         const side = (bytes: Buffer | undefined, tree: string) => {
           if (!bytes) throw new CaptureFailure('fixture_mismatch');
           const decoded = PNG.sync.read(bytes);
-          if (decoded.width !== viewport.width || decoded.height !== viewport.height)
+          if (
+            scenario.component
+              ? decoded.width > 3840 || decoded.height > 2160
+              : decoded.width !== viewport.width || decoded.height !== viewport.height
+          )
             throw new CaptureFailure('fixture_mismatch');
           const captureId = 'capture_' + randomUUID();
           images.set(captureId, bytes);
@@ -158,20 +239,29 @@ export async function capturePair(
         };
         const left = side(base[pairs.length], input.baseTree),
           right = side(head[pairs.length], input.headTree);
-        let changed = 0;
-        for (let i = 0; i < left.pixels.length; i += 4)
-          if (left.pixels.readUInt32BE(i) !== right.pixels.readUInt32BE(i)) changed++;
+        const diff = comparePixels(
+          { ...left.image, data: left.pixels },
+          { ...right.image, data: right.pixels },
+        );
+        const blockedExternalRequests = Math.max(
+          baseBlocked[pairs.length] ?? 0,
+          headBlocked[pairs.length] ?? 0,
+        );
         pairs.push({
           ...privacy,
+          ...(input.routeSource ? { routeSource: input.routeSource } : {}),
+          ...(blockedExternalRequests ? { blockedExternalRequests } : {}),
           baseTree: input.baseTree,
           headTree: input.headTree,
           scenarioId: scenario.scenarioId,
           scenarioRevision: scenario.revision,
           viewport,
           theme,
+          ...(scenario.component ? { componentState: scenario.component.state } : {}),
           base: left.image,
           head: right.image,
-          pixelDiffRatio: changed / (viewport.width * viewport.height),
+          ...(diff ? { pixelDiffRatio: diff.ratio } : {}),
+          ...(diff?.regions ? { changedRegions: diff.regions } : {}),
           provenance: right.image.provenance,
         });
       }
@@ -185,7 +275,10 @@ export async function capturePair(
     return {
       block: {
         ...privacy,
-        ...unavailable(error instanceof CaptureFailure ? error.reason : 'build_failed'),
+        ...(error instanceof CaptureFailure
+          ? unavailable(error.reason, error.detail)
+          : unavailable('build_failed')),
+        failureStage: error instanceof CaptureFailure ? error.stage : 'other',
       },
       images: new Map(),
     };

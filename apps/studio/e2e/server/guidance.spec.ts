@@ -1,4 +1,9 @@
-import { newConversation, openAllProjects, requestBox } from '../workbench.ts';
+import {
+  createProjectFromList,
+  newConversation,
+  openAllProjects,
+  requestBox,
+} from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 test.describe('settings guidance', () => {
@@ -109,10 +114,7 @@ test.describe('no connected models', () => {
       const ko = locale === 'ko';
       await corral.open(ko ? '/projects' : '/projects/default');
       if (ko) {
-        await page.getByRole('button', { name: 'New project', exact: true }).click();
-        await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Demo return');
-        await page.getByRole('button', { name: 'Create project' }).click();
-        await expect(page).toHaveURL(/\/projects\/project_[a-z0-9]+$/);
+        await createProjectFromList(page, 'Demo return');
       }
       const home = page.url();
       await newConversation(page);

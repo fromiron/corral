@@ -27,13 +27,13 @@ When an agent says a bug is fixed, you can open the diff next to its answer, che
 
 ## Try Corral
 
-- **Without a model.** [Download the desktop app](#download) and choose **See the demo without a model** on the first screen, then **Run example**. In a conversation without a model, **Try the simulation demo** opens the same demo. Leave it to pick up your draft.
+- **Without a model.** [Download the desktop app](#download) and choose **See the demo without a model** on the first screen. Choose **Run example** to follow a sign-in fix in a conversation, or **View a finished example** to open the Brief directly. Compare the two sign-out flows, open the changed line and edit the example to see which version the simulated check covered. Leave the demo to pick up your draft.
 - **With a model.** Go to **Settings → Models → Connections → Add provider**. Use a supported subscription, an API key, an OpenAI-compatible endpoint or an external agent. [Model connections](docs/guides/models.md) covers setup, including local endpoints and DeepSeek on Hive.
 
 ### Send a request
 
 Open **New conversation** and choose a model. You can ask a question without linking a folder.
-For a code change, link your project folder in **Settings** and choose **Where the next request runs**.
+For a code change, choose **Link folder** beside your first draft in an empty project or link the folder in **Settings**. Choose **Where the next request runs** before sending.
 
 - **Worktree** starts from a commit by default. Select **Source HEAD + uncommitted changes** to include eligible local edits.
 - **Source folder** gives managed file tools read access. Shell commands can still change the originals.
@@ -89,7 +89,7 @@ Open **Trace → Request history** to inspect an earlier request. In **Events**,
 ## Terms
 
 - **Run** is one execution of a request. A conversation can contain many runs.
-- **Brief** brings together completion criteria, checks, visual comparisons and their sources.
+- Choose **View Brief** under an answer or type `/brief` to compare screens, components, flows or code. You can inspect changed lines without configuring a scenario. Choose **Capture screens** to review a suggested preview command and page before running both versions. Expand checks and review records for the supporting details.
 - **Trace** shows the observed actions and evidence behind a conversation’s requests.
 - **Harness** defines the tools, skills and extensions available to an execution.
 
@@ -135,7 +135,9 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the link printed in the terminal. `pnpm dev` runs Studio with simulated agents. To use a connected model, stop the demo and choose one of the following commands.
+`pnpm dev` runs Studio with simulated agents. Open the address printed in the terminal. To go straight to the demo, append `/demo` to that address and choose **View a finished example**.
+
+To use a connected model, stop the demo and choose one of the following commands.
 
 | Command | Purpose |
 | --- | --- |

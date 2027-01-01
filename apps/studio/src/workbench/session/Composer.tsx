@@ -132,6 +132,7 @@ import { PromptStash } from './composer/PromptStash.tsx';
 import { useQueuedRequests } from './composer/queue.ts';
 import { useRequestTools } from './composer/RequestTools.tsx';
 import { useReturnCompaction } from './composer/ReturnCompaction.tsx';
+import { useSendAdvice, useToolAdvice } from './composer/SendAdvice.tsx';
 import {
   type CommandSlot,
   type ComposerSend,
@@ -294,6 +295,7 @@ function SessionComposer({
     setError,
     clearFeedback,
   } = useSubmission(session, services);
+  const showRefusalNotice = (message: string) => setNotice({ refusal: message });
   const busy = localBusy || submitting;
   const recovering = Boolean(refusal?.network || refusal?.withdrawal);
   const clearRefusal = () =>
@@ -458,7 +460,11 @@ function SessionComposer({
   useEffect(() => {
     if (recoveredEdit) return stageEdit(recoveredEdit);
     if (edited && (editError || !consumeEdit(edited, takeBack))) return;
-    if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+    if (
+      input.current?.closest('[inert]') ||
+      document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')
+    )
+      return;
     if (edited || session.entries.length === 0) input.current?.focus();
   }, [edited, recoveredEdit, stageEdit, editError, consumeEdit, takeBack, session.entries.length]);
   const { images, picked, setPicked, missing } = draft;
@@ -553,10 +559,18 @@ function SessionComposer({
     ...(going && worktreeChosen && text.trim() ? (['worktree'] as const) : []),
   ];
 
+  const piConversation = runMode === 'live' && !withAssistant && !choice.externalAgent;
   const returnCompaction = useReturnCompaction(
     session.sessionId,
     throughRunId,
-    runMode === 'live' && !going && !holder && intent === 'next' && !choice.externalAgent,
+    piConversation && !going && !holder && intent === 'next',
+  );
+  const toolAdvice = useToolAdvice(
+    session.sessionId,
+    unlistedRunId ?? going?.runId ?? throughRunId,
+    piConversation && startsRun(intent) && !unreadChoice && !draft.tools && visibleText.trim()
+      ? profile
+      : undefined,
   );
 
   const refusalText = useTranslations('Refusal');
@@ -617,6 +631,12 @@ function SessionComposer({
           setRefusal(failure?.network && volatile ? { ...failure, volatile } : failure);
         },
         clearDraft: (sent, keepAttachments, keepForNext) => {
+          if (
+            !keepForNext &&
+            !settings.tools &&
+            settings.choice.modelProfile === choice.modelProfile
+          )
+            toolAdvice?.accept();
           if (settings.ownActive && draft.revision() === sent) setSentRevision(sent);
           clearSentComposerDraft(
             session.sessionId,
@@ -1093,7 +1113,7 @@ function SessionComposer({
     if (draft.attachmentsRef.current.length >= TEXT_ATTACHMENT_MAX_COUNT) {
       unpin();
       clearPending();
-      return setNotice(tc('pin.full'));
+      return showRefusalNotice(tc('pin.full'));
     }
     setPinning((count) => count + 1);
     try {
@@ -1108,7 +1128,7 @@ function SessionComposer({
         return;
       if (!addAttachment(attachment)) {
         unpin();
-        setNotice(tc('pin.full'));
+        showRefusalNotice(tc('pin.full'));
         return;
       }
       if (item.request.kind === 'thread')
@@ -1126,7 +1146,7 @@ function SessionComposer({
             : code === 'CAPABILITY_DENIED'
               ? GITHUB_PIN_REASONS.find((known) => known === reason)
               : undefined;
-        setNotice(
+        showRefusalNotice(
           github
             ? tc(`pin.github.${github}`, {
                 number: request.number,
@@ -1137,7 +1157,7 @@ function SessionComposer({
         );
         return;
       }
-      setNotice(
+      showRefusalNotice(
         tc(
           code === 'CAPABILITY_DENIED'
             ? 'pin.denied'
@@ -1207,7 +1227,7 @@ function SessionComposer({
         images: [],
       });
       if (!stillHere(sessionId)) return;
-      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (!result.ok) return showRefusalNotice(stashRefusal(result.reason));
       if (draftShape() !== before) return;
       const kept = tokens.length ? `${tokens.join(' ')} ` : '';
       if (!mayEmptyAfterStash(sessionId)) return;
@@ -1260,7 +1280,7 @@ function SessionComposer({
         images: blobs,
       });
       if (!stillHere(sessionId)) return;
-      if (!result.ok) return setNotice(stashRefusal(result.reason));
+      if (!result.ok) return showRefusalNotice(stashRefusal(result.reason));
       if (draftShape() !== before) return;
       const kept = named.tokens.length ? `${named.tokens.join(' ')} ` : '';
       if (!mayEmptyAfterStash(sessionId)) return;
@@ -1306,19 +1326,18 @@ function SessionComposer({
         },
       });
       if (!stillHere(sessionId)) return;
-      setNotice(
-        result.ok
-          ? result.expired
-            ? tc('stash.restoredExpired', { count: result.expired })
-            : null
-          : result.reason === 'attachments'
+      if (result.ok)
+        setNotice(result.expired ? tc('stash.restoredExpired', { count: result.expired }) : null);
+      else
+        showRefusalNotice(
+          result.reason === 'attachments'
             ? tc('stash.restoreAttachments', { max: TEXT_ATTACHMENT_MAX_COUNT })
             : result.reason === 'images'
               ? tc('stash.restoreImages', { max: IMAGE_MAX_COUNT })
               : result.reason === 'changed'
                 ? tc('stash.restoreChanged')
                 : tc('stash.restoreFailed'),
-      );
+        );
       input.current?.focus();
     } finally {
       if (mounted.current) setStashing(false);
@@ -1512,9 +1531,7 @@ function SessionComposer({
           },
         ]}
       />
-    ) : recovering ? null : (
-      returnCompaction.chip
-    ),
+    ) : null,
     sendDisabled:
       busy ||
       (needsPermission(keyIntent) && permissionBlocked && !valueCommand(text, slashCommands)) ||
@@ -1578,6 +1595,33 @@ function SessionComposer({
         !missingChips.length,
     },
   );
+  const visibleError =
+    typeof error === 'string' || !error
+      ? error
+      : error.attachments === attachments && error.images === images
+        ? error.message
+        : null;
+  const advice = useSendAdvice({
+    attachments,
+    compaction: returnCompaction.chip,
+    tools: toolAdvice && {
+      tokens: toolAdvice.tokens,
+      open: tools.open,
+      disabled: busy || admission.busy,
+    },
+  });
+  const noticeIsRefusal = notice !== null && typeof notice !== 'string';
+  const hideAdvice =
+    noticeIsRefusal ||
+    visibleError ||
+    editError ||
+    paste.refused ||
+    admission.failure ||
+    permission.failed ||
+    (permission.unread && needsPermission(keyIntent)) ||
+    liveUnavailable ||
+    reasoningBlocked ||
+    availability.advisorReasoningBlocked;
   const compose = (
     <ComposerCard
       stop={stop}
@@ -1728,6 +1772,7 @@ function SessionComposer({
           <ComposerNotices
             sessionId={session.sessionId}
             intent={intent}
+            advice={hideAdvice ? null : advice}
             blockedModel={modelBlocked ? modelLabel : null}
             modelRead={
               readProblem ? (
@@ -1959,14 +2004,8 @@ function SessionComposer({
       <ComposerStatus
         liveUnavailable={liveUnavailable}
         reasoningBlocked={reasoningBlocked}
-        error={
-          typeof error === 'string' || !error
-            ? error
-            : error.attachments === attachments && error.images === images
-              ? error.message
-              : null
-        }
-        notice={notice}
+        error={visibleError}
+        notice={noticeIsRefusal ? notice.refusal : notice}
         onViewRun={noticeRunId && onViewRun ? () => onViewRun(noticeRunId) : undefined}
       />
       {lowered ? (

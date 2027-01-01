@@ -28,6 +28,7 @@ import {
   grantPolicyIdentity,
   InMemoryRunStore,
   type RunProjection,
+  ToolRefusal,
   toolGrantKey,
   validToolPermissionPlan,
 } from '../src/index.ts';
@@ -103,6 +104,7 @@ function setup(
     files?: Partial<FileTools>;
     resolve?: () => EffectiveHarnessSnapshot;
     progressGate?: true;
+    screenProposals?: boolean;
     /** Deadlines, when they should not fire as the clock moves. */
     timers?: Scheduler;
   } = {},
@@ -115,6 +117,7 @@ function setup(
     clock,
     timers: options.timers ?? clock,
     ...(options.progressGate ? { admission: NO_PROGRESS_APPROVAL } : {}),
+    screenProposals: options.screenProposals ?? false,
     ids: new SequentialIdFactory(),
     store,
     files: {
@@ -175,7 +178,13 @@ function setup(
     await execution.host.reportHarness!({
       ok: true,
       snapshotHash: execution.input.harness!.snapshotHash,
-      tools: [corral('read_file', 'none'), writeFile, runCommand, lspQuery],
+      tools: [
+        corral('read_file', 'none'),
+        writeFile,
+        runCommand,
+        lspQuery,
+        ...(options.screenProposals ? [corral('show_screens', 'none')] : []),
+      ],
       diagnostics: [],
     });
     return execution;
@@ -838,7 +847,10 @@ describe('allow for this conversation on a command', () => {
       return plan;
     };
     return {
-      ...setup({ ...options, files: { planCommand, runCommand, stopRunServices: async () => {} } }),
+      ...setup({
+        ...options,
+        files: { planCommand, runCommand, stopRunServices: async () => {}, ...options.files },
+      }),
       runCommand,
       world,
       plans,
@@ -847,6 +859,116 @@ describe('allow for this conversation on a command', () => {
   const command = (args: Record<string, unknown> = {}) => ({
     name: 'run_command',
     args: { command: 'npm test', ...args },
+  });
+
+  describe('reminder to report visible changes', () => {
+    const managed = { ownedWorktree: () => 'copy_one' };
+    const open = { ...harness(), permissionPolicies: [] };
+    const begin = async (
+      options: Parameters<typeof commandSetup>[0] = {},
+      offered: { screenReportOffered?: true } = { screenReportOffered: true },
+    ) => {
+      const s = commandSetup({
+        permissionMode: 'auto',
+        resolve: () => open,
+        screenProposals: true,
+        files: managed,
+        ...options,
+      });
+      const runId = s.start();
+      const writer = await s.next(0);
+      const { modelCallId } = await writer.host.prepareModelRequest(record, offered);
+      await writer.host.modelRequestDispatched?.(modelCallId);
+      return { ...s, runId, writer, use: writer.host.invokeTool };
+    };
+    const edit = (path: string) => ({ name: 'write_file', args: { path, text: 'changed' } });
+    const reminder = { result: { screenReminder: expect.stringContaining('show_screens') } };
+
+    it('arrives once with the first real change in any language and stays out of the record', async () => {
+      const refusals = [
+        () => {
+          throw new ToolRefusal('CAPABILITY_DENIED', 'read app.py first');
+        },
+        () => ({ applied: false, message: 'Nothing was changed.' }),
+      ];
+      const s = await begin({
+        files: {
+          ...managed,
+          execute: async ({ args }, _cancellation, dispatch) => {
+            dispatch?.();
+            return refusals.shift()?.() ?? { path: args.path, created: false };
+          },
+        },
+      });
+      expect(await s.use(edit('app.py'))).toMatchObject({ ok: false });
+      const unapplied = await s.use(edit('app.py'));
+      expect(unapplied.ok && unapplied.result).not.toHaveProperty('screenReminder');
+      const changed = await s.use(edit('app.py'));
+      expect(changed).toMatchObject({
+        ok: true,
+        result: { path: 'app.py', created: false, ...reminder.result },
+      });
+      expect(s.store.getArtifactText(s.runId, `result_${changed.toolCallId}`)).toBe(
+        JSON.stringify({ path: 'app.py', created: false }),
+      );
+      const later = await s.use(edit('src/App.java'));
+      expect(later.ok && later.result).toEqual({ path: 'src/App.java', created: false });
+      expect(JSON.stringify(s.events(s.runId))).not.toContain('screenReminder');
+      expect(Object.keys(s.coordinator.getSnapshot(s.runId).projection.modelCalls)).toHaveLength(1);
+      s.writer.settle({ outcome: 'cancelled' });
+    });
+
+    it('follows a successful command only when it changed files', async () => {
+      const edited = [false, true];
+      const s = await begin({
+        files: { ...managed, commandEdited: () => edited.shift() ?? false },
+      });
+      const looked = await s.use(command());
+      expect(looked.ok && looked.result).not.toHaveProperty('screenReminder');
+      expect(await s.use(command({ command: 'sed -i s/a/b/ app.py' }))).toMatchObject(reminder);
+      s.writer.settle({ outcome: 'cancelled' });
+    });
+
+    it('looks up the copy only after an edit and never fails a finished tool over the lookup', async () => {
+      const broken = () => {
+        throw new Error('database is locked');
+      };
+      const ownedWorktree = vi.fn(broken);
+      const edited = [broken, () => false];
+      const s = await begin({
+        files: { ownedWorktree, commandEdited: () => edited.shift()?.() ?? true },
+      });
+      ownedWorktree.mockClear();
+      for (const changed of [false, false, true]) {
+        const outcome = await s.use(command());
+        expect(outcome).toMatchObject({ ok: true, result: { exitCode: 0 } });
+        expect(outcome.ok && outcome.result).not.toHaveProperty('screenReminder');
+        expect(ownedWorktree).toHaveBeenCalledTimes(changed ? 1 : 0);
+      }
+      s.writer.settle({ outcome: 'cancelled' });
+    });
+
+    it.each([
+      { noVisibleChange: 'Only a log level changed.' },
+      { screens: [{ route: '/', focus: 'Title', reason: 'New text', files: ['app.py'] }] },
+    ])('stays quiet after the report %j', async (args) => {
+      const s = await begin();
+      expect(await s.use({ name: 'show_screens', args })).toMatchObject({ ok: true });
+      const changed = await s.use(edit('app.py'));
+      expect(changed.ok && changed.result).toEqual({ path: 'app.py', created: true });
+      s.writer.settle({ outcome: 'cancelled' });
+    });
+
+    it.each([
+      ['the host turned reports off', { screenProposals: false }, undefined],
+      ['the request did not offer the tool', {}, {}],
+      ['the folder is not a managed copy', { files: { ownedWorktree: () => null } }, undefined],
+    ] as const)('stays quiet when %s', async (_case, options, offered) => {
+      const s = await begin(options, offered);
+      const changed = await s.use(edit('app.py'));
+      expect(changed.ok && changed.result).toEqual({ path: 'app.py', created: true });
+      s.writer.settle({ outcome: 'cancelled' });
+    });
   });
 
   it.each(['auto', 'grant'] as const)(

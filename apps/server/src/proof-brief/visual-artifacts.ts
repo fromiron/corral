@@ -1,9 +1,29 @@
 import { DiagramDiffBlock, ProofBriefView } from '@corral/contracts';
-import type { RunStore, StoredRun } from '@corral/core';
-import { MAX_EXTRA_BLOCKS, proofLabel, resolveExtraBlock } from './extra-block.ts';
+import { editSummary, type RunProjection, type RunStore, type StoredRun } from '@corral/core';
+import type { git } from '../files/git.ts';
+import {
+  cachedChanges,
+  cleanDiagram,
+  MAX_EXTRA_BLOCKS,
+  proofLabel,
+  resolveExtraBlock,
+} from './extra-block.ts';
 import { fencedJson } from './fences.ts';
 import type { metricRecords } from './metrics.ts';
-import { treeText } from './tree-file.ts';
+import { verifiedDiff } from './review-guide-diff.ts';
+
+function finalArtifactIds({ output, status, tasks, executions, artifacts }: RunProjection) {
+  if (output) return output.artifactVersionIds;
+  if (status !== 'succeeded') return [];
+  const assigned = Object.values(tasks);
+  if (assigned.length) {
+    const [main, other] = assigned.filter((task) => task.purpose === 'main');
+    return !other && main?.status === 'completed' ? main.submittedArtifactVersionIds : [];
+  }
+  if (Object.keys(executions).length) return [];
+  const [only, other] = Object.values(artifacts).filter((a) => a.submitted && !a.media);
+  return only && !other ? [only.artifactVersionId] : [];
+}
 
 function artifactBlock(input: unknown) {
   if (
@@ -47,49 +67,62 @@ function cleanLabels(block: ProofBriefView['extraBlocks'][number]) {
         })),
       };
     case 'diagram_diff':
-      return {
-        ...block,
-        title,
-        nodes: block.nodes.map((n) => ({ ...n, label: proofLabel(n.label) })),
-      };
+      return cleanDiagram(block);
   }
 }
 
-export async function extraBlocks(
+function answerExplanation(body: string) {
+  if (body.length > 16384) return null;
+  const summary = editSummary(body, 'brief');
+  if (!summary || /<[!/?a-z]|https?:\/\//i.test(summary) || proofLabel(summary) !== summary)
+    return null;
+  return summary.replace(/\*\*([^*]+)\*\*|`([^`]+)`/gu, '$1$2');
+}
+
+export async function visualArtifacts(
   directory: string,
+  baseTree: string,
   headTree: string,
   records: ReturnType<typeof metricRecords>,
   store: RunStore,
   run: StoredRun | null,
+  runGit?: typeof git,
+  diff?: (path: string) => ReturnType<typeof verifiedDiff>,
 ) {
-  const text = new Map<string, string | null>();
   const host = {
     load: async (id: string) => records.get(id) ?? null,
-    readText: async (tree: string, path: string) => {
-      if (!text.has(path)) {
-        if (text.size >= 64) return null;
-        text.set(path, await treeText(directory, tree, path));
-      }
-      return text.get(path) ?? null;
-    },
+    diff: cachedChanges(
+      diff ?? ((path) => verifiedDiff(directory, baseTree, headTree, path, runGit)),
+    ),
   };
   const blocks: ProofBriefView['extraBlocks'] = [];
   for (const { block } of records.values())
     blocks.push(await resolveExtraBlock(block, headTree, host));
-  if (!run || blocks.length >= MAX_EXTRA_BLOCKS) return blocks;
-  for (const a of Object.values(run.projection.artifacts)) {
-    if (!a.submitted || a.media || a.bodyAvailable === false || a.byteLength > 1048576) continue;
-    const body = store.getArtifactText(run.runId, a.artifactVersionId);
+  let explanation: string | null = null;
+  if (!run || blocks.length >= MAX_EXTRA_BLOCKS) return { blocks, explanation };
+  const ids = new Set(finalArtifactIds(run.projection));
+  for (const id of ids) {
+    const a = run.projection.artifacts[id];
+    if (!a?.submitted || a.media || a.bodyAvailable === false || a.byteLength > 1048576) continue;
+    const body = store.getArtifactText(run.runId, id);
     if (!body || Buffer.byteLength(body) > 1048576) continue;
+    if (
+      ids.size === 1 &&
+      baseTree !== headTree &&
+      run.projection.status === 'succeeded' &&
+      run.snapshot.input.taskScope !== 'review_only'
+    )
+      explanation = answerExplanation(body);
     for (const value of fencedJson(body, ['corral-visual'])) {
       for (const input of Array.isArray(value) ? value : [value]) {
         const parsed = artifactBlock(input);
         if (!parsed.success) continue;
         const resolved = await resolveExtraBlock(parsed.data, headTree, host);
+        if (resolved.provenance.kind === 'unavailable') continue;
         blocks.push(cleanLabels(resolved));
-        if (blocks.length >= MAX_EXTRA_BLOCKS) return blocks;
+        if (blocks.length >= MAX_EXTRA_BLOCKS) return { blocks, explanation };
       }
     }
   }
-  return blocks;
+  return { blocks, explanation };
 }

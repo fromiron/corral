@@ -126,7 +126,7 @@ async function upstreamLicenses(crate: Crate): Promise<{ label: string; text: st
   const sha = info.git?.sha1;
   if (!sha) return [];
   for (const folder of [...new Set([info.path_in_vcs ?? '', ''])]) {
-    const listing = await fetch(
+    const listing: Response = await fetch(
       `https://api.github.com/repos/${repo[1]}/${repo[2]}/contents/${folder}?ref=${sha}`,
       { headers: { accept: 'application/vnd.github+json' } },
     );

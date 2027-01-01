@@ -17,9 +17,43 @@ export const NODE_VERSION = readFileSync(
   'utf8',
 ).trim();
 
+export const proofCaptureHelpers = ['stability', 'browser-screen'] as const;
+export function localProofImports(source: string) {
+  return source.replaceAll('../../server/src/proof-brief/', './proof-brief/');
+}
+
 /** Hoisted runtime packages are physical trees: junctions cannot survive installation moves. */
 export function assertRelocatableRuntime(root: string) {
-  const inventory = { files: 0, directories: 0, links: [] as { path: string; target: string }[] };
+  const componentBytes = {
+    node: 0,
+    studio: 0,
+    server: 0,
+    dependencies: 0,
+    nativeHelpers: 0,
+    correspondingSource: 0,
+    notices: 0,
+    other: 0,
+  };
+  const inventory = {
+    bytes: 0,
+    componentBytes,
+    files: 0,
+    directories: 0,
+    links: [] as { path: string; target: string }[],
+  };
+  const component = (file: string): keyof typeof componentBytes => {
+    if (file === 'node' || file === 'node.exe') return 'node';
+    if (file.startsWith('apps/studio/')) return 'studio';
+    if (file.startsWith('corresponding-source/')) return 'correspondingSource';
+    if (file.startsWith('THIRD-PARTY-NOTICES/') || file === 'sbom.spdx.json') return 'notices';
+    if (file.startsWith('server/node_modules/')) {
+      if (/\/node_modules\/@corral\/(?:code|local)-intelligence\/bin\//.test(file))
+        return 'nativeHelpers';
+      return 'dependencies';
+    }
+    if (file.startsWith('server/') || file.startsWith('bin/')) return 'server';
+    return 'other';
+  };
   const visit = (path: string) => {
     const entry = lstatSync(path);
     if (entry.isSymbolicLink()) {
@@ -29,6 +63,8 @@ export function assertRelocatableRuntime(root: string) {
       for (const name of readdirSync(path)) visit(join(path, name));
     } else if (entry.isFile()) {
       inventory.files++;
+      inventory.bytes += entry.size;
+      componentBytes[component(relative(root, path).split(sep).join('/'))] += entry.size;
     } else {
       throw new Error(`Unsupported runtime filesystem entry: ${path}`);
     }
@@ -70,12 +106,28 @@ export function macSigningOptions(env: NodeJS.ProcessEnv) {
   };
 }
 
-export function assertRuntimeIdentity(value: unknown, platform: string, arch: string) {
-  const runtime = value as { platform?: string; arch?: string; version?: string } | null;
+export function assertRuntimeIdentity(
+  value: unknown,
+  platform: string,
+  arch: string,
+  candidate?: string,
+) {
+  const runtime = value as {
+    platform?: string;
+    arch?: string;
+    version?: string;
+    sourceCandidate?: string;
+  } | null;
   assert(
     runtime?.platform === platform && runtime.arch === arch && runtime.version === NODE_VERSION,
     'Run prepare:runtime on this host before packaging; cross-compiling native dependencies is unsupported.',
   );
+  if (candidate !== undefined)
+    assert.equal(
+      runtime.sourceCandidate,
+      candidate,
+      'The running package belongs to a different source candidate.',
+    );
 }
 
 export function nodeLicensePath(executable: string) {

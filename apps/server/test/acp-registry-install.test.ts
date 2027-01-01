@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { ProjectAutomationApi } from '@corral/client';
 import { openDatabase } from '@corral/storage-sqlite';
 import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
@@ -10,6 +11,50 @@ import { ACP_REGISTRY_URL } from '../src/acp-registry/registry-index.ts';
 import { AcpRegistryInstaller } from '../src/acp-registry/registry-install.ts';
 import { registerExternalAgents } from '../src/acp-registry/routes.ts';
 import { AgentRegistry } from '../src/acp-registry/service.ts';
+
+test('only an opt-in list reports which built-in ACP commands are on PATH, without running or registering them', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'corral-preset-path-'));
+  const db = openDatabase(':memory:');
+  const app = Fastify();
+  const probe = vi.fn();
+  try {
+    await writeFile(join(root, 'codex-acp'), 'fixture', { mode: 0o755 });
+    await mkdir(join(root, 'claude-agent-acp'));
+    vi.stubEnv('PATH', root);
+    registerExternalAgents(
+      app,
+      new AgentRegistry(
+        db,
+        () => 'agent',
+        () => '',
+        probe,
+      ),
+    );
+    const api = new ProjectAutomationApi({
+      baseUrl: 'http://localhost',
+      fetch: async (url) => {
+        const result = await app.inject(String(url));
+        return Response.json(result.json(), { status: result.statusCode });
+      },
+    });
+    const plain = await api.externalAgents();
+    expect(plain.presets.every((item) => !('onPath' in item))).toBe(true);
+    const detected = await api.externalAgents(true);
+    expect(detected).toEqual({
+      agents: [],
+      presets: plain.presets.map((item) => ({ ...item, onPath: item.preset === 'codex-acp' })),
+    });
+    expect(detected.presets.some((item) => item.onPath)).toBe(true);
+    expect(JSON.stringify(detected)).not.toContain(root);
+    expect(await api.externalAgents()).toEqual(plain);
+    expect(probe).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    await app.close();
+    db.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test('lists an exact Registry release and registers it once after installation', async () => {
   const installation = {

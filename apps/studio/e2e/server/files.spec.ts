@@ -7,26 +7,30 @@ import type { Page } from '@playwright/test';
 import {
   closePanel,
   closeSettings,
+  makeSessionWorktree,
   newConversation,
   openChangesView,
   openPanelTab,
   openProjectSettings,
   openReviewFile,
+  panelContent,
   panelToggle,
   requestBox,
   selectPanelTab,
+  settingsScreen,
   showTree,
 } from '../workbench.ts';
 import { expect, type Harness, test } from './harness.ts';
 
 // Work folder → working copy → a run that writes through the broker → review and a check
 
-function gitRepo() {
+function gitRepo(extra: Record<string, string> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'corral-e2e-repo-'));
   const git = (...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@e', ...args], { cwd: dir });
   git('init', '-q');
   writeFileSync(join(dir, 'README.md'), 'hello\n');
+  for (const [path, content] of Object.entries(extra)) writeFileSync(join(dir, path), content);
   git('add', '.');
   git('commit', '-q', '-m', 'first');
   return dir;
@@ -39,9 +43,10 @@ test('saving a registered check refreshes the open command and fingerprint witho
   const original = gitRepo();
   try {
     await corral.open('/projects/default?settings=project&settingsProject=default');
-    await page.getByLabel('Path on this computer').fill(original);
-    await page.getByRole('button', { name: 'Link folder' }).click();
-    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const settings = settingsScreen(page);
+    await settings.getByLabel('Path on this computer').fill(original);
+    await settings.getByRole('button', { name: 'Link folder', exact: true }).click();
+    const checks = settings.getByRole('textbox', { name: 'Checks', exact: true });
     const save = async (command: string) => {
       await checks.fill(`Unit = ${command}`);
       await page.getByRole('button', { name: 'Save checks' }).click();
@@ -203,9 +208,10 @@ test('malformed checks keep the draft and saved commands until the list is expli
   const original = gitRepo();
   try {
     await corral.open('/projects/default?settings=project&settingsProject=default');
-    await page.getByLabel('Path on this computer').fill(original);
-    await page.getByRole('button', { name: 'Link folder' }).click();
-    const checks = page.getByRole('textbox', { name: 'Checks', exact: true });
+    const settings = settingsScreen(page);
+    await settings.getByLabel('Path on this computer').fill(original);
+    await settings.getByRole('button', { name: 'Link folder', exact: true }).click();
+    const checks = settings.getByRole('textbox', { name: 'Checks', exact: true });
     const save = page.getByRole('button', { name: 'Save checks' });
     const path = '/api/v1/projects/default/workspace';
     const writes: unknown[] = [];
@@ -289,11 +295,7 @@ test('a session works in its own copy, and its changes are reviewed and checked'
     await selectPanelTab(page, /^README\.md, project source folder$/);
     await expect(content.getByText('updated outside Corral', { exact: true })).toBeVisible();
     writeFileSync(join(original, 'README.md'), 'hello\n');
-    await openPanelTab(page, 'Changes');
-
-    const copy = page.getByRole('region', { name: 'Worktree' });
-    await copy.getByRole('button', { name: /Make a worktree from/ }).click();
-    await expect(copy.getByRole('link', { name: 'Review changes' })).toBeVisible();
+    await makeSessionWorktree(page);
     await closePanel(page);
     await expect(page.getByTestId('pre-run')).toContainText('can change the worktree');
 
@@ -478,6 +480,221 @@ test('a session works in its own copy, and its changes are reviewed and checked'
   }
 });
 
+async function notesReview(page: Page, corral: Harness, original: string) {
+  const url = corral.server.url;
+  const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
+  const send = async (path: string, data: object, method = 'POST') => {
+    const response = await page.request.fetch(`${url}/api/v1${path}`, {
+      method,
+      headers: { origin: url, 'x-corral-csrf': csrfToken },
+      data,
+    });
+    expect(response.ok(), path).toBe(true);
+    return response.json();
+  };
+  const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
+  const { session } = await send('/sessions', {
+    projectId: 'default',
+    title: 'Notes',
+    criteria: ['Include a heading'],
+  });
+  const { sessionId } = session;
+  const path = `/sessions/${sessionId}`;
+  await send(`${path}/worktree`, {});
+  const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
+  mkdirSync(join(copy, 'notes'));
+  const write = async (commandId: string) => {
+    const { runId } = await send('/runs', {
+      schemaVersion: '0.1',
+      commandId,
+      sessionId,
+      brief: 'Write the notes',
+      choice: { modelProfile: 'model-a' },
+      mode: 'mock',
+    });
+    await expect
+      .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
+      .toBe('succeeded');
+    return runId;
+  };
+  const changeCriteria = async () => {
+    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
+    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+  };
+  return { url, path, copy, write, changeCriteria };
+}
+
+test('a missing preview in Brief opens the preview services row and keeps the draft', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo({
+    'index.html': '<button>Pay</button>\n',
+    'package.json': JSON.stringify({ packageManager: 'npm@10.0.0', scripts: { dev: 'vite' } }),
+  });
+  try {
+    await corral.open('/');
+    const { url, path, copy } = await notesReview(page, corral, original);
+    writeFileSync(join(copy, 'index.html'), '<button>Review order</button>\n');
+    await page.goto(url + path);
+    const composer = requestBox(page);
+    const draft = 'Keep my checkout notes.';
+    await composer.fill(draft);
+    await page.locator('[data-session-brief]').click();
+    const evidence = page.getByTestId('review-evidence');
+    await expect(evidence).toContainText('Text in source');
+    await evidence.locator('[data-evidence="setup"] summary').click();
+    await evidence.getByRole('button', { name: 'Capture screens' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Capture before and after' });
+    await expect(dialog).toContainText('No supported preview found');
+    await expect(dialog.getByRole('button', { name: 'Run and capture' })).toHaveCount(0);
+    await dialog.getByRole('link', { name: 'Open project settings' }).click();
+    const services = settingsScreen(page).locator('[data-settings-row="preview-services"]');
+    await expect(services).toBeFocused();
+    await expect(services).toBeInViewport({ ratio: 0.95 });
+    await closeSettings(page);
+    await expect(composer).toHaveValue(draft);
+    await expect(evidence).toBeVisible();
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+test('opening code from a recent run keeps its Brief and the way back to all changes', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await corral.open('/');
+    const { url, path, copy, write } = await notesReview(page, corral, original);
+    const firstId = await write('brief_history_first');
+    const notes = join(copy, 'notes/main.md');
+    const first = readFileSync(notes, 'utf8');
+    await write('brief_history_second');
+    const second = readFileSync(notes, 'utf8');
+    const recorded = first.split('\n').find((line) => line && !second.includes(line));
+    if (!recorded) throw new Error('Expected the second run to change the notes');
+
+    await page.goto(url + path);
+    await page.locator('[data-session-brief]').click();
+    const choices = page.getByTestId('brief-runs');
+    await choices.locator('summary').click();
+    await choices.locator(`[data-brief-run="${firstId}"]`).press('Enter');
+    const evidence = page.getByTestId('review-evidence');
+    const heading = evidence.getByRole('heading', { name: 'Evidence from Run #1', exact: true });
+    await expect.soft(heading).toBeFocused();
+    const comparison = evidence.getByTestId('brief-comparison');
+    await expect(comparison).toContainText(recorded);
+    await comparison.getByRole('link', { name: 'View code' }).click();
+    await expect(page.locator('[data-review-file="notes/main.md"]').first()).toBeFocused();
+    await expect(page.getByTestId('file-diff')).toContainText(recorded);
+    await expect(heading).toBeVisible();
+    await page.reload();
+    await expect(comparison).toContainText(recorded);
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(choices).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    await page.getByRole('button', { name: 'Compare Run #2 only' }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('scope') === 'run');
+    await expect.soft(page.getByTestId('file-diff')).toBeVisible();
+    await expect
+      .soft(evidence.getByRole('heading', { name: 'Evidence from Run #2' }))
+      .toHaveCount(0);
+    await page.goBack();
+    await expect(choices).toBeVisible();
+    await page.goBack();
+    await expect(comparison).toContainText(recorded);
+    await comparison.getByRole('link', { name: 'Run history' }).click();
+    await expect(page).toHaveURL(({ searchParams }) => searchParams.get('panel') === 'run');
+    await selectPanelTab(page, 'Changes');
+    await expect(heading).toBeVisible();
+    await expect(comparison).toContainText(recorded);
+    const returnToChanges = panelContent(page, 'Changes').getByRole('button', {
+      name: 'Changes',
+      exact: true,
+    });
+    await openChangesView(page, 'Check records');
+    await returnToChanges.click();
+    await expect(heading).toBeVisible();
+    await expect(comparison).toContainText(recorded);
+    await page.getByRole('button', { name: 'View all changes', exact: true }).click();
+    await expect(choices).toBeVisible();
+    await openChangesView(page, 'Git');
+    await returnToChanges.click();
+    await expect(choices).toBeVisible();
+    await expect(heading).toHaveCount(0);
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
+test('a narrow completion notification opens the recorded Brief even after another run', async ({
+  page,
+  corral,
+}) => {
+  const original = gitRepo();
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const listening = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        url.pathname.endsWith('/notifications/run-completions') && url.searchParams.has('after')
+      );
+    });
+    await corral.open('/');
+    const { path, copy, write, changeCriteria } = await notesReview(page, corral, original);
+    await listening;
+    const firstId = await write('notify_first');
+    const readNotes = () => readFileSync(join(copy, 'notes/main.md'), 'utf8');
+    const firstNotes = readNotes();
+    const notification = page.getByRole('button', { name: /Notes.*View Brief/ });
+    await notification.focus();
+    await changeCriteria();
+    await write('notify_second');
+    const nextNotes = readNotes();
+    const recordedLine = firstNotes.split('\n').find((line) => line && !nextNotes.includes(line));
+    if (!recordedLine) throw new Error('Expected the second run to change the notes');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(
+      ({ pathname, searchParams }) =>
+        pathname === path &&
+        searchParams.get('panel') === 'changes' &&
+        searchParams.get('review') === 'true' &&
+        searchParams.get('scope') === 'run' &&
+        searchParams.get('runId') === firstId,
+    );
+    const evidence = page.getByTestId('review-evidence');
+    const heading = evidence.getByRole('heading', { name: 'Evidence from Run #1', exact: true });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await evidence.getByRole('button', { name: /Criteria from Run #1/ }).click();
+    const criterion = evidence
+      .getByRole('region', { name: 'Criteria', exact: true })
+      .getByRole('listitem');
+    await expect(criterion.getByText('Include a heading', { exact: true })).toBeVisible();
+    await expect(evidence).not.toContainText('Include a summary');
+    const comparison = evidence.getByTestId('brief-comparison');
+    await expect(comparison).toContainText(recordedLine);
+    await comparison.getByRole('link', { name: 'View code' }).click();
+    await expect(page).toHaveURL(
+      ({ searchParams }) =>
+        searchParams.get('runId') === firstId && searchParams.get('file') === 'notes/main.md',
+    );
+    await expect(heading).toBeVisible();
+    const row = page.locator('[data-review-file="notes/main.md"]').first();
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    const diff = page.getByTestId('file-diff');
+    await expect(diff).toContainText(recordedLine);
+    await expect(diff).toBeInViewport({ ratio: 0.99 });
+    expect(corral.errors).toEqual([]);
+  } finally {
+    rmSync(original, { recursive: true, force: true });
+  }
+});
+
 test('reviewing an older answer keeps its files and criteria apart from the current ones', async ({
   page,
   corral,
@@ -485,47 +702,11 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
   const original = gitRepo();
   try {
     await corral.open('/');
-    const url = corral.server.url;
-    const { csrfToken } = await (await page.request.get(`${url}/api/v1/session`)).json();
-    const send = async (path: string, data: object, method = 'POST') => {
-      const response = await page.request.fetch(`${url}/api/v1${path}`, {
-        method,
-        headers: { origin: url, 'x-corral-csrf': csrfToken },
-        data,
-      });
-      expect(response.ok(), path).toBe(true);
-      return response.json();
-    };
-    const { binding } = await send('/projects/default/workspace', { path: original }, 'PUT');
-    const { session } = await send('/sessions', {
-      projectId: 'default',
-      title: 'Notes',
-      criteria: ['Include a heading'],
-    });
-    const { sessionId } = session;
-    const path = `/sessions/${sessionId}`;
-    await send(`${path}/worktree`, {});
-    const copy = join(`${corral.workspace}-worktrees`, binding.bindingId, sessionId);
-    mkdirSync(join(copy, 'notes'));
-    const write = async (commandId: string) => {
-      const { runId } = await send('/runs', {
-        schemaVersion: '0.1',
-        commandId,
-        sessionId,
-        brief: 'Write the notes',
-        choice: { modelProfile: 'model-a' },
-        mode: 'mock',
-      });
-      await expect
-        .poll(() => corral.server.coordinator.getSnapshot(runId).projection.status)
-        .toBe('succeeded');
-      return runId;
-    };
+    const { url, path, copy, write, changeCriteria } = await notesReview(page, corral, original);
     const firstId = await write('review_first');
     const notes = join(copy, 'notes/main.md');
     const saved = readFileSync(notes);
-    const { revision } = await (await page.request.get(`${url}/api/v1${path}`)).json();
-    await send(path, { expectedRevision: revision, criteria: ['Include a summary'] }, 'PATCH');
+    await changeCriteria();
     const secondId = await write('review_second');
     expect(readFileSync(notes)).not.toEqual(saved);
     await page.goto(url + path);
@@ -612,7 +793,7 @@ test('reviewing an older answer keeps its files and criteria apart from the curr
 });
 
 test.describe('single conversation results', () => {
-  test.use({ live: true, codexLogin: true });
+  test.use({ live: true, codexLogin: true, hasTouch: true });
   test('Trace and Brief keep the unsent request in the original conversation', async ({
     page,
     corral,
@@ -663,11 +844,12 @@ test.describe('single conversation results', () => {
       await page.goto(`${corral.server.url}/sessions/${sessionId}`);
       const result = page.getByTestId('chat-timeline').getByTestId('run-result');
       const brief = result.getByRole('button', {
-        name: 'AI review guide · All changes (1)',
+        name: 'Brief, Run #1',
         exact: true,
       });
       await expect(result.getByTestId('run-result-line')).toHaveAttribute('aria-expanded', 'false');
-      await expect(brief).toHaveCount(0);
+      await expect(brief).toBeVisible();
+      await expect(brief.locator('xpath=ancestor::button')).toHaveCount(0);
       await result.getByTestId('run-result-line').click();
       await expect(brief).toBeVisible();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
@@ -684,8 +866,15 @@ test.describe('single conversation results', () => {
       await brief.press('Enter');
       await expect(page.getByTestId('review-evidence')).toBeVisible();
       await expect(
-        page.getByRole('heading', { name: 'AI review guide', exact: true }),
+        page.getByTestId('review-evidence').getByRole('heading', { name: 'Brief', exact: true }),
       ).toBeFocused();
+      const settings = page.locator('[data-evidence="setup"]');
+      const toggle = settings.locator('summary');
+      await expect(toggle).toHaveText('Comparison and review settings');
+      await expect(settings).not.toHaveAttribute('open');
+      await toggle.press('Enter');
+      await expect(settings).toHaveAttribute('open');
+      await expect(toggle).toBeFocused();
       await expect(page.getByRole('button', { name: 'Generate review guide' })).toBeEnabled();
       expect(corral.fake?.seen.hostRequests).toHaveLength(0);
       await expect(page.getByRole('link', { name: 'Back to comparison' })).toHaveCount(0);
@@ -693,6 +882,28 @@ test.describe('single conversation results', () => {
       await expect(page.getByTestId('review-evidence')).toBeHidden();
       await expect(composer).toHaveValue(draft);
       await expect(brief).toBeFocused();
+      await page.keyboard.press('ControlOrMeta+k');
+      const palette = page.getByRole('dialog', { name: 'Command palette' });
+      await palette.getByRole('combobox').fill('Open Brief');
+      await expect(palette.getByRole('option').first()).toContainText('Open Brief');
+      await page.keyboard.press('Enter');
+      const heading = page
+        .getByTestId('review-evidence')
+        .getByRole('heading', { name: 'Brief', exact: true });
+      await expect(heading).toBeFocused();
+      await page.setViewportSize({ width: 390, height: 806 });
+      await page.addStyleTag({ content: 'html { font-size: 200% !important }' });
+      const reader = page.getByRole('link', { name: 'Open reading view' });
+      await reader.scrollIntoViewIfNeeded();
+      await expect(reader).toBeInViewport({ ratio: 1 });
+      await expect(heading).toBeFocused();
+      await expect(page.getByTestId('review-summary')).toBeVisible();
+      const overflow = await page
+        .getByTestId('review-summary')
+        .evaluate((node) => node.scrollWidth - node.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(composer).toHaveValue(draft);
     } finally {
       rmSync(original, { recursive: true, force: true });
     }

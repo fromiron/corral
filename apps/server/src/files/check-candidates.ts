@@ -30,7 +30,7 @@ export function verificationScriptKind(name: string): ObservedRunCommand['kind']
     ?.toLowerCase() as ObservedRunCommand['kind'] | undefined;
 }
 
-async function managerFor(declared: unknown, exists: (name: string) => Promise<boolean>) {
+export async function managerFor(declared: unknown, exists: (name: string) => Promise<boolean>) {
   const managers = new Set<Manager>();
   if (declared !== undefined) {
     const match =

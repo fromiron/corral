@@ -65,7 +65,7 @@ pnpm release:check tests/live/.last-run.json
 | 대상과 아티팩트 | 확인하는 항목 |
 | --- | --- |
 | [Windows x64](../../.github/workflows/windows-distribution.yml) · `corral-windows-x64` | 미서명 portable EXE와 현재 사용자용 NSIS 설치형 EXE. 두 앱의 설정 화면과 정상 종료, 설치형 제거 뒤 파일과 제거 등록이 사라졌는지 확인한다. |
-| [Linux x64](../../.github/workflows/linux-distribution.yml) · `corral-linux-x64` | 미서명 `x86_64.AppImage`. 가상 디스플레이에서 새 프로필로 설정 화면과 정상 종료를 확인한다. |
+| [Linux x64](../../.github/workflows/linux-distribution.yml) · `corral-linux-x64` | 미서명 `x86_64.AppImage`. 가상 디스플레이에서 새 프로필로 다섯 번 실행해 설정 화면과 정상 종료를 확인한다. [모의 요청 20건과 용량 한도](../../apps/desktop/README.md#measure-the-packaged-app)를 검사하고 측정값은 `desktop-measurements-linux-x64`에 따로 보관한다. |
 | [macOS arm64](../../.github/workflows/macos-distribution.yml) · `corral-macos-arm64` | DMG 무결성, ZIP에서 푼 앱의 아키텍처와 서명, 번들 Node로 실행한 `check-runtime.mjs`를 확인한다. 실제 앱 실행은 대상 기기에서 별도로 확인한다. |
 
 PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에서 `CSC_LINK`가 없으면 ad hoc 서명을 쓰고 `signed=false`, `notarized=false`를 기록한다. Developer ID 서명에는 Base64 PKCS#12 형식의 인증서와 개인 키를 `CSC_LINK`에, 암호를 `CSC_KEY_PASSWORD`에 둔다. ZIP에서 푼 앱의 서명을 검사한다. `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`까지 모두 있으면 공증하고 티켓과 Gatekeeper 검사를 통과해야 한다.
@@ -86,7 +86,7 @@ PR에는 Apple 자격 증명을 전달하지 않는다. 수동·태그 실행에
 node apps/desktop/scripts/update-manifest.ts "$artifact_dir" "$version" "$storage_min" "$storage_max"
 ```
 
-`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. v3의 [지원 범위](../../packages/storage-sqlite/src/schema-version.ts)는 양 끝을 포함해 1~3이다. v1과 v2에서 v3로 올리는 경로를 모두 검증했으면 `1 3`, 이미 v3인 작업 공간에만 배포하려면 `3 3`을 쓴다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 범위를 벗어난 값, 정수가 아닌 값, 최솟값이 최댓값보다 큰 범위를 거부한다. `corralSchemaVersions`의 통신 형식은 `0.1`로 유지한다.
+`version`에는 `v`를 빼고, `storage_min`과 `storage_max`에는 검증한 SQLite `PRAGMA user_version` 호환 범위를 넣는다. v8의 [지원 범위](../../packages/storage-sqlite/src/schema-version.ts)는 양 끝을 포함해 1~8이다. v1, v2, v3, v4, v5, v6, v7에서 v8로 올리는 경로를 모두 검증했으면 `1 8`, 이미 v8인 작업 공간에만 배포하려면 `8 8`을 쓴다. [생성기](../../apps/desktop/scripts/update-manifest.ts)는 범위를 벗어난 값, 정수가 아닌 값, 최솟값이 최댓값보다 큰 범위를 거부한다. `corralSchemaVersions`의 통신 형식은 `0.1`로 유지한다.
 
 마지막 인자로 시간대가 포함된 ISO 8601 시각을 추가할 수 있다. 생성기는 SHA-512와 파일 크기를 계산해 `latest.yml`, `latest-linux.yml`, `latest-mac.yml`과 `update-channel.json`을 같은 디렉터리에 쓴다. 다른 채널을 선택하면 `latest` 자리에 채널명이 들어간다. 세 다운로드 파일을 먼저 올리고 YML을 게시한다. 채널 기록은 패키징 설정과 대조한다.
 

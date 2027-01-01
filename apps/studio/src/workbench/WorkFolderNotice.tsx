@@ -4,6 +4,7 @@ import { Folder, FolderOpen, FolderPen } from '@corral/react/icons';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'use-intl';
 import { useServices } from '../services.tsx';
+import { readFolderBinding, readWorkingCopy } from './folderReads.ts';
 import { WORKSPACE_CHANGED } from './workspaceEvents.ts';
 
 /** What the composer can say about this session's files. A failed lookup stays unknown. */
@@ -45,12 +46,12 @@ export function useFolderAccess(
           setup: binding?.setupCommand ? { lastMs: binding.lastSetupMs ?? null } : null,
         },
       });
-    const refresh = async () => {
+    const refresh = async (event?: Event) => {
       const version = ++request;
       try {
         const [binding, copy] = await Promise.all([
-          workspaces.binding(projectId),
-          workspaces.worktree(sessionId),
+          readFolderBinding(workspaces, projectId, event),
+          readWorkingCopy(workspaces, sessionId, event),
         ]);
         if (!current || request !== version) return;
         const usable = Boolean(copy && !copy.missing && !copy.removedAt);

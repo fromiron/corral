@@ -174,7 +174,7 @@ export function AddConnectionDialog({
   profiles: ModelProfileView[];
   agents?: AgentConnections | null;
 }) {
-  const { finishFirstModel } = useSettingsNavigation();
+  const { finishFirstModel, candidate, close: closeSettings } = useSettingsNavigation();
   const [firstConnection] = useState(() => !profiles.some(modelReady));
   const t = useTranslations('AddConnection');
   const te = useTranslations('ExternalAgents');
@@ -647,7 +647,10 @@ export function AddConnectionDialog({
         profiles={profiles}
         onDone={(usable) => {
           onOpenChange(false);
-          if (firstConnection && usable) void finishFirstModel?.();
+          if (firstConnection && usable) {
+            if (candidate === 'first-request') closeSettings?.();
+            else void finishFirstModel?.();
+          }
         }}
       />
     );

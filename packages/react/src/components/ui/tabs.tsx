@@ -9,6 +9,7 @@ import {
   createContext,
   forwardRef,
   isValidElement,
+  type ReactElement,
   useCallback,
   useContext,
   useEffect,
@@ -374,8 +375,8 @@ interface TabItemProps extends ComponentPropsWithoutRef<typeof TabsPrimitive.Tab
   value: string;
   /** Optional leading icon. */
   icon?: IconComponent;
-  /** Text label. */
-  label: string;
+  /** Text or responsive inline labels, also rendered in the hidden sizing span. */
+  label: string | ReactElement;
   /** @internal Auto-assigned by TabsList. */
   _index?: number;
 }

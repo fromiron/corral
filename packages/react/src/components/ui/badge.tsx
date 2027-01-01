@@ -82,7 +82,7 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
       >
         {!isSolid && (
           <span
-            className="shrink-0 rounded-full"
+            className="shrink-0 rounded-full forced-colors:forced-color-adjust-none forced-colors:bg-[CanvasText]!"
             style={{
               width: dotSize,
               height: dotSize,

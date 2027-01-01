@@ -1446,7 +1446,8 @@ describe('workspace configuration', () => {
     expect(number(row('실행당 질문')[2] ?? '')).toBe(DEFAULT_LIMITS.maxQuestions);
     expect(number(row('질문 대기')[2] ?? '') * 1000).toBe(DEFAULT_LIMITS.questionTimeoutMs);
     expect(row('모델/문서 도구 timeout')[2]).toBe('없음 / 30초');
-    expect(row('병렬 조사')[2]).toBe('기본 꺼짐');
+    expect(row('병렬 조사')[2]).toBe('일반 Pi 대화에서 사용 가능');
+    expect(number(row('병렬 조사')[3] ?? '')).toBe(2);
     expect(number(row('동적 위임 깊이')[2] ?? '')).toBe(DEFAULT_LIMITS.maxDelegationDepth);
   });
 });

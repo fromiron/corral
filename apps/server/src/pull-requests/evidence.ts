@@ -202,6 +202,7 @@ export const unverifiedTesting = (body: string) =>
 export function observedPair(p: VisualCapturePair, baseTree: string | null, headTree: string) {
   return (
     !p.private &&
+    !p.previousStateUnavailable &&
     p.baseTree === baseTree &&
     p.headTree === headTree &&
     p.base.provenance.kind === 'observed' &&

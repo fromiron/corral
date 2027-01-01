@@ -32,6 +32,37 @@ describe('direct folder for the conversation lead', () => {
     expect(main.prompt).not.toContain('work directly in the project source folder');
   });
 
+  it('offers a change diagram in the existing implementation reply only for editable copies', () => {
+    const copy = { workspace: { mode: 'copy' } } as const;
+    for (const choice of [
+      base.choice,
+      { modelProfile: 'external', externalAgent: { agentId: 'agent_external' } },
+    ]) {
+      const task = { ...base, choice };
+      const writer = mainAgent(task, copy);
+      expect(writer.prompt).toContain('corral-visual');
+      expect(writer.prompt).toContain('what changed');
+      expect(writer.prompt).toContain('visible effect');
+      expect(writer.prompt).toContain('diagram_diff');
+      if (!choice.externalAgent) {
+        expect(writer.prompt).toMatch(/corral-visual-blocks.*prose/i);
+        expect(writer.prompt).not.toContain('```corral-visual');
+      }
+      expect(mainAgent({ ...task, taskScope: 'review_only' }, copy).prompt).not.toContain(
+        'diagram_diff',
+      );
+      expect(mainAgent({ ...task, brief: '/plan change the router' }, copy).prompt).not.toContain(
+        'diagram_diff',
+      );
+      expect(mainAgent(task, { workspace: { mode: 'direct' } }).prompt).not.toContain(
+        'diagram_diff',
+      );
+      expect(mainAgent(task).prompt).not.toContain('diagram_diff');
+      expect(mainAgent(task, { ...copy, aside: true }).prompt).not.toContain('diagram_diff');
+      expect(mainAgent(task, { ...copy, evaluation: true }).prompt).not.toContain('diagram_diff');
+    }
+  });
+
   it('does not grant file tools when no workspace is supplied', () => {
     const main = mainAgent(base);
     expect(main.allowedWorkTools).toEqual([]);

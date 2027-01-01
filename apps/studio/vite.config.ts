@@ -27,6 +27,22 @@ export default defineConfig({
   build: {
     assetsInlineLimit: fontsStayFiles,
     rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'icons',
+              test: /[/\\]lucide-react[/\\]dist[/\\]esm[/\\]/,
+              includeDependenciesRecursively: false,
+            },
+          ],
+        },
+      },
+      treeshake: {
+        moduleSideEffects: [
+          { test: /[/\\]packages[/\\]contracts[/\\]src[/\\].*\.ts$/, sideEffects: false },
+        ],
+      },
       // The desktop's annotation overlay is its own page: annotate.html at the build's root,
       // served by the desktop alone (features/browser-annotate.md 계약, decision 44).
       input: { main: 'index.html', annotate: 'annotate.html' },

@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import { Identifier } from './ids.ts';
 
+export const PROOF_ORIGIN = 'http://proof.localhost';
+export const LEGACY_PROOF_ORIGIN = 'http://proof.test';
+
 export const ProofOrigin = z.string().refine((value) => {
-  if (value === 'http://proof.test') return true;
+  if (value === PROOF_ORIGIN || value === LEGACY_PROOF_ORIGIN) return true;
   const match = /^http:\/\/(?:localhost|127\.0\.0\.[12]):([1-9]\d{3,4})$/.exec(value);
   return !!match && Number(match[1]) >= 1024 && Number(match[1]) <= 65535;
 });

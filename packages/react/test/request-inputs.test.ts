@@ -4,7 +4,7 @@ import { agentConfig, runSnapshot } from '@corral/testkit';
 import { describe, expect, it } from 'vitest';
 import { requestInputs } from '../src/run/request-inputs.ts';
 
-// docs/specs/features/request-inputs.md: what one model request carried, from its own records.
+// docs/specs/features/transparent-context.md: what one model request carried, from its own records.
 
 const h = (seed: string) => seed.repeat(64).slice(0, 64);
 let seq = 0;
@@ -99,6 +99,10 @@ function request(
     messages?: number;
     sent?: { name: string }[] | null | 'unreported';
     record?: boolean;
+    profile?: string;
+    purpose?: 'turn' | 'compaction' | 'retry';
+    extraSections?: Record<string, unknown>[];
+    payload?: Record<string, unknown>;
   } = {},
 ) {
   const events: RunEvent[] = [];
@@ -108,7 +112,8 @@ function request(
         'model.request_recorded',
         {
           modelCallId: call,
-          purpose: 'turn',
+          purpose: options.purpose ?? 'turn',
+          runtime: 'pi-sdk',
           directiveIds: options.carried ?? options.first ?? [],
           contextHash: h('d'),
           contextBytes: 4000,
@@ -118,6 +123,7 @@ function request(
             section('corral_safety', 300, '3'),
             section('corral_state', 900, options.state ?? '4'),
             section('skills', 700, '5', 'runtime'),
+            ...(options.extraSections ?? []),
           ],
         },
         'exec_1',
@@ -128,7 +134,7 @@ function request(
       executionId: 'exec_1',
       modelCallId: call,
       contextSnapshotId: `snap_${call}`,
-      profile: 'p',
+      profile: options.profile ?? 'p',
       configRevision: 0,
       directiveIds: options.first ?? [],
       inputArtifactVersionIds: options.refs ?? [],
@@ -141,6 +147,7 @@ function request(
         payloadHash: h('e'),
         payloadBytes: 4100,
         contextUsage: usage(options.messages ?? 100),
+        ...options.payload,
         ...(options.sent === 'unreported'
           ? {}
           : {
@@ -163,6 +170,257 @@ const projection = {
 } as unknown as RunProjection;
 
 describe('requestInputs', () => {
+  it('takes the trusted file from this Corral section without using its wrapper hash or the shared instructions count', () => {
+    const file = { source: 'CLAUDE.md', imported: 'AGENTS.md', hash: h('a'), bytes: 4211 };
+    const project = {
+      ...section('corral_project_instructions', 4600, 'b'),
+      projectInstructions: file,
+      estimatedTokens: 511,
+    };
+    const [first, next, absent, unrelated] = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a', {
+          extraSections: [project],
+          payload: {
+            contextUsage: {
+              ...usage(100),
+              parts: [{ category: 'instructions', tokens: 890 }],
+              usedTokens: 890,
+            },
+          },
+        }),
+        ...request('b', {
+          extraSections: [{ ...project, estimatedTokens: undefined }],
+          sent: null,
+        }),
+        ...request('c'),
+        ...request('d', { extraSections: [{ ...project, source: 'runtime' }] }),
+      ],
+      projection,
+      snapshot,
+      'exec_1',
+    );
+    expect(first?.instructions.project).toEqual({ ...file, estimatedTokens: 511 });
+    expect(first?.corral.map((item) => item.name)).not.toContain(project.name);
+    expect(next?.instructions.project).toEqual(file);
+    expect(absent?.instructions.project).toBeUndefined();
+    expect(unrelated?.instructions.project).toBeUndefined();
+  });
+
+  it('compares complete turns around a completed compaction and keeps provider changes separate', () => {
+    const reported = (inputTokens: number, cachedInputTokens: number, outputTokens: number) => ({
+      executionId: 'exec_1',
+      finished: true,
+      certainty: 'reported',
+      usage: { inputTokens, cachedInputTokens, outputTokens, reasoningTokens: null },
+    });
+    const run = {
+      ...projection,
+      modelCalls: { a: reported(1400, 800, 9), b: reported(1330, 0, 12) },
+    } as unknown as RunProjection;
+    const [, summary, turn] = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a', { messages: 700 }),
+        ...request('summary', { purpose: 'compaction', messages: 3000 }),
+        ev('context.compaction_changed', {
+          executionId: 'exec_1',
+          attemptNo: 1,
+          phase: 'completed',
+          modelCallIds: ['summary'],
+        }),
+        ...request('b', {
+          payload: {
+            contextUsage: {
+              ...usage(460),
+              usedTokens: 875,
+              parts: [
+                { category: 'messages', tokens: 460 },
+                { category: 'system_prompt', tokens: 200 },
+                { category: 'system_tools', tokens: 135 },
+                { category: 'mcp_tools', tokens: 20 },
+                { category: 'skills', tokens: 50 },
+                { category: 'other', tokens: 10 },
+              ],
+            },
+            inputChanges: {
+              previousModelCallId: 'a',
+              addedMessageTokens: 60,
+              removedMessageTokens: 300,
+            },
+          },
+        }),
+      ],
+      run,
+      snapshot,
+      'exec_1',
+    );
+    expect(summary?.comparison).toBeUndefined();
+    expect(turn?.comparison).toEqual({
+      previousNo: 1,
+      compacted: true,
+      estimated: {
+        total: -125,
+        addedMessages: 60,
+        removedMessages: -300,
+        tools: 55,
+        skills: 50,
+        unattributed: 10,
+      },
+      reported: { input: -70, cached: -800, output: 3 },
+    });
+  });
+
+  it('never bridges gaps, partial measurements, profile changes or non-reported usage', () => {
+    const run = {
+      ...projection,
+      modelCalls: {
+        a: {
+          executionId: 'exec_1',
+          finished: true,
+          certainty: 'estimated',
+          usage: { inputTokens: 50, cachedInputTokens: 20, outputTokens: 3 },
+        },
+      },
+    } as unknown as RunProjection;
+    const rows = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a'),
+        ...request('b', { record: false }),
+        ...request('c', { messages: 20 }),
+        ...request('d', { messages: 99, profile: 'other' }),
+        ...request('e', { payload: { contextUsage: usage(40, 'partial') } }),
+        ...request('f', { messages: 50 }),
+        ...request('g', { sent: null }),
+        ...request('h', { messages: 10 }),
+      ],
+      run,
+      snapshot,
+      'exec_1',
+    );
+    expect(rows[0]?.size.provider).toBeNull();
+    expect(rows[2]?.changed).toBeNull();
+    for (const row of rows) {
+      expect(row.comparison).toBeUndefined();
+      expect(row.changed?.messagesDelta ?? null).toBeNull();
+    }
+  });
+
+  it('reports observed cache writes separately and ignores missing cache reads and an unrelated message baseline', () => {
+    const reported = (cacheWrite: number, cachedInputTokens: number | null) => ({
+      executionId: 'exec_1',
+      finished: true,
+      certainty: 'reported',
+      usage: { inputTokens: 100, outputTokens: 7, cachedInputTokens, reasoningTokens: null },
+      rawUsage: { cacheWrite },
+    });
+    const run = {
+      ...projection,
+      modelCalls: {
+        a: reported(35, null),
+        b: reported(20, 3),
+        c: reported(0, 3),
+      },
+    } as unknown as RunProjection;
+    const [, second, third] = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a'),
+        ev('context.compaction_changed', {
+          executionId: 'exec_1',
+          attemptNo: 2,
+          phase: 'completed',
+        }),
+        ev('context.compaction_changed', { executionId: 'exec_1', attemptNo: 1, phase: 'failed' }),
+        ...request('b', {
+          messages: 90,
+          payload: {
+            inputChanges: {
+              previousModelCallId: 'other',
+              addedMessageTokens: 11,
+              removedMessageTokens: 21,
+            },
+          },
+        }),
+        ...request('c', {
+          messages: 90,
+          payload: {
+            inputChanges: {
+              previousModelCallId: 'b',
+              addedMessageTokens: 0,
+              removedMessageTokens: 0,
+              toolSchemasChanged: true,
+              skillsChanged: true,
+            },
+          },
+        }),
+      ],
+      run,
+      snapshot,
+      'exec_1',
+    );
+    expect(second?.comparison).toEqual({
+      previousNo: 1,
+      compacted: false,
+      estimated: { total: -10, messages: -10 },
+      reported: { cacheWrite: -15 },
+    });
+    expect(third?.comparison).toEqual({
+      previousNo: 2,
+      compacted: false,
+      estimated: { total: 0, tools: 0, skills: 0 },
+      reported: {},
+    });
+  });
+
+  it('uses only matching completed tool output records, even when two tools have been referenced', () => {
+    const projectionOf = {
+      toolCallId: 't9',
+      kind: 'excerpt',
+      originalBytes: 60000,
+      projectedBytes: 1200,
+    };
+    const run = {
+      ...projection,
+      toolCalls: {
+        t9: { ...projection.toolCalls.t9, executionId: 'exec_1', phase: 'finished' },
+        t8: {
+          toolCallId: 't8',
+          executionId: 'exec_2',
+          phase: 'finished',
+          resultRef: 'result_other',
+          name: 'search',
+        },
+      },
+    } as unknown as RunProjection;
+    const [before, after] = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a', { refs: ['result_tool_1'] }),
+        ...request('b', {
+          refs: ['result_tool_1', 'result_other'],
+          payload: {
+            toolOutputs: [projectionOf, { ...projectionOf, toolCallId: 't8' }],
+          },
+        }),
+      ],
+      run,
+      snapshot,
+      'exec_1',
+    );
+    expect(before?.toolOutputs).toEqual([]);
+    expect(after?.toolOutputs).toEqual([
+      { ...projectionOf, name: 'read_file', resultRef: 'result_tool_1' },
+    ]);
+  });
+
   it('puts an instruction on the request that first carried it, and says where it stands afterwards', () => {
     const events = [
       started(),
@@ -264,6 +522,22 @@ describe('requestInputs', () => {
     )[1];
     expect(silent?.sent).toBe(true);
     expect(silent?.skills.map((s) => s.state)).toEqual(['listed', 'read', 'listed']);
+  });
+
+  it('does not describe a carried skill as new when the previous payload omitted its skill list', () => {
+    const [, next] = requestInputs(
+      [
+        started(),
+        created(),
+        ...request('a', { sent: 'unreported' }),
+        ...request('b', { sent: [{ name: 'skill-a' }] }),
+      ],
+      projection,
+      snapshot,
+      'exec_1',
+    );
+    expect(next?.skills[0]?.state).toBe('sent');
+    expect(next?.fresh.skillBodies).toEqual([]);
   });
 
   it('keeps a skill that only a named call uses off the list until a request carries its body', () => {

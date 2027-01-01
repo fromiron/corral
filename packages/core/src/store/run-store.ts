@@ -39,6 +39,7 @@ import type { RunProjection } from '../projection.ts';
 /** What a run was started with, fixed for its whole life. */
 export interface RunSnapshot {
   invokedSkill?: SkillRef & { name: string };
+  projectInstructionsRevision?: string;
   requestId: string;
   round: number;
   externalPolicy?: import('@corral/contracts').HarnessBindingRef;

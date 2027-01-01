@@ -40,6 +40,10 @@ import { DefineProjectTask, ProjectLifecycleCommand } from './project-lifecycle.
 import { ProjectCheckCandidates, WorkspaceConfiguration } from './project-tools.ts';
 import { ProofAuthProfile, ProofAuthSelection } from './proof-auth.ts';
 import {
+  ProjectAutoCaptureDecisionRequestSchema,
+  ProjectAutoCaptureStatusSchema,
+  ProofAutoCaptureRetryRequestSchema,
+  ProofBriefAutoCaptureSchema,
   ProofBriefView,
   ProofCaptureRequest,
   ReviewDecisionRequest,
@@ -418,6 +422,26 @@ const SOURCES = {
     ProofCaptureRequest,
     'urn:corral:proof-capture-request:0.1',
     'ProofCaptureRequest',
+  ],
+  'project-auto-capture-status.schema.json': [
+    ProjectAutoCaptureStatusSchema,
+    'urn:corral:project-auto-capture-status:1',
+    'ProjectAutoCaptureStatus',
+  ],
+  'project-auto-capture-decision-request.schema.json': [
+    ProjectAutoCaptureDecisionRequestSchema,
+    'urn:corral:project-auto-capture-decision-request:1',
+    'ProjectAutoCaptureDecisionRequest',
+  ],
+  'proof-auto-capture-retry-request.schema.json': [
+    ProofAutoCaptureRetryRequestSchema,
+    'urn:corral:proof-auto-capture-retry-request:1',
+    'ProofAutoCaptureRetryRequest',
+  ],
+  'proof-brief-auto-capture.schema.json': [
+    ProofBriefAutoCaptureSchema,
+    'urn:corral:proof-brief-auto-capture:1',
+    'ProofBriefAutoCapture',
   ],
   'proof-brief.schema.json': [ProofBriefView, 'urn:corral:proof-brief:0.1', 'ProofBriefView'],
   'review-decision-request.schema.json': [

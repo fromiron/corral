@@ -71,7 +71,7 @@ serde 1.0.230: MIT OR Apache-2.0
 serde_core 1.0.230: MIT OR Apache-2.0
 serde_derive 1.0.230: MIT OR Apache-2.0
 serde_derive_internals 0.30.0: MIT OR Apache-2.0
-serde_json 1.0.157: MIT OR Apache-2.0
+serde_json 1.0.158: MIT OR Apache-2.0
 serde_regex 1.2.0: MIT OR Apache-2.0
 serde_spanned 1.1.1: MIT OR Apache-2.0
 serde-saphyr 3.2.0: MIT OR Apache-2.0
@@ -3245,11 +3245,11 @@ Same text as dyn-clone 1.0.20, LICENSE-APACHE.
 
 Same text as borsh 1.9.0, LICENSE-MIT.
 
------ serde_json 1.0.157, LICENSE-APACHE -----
+----- serde_json 1.0.158, LICENSE-APACHE -----
 
 Same text as dyn-clone 1.0.20, LICENSE-APACHE.
 
------ serde_json 1.0.157, LICENSE-MIT -----
+----- serde_json 1.0.158, LICENSE-MIT -----
 
 Same text as borsh 1.9.0, LICENSE-MIT.
 

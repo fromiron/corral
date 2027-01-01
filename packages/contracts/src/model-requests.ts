@@ -3,7 +3,15 @@ import { Identifier } from './ids.ts';
 
 export const ModelAuth = z.enum(['oauth', 'api_key', 'mock', 'external_acp']);
 export const ModelRequestOwner = z.strictObject({
-  kind: z.enum(['execution', 'draft', 'image', 'evaluation', 'goal_judge', 'work_review']),
+  kind: z.enum([
+    'execution',
+    'draft',
+    'image',
+    'evaluation',
+    'goal_judge',
+    'work_review',
+    'screen_retry',
+  ]),
   id: z.string().min(1).max(256),
   runId: Identifier.optional(),
   sessionId: Identifier.optional(),
@@ -23,6 +31,7 @@ export const ModelRequestIntent = z.strictObject({
     'image',
     'goal_judgement',
     'independent_review',
+    'screen_retry',
     'meeting_judge',
     'meeting_notes_judge',
   ]),
@@ -32,6 +41,7 @@ export type ModelRequestIntent = z.infer<typeof ModelRequestIntent>;
 export const RequestPreparation = z.strictObject({
   presentQuestionIds: z.array(Identifier).max(256).optional(),
   claimReportOffered: z.literal(true).optional(),
+  screenReportOffered: z.literal(true).optional(),
 });
 export type RequestPreparation = z.infer<typeof RequestPreparation>;
 export const RequestPolicySnapshotV2 = z.strictObject({

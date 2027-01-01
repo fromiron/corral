@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import assert from 'node:assert/strict';
 import type { SessionEvidenceView, WorkspaceBindingView, WorktreeView } from '@corral/client';
 import type { NeedsYouItem } from '@corral/contracts';
 import type { ProjectSummary, RunSummary, WorkSession } from '@corral/core';
@@ -20,7 +21,7 @@ import { IntlProvider } from 'use-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import messages from '../../../../../packages/react/src/messages/en.json' with { type: 'json' };
 import ko from '../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
-import { firstChoiceKey } from '../../workbench/firstRequest.ts';
+import { firstChoiceKey, firstCreation, firstDraftKey } from '../../workbench/firstRequest.ts';
 import { SettingsNavigationContext } from '../../workbench/navigation.ts';
 import { changePreferences } from '../../workbench/preferences.ts';
 import { readComposerDraft, writeComposerDraft } from '../../workbench/sessionDraft.ts';
@@ -58,6 +59,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   changePreferences({ newAdvisor: null });
   localStorage.clear();
+  sessionStorage.clear();
   // Run ids repeat across cases; the views' shared memory of ended runs must not.
   forgetSharedPresenceHolds();
 });
@@ -456,6 +458,94 @@ it('offers setup only in a working project', async () => {
     [...(emptyBox(container)?.querySelectorAll('button, a') ?? [])].map((node) => node.textContent),
   ).toEqual([]);
   expect(named(container, 'New conversation')).toHaveLength(0);
+});
+
+it('links the first folder in the composer once, refreshes the project and focuses the remaining model action', async () => {
+  fixture.data = { ...fixture.data, sessions: [] };
+  const linking = Promise.withResolvers<WorkspaceBindingView>();
+  const bind = vi.fn(() => linking.promise);
+  const folder = vi.fn<() => Promise<WorkspaceBindingView | null>>(async () => null);
+  fixture.services = {
+    ...fixture.services,
+    live: true,
+    models: { newConversationModel: async () => ({ choice: null, revision: '1' }) },
+    workspaces: { ...(fixture.services.workspaces as object), binding: folder, bind },
+  };
+  const { container, router } = await render();
+  const box = emptyBox(container);
+  assert(box);
+  const link = named(box, messages.Files.link);
+  expect(link).toHaveLength(1);
+  const draft = box.querySelector('textarea');
+  assert(draft && link[0]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+      draft,
+      'Keep this draft',
+    );
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  draft.setSelectionRange(1, 3);
+  await act(async () => link[0]?.click());
+  await settle();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert(dialog);
+  const path = dialog.querySelector('input');
+  assert(path);
+  expect(dialog.textContent).toContain(messages.Files.linkObservesOnly);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(
+      path,
+      binding.path,
+    );
+    path.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(bind).not.toHaveBeenCalled();
+  const submit = named(dialog, messages.Files.link)[0];
+  assert(submit);
+  await act(async () => {
+    submit.click();
+    submit.click();
+  });
+  expect(bind).toHaveBeenCalledExactlyOnceWith(project.projectId, binding.path);
+  folder.mockResolvedValue(binding);
+  await act(async () => linking.resolve(binding));
+  await settle();
+  expect(router.state.location.href).toBe('/projects/alpha');
+  expect(named(box, messages.Files.link)).toHaveLength(0);
+  expect(box.textContent).toContain(messages.FirstRequest.worktree);
+  expect([draft.value, draft.selectionStart, draft.selectionEnd]).toEqual([
+    'Keep this draft',
+    1,
+    3,
+  ]);
+  const actions = box.querySelectorAll('[data-connect-model]');
+  expect(actions).toHaveLength(1);
+  expect(document.activeElement).toBe(actions[0]);
+});
+
+it('offers setup once when a first request still needs saving after the conversation appears', async () => {
+  fixture.services = {
+    ...fixture.services,
+    live: true,
+    models: { newConversationModel: async () => ({ choice: null, revision: '1' }) },
+    workspaces: { ...(fixture.services.workspaces as object), binding: async () => null },
+  };
+  const services = fixture.services as never;
+  firstCreation(services, project.projectId, 'New conversation');
+  localStorage.setItem(
+    firstDraftKey(services, project.projectId),
+    JSON.stringify('Resume this request'),
+  );
+  const { container } = await render();
+  expect(
+    container.querySelector<HTMLTextAreaElement>('[data-testid="project-request"] textarea')?.value,
+  ).toBe('Resume this request');
+  const actions = [...container.querySelectorAll('[role="tabpanel"] :is(button, a)')].map(
+    (item) => item.textContent,
+  );
+  expect(actions.filter((name) => name === messages.Files.link)).toHaveLength(1);
+  expect(actions.filter((name) => name === messages.FirstRequest.connect)).toHaveLength(1);
 });
 
 it('keeps the connection and workspace settings when conversations exist', async () => {

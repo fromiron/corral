@@ -18,6 +18,7 @@ import {
   DialogTitle,
   focusRingOutside,
   fontWeights,
+  LazyAnswerBlocks,
   Meter,
   shortTree,
   useProvenanceLabels,
@@ -27,15 +28,11 @@ import { Link } from '@tanstack/react-router';
 import { lazy, type RefObject, Suspense, useId, useRef, useState } from 'react';
 import { createTranslator, useFormatter, useLocale, useTranslations } from 'use-intl';
 import { useServices } from '../../../services.tsx';
-import { anchorBrief } from '../../../workbench/briefAnchor.ts';
 import { reviewSessionSearch } from '../../../workbench/panels/routes.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { useInEvidenceRow } from '../EvidenceRow.tsx';
 import { reviewGuideMessages } from './review-guide-messages.ts';
 
-const AnswerBlocks = lazy(() =>
-  import('@corral/react/artifacts').then((module) => ({ default: module.AnswerBlocks })),
-);
 const SourceCode = lazy(() =>
   import('../../../workbench/PierreCode.tsx').then((module) => ({ default: module.SourceCode })),
 );
@@ -85,6 +82,7 @@ export function fileLabel(path: string, line?: number, endLine = line) {
 
 function GuideFileDialog({
   sessionId,
+  baseTree,
   anchor,
   attempt,
   open,
@@ -92,6 +90,7 @@ function GuideFileDialog({
   returnFocus,
 }: {
   sessionId: string;
+  baseTree: string;
   anchor: ReviewGuideFileRequest;
   attempt: number;
   open: boolean;
@@ -99,6 +98,7 @@ function GuideFileDialog({
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const t = useGuideTranslations();
+  const flow = useTranslations('BriefFlow');
   const tf = useTranslations('Files');
   const { workspaces } = useServices();
   const readKey = canonicalJson([anchor, attempt]);
@@ -123,7 +123,9 @@ function GuideFileDialog({
           {fileLabel(anchor.path, anchor.line, anchor.endLine)}
         </DialogTitle>
         <DialogDescription>
-          {t('pinnedHead', { head: shortTree(anchor.headTree) })}
+          {anchor.side === 'base'
+            ? flow('pinnedBase', { base: shortTree(baseTree) })
+            : t('pinnedHead', { head: shortTree(anchor.headTree) })}
         </DialogDescription>
         {file ? (
           <Suspense fallback={loading}>
@@ -138,7 +140,9 @@ function GuideFileDialog({
           </Suspense>
         ) : read.state === 'failed' ? (
           <Banner status="error" role="alert">
-            <BannerDescription>{t('fileUnavailable')}</BannerDescription>
+            <BannerDescription>
+              {anchor.side === 'base' ? flow('baseUnavailable') : t('fileUnavailable')}
+            </BannerDescription>
           </Banner>
         ) : (
           loading
@@ -150,7 +154,8 @@ function GuideFileDialog({
 
 export interface GuideActions {
   ready: boolean;
-  generate(scope: ReviewGuideScope): Promise<void>;
+  generate(scope: ReviewGuideScope, origin?: HTMLElement | null): Promise<void>;
+  focusGenerated?: ((node: HTMLElement | null) => void) | undefined;
   reload(): void;
   markRead?: (() => Promise<void>) | undefined;
   prRefresh?: { fetching: boolean; fetchLatest(): Promise<void> } | undefined;
@@ -175,11 +180,13 @@ export function ReviewGuideSection({
   actions,
   focusRequest,
   stopsElsewhere = false,
+  featured = false,
 }: {
   stopsElsewhere?: boolean;
+  featured?: boolean;
   brief: ProofBriefView;
   actions?: GuideActions | undefined;
-  focusRequest?: number | undefined;
+  focusRequest?: ((node: HTMLElement | null) => void) | undefined;
 }) {
   const t = useGuideTranslations();
   const tf = useTranslations('Files');
@@ -188,14 +195,15 @@ export function ReviewGuideSection({
   const headingId = useId();
   const inRow = useInEvidenceRow();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [selected, select] = useState<string | null>(null);
+  const [selected, select] = useState<{ tree: string; request: typeof focusRequest } | null>(null);
   const [busy, setBusy] = useState<'generate' | 'read' | null>(null);
   const [failure, setFailure] = useState<
     ReturnType<typeof generationFailure> | 'markFailed' | 'markConflict' | null
   >(null);
   const context = brief.guideContext;
   const since = context?.sinceRead;
-  const delta = since && selected === since.baseTree && !focusRequest ? since : null;
+  const delta =
+    since && selected?.tree === since.baseTree && selected.request === focusRequest ? since : null;
   if (selected && !delta) select(null);
   const scope = delta ? 'since_read' : 'session';
   const guide = delta ? delta.reviewGuide : brief.reviewGuide;
@@ -207,10 +215,11 @@ export function ReviewGuideSection({
   const empty = !delta && brief.baseTree === brief.headTree;
   const reveal = (node: HTMLHeadingElement | null) => {
     heading.current = node;
-    if (!node || !focusRequest) return;
-    anchorBrief(brief.sessionId, undefined);
-    node.focus({ preventScroll: true });
-    node.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+    if (node && featured) actions?.focusGenerated?.(node);
+    if (node)
+      focusRequest?.(
+        inRow ? (node.closest('[data-evidence]')?.querySelector('h4 button') ?? node) : node,
+      );
   };
   const perform = async (action: 'generate' | 'read', keyboard: boolean) => {
     if (!actions?.ready || busy) return;
@@ -218,7 +227,7 @@ export function ReviewGuideSection({
     setBusy(action);
     setFailure(null);
     try {
-      if (action === 'generate') await actions.generate(scope);
+      if (action === 'generate') await actions.generate(scope, keyboard ? heading.current : null);
       else if (actions.markRead) {
         await actions.markRead();
         select(null);
@@ -300,7 +309,9 @@ export function ReviewGuideSection({
                 aria-pressed={chosen}
                 disabled={busy !== null}
                 onClick={() => {
-                  select(name === 'sinceRead' ? since.baseTree : null);
+                  select(
+                    name === 'sinceRead' ? { tree: since.baseTree, request: focusRequest } : null,
+                  );
                   setFailure(null);
                 }}
               >
@@ -366,11 +377,13 @@ export function ReviewGuideSection({
       ) : null}
       {guide ? (
         <GuideContent
-          key={guide.guideId}
+          key={`${guide.guideId}:${guide.status}`}
           sessionId={brief.sessionId}
           scope={scope}
           guide={guide}
           heading={heading}
+          featured={featured && !delta && !stale}
+          hasSinceRead={Boolean(since)}
           stops={!stopsElsewhere || Boolean(delta)}
         />
       ) : null}
@@ -402,8 +415,12 @@ function GuideContent({
   scope,
   heading,
   stops,
+  featured,
+  hasSinceRead,
 }: {
   stops: boolean;
+  featured: boolean;
+  hasSinceRead: boolean;
   guide: ReviewGuideView;
   sessionId: string;
   scope: ReviewGuideScope;
@@ -411,6 +428,7 @@ function GuideContent({
 }) {
   const t = useGuideTranslations();
   const briefLabels = useTranslations('ProofBrief');
+  const flow = useTranslations('BriefFlow');
   const labels = useProvenanceLabels();
   const format = useFormatter();
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -422,7 +440,7 @@ function GuideContent({
     attempt: number;
   } | null>(null);
   const stale = guide?.status === 'stale';
-  const open = (path: string, line?: number, endLine = line) => {
+  const open = (path: string, line: number, endLine = line, side?: 'base' | 'head') => {
     if (guide?.status !== 'current') return;
     returnFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : heading.current;
@@ -433,7 +451,9 @@ function GuideContent({
         guideId: guide.guideId,
         headTree: guide.comparison.headTree,
         path,
-        ...(line !== undefined ? { line, endLine } : {}),
+        line,
+        endLine,
+        ...(side ? { side } : {}),
       },
     }));
   };
@@ -441,6 +461,7 @@ function GuideContent({
   const fileDialog = file ? (
     <GuideFileDialog
       sessionId={sessionId}
+      baseTree={guide.comparison.baseTree}
       anchor={file.anchor}
       attempt={file.attempt}
       open={file.open}
@@ -448,14 +469,45 @@ function GuideContent({
       returnFocus={returnFocus}
     />
   ) : null;
-  const drawing = diagram ? (
-    <div className="min-w-0 overflow-x-auto [&_[data-provenance]]:hidden">
-      <Suspense fallback={null}>
-        <AnswerBlocks blocks={[diagram]} openFile={stale ? undefined : open} />
-      </Suspense>
-    </div>
-  ) : null;
-  const hint = !stale && diagram?.fileBindings.length ? t('diagramHint') : null;
+  const inlineDiagram =
+    diagram?.view && guide.summary
+      ? {
+          ...diagram,
+          explanation: diagram.explanation === guide.summary ? undefined : diagram.explanation,
+          impact: diagram.impact === guide.summary ? undefined : diagram.impact,
+        }
+      : diagram;
+  const drawing = (version: ReviewGuideView['diagram']) =>
+    version ? (
+      <div className="min-w-0 overflow-x-auto [&_[data-provenance]]:hidden">
+        <Suspense fallback={null}>
+          <LazyAnswerBlocks
+            blocks={[version]}
+            openSource={stale ? undefined : ({ path, line, side }) => open(path, line, line, side)}
+          />
+        </Suspense>
+      </div>
+    ) : null;
+  const hint =
+    !stale && diagram?.fileBindings.length
+      ? diagram.view
+        ? flow('diagramHint')
+        : t('diagramHint')
+      : null;
+  const details = (['highlights', 'reviewPoints'] as const).map((key) =>
+    guide[key]?.length ? (
+      <div key={key}>
+        <h4 className="m-0 text-body" style={semibold}>
+          {t(key)}
+        </h4>
+        <ul className="mt-1 mb-0 list-disc space-y-1 ps-5 text-body">
+          {[...new Set(guide[key])].map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+    ) : null,
+  );
   return (
     <>
       <div className="flex min-w-0 flex-col gap-3 [overflow-wrap:anywhere] rounded-xl border border-dashed border-muted-foreground/80 p-3">
@@ -487,7 +539,7 @@ function GuideContent({
           ) : null}
         </div>
 
-        {guide.summary ? (
+        {(!featured || hasSinceRead) && guide.summary ? (
           <div>
             <h4 className="m-0 text-body" style={semibold}>
               {t('summary')}
@@ -495,20 +547,7 @@ function GuideContent({
             <p className="mt-1 mb-0 whitespace-pre-wrap text-body">{guide.summary}</p>
           </div>
         ) : null}
-        {(['highlights', 'reviewPoints'] as const).map((key) =>
-          guide[key]?.length ? (
-            <div key={key}>
-              <h4 className="m-0 text-body" style={semibold}>
-                {t(key)}
-              </h4>
-              <ul className="mt-1 mb-0 list-disc space-y-1 ps-5 text-body">
-                {[...new Set(guide[key])].map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null,
-        )}
+        {featured ? null : details}
         {diagram ? (
           <div className="flex min-w-0 flex-col gap-1">
             <div className="flex flex-wrap items-center justify-between gap-1">
@@ -530,7 +569,7 @@ function GuideContent({
               </Button>
             </div>
             {hint ? <p className="m-0 text-caption text-muted-foreground">{hint}</p> : null}
-            {drawing}
+            {drawing(inlineDiagram)}
             <Dialog
               open={expanded}
               onOpenChange={(next) => {
@@ -546,13 +585,14 @@ function GuideContent({
                 <DialogTitle className="pr-7">{t('diagram')}</DialogTitle>
                 <DialogDescription>{hint ?? diagram.title}</DialogDescription>
                 <div className="min-h-0 overflow-auto [--diagram-scale:1.5] [--diagram-fit:none]">
-                  {drawing}
+                  {drawing(diagram)}
                 </div>
                 {expanded ? fileDialog : null}
               </DialogContent>
             </Dialog>
           </div>
         ) : null}
+        {featured ? details : null}
         {!stops ? null : guide.stops.length ? (
           <div className="flex min-w-0 flex-col gap-2">
             <h4 className="m-0 text-body" style={semibold}>

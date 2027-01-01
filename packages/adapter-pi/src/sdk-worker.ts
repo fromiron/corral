@@ -9,8 +9,10 @@ import {
   EditTextResult,
   HarnessCommand,
   type HarnessReport,
+  isReportTool,
   MCP_SEARCH_SOURCE,
   type ModelRequestRecord,
+  reportToolOffers,
   type ToolDescriptor,
   usesOnDemandTools,
 } from '@corral/contracts';
@@ -28,6 +30,7 @@ import {
   type AssistantMessageEvent,
   type Context,
   createAssistantMessageEventStream,
+  getCurrentSystemPrompt,
   getCurrentTools,
   type JsonObject,
   type Model,
@@ -57,17 +60,12 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { attachmentEvidence } from './attachment-evidence.ts';
 import type { Channel } from './channel.ts';
-import { inspectContext, reconcileContextUsage } from './context-usage.ts';
 import { extensionUi } from './extension-ui.ts';
 import { lockResources } from './locked-resources.ts';
 import { mcpCatalog, mcpDiscovery, mcpExtension } from './mcp.ts';
 import { modelDispatch } from './model-dispatch.ts';
-import {
-  ContextMeter,
-  pruneToolResults,
-  selectCompactableRange,
-  summarizeRegion,
-} from './ported/dsh/context.ts';
+import { PayloadAccounting } from './payload-accounting.ts';
+import { ContextMeter, selectCompactableRange, summarizeRegion } from './ported/dsh/context.ts';
 import { presentQuestionIds } from './present-questions.ts';
 import {
   SDK_PROTOCOL_VERSION,
@@ -87,8 +85,11 @@ import {
   assertProtectedPayload,
   checkpointContext,
   conversationMessages,
+  inspectRequest,
+  projectSummaries,
   requestRecord,
   resumedMessages,
+  windowSummaryMessage,
   withProtectedContext,
   withRequiredAnswerAttachments,
   withRequiredImages,
@@ -107,6 +108,7 @@ import type { WorkerDeps } from './worker.ts';
 import {
   hasResourcePathParameters,
   isClaimReportReply,
+  isPlainStop,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -272,6 +274,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
     };
     let completionAccepted = false;
     let finalReplyModelCallId: string | undefined;
+    let delegationWaitCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     let compactionCalls: string[] | null = null;
     const sessionHistory = new SessionHistory(start.conversation);
@@ -367,7 +370,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         (name === 'load_tools' && deferred.length > 0) ||
         (name === 'tool_search' && deferredMcp.size > 0) ||
         start.harness.allowedTools.includes(name) ||
-        (name === 'report_claims' && start.tools.includes(name));
+        (isReportTool(name) && start.tools.includes(name));
       let purpose: ModelRequestRecord['purpose'] = 'turn';
       let nativeDepth = 0;
       const skillBodies = new Map(
@@ -380,6 +383,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       );
       let requests: Promise<void> = Promise.resolve();
       const meter = new ContextMeter();
+      const accounting = new PayloadAccounting();
       let lastPrepared: Context | undefined;
       let automaticCompactions = 0;
       let compactSessionContext:
@@ -398,6 +402,17 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         return event;
       };
       const answerAttachments = createAnswerAttachmentDelivery();
+      const pinnedSections = promptSections(start);
+      const project = pinnedSections.find((section) => section.projectInstructions);
+      const summaries = projectSummaries(start);
+      const projectedMessages = (messages: Parameters<typeof convertToLlm>[0]) => {
+        if (summaries)
+          for (const summary of convertToLlm(
+            messages.filter((m) => m.role === 'compactionSummary'),
+          ))
+            summaries.add(summary);
+        return convertToLlm(messages);
+      };
       let assignment: ReturnType<typeof sessionAssignment> | undefined;
       const oneRequest = (
         _model: Model<string>,
@@ -425,7 +440,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             ? []
             : start.resources.skills.filter((skill) => skill.mode === 'mandatory');
         const protectedSections =
-          requestPurpose === 'turn' || requestPurpose === 'retry' ? promptSections(start) : [];
+          requestPurpose === 'turn' || requestPurpose === 'retry' ? [...pinnedSections] : [];
         if (mandatory.length || protectedSections.length) {
           let system = owned.messages.find((message) => message.role === 'system');
           if (!system) {
@@ -446,8 +461,14 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             for (const name of Object.keys(required)) delete message.sections[name];
           }
         }
+        if (
+          project &&
+          !protectedSections.length &&
+          getCurrentSystemPrompt(owned.messages).includes(project.text)
+        )
+          protectedSections.push(project);
         let requestContext = withRequiredAnswerAttachments(
-          pruneToolResults(normalizeContext(owned)),
+          accounting.prune(normalizeContext(owned)),
           requiredAnswers,
         );
         if (session && supportsFixedToolDeclarations(model)) {
@@ -477,7 +498,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             session.getActiveToolNames(),
           );
         }
-        let measuredContext: ReturnType<typeof inspectContext>;
+        let measuredContext: ReturnType<typeof inspectRequest>;
         // Core has one active request per execution. Nested provider requests queue here too.
         requests = requests.then(async () => {
           let modelCallId: string | undefined;
@@ -554,7 +575,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                   ],
                 };
               sessionHistory.assertFits(requestContext, requestPurpose === 'compaction');
-              measuredContext = inspectContext(requestContext, {
+              measuredContext = inspectRequest(requestContext, protectedSections, {
                 mcpToolNames: [...descriptors.values()]
                   .filter((tool) => tool.source === 'extension:pi-mcp@1.3.0')
                   .map((tool) => tool.name),
@@ -589,7 +610,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               if (requestPurpose === 'turn' || requestPurpose === 'retry') {
                 const saved = await call({
                   type: 'checkpoint_context',
-                  ...checkpointContext(requestContext, 'pi-sdk'),
+                  ...checkpointContext(requestContext, 'pi-sdk', project, summaries),
                 });
                 if (saved.type !== 'runtime_checkpoint')
                   throw new Error('runtime checkpoint refused');
@@ -605,11 +626,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                         protectedSections.find((section) => section.name === 'corral_state')?.text,
                       ),
                     }),
-                ...(getCurrentTools(requestContext.messages).some(
-                  (tool) => tool.name === 'report_claims',
-                )
-                  ? { claimReportOffered: true }
-                  : {}),
+                ...reportToolOffers(getCurrentTools(requestContext.messages)),
                 ...record,
               });
             };
@@ -640,6 +657,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               deferredSteers.delete(id);
             }
             modelCallId = permit.modelCallId;
+            if (requestPurpose === 'turn' || requestPurpose === 'retry')
+              delegationWaitCallId = permit.pendingDelegations ? modelCallId : undefined;
             attempts.modelCallId = modelCallId;
             if (requestPurpose === 'compaction') compactionCalls?.push(modelCallId);
             const delivery = modelDispatch(
@@ -702,11 +721,6 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     outputCap,
                     start.model.auth,
                   );
-                  const contextUsage = reconcileContextUsage(
-                    measuredContext.usage,
-                    measuredContext.probes,
-                    serialized,
-                  );
                   for (const skill of mandatory)
                     if (!serialized.includes(JSON.stringify(skill.content).slice(1, -1)))
                       throw new Error('mandatory skill removed from provider payload');
@@ -726,7 +740,12 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                         bytes: Buffer.byteLength(skill.text),
                       })),
                     ...(wire ? { reasoning: wire } : {}),
-                    contextUsage,
+                    ...accounting.record(
+                      permit.modelCallId,
+                      measuredContext,
+                      serialized,
+                      requestPurpose === 'turn' || requestPurpose === 'retry',
+                    ),
                   });
                   if (cancelled || options?.signal?.aborted)
                     throw new Error('cancelled before HTTP dispatch');
@@ -767,13 +786,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               start.assignment.kind !== 'question' &&
               (requestPurpose === 'turn' || requestPurpose === 'retry')
             ) {
-              finalReplyModelCallId =
-                answer.stopReason === 'stop' &&
-                !answer.content.some((part) => part.type === 'toolCall')
-                  ? textOf(answer).trim()
-                    ? modelCallId
-                    : claimReplyModelCallId
-                  : undefined;
+              finalReplyModelCallId = isPlainStop(answer)
+                ? textOf(answer).trim()
+                  ? modelCallId
+                  : claimReplyModelCallId
+                : undefined;
               claimReplyModelCallId = isClaimReportReply(answer) ? modelCallId : undefined;
             }
             if (!observed) {
@@ -924,7 +941,13 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     ? (reply.reason ?? 'Corral write refused')
                     : 'Corral write refused',
                 );
-              if (name === 'edit') return EditTextResult.shape.result.parse(reply.result?.piResult);
+              const reminder = reply.result?.screenReminder;
+              const note =
+                typeof reminder === 'string' ? [{ type: 'text' as const, text: reminder }] : [];
+              if (name === 'edit') {
+                const edited = EditTextResult.shape.result.parse(reply.result?.piResult);
+                return { ...edited, content: [...edited.content, ...note] };
+              }
               const formatter = createWriteToolDefinition(cwd, {
                 operations: { mkdir: async () => {}, writeFile: async () => {} },
               });
@@ -934,7 +957,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                 name,
                 arguments: args as JsonObject,
               });
-              return formatter.execute(piCallId, input, signal, update, ctx);
+              const written = await formatter.execute(piCallId, input, signal, update, ctx);
+              return { ...written, content: [...written.content, ...note] };
             },
           };
         }
@@ -1335,7 +1359,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     ...event.preparation.messagesToSummarize,
                     ...event.preparation.turnPrefixMessages,
                   ];
-                  const context = pruneToolResults(
+                  const context = accounting.prune(
                     normalizeContext({
                       messages: [
                         lastPrepared?.messages.find((message) => message.role === 'system') ?? {
@@ -1406,7 +1430,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
                     event.systemPromptOptions.skills,
                     'read',
                   ).trim();
-                for (const section of promptSections(start))
+                for (const section of pinnedSections)
                   event.systemPromptOptions.sections[section.name] = section.text;
                 event.systemPromptOptions.sections.cwd =
                   'The working copy root (paths are relative to it).';
@@ -1488,7 +1512,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       const sessionManager = SessionManager.inMemory(cwd);
       for (const message of [
         ...conversationMessages(start.conversation),
-        ...resumedMessages(start.resumeContext, Boolean(start.meeting)),
+        ...resumedMessages(start.resumeContext, Boolean(start.meeting), summaries?.scope),
       ])
         sessionManager.appendMessage(message);
       ({ session } = await createAgentSession({
@@ -1504,7 +1528,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
         settingsManager: settings,
       }));
       compactSessionContext = async (context, signal, force = false) => {
-        context = pruneToolResults(sessionHistory.restore(context));
+        context = accounting.prune(sessionHistory.restore(context));
         const budget = contextBudgetLimitsFor(model);
         const hardLimit =
           model.contextWindow - (start.compaction?.reserveTokens ?? budget.requestHeadroom);
@@ -1580,7 +1604,10 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             },
           });
           if (confirmation.type !== 'ack') throw new Error('compaction report refused');
-          if (checkpoint) sessionHistory.accept(checkpoint);
+          if (checkpoint) {
+            sessionHistory.accept(checkpoint);
+            summaries?.add(windowSummaryMessage(checkpoint.text));
+          }
           return compacted;
         } catch (error) {
           if (!cancelled)
@@ -1653,7 +1680,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
             compacted.usage,
           );
           return normalizeContext({
-            messages: convertToLlm(sessionManager.buildSessionProjection().messages),
+            messages: projectedMessages(sessionManager.buildSessionProjection().messages),
           });
         } finally {
           purpose = previous;
@@ -1665,7 +1692,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
           const prepared = await prepareSessionRequest?.(request, signal);
           const base = prepared?.context ?? request.context;
           const context = await compactSessionContext!(
-            normalizeContext({ messages: convertToLlm(base.messages) }),
+            normalizeContext({ messages: projectedMessages(base.messages) }),
             signal ?? cancellation.signal,
           );
           return { ...prepared, context: { ...base, messages: context.messages } };
@@ -1679,9 +1706,19 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       const finishTurn = session.agent.finishTurn;
       session.agent.finishTurn = async (turn, signal) => {
         const decision = await finishTurn?.(turn, signal);
-        return completionAccepted || pendingCompaction
-          ? { action: 'end' }
-          : (decision ?? undefined);
+        if (completionAccepted || pendingCompaction) return { action: 'end' };
+        if (decision || cancelled || endedUnfinished || signal?.aborted)
+          return decision ?? undefined;
+        if (delegationWaitCallId && isPlainStop(turn.message)) {
+          finalReplyModelCallId = undefined;
+          try {
+            await ack({ type: 'await_delegations', modelCallId: delegationWaitCallId });
+          } catch (error) {
+            endUnfinished();
+            throw error;
+          }
+          return cancelled || pendingCompaction ? { action: 'end' } : { action: 'continue' };
+        }
       };
       const extensionRuntime = loader.getExtensions().runtime;
       const refreshTools = extensionRuntime.refreshTools;
@@ -1931,6 +1968,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               ],
             },
             'pi-sdk',
+            project,
+            summaries,
           ),
         });
       await shutdown();

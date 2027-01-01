@@ -28,6 +28,7 @@ import {
   activityBar,
   closePanel,
   closeSettings,
+  makeSessionWorktree,
   newConversation,
   openHarnessPart,
   openPane,
@@ -215,13 +216,7 @@ async function prepareSession(page: Page, capability: CapabilityFixture, useTool
 
   await page.goto(`${capability.server.url}/projects/default`);
   await newConversation(page);
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  const sessionId = new URL(page.url()).pathname.split('/').at(-1);
-  if (!sessionId) throw new Error('The UI did not create a session');
-  await openPanelTab(page, 'Changes');
-  // The working copy offer sits beside the panel's empty state.
-  await page.getByRole('button', { name: /Make a worktree from/ }).click();
-  await expect(page.getByRole('link', { name: 'Review changes', exact: true })).toBeVisible();
+  const sessionId = await makeSessionWorktree(page);
   await closePanel(page);
   await page
     .getByRole('combobox', { name: 'Permissions in this conversation', exact: true })
@@ -594,9 +589,7 @@ test('a session writer and another session’s writer keep separate controls', a
 
   await page.goto(`${capability.server.url}/projects/default`);
   await newConversation(page);
-  await expect(page).toHaveURL(/\/sessions\/session_/);
-  await openPanelTab(page, 'Changes');
-  await page.getByRole('button', { name: /Make a worktree from/ }).click();
+  await makeSessionWorktree(page);
   await closePanel(page);
   await requestBox(page).fill('Hold C in this separate working copy.');
   await page.getByRole('button', { name: 'Send', exact: true }).click();

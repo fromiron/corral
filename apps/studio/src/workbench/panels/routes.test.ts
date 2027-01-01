@@ -224,6 +224,12 @@ it('names the Brief inside Changes only, gives way to a review and clears when l
     panel: 'changes',
     review: true,
   });
+  expect(
+    patchSessionSearch(
+      { panel: 'changes', review: true, scope: 'run', runId: 'run_1', file: 'old.ts' },
+      brief,
+    ),
+  ).toEqual(brief);
   expect(patchSessionSearch(brief, { panel: 'files' })).toEqual({ panel: 'files' });
   expect(patchSessionSearch(brief, { brief: undefined })).toEqual({ panel: 'changes' });
 });

@@ -45,6 +45,7 @@ export const SESSION_CONVERSATION = 'session_conversation';
 
 const Snapshot = z.strictObject({
   invokedSkill: SkillRef.extend({ name: z.string() }).optional(),
+  projectInstructionsRevision: ContentHash.optional(),
   externalPolicy: HarnessBindingRef.optional(),
   externalMcpSelections: z
     .record(Identifier, EffectiveHarnessSnapshot.shape.projectTools.unwrap())

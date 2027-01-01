@@ -18,9 +18,11 @@ import { candidateFiles, candidateHash } from '../../../tools/release/candidate.
 import {
   assertRelocatableRuntime,
   copyCorrespondingSource,
+  localProofImports,
   NODE_VERSION,
   nodeLicensePath,
   packageManagerCommand,
+  proofCaptureHelpers,
   runtimeTarget,
 } from './packaging.ts';
 
@@ -110,7 +112,8 @@ function compile(path: string, output = path) {
       mkdirSync(dest, { recursive: true });
       compile(input, dest);
     } else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
-      const source = readFileSync(input, 'utf8');
+      let source = readFileSync(input, 'utf8');
+      if (input === join(desktop, 'src/proof-capture.ts')) source = localProofImports(source);
       const result = ts.transpileModule(
         path === cliSource
           ? source.replaceAll("'../../../apps/server/src/", "'../../src/")
@@ -172,12 +175,18 @@ function collectInternalPackages(modules: string) {
   }
 }
 collectInternalPackages(join(staging, 'server/node_modules'));
+if (target.platform === 'linux') {
+  const prebuilds = join(staging, 'server/node_modules/node-pty/prebuilds');
+  for (const binary of ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'])
+    rmSync(join(prebuilds, binary), { recursive: true, force: true });
+}
 for (const path of internal) {
   const inside = relative(staging, path);
   assert(
     !inside.startsWith('..') && !isAbsolute(inside),
     'deploy must not reference a source checkout',
   );
+  rmSync(join(path, 'test'), { recursive: true, force: true });
   compile(path);
 }
 for (const [project, helperName] of [
@@ -203,14 +212,22 @@ mkdirSync(cliOutput, { recursive: true });
 compile(cliSource, cliOutput);
 cpSync(join(desktop, 'cli-bin'), join(staging, 'bin'), { recursive: true });
 compile(join(desktop, 'src'), dist);
+for (const helper of proofCaptureHelpers)
+  cpSync(
+    join(staging, `server/src/proof-brief/${helper}.js`),
+    join(dist, `proof-brief/${helper}.js`),
+  );
 cpSync(join(desktop, 'src/sidecar.mjs'), join(staging, 'server/sidecar.mjs'));
+cpSync(join(dist, 'diagnostic-watch.js'), join(staging, 'server/diagnostic-watch.js'));
 // The server entry is also the deployed root package, not a dependency of itself.
 const sidecar = join(staging, 'server/sidecar.mjs');
 for (const [path, before] of sourceManifests)
   assert.equal(readFileSync(path, 'utf8'), before, `packaging changed a source manifest: ${path}`);
 writeFileSync(
   sidecar,
-  readFileSync(sidecar, 'utf8').replace("from '@corral/server'", "from './src/index.js'"),
+  readFileSync(sidecar, 'utf8')
+    .replace("from '@corral/server'", "from './src/index.js'")
+    .replace("from './diagnostic-watch.ts'", "from './diagnostic-watch.js'"),
 );
 const bundledNode = join(staging, target.node);
 cpSync(process.execPath, bundledNode);

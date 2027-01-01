@@ -1046,12 +1046,9 @@ function SessionList({
       />
     ) : null;
   const linked = folder.state === 'ready' && !folder.binding.missing;
-  const offersFolder = none
-    ? folderState(folder) === 'none' || folderState(folder) === 'missing'
-    : true;
   const entryActions = (
     <>
-      {needsModel && canStart ? (
+      {needsModel && canStart && !starter ? (
         <Button
           variant="tertiary"
           size="compact"
@@ -1060,7 +1057,7 @@ function SessionList({
           {t('connectModel')}
         </Button>
       ) : null}
-      {canStart && workspaces && offersFolder ? (
+      {canStart && workspaces && (!starter || linked || folder.state === 'failed') ? (
         <Button
           variant="tertiary"
           size="compact"
@@ -1119,9 +1116,6 @@ function SessionList({
         >
           <b className="sr-only">{t('emptyTitle')}</b>
           {starter}
-          <div className="flex max-w-full flex-wrap items-center justify-center gap-2 empty:hidden">
-            {entryActions}
-          </div>
         </div>
       ) : none ? (
         <EmptyView title={t('emptyTitle')} />

@@ -183,7 +183,7 @@ export function SettingsFormDialog({
   cancelLabel: string;
   dirty: boolean;
   saveBeforeLeave?: () => Promise<boolean>;
-  submitLabel: string;
+  submitLabel: string | null;
   submitDisabled: boolean;
   returnFocus?: RefObject<HTMLElement | null>;
   onClose: () => void;
@@ -220,7 +220,7 @@ export function SettingsFormDialog({
           className="grid max-h-[calc(90dvh-3rem)] grid-rows-[auto_minmax(0,1fr)_auto] text-body"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!submitDisabled && !busy) onSubmit();
+            if (submitLabel !== null && !submitDisabled && !busy) onSubmit();
           }}
         >
           <DialogHeader>
@@ -245,9 +245,11 @@ export function SettingsFormDialog({
               <Button variant="tertiary" disabled={busy} onClick={() => void dismiss()}>
                 {cancelLabel}
               </Button>
-              <Button type="submit" disabled={busy || submitDisabled}>
-                {submitLabel}
-              </Button>
+              {submitLabel !== null ? (
+                <Button type="submit" disabled={busy || submitDisabled}>
+                  {submitLabel}
+                </Button>
+              ) : null}
             </DialogFooter>
           </div>
         </form>
