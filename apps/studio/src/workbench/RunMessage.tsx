@@ -91,7 +91,7 @@ import { RecoveryOrigin, ScheduledOrigin } from './RunRecoveryRecord.tsx';
 import { RunHead, RunRow, RunTail, TurnEnd } from './RunRow.tsx';
 import { useRunEvidence } from './runEvidence.ts';
 import { TurnProcess, useNowDoing } from './TurnProcess.tsx';
-import { failedCommands, toolTargets } from './toolFacts.ts';
+import { failedCommands, toolActions, toolTargets } from './toolFacts.ts';
 import { useCorralRun } from './useCorralChat.ts';
 import { lastStatusRef, WorkStatusCard } from './WorkStatusCard.tsx';
 import { fileChangeCount, toolRows } from './widgets/selectors.ts';
@@ -298,6 +298,7 @@ export function RunMessage({
   const calls = state.projection?.toolCalls;
   const targets = useMemo(() => toolTargets(evidence, calls ?? {}), [evidence, calls]);
   const exitCodes = useMemo(() => failedCommands(evidence, calls ?? {}), [evidence, calls]);
+  const previewed = useMemo(() => toolActions(evidence), [evidence]);
   // The last words a finishing conversation turn showed, kept while its answer is still on the way.
   const heldWords = useRef<[string, (typeof state.streams)[string]] | null>(null);
   // The answers' texts this row has read, by result version: what it drew does not go while it
@@ -667,15 +668,29 @@ export function RunMessage({
       ) : null}
     </li>
   );
-  const toolAttention = attention.length ? (
+  const inLog = new Set(
+    sessionId
+      ? process.rows.flatMap((row) =>
+          row.kind === 'tool'
+            ? [row.id]
+            : row.kind === 'agent'
+              ? row.tools.map((tool) => tool.toolCallId)
+              : [],
+        )
+      : [],
+  );
+  const unlisted = attention.filter((row) => !inLog.has(row.id));
+  const toolAttention = unlisted.length ? (
     <ul
       className="flex flex-col gap-1 text-caption"
-      aria-label={t('toolActivity', { count: attention.length })}
+      aria-label={t('toolActivity', { count: unlisted.length })}
     >
-      {presence.kind === 'succeeded' && attention.some((row) => row.tone === 'failed') ? (
+      {!sessionId &&
+      presence.kind === 'succeeded' &&
+      attention.some((row) => row.tone === 'failed') ? (
         <li>{tw('actionCompletedWithFailures')}</li>
       ) : null}
-      {attention.map((row) => {
+      {unlisted.map((row) => {
         const call = projection.toolCalls[row.id];
         return (
           <li key={row.id} className="flex flex-wrap gap-x-2">
@@ -992,6 +1007,8 @@ export function RunMessage({
             onOpenArtifact={onOpenArtifact}
             toolBody={toolBody}
             toolTargets={targets}
+            exitCodes={exitCodes}
+            actions={previewed}
             {...(onPanel
               ? {
                   onTrace: () => onPanel('run', { run: runId, trace: true }),
@@ -1110,6 +1127,7 @@ export function RunMessage({
             events={state.events}
             toolTargets={targets}
             exitCodeOf={(toolCallId) => exitCodes.get(toolCallId)}
+            actions={previewed}
             simulated={projection.mode === 'mock'}
           />
         ) : null}

@@ -189,7 +189,19 @@ async function mount(
     navigations,
     feed: (next: readonly RunEvent[]) => act(async () => feed(next)),
     tab,
-    choose: (name: string) => act(async () => tab(name)?.click()),
+    choose: async (name: string) => {
+      if (!tab(name)) {
+        const more = container.querySelector<HTMLButtonElement>(
+          `[data-run-view-row] button[aria-label="${messages.RunSummary.moreViews}"]`,
+        );
+        await act(async () => more?.click());
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (entry) => entry.textContent?.startsWith(name),
+        );
+        return act(async () => item?.click());
+      }
+      return act(async () => tab(name)?.click());
+    },
     card: (executionId: string) =>
       container.querySelector(`[data-testid="run-record"] [data-step-entry="${executionId}"]`),
     point: () => container.querySelector('[data-testid="run-time-point"]'),
@@ -220,7 +232,6 @@ it('a chosen step stays put while the run goes on, and Back to live shows what c
   expect(screen.container.querySelector('[data-testid="run-status"]')?.textContent).toBe(
     'Completed',
   );
-  expect(screen.tab('Events')?.textContent).toContain(String(records.length));
   // Nothing drawn from the step claims to be the present state of its execution.
   expect(
     screen.container.querySelectorAll('[data-testid="run-record"] [data-presence-label]'),

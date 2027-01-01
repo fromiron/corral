@@ -1,4 +1,6 @@
 import { expect, type Page } from '@playwright/test';
+import { openTrace } from './workbench.ts';
+
 export const runGraphNode = (page: Page, name: RegExp) =>
   page
     .getByRole('group', { name: 'Run graph', exact: true })
@@ -6,7 +8,7 @@ export const runGraphNode = (page: Page, name: RegExp) =>
     .filter({ has: page.getByRole('button', { name }) });
 
 export async function openExecutionTrace(page: Page) {
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await openTrace(page);
   await expect(
     page
       .getByRole('tablist', { name: 'Run views', exact: true })

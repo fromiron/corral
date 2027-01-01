@@ -429,6 +429,40 @@ export async function maximizePanel(page: Page) {
   await expect(maximize).toHaveAttribute('aria-pressed', 'true');
 }
 
+/** Opens the whole trace: the run tab, maximized. A drawer already shows all of it. */
+export async function openTrace(page: Page) {
+  await openPanelTab(page, 'Trace');
+  const whole = page.getByTestId('run-header').filter({ visible: true });
+  const maximize = sessionPanel(page).getByRole('button', { name: 'Maximize panel', exact: true });
+  await expect(whole.or(maximize).first()).toBeVisible();
+  if (await maximize.isVisible()) await maximizePanel(page);
+}
+
+/** Reads one of the trace's further views, kept under "More". */
+export async function chooseMoreView(page: Page, name: string | RegExp) {
+  const row = page.locator('[data-run-view-row]').filter({ visible: true });
+  await row.getByRole('button', { name: /^(More|더 보기)$/ }).click();
+  await page.getByRole('menuitem', { name }).click();
+}
+
+/** Unfolds the groups of quiet calls in the trace's ledger. */
+export async function unfoldCalls(scope: Locator) {
+  const folds = scope.locator('[data-record-group][aria-expanded="false"]');
+  while (await folds.count()) await folds.first().click();
+}
+
+/** Opens one recorded call in the trace, unfolding the quiet calls it may stand among. */
+export async function inspectCall(scope: Locator, callId: string) {
+  const call = scope.locator(`[data-trace-call="${callId}"] button`).first();
+  const folds = scope.locator('[data-record-group][aria-expanded="false"]');
+  await expect(call.or(folds).first()).toBeVisible();
+  if (!(await call.count())) await unfoldCalls(scope);
+  const chosen = async () =>
+    (await call.getAttribute('aria-pressed')) === 'true' ||
+    (await call.getAttribute('aria-expanded')) === 'true';
+  if (!(await chosen())) await call.press('Enter');
+}
+
 /** Restores a maximized panel beside the conversation with its head's button. */
 export async function restorePanel(page: Page) {
   const maximize = sessionPanel(page).getByRole('button', { name: 'Maximize panel', exact: true });

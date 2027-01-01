@@ -687,22 +687,6 @@ export function RunLink({
     />
   );
 }
-/** The plan's done count, as the activity bar and its panel say it. */
-export function planCount(
-  status: ChatWidgetModel['plan']['status'],
-  t: ReturnType<typeof useTranslations<'Widgets'>>,
-) {
-  return 'completed' in status
-    ? t(
-        status.state === 'ready' && !status.runFinished && status.planFinished
-          ? 'planRunning'
-          : 'planCount',
-        { done: status.completed, total: status.total },
-      )
-    : status.state === 'loading'
-      ? t('planLoading')
-      : t('planError');
-}
 
 /**
  * What the presented run's state changes say to assistive tech: what waits on the person or
@@ -850,9 +834,6 @@ export function ComposerPlan() {
         <span className="text-foreground" style={{ fontVariationSettings: fontWeights.semibold }}>
           {t('planHeading')}
         </span>
-        {status.state === 'ready' ? (
-          <span className="ml-auto shrink-0 tabular-nums">{planCount(status, t)}</span>
-        ) : null}
       </div>
       <div
         ref={plan ? rememberPlanHeight : undefined}

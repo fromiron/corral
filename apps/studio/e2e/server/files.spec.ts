@@ -16,6 +16,7 @@ import {
   panelContent,
   panelToggle,
   requestBox,
+  restorePanel,
   selectPanelTab,
   settingsScreen,
   showTree,
@@ -860,7 +861,7 @@ test.describe('single conversation results', () => {
       await expect(trace).toBeVisible();
       await trace.press('Enter');
       await expect(page.getByTestId('trace-context')).toBeVisible();
-      await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+      await restorePanel(page);
       await expect(composer).toHaveValue(draft);
       await page.setViewportSize({ width: 720, height: 800 });
       await brief.press('Enter');

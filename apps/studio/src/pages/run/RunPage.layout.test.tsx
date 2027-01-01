@@ -1047,7 +1047,7 @@ it('beside a session’s conversation, a result is read under the run’s view r
   const reader = container.querySelector<HTMLElement>('[data-testid="run-document"]');
   expect(reader?.closest('[hidden]')).toBeNull();
   expect(reader?.textContent).not.toContain('Back to work');
-  await chooseRunView(container, 'By agent', 'Timeline');
+  await chooseMoreView(container, 'By agent');
   expect(navigations.at(-1)?.patch).toMatchObject({
     result: undefined,
     artifact: undefined,
@@ -1355,7 +1355,6 @@ it('primary views retain the graph when switching and keep the active view on a 
     expect.stringContaining('Overview'),
     expect.stringContaining('Timeline'),
     expect.stringContaining('Relationships'),
-    expect.stringContaining('Events 0'),
     expect.stringContaining('Results'),
   ]);
   expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
@@ -1371,27 +1370,20 @@ it('primary views retain the graph when switching and keep the active view on a 
   expect(viewTab(container, 'Relationships')?.getAttribute('aria-selected')).toBe('true');
 });
 
-it('keeps the timeline view selection across primary workspace switches', async () => {
+it('shows a further view in the row only while it is the one being read', async () => {
   const { container } = await mount();
-  await chooseRunView(container, 'By task', 'Timeline');
-  const taskTab = viewTab(container, 'By task');
-  expect(taskTab?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'By task')).toBeUndefined();
+  await chooseMoreView(container, 'By task');
+  expect(viewTab(container, 'By task')?.getAttribute('aria-selected')).toBe('true');
   await chooseRunView(container, 'Overview');
-  await chooseRunView(container, 'Timeline');
-  expect(taskTab?.isConnected).toBe(true);
-  expect(taskTab?.getAttribute('aria-selected')).toBe('true');
-  await chooseRunView(container, 'Timeline');
-  await chooseRunView(container, 'Timeline');
-  expect(taskTab?.isConnected).toBe(true);
-  expect(taskTab?.getAttribute('aria-selected')).toBe('true');
+  expect(viewTab(container, 'By task')).toBeUndefined();
+  expect(viewTab(container, 'Overview')?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('event count updates keep the current tab and mounted filter controls', async () => {
   const { container, run } = await mount();
-  const tab = [
-    ...container.querySelectorAll<HTMLElement>('[aria-label="Run views"] [role="tab"]'),
-  ].find((el) => el.textContent?.startsWith('Events'));
-  await act(async () => tab?.click());
+  await chooseMoreView(container, 'Events 0');
+  const tab = viewTab(container, 'Events 0');
   const panel = container.querySelector('[data-run-workspace-view="events"]');
   const filter = panel?.querySelector('[role="combobox"]');
   expect(filter).not.toBeNull();
@@ -1716,10 +1708,19 @@ const viewTab = (container: HTMLElement, name: string) =>
     (el) => el.textContent === `${name}${name}` || el.textContent === name,
   );
 
-async function chooseRunView(container: HTMLElement, name: string, group?: string) {
-  const parent = group ? viewTab(container, group) : undefined;
-  if (parent && parent.getAttribute('aria-selected') !== 'true')
-    await act(async () => parent.click());
+async function chooseMoreView(container: HTMLElement, name: string) {
+  const more = container.querySelector<HTMLButtonElement>(
+    `[data-run-view-row] button[aria-label="${messages.RunSummary.moreViews}"]`,
+  );
+  await act(async () => more?.click());
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((entry) =>
+    entry.textContent?.startsWith(name),
+  );
+  expect(item, name).toBeDefined();
+  await act(async () => item?.click());
+}
+
+async function chooseRunView(container: HTMLElement, name: string) {
   const target = viewTab(container, name);
   expect(target).toBeDefined();
   await act(async () => target?.click());
@@ -1894,7 +1895,7 @@ it('only adds Relationships for observed collaboration and Results for a distinc
   );
   expect(viewTab(container, 'Relationships')).toBeUndefined();
   expect(viewTab(container, 'Results')).toBeUndefined();
-  await chooseRunView(container, 'Events 0');
+  await chooseMoreView(container, 'Events 0');
   const helper = {
     ...graphExecution('help', 'investigation'),
     parentExecutionId: 'exec_worker',
@@ -2471,9 +2472,7 @@ describe('a run tab beside the conversation and over it', () => {
     expect(viewRow(container)?.hidden).toBe(false);
     expect(selectedView(container)).toContain('Overview');
     await chooseView(container, 'Timeline');
-    expect(
-      container.querySelector('[aria-label="Timeline"] [aria-selected="true"]')?.textContent,
-    ).toContain('Waterfall');
+    expect(selectedView(container)).toContain('Timeline');
     await populateGraph(run, [
       graphExecution('worker', 'worker'),
       { ...graphExecution('helper', 'helper'), parentExecutionId: 'worker', depth: 1 },

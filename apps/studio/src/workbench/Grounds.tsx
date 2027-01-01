@@ -23,6 +23,7 @@ import {
   failureExcerpt,
   SAID_ELSEWHERE,
   SEARCHES,
+  toolActions,
   toolTargets,
   toolTimes,
 } from './toolFacts.ts';
@@ -59,13 +60,16 @@ export function Grounds({
   const { toolCalls } = projection;
   const targets = useMemo(() => toolTargets(evidence, toolCalls), [evidence, toolCalls]);
   const exitCodes = useMemo(() => failedCommands(evidence, toolCalls), [evidence, toolCalls]);
+  const actions = useMemo(() => toolActions(evidence), [evidence]);
   const times = useMemo(() => toolTimes(events), [events]);
   if (!steps.length) return null;
 
   const targetOf = (step: ToolEntry) =>
     toolTarget(step.args) ?? targets.get(step.toolCallId) ?? undefined;
   const failed = (step: ToolEntry) =>
-    FAILED.has(step.status) || exitCodes.get(step.toolCallId) !== undefined;
+    FAILED.has(step.status) ||
+    exitCodes.has(step.toolCallId) ||
+    actions.get(step.toolCallId)?.failed === true;
   const count = (names: ReadonlySet<string>) =>
     steps.filter((step) => names.has(step.name) && step.status === 'finished').length;
   const commands = steps.filter((step) => step.name === 'run_command');
@@ -128,6 +132,7 @@ export function Grounds({
                   times={times.get(step.toolCallId)}
                   target={targetOf(step)}
                   exitCode={exitCodes.get(step.toolCallId)}
+                  done={actions.get(step.toolCallId)}
                 >
                   {failed(step) ? (
                     <FailedOutput runId={runId} resultRef={step.resultRef} detail={step.detail} />

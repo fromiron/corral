@@ -269,8 +269,8 @@ export const ToolsAndDelegates: Story = {
     const details = canvas.getByRole('button', { name: /^Details of Read/ });
     await userEvent.click(details);
     await expect(details).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(canvas.getByText('Arguments')).toBeVisible());
-    await expect(canvas.getByText('Source notes')).toBeVisible();
+    await waitFor(() => expect(canvas.getByText('Source notes')).toBeVisible());
+    await expect(canvas.queryByText('Arguments')).toBeNull();
     await expect(canvas.queryByRole('button', { name: /^read_document/ })).toBeNull();
     await expect(canvas.queryByText(ordinaryResponse)).toBeNull();
     await waitForStepMotion(canvasElement);
@@ -292,18 +292,10 @@ export const Paused: Story = {
     await expect(header).toHaveTextContent('Paused');
     await expect(header).toBeVisible();
     await expect(header.querySelector('.shimmer-text')).toBeNull();
-    const group = canvas.getByRole('button', { name: /^Details of 1 model request/ });
-    await expect(group).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(canvas.getByText(/^1 model request/)).toBeVisible());
     await expect(canvas.queryByText(/^Model request 1/)).toBeNull();
-    group.focus();
-    await userEvent.keyboard('{Enter}');
-    await expect(group).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(canvas.getByText(/^Model request 1/)).toBeVisible());
-    const details = canvas.getByRole('button', { name: /^Details of Read/ });
-    await userEvent.click(details);
-    await expect(details).toHaveAttribute('aria-expanded', 'true');
-    await waitFor(() => expect(canvas.getByText('Arguments')).toBeVisible());
-    await expect(canvas.queryByRole('button', { name: /^read_document/ })).toBeNull();
+    await expect(canvas.getByText('Read')).toBeVisible();
+    await expect(canvas.queryByRole('button', { name: /^Details of Read/ })).toBeNull();
     await expect(canvasElement.querySelector('.shimmer-text')).toBeNull();
     await waitForStepMotion(canvasElement);
   },

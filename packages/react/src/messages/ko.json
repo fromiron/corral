@@ -4432,7 +4432,6 @@
     "more": "더 보기",
     "planHeading": "작업 계획",
     "planCount": "{done}/{total} 완료",
-    "planRunning": "{done}/{total} · 실행 중",
     "planClosed": "계획 {done}/{total}",
     "planAll": "전체 {total}개 보기",
     "planLoading": "계획을 불러오는 중",
@@ -6973,8 +6972,8 @@
       "search": "검색",
       "read_document": "읽기",
       "read_artifact": "읽기",
-      "preview_file": "미리보기",
-      "preview_app": "미리보기",
+      "preview_file": "미리보기 열기",
+      "preview_app": "미리보기 열기",
       "preview_action": "미리보기",
       "generate_image": "이미지",
       "ask_user": "질문",
@@ -6986,6 +6985,8 @@
       "ask_advisor": "어드바이저에게 질문",
       "workspace_status": "작업 현황 읽기",
       "propose": "다음 할 일 제안",
+      "write_artifact": "결과 저장",
+      "submit_result": "결과 제출",
       "external_read": "읽기",
       "external_edit": "편집",
       "external_delete": "삭제",
@@ -6996,6 +6997,23 @@
       "external_fetch": "웹 읽기",
       "external_switch_mode": "모드 바꾸기",
       "external_other": "도구 사용"
+    },
+    "action": {
+      "browser_navigate": "페이지 이동",
+      "browser_snapshot": "화면 읽기",
+      "browser_click": "클릭",
+      "browser_type": "입력",
+      "browser_select_option": "선택",
+      "browser_press_key": "키 입력",
+      "browser_hover": "가리키기",
+      "browser_resize": "화면 크기 변경",
+      "browser_wait_for": "화면 기다리기",
+      "browser_close": "미리보기 닫기",
+      "browser_take_screenshot": "화면 캡처",
+      "browser_verify_element_visible": "화면 확인",
+      "browser_verify_text_visible": "화면 확인",
+      "browser_verify_list_visible": "화면 확인",
+      "browser_verify_value": "값 확인"
     },
     "statRuns": "실행 {count}개",
     "statSteps": "도구·에이전트 {count}단계",
@@ -7014,7 +7032,11 @@
     "edits": "편집 {count, number}회",
     "searches": "탐색 {count, number}회",
     "commands": "명령 {count, number}개 실행",
+    "previews": "미리보기 {count, number}회",
+    "others": "도구 {count, number}회",
+    "actionCount": "{action} {count, number}",
     "requests": "모델 요청 {count, number}건",
+    "requestsWith": "{settings} {count, number}건",
     "request": "모델 요청 {no}",
     "now": {
       "thinking": "생각하는 중",
@@ -7079,7 +7101,6 @@
     "noteText": "시뮬레이션: 이 메모는 고정된 예시이며 대화 내용을 평가하지 않습니다."
   },
   "RunMonitor": {
-    "waterfall": "전체 폭포",
     "backToWork": "작업으로 돌아가기",
     "runInfo": "실행 정보",
     "steer": "지시하기",
@@ -7134,7 +7155,6 @@
     "runWaiting": "{run} · 응답 대기",
     "respond": "{count, plural, =1 {응답하기} other {응답하기 · #}}",
     "results": "결과",
-    "timeViews": "시간축 보기",
     "byAgent": "에이전트별",
     "byTask": "작업별",
     "taskTimeline": {
@@ -7179,7 +7199,8 @@
       "live": "지금으로",
       "currentStatus": "현재"
     },
-    "summary": "요약"
+    "summary": "요약",
+    "timeViews": "시간축 보기"
   },
   "Failure": {
     "external": {
@@ -8650,7 +8671,8 @@
     "noExit": "종료 코드 없음",
     "seconds": "{value}초",
     "changed": "바뀐 파일 {count}",
-    "released": "보관 한도로 해제됨 · {date}"
+    "released": "보관 한도로 해제됨 · {date}",
+    "noMatch": "결과 없음"
   },
   "Attempts": {
     "ordinal": "#{number, number}",
@@ -8960,7 +8982,8 @@
       "status": "상태",
       "openExecution": "실행 상세 열기",
       "openRecord": "이벤트에서 보기",
-      "startedAt": "{time}에 시작"
+      "startedAt": "{time}에 시작",
+      "nothingSaid": "표시할 출력이 없습니다."
     },
     "seconds": "{value}초",
     "milliseconds": "{value}ms",
@@ -8977,7 +9000,12 @@
     "commandFailed": "실패",
     "commandPassed": "성공",
     "moreViews": "더 보기",
-    "contextWindow": "컨텍스트 창"
+    "contextWindow": "컨텍스트 창",
+    "noMatch": "결과 없음",
+    "only": {
+      "failed": "실패만 {count, number}건",
+      "longest": "오래 걸린 {count, number}건만"
+    }
   },
   "TraceProviderUsage": {
     "heading": "공급자별 지표",

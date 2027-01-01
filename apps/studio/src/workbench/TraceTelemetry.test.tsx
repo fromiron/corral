@@ -132,7 +132,6 @@ it('preserves missing output reports versus a genuine reported zero', () => {
   const zero = usage({ ...projection, modelCalls: { request: call(0) } });
   expect(unknown.querySelector('[data-trace-usage="output"] dd')?.textContent).toBe('Not reported');
   expect(zero.querySelector('[data-trace-usage="output"] dd')?.textContent).toBe('0');
-  expect(unknown.querySelector('[data-trace-usage-agent]')?.textContent).not.toMatch(/\b0\b/);
 });
 
 it('marks simulation without representing unobserved provider metrics as numeric readouts', () => {

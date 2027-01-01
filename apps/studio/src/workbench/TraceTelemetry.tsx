@@ -191,13 +191,11 @@ export function TraceUsage({
   const usage = useTranslations('Usage');
   const recorded = useTranslations('RequestInputs.external');
   const format = useFormatter();
-  const nameOf = useTelemetryLabel(projection, snapshot);
   const costText = useRunCostText();
   const heading = useId();
-  const tone = useMemo(() => traceColors(projection.executionOrder), [projection.executionOrder]);
   const totals = useMemo(() => usageTotals(projection), [projection]);
   const estimate = useMemo(() => preparedInput(projection), [projection]);
-  const { input, inputUnreported } = useMemo(() => reportedInput(projection), [projection]);
+  const { input } = useMemo(() => reportedInput(projection), [projection]);
   const agents = useMemo(() => usageByAgent(projection), [projection]);
   if (!totals.requests && !totals.imageCalls)
     return <EmptyView title={t('noUsage')} data-testid="trace-usage" />;
@@ -310,67 +308,6 @@ export function TraceUsage({
             ))}
           </dl>
         </div>
-        {agents.length > 0 && (
-          <div>
-            <h4 className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-caption text-muted-foreground">
-              <span>{usage('byAgent')}</span>
-              <span>{usage('reportedOutput')}</span>
-            </h4>
-            <ul className="grid grid-cols-[minmax(5.5rem,1fr)_minmax(2rem,1.5fr)_max-content] gap-x-2 gap-y-0.5">
-              {agents.map((row) => {
-                const name =
-                  row.executionId === null ? usage('outsideAgents') : nameOf(row.executionId);
-                const ink =
-                  row.executionId === null
-                    ? toneColor('gray')
-                    : (tone.get(row.executionId) ?? toneColor('gray'));
-                return (
-                  <li
-                    key={row.executionId ?? ''}
-                    data-trace-usage-agent={row.executionId ?? ''}
-                    className="col-span-3 grid min-h-6 min-w-0 grid-cols-subgrid items-center text-caption"
-                  >
-                    <AgentKey name={name} color={ink} />
-                    {row.reported && (
-                      <Meter
-                        value={row.totals.outputTokens / Math.max(1, totals.outputTokens)}
-                        color={ink}
-                      />
-                    )}
-                    <span
-                      className={
-                        row.reported
-                          ? 'text-end tabular-nums'
-                          : 'col-span-2 text-end text-muted-foreground'
-                      }
-                    >
-                      {row.reported
-                        ? num(row.totals.outputTokens)
-                        : row.totals.inFlight
-                          ? usage('running')
-                          : t('notReported')}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
-        )}
-        {(totals.unknown > 0 ||
-          inputUnreported > 0 ||
-          (input?.cached != null && input.cacheUnreported > 0)) && (
-          <div className="grid gap-0.5 text-caption text-muted-foreground">
-            {totals.unknown > 0 && (
-              <p>
-                {usage('unknown')} · {totals.unknown}
-              </p>
-            )}
-            {inputUnreported > 0 && <p>{usage('inputUnreported', { count: inputUnreported })}</p>}
-            {input?.cached != null && input.cacheUnreported > 0 && (
-              <p>{usage('cacheUnreported', { count: input.cacheUnreported })}</p>
-            )}
-          </div>
-        )}
         <TraceProviderUsage projection={projection} snapshot={snapshot} trace={trace} />
       </div>
     </section>

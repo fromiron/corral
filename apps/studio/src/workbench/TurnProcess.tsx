@@ -14,6 +14,7 @@ import {
   statusPresence,
   type TurnProcess as TurnProcessModel,
   turnSummary,
+  withheldArguments,
 } from '@corral/react';
 import {
   Button,
@@ -44,7 +45,8 @@ import { useTranslations } from 'use-intl';
 import { PresenceMark } from './PresenceMark.tsx';
 import { MetaLine, RunHead } from './RunRow.tsx';
 import { useOverviewShownBeside } from './shownRunView.ts';
-import { EDITS, FILE_READS, SEARCHES } from './toolFacts.ts';
+import { ASKS, EDITS, FILE_READS, HOUSEKEEPING, SEARCHES, type ToolActions } from './toolFacts.ts';
+import { useWorkName, useWorkSummary } from './workKinds.ts';
 
 type IconName =
   | 'file'
@@ -89,13 +91,12 @@ export const STEP_ICONS: Record<string, IconName> = {
   external_think: 'brain',
   preview_app: 'play',
   preview_action: 'play',
+  preview_file: 'play',
   ask_user: 'message-circle',
   ask: 'message-circle',
   spawn_subagents: 'users',
   await_tasks: 'users',
 };
-const ASKS = new Set(['ask_user', 'ask']);
-/** The states in which a turn is working: its time runs. */
 /** A model request's phase as the state it names (pausing, paused, stopping, ended). */
 const PHASE_STATUS = {
   pausing: 'pausing',
@@ -124,14 +125,37 @@ export function useElapsed(from: string | null, to: string | null, active: boole
   return Math.max(0, Math.round(((to ? Date.parse(to) : now) - Date.parse(from)) / 1000));
 }
 
-function workLog(process: TurnProcessModel) {
-  const requests: Extract<ProcessRow, { kind: 'model' }>[] = [];
-  const rows: ProcessRow[] = [];
+type ToolRow = Extract<ProcessRow, { kind: 'tool' }>;
+type ModelRow = Extract<ProcessRow, { kind: 'model' }>;
+
+const FOLD_FROM = 3;
+const BROKEN = new Set(['blocked', 'failed', 'cancelled']);
+const OUTPUTS = new Set(['run_command', 'external_execute', 'ci_logs']);
+function workLog(process: TurnProcessModel, broke: (row: ToolRow) => boolean) {
+  const requests: ModelRow[] = [];
+  const rows: (ProcessRow | ToolRow[])[] = [];
+  let quiet: ToolRow[] = [];
+  const settle = () => {
+    if (quiet.length < FOLD_FROM) rows.push(...quiet);
+    else rows.push(quiet);
+    quiet = [];
+  };
   for (const row of process.rows) {
-    if (row.kind === 'model' && (row.phase === 'finished' || row.active) && process.steps)
+    if (row.kind === 'model' && (row.phase === 'finished' || row.active) && process.steps) {
       requests.push(row);
-    else rows.push(row);
+      continue;
+    }
+    if (row.kind === 'tool' && !broke(row)) {
+      if (HOUSEKEEPING.has(row.name)) continue;
+      if (row.status === 'finished' && !ASKS.has(row.name)) {
+        quiet.push(row);
+        continue;
+      }
+    }
+    settle();
+    rows.push(row);
   }
+  settle();
   return { rows, requests, activeRequest: requests.find((row) => row.active) };
 }
 
@@ -271,7 +295,10 @@ function CompactStep({
             {actions}
           </div>
         ) : (
-          <div className={line}>{header}</div>
+          <div className="flex min-w-0 items-center gap-2">
+            <div className={line}>{header}</div>
+            {actions}
+          </div>
         )
       }
     >
@@ -321,19 +348,19 @@ function Sources({ sources }: { sources: ProcessRow['sources'] }) {
 /** A step's name as the work log shows it on its row. */
 export function useStepName(simulated = false) {
   const t = useTranslations('Turn');
+  const workName = useWorkName();
   return (
     row:
       | Pick<Extract<ProcessRow, { kind: 'model' }>, 'kind' | 'no'>
       | Pick<Extract<ProcessRow, { kind: 'agent' }>, 'kind' | 'label'>
       | Pick<Extract<ProcessRow, { kind: 'tool' }>, 'kind' | 'name'>,
+    action?: string,
   ) =>
     row.kind === 'model'
       ? t(simulated ? 'simulatedRequest' : 'request', { no: row.no })
       : row.kind === 'agent'
         ? row.label
-        : t.has(`tool.${row.name}`)
-          ? t(`tool.${row.name}`)
-          : row.name;
+        : workName({ name: row.name, action });
 }
 
 const NOW: Record<string, string> = {
@@ -383,6 +410,8 @@ export function TurnProcess({
   onOpenCall,
   toolBody,
   toolTargets,
+  exitCodes,
+  actions,
   onTrace,
   process: given,
   label,
@@ -407,6 +436,8 @@ export function TurnProcess({
   onOpenCall?: ((toolCallId: string) => void) | undefined;
   toolBody?: ToolBody;
   toolTargets?: ReadonlyMap<string, string>;
+  exitCodes?: ReadonlyMap<string, number>;
+  actions?: ToolActions;
   onTrace?: () => void;
   /** The process the host already built from these events, so it is not built twice. */
   process?: TurnProcessModel;
@@ -438,6 +469,8 @@ export function TurnProcess({
   const tt = useTranslations('Transcript');
   const tr = useTranslations('RequestInputs');
   const to = useTranslations('Observation');
+  const tc = useTranslations('Processes');
+  const level = useTranslations('Reasoning');
   const basis = useToolBasis();
   const saidBeside = useOverviewShownBeside(projection.runId);
   const presenceOf = (status: string, executionId?: string) => {
@@ -465,6 +498,7 @@ export function TurnProcess({
   const panel = useId();
   const panelWords = useTranslations('SessionPanel');
   const stepName = useStepName(projection.mode === 'mock');
+  const workSummary = useWorkSummary();
   const process = useMemo(
     () => given ?? buildTurnProcess(events, projection, {}, label),
     [given, events, projection, label],
@@ -613,7 +647,88 @@ export function TurnProcess({
       label: named(state, owner),
     };
   };
-  const { rows, requests, activeRequest } = useMemo(() => workLog(process), [process]);
+  const { rows, requests, activeRequest } = useMemo(
+    () =>
+      workLog(
+        process,
+        (row) =>
+          BROKEN.has(row.status) ||
+          exitCodes?.has(row.id) === true ||
+          actions?.get(row.id)?.failed === true,
+      ),
+    [process, exitCodes, actions],
+  );
+  const failureOf = (toolCallId: string) => {
+    const call = projection.toolCalls[toolCallId];
+    return call?.reason && call.reason !== 'approval_declined' ? (
+      <FailureNotice
+        message={call.reason}
+        code={call.errorCode}
+        cancelled={Boolean(
+          call.effectId && projection.effects[call.effectId]?.outcome === 'cancelled',
+        )}
+        open
+      />
+    ) : null;
+  };
+  const settings = (() => {
+    const counts = new Map<string, number>();
+    for (const row of requests) {
+      const resolved = row.call.reasoning?.resolved;
+      const words = [
+        row.model,
+        resolved
+          ? level(`level.${resolved}`)
+          : resolved === null
+            ? level('provider_default')
+            : null,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      if (words) counts.set(words, (counts.get(words) ?? 0) + 1);
+    }
+    return counts.size === 1
+      ? [...counts.keys()][0]
+      : [...counts].map(([settings, count]) => t('requestsWith', { settings, count })).join(', ');
+  })();
+  const openable = (row: ToolRow) => {
+    if (row.basis || row.reviewed) return true;
+    if (row.active) return !t.has(`tool.${row.name}`) && !withheldArguments(row.args);
+    if (row.status !== 'finished') return Boolean(failureOf(row.id));
+    const action = actions?.get(row.id);
+    return (
+      Boolean(row.resultRef?.startsWith('artv_')) ||
+      !t.has(`tool.${row.name}`) ||
+      (Boolean(row.resultRef) &&
+        (OUTPUTS.has(row.name) ||
+          (row.name === 'preview_action' &&
+            (!action || action.failed || action.action === 'browser_take_screenshot'))))
+    );
+  };
+  const summaryOf = (group: readonly ToolRow[]) =>
+    workSummary(group.map(({ id, name }) => ({ name, action: actions?.get(id)?.action })));
+  function entry(row: ProcessRow | ToolRow[], last: boolean): ReactNode {
+    if (!Array.isArray(row)) return step(row, last);
+    const { icon, label } = summaryOf(row);
+    return (
+      <CompactStep key={`group:${row[0]?.id}`} icon={icon} label={label} quiet last={last}>
+        {() => members(row, label)}
+      </CompactStep>
+    );
+  }
+  function members(group: ToolRow[], label: string) {
+    return (
+      <section
+        aria-label={label}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a long group scrolls inside itself and must be reachable by keyboard
+        tabIndex={0}
+        className={cn('max-h-[min(18rem,50dvh)] overflow-y-auto rounded-sm', focusRing)}
+      >
+        {group.map((item, index) => step(item, index === group.length - 1))}
+      </section>
+    );
+  }
+  const only = rows.length === 1 && Array.isArray(rows[0]) ? rows[0] : null;
   function step(row: ProcessRow, last: boolean): ReactNode {
     if (row.kind === 'model') {
       const label = stepName(row);
@@ -654,9 +769,14 @@ export function TurnProcess({
       );
     }
     if (row.kind === 'tool') {
-      const label = stepName(row);
+      const done = actions?.get(row.id);
+      const exitCode = exitCodes?.get(row.id);
+      const broke = exitCode !== undefined || done?.failed === true;
+      const label = stepName(row, done?.action);
       const icon =
-        row.status === 'blocked' || row.status === 'failed' ? 'x' : (STEP_ICONS[row.name] ?? 'dot');
+        broke || row.status === 'blocked' || row.status === 'failed'
+          ? 'x'
+          : (STEP_ICONS[row.name] ?? 'dot');
       const key = `tool:${row.id}`;
       if (asking && ASKS.has(row.name) && (row.status === 'requested' || row.status === 'allowed'))
         return (
@@ -673,7 +793,7 @@ export function TurnProcess({
       const target = [row.intent, row.artifact ? t('artifactTarget', row.artifact) : subject]
         .filter(Boolean)
         .join(' · ');
-      const quiet = row.status === 'finished' && !row.basis && !row.reviewed;
+      const quiet = row.status === 'finished' && !broke && !row.basis && !row.reviewed;
       const file = subject?.split('/').at(-1) || subject;
       const action = FILE_READS.has(row.name)
         ? 'readPath'
@@ -719,7 +839,12 @@ export function TurnProcess({
           quiet={quiet}
           caption={caption}
           detail={basis.detail(row)}
-          status={basis.status(row, tt(`tool.${row.status}`))}
+          status={basis.status(
+            row,
+            exitCode !== undefined
+              ? tc('exitCode', { code: exitCode })
+              : tt(`tool.${broke ? 'failed' : row.status}`),
+          )}
           active={row.active}
           last={last}
           actions={
@@ -734,19 +859,22 @@ export function TurnProcess({
             if (ref?.startsWith('result_') && toolBody?.of(ref) === 'kept') toolBody.load(ref);
           }}
         >
-          {() => (
-            <>
-              <ExecutionToolGroup
-                tools={[row]}
-                ownBasis={false}
-                activityState={activityState(row.active)}
-                detailsOnly
-                onOpenArtifact={onOpenArtifact}
-                body={toolBody}
-              />
-              <Sources sources={row.sources} />
-            </>
-          )}
+          {openable(row)
+            ? () => (
+                <>
+                  <ExecutionToolGroup
+                    tools={[row]}
+                    ownBasis={false}
+                    activityState={activityState(row.active)}
+                    detailsOnly
+                    onOpenArtifact={onOpenArtifact}
+                    failure={failureOf}
+                    body={toolBody}
+                  />
+                  <Sources sources={row.sources} />
+                </>
+              )
+            : null}
         </CompactStep>
       );
     }
@@ -792,6 +920,7 @@ export function TurnProcess({
                   onOpenArtifact={onOpenArtifact}
                   callChanges={callChanges}
                   onOpenCall={onOpenCall}
+                  failure={failureOf}
                   body={toolBody}
                 />
               ) : null}
@@ -850,25 +979,22 @@ export function TurnProcess({
       {canOpen ? (
         <ThinkingStepsContent id={panel} settledOnMount={returning}>
           <div className="ml-2 border-l border-border pl-2">
-            {rows.map((row, index) => step(row, index === rows.length - 1))}
+            {only
+              ? members(only, summaryOf(only).label)
+              : rows.map((row, index) => entry(row, index === rows.length - 1))}
           </div>
           <div className="mt-1 pl-4 text-caption text-muted-foreground">
             {requests.length ? (
               <CompactStep
                 label={t('requests', { count: requests.length })}
+                target={settings}
+                quiet
                 icon="brain"
                 active={!!activeRequest}
-                status={activeRequest ? modelDescription(activeRequest) : undefined}
                 last
                 actions={trace}
-              >
-                {() => (
-                  <>
-                    {permission}
-                    {requests.map((row, index) => step(row, index === requests.length - 1))}
-                  </>
-                )}
-              </CompactStep>
+                notice={permission}
+              />
             ) : (
               <div className="flex flex-wrap items-center gap-2">
                 {permission}

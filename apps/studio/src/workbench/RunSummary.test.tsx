@@ -512,9 +512,7 @@ it('totals reported usage and never shows an unreported call as zero', () => {
   expect(part('input')).toBe('1,000');
   expect(part('cached')).toBe('400 (40%)');
   expect(part('output')).toBe('200');
-  const writer = container.querySelector('[data-trace-usage-agent="helper"]');
-  expect(writer?.textContent).toContain(messages.RunSummary.notReported);
-  expect(writer?.textContent).not.toMatch(/\b0\b/);
+  expect(container.querySelector('[data-trace-usage-agent]')).toBeNull();
 });
 
 it('says a run without steps or model requests in one title each', () => {
@@ -1052,4 +1050,53 @@ it('keeps parallel investigations distinct and hides question responders from th
   expect(board.step('run2')).not.toBeNull();
   act(() => board.step('run2')?.querySelector('button')?.click());
   expect(board.onSelectExecution).toHaveBeenCalledWith('run2');
+});
+
+it('folds quiet calls into one line, keeps a failure on its own and narrows to the failures', () => {
+  const names = Array.from({ length: 12 }, (_, at) => `read_${at}`);
+  const calls = [...names.slice(0, 6), 'tool_bash', ...names.slice(6)];
+  const { container, onSelectCall } = show({
+    events: [
+      created('helper', 'writer', 0),
+      record('execution.state_changed', { executionId: 'helper', to: 'active', activity: null }, 0),
+      ...calls.flatMap((id, at) => tool(id, at * 100, at * 100 + 50)),
+      record('execution.settled', { executionId: 'helper', outcome: 'succeeded' }, 3000),
+    ],
+    projection: projection({
+      status: 'succeeded',
+      executionOrder: ['helper'],
+      executions: { helper: execution('helper', 'writer', 'succeeded') },
+      toolCalls: Object.fromEntries(
+        calls.map((id) => [
+          id,
+          id === 'tool_bash'
+            ? toolCall(id, 'bash', 'failed')
+            : toolCall(id, 'read_file', 'finished'),
+        ]),
+      ),
+    }),
+  });
+  const shown = () =>
+    [...container.querySelectorAll('[data-trace-call]')].map((row) =>
+      row.getAttribute('data-trace-call'),
+    );
+  const folds = () => [...container.querySelectorAll<HTMLElement>('[data-record-group]')];
+  expect(folds().map((fold) => fold.textContent)).toEqual([
+    expect.stringContaining('6 reads'),
+    expect.stringContaining('6 reads'),
+  ]);
+  expect(shown()).toEqual(['tool_bash']);
+  act(() => folds()[0]?.click());
+  expect(shown()).toEqual([...names.slice(0, 6), 'tool_bash']);
+  act(() => container.querySelector<HTMLElement>('[data-trace-call="read_2"] button')?.click());
+  expect(onSelectCall).toHaveBeenCalledWith(expect.objectContaining({ callId: 'read_2' }));
+  const only = [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(
+    (button) => button.textContent === 'Failed only · 1',
+  );
+  act(() => only?.click());
+  expect(only?.getAttribute('aria-pressed')).toBe('true');
+  expect(folds()).toHaveLength(0);
+  expect(shown()).toEqual(['tool_bash']);
+  act(() => only?.click());
+  expect(folds()).toHaveLength(2);
 });

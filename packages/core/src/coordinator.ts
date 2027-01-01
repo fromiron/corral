@@ -561,7 +561,6 @@ export class LanguageServerMissing extends ToolRefusal {
   }
 }
 
-/** The listener on the requested port could not be tied to the command that should own it. */
 export class ServiceOwnerUnconfirmed extends ToolRefusal {
   constructor(message: string) {
     super('CAPABILITY_DENIED', message);

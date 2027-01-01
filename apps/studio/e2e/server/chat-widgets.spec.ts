@@ -8,6 +8,7 @@ import {
   newConversation,
   openPanelTab,
   openTextSearch,
+  openTrace,
   overviewTrigger,
   requestBox,
   titleMenu,
@@ -305,7 +306,7 @@ test('live plans, context, manual collapse and an answer use the primary session
     expect(corral.server.coordinator.getArtifactText(snapshot.runId, ref.bodyRef)).toContain(
       titles[2],
     );
-    await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+    await openTrace(page);
     const recorded = page.getByTestId('run-plan-strip');
     await expect(recorded).toContainText(titles[2]!);
     await recorded.getByRole('button').click();

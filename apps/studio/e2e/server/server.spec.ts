@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { openExecutionTrace } from '../run-fixtures.ts';
-import { lastRunSucceeded, newConversation, requestBox } from '../workbench.ts';
+import { lastRunSucceeded, newConversation, requestBox, restorePanel } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
 async function startChat(page: Page) {
@@ -25,7 +25,7 @@ test('a run on the local server finishes and survives a reload', async ({ page, 
   );
   await expect(views.getByRole('tab', { name: 'Relationships', exact: true })).toHaveCount(0);
   await expect(views.getByRole('tab', { name: 'Results', exact: true })).toHaveCount(0);
-  await page.getByRole('banner').getByRole('button', { name: 'Trace', exact: true }).click();
+  await restorePanel(page);
   await expect(page.getByTestId('chat-result')).toContainText('(main) turn 2');
   expect(corral.errors).toEqual([]);
 });

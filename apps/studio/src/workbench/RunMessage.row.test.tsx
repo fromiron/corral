@@ -1853,19 +1853,11 @@ it('summarizes the completed work and opens Trace for this specific run without 
   expect(onPanel).toHaveBeenCalledWith('run', { run: RUN, trace: true });
 });
 
-it('the folded model history opens the run at the exact request’s time point', async () => {
-  const onPanel = vi.fn();
-  const f = await showWork({ onPanel });
-  expect(toggle(f.container)?.getAttribute('aria-expanded')).toBe('false');
+it('model requests take one line with nothing to open; Trace holds each one', async () => {
+  const f = await showWork({ onPanel: vi.fn() });
   await act(async () => toggle(f.container)?.click());
-  const history = rowButtons(f.container, /^1 model request$/);
-  expect(history).toHaveLength(1);
-  expect(history[0]?.getAttribute('aria-expanded')).toBe('false');
-  await act(async () => history[0]?.click());
-  const points = rowButtons(f.container, /^This point$/);
-  await act(async () => points[0]?.click());
-  expect(onPanel.mock.calls).toEqual([['run', { run: RUN, view: 'run', atSeq: 7 }]]);
-  expect(points).toHaveLength(1);
+  expect(f.container.textContent?.split('1 model request')).toHaveLength(2);
+  expect(rowButtons(f.container, /model request|This point/)).toHaveLength(0);
 });
 
 it('a tool row that changed files opens that call’s changes, two clicks from the closed log', async () => {
@@ -1908,18 +1900,19 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
     fixture.store?.setState((state) => ({
       artifactTexts: {
         ...state.artifactTexts,
-        [id]: JSON.stringify({ path: 'notes.md', bytes: 12 }),
+        [id]: JSON.stringify({ exitCode: 0, output: { text: '12 passed', bytes: 9 } }),
       },
     }));
   });
   await act(async () => fixture.store?.setState({ loadArtifact: load }));
   await act(async () => toggle(f.container)?.click());
   expect(load).not.toHaveBeenCalled();
-  const [step] = rowButtons(f.container, /^Edited notes\.md$/);
-  expect(step?.getAttribute('aria-label')).toBe('Details of Edited notes.md · Done');
+  expect(rowButtons(f.container, /^Edited notes\.md$/)).toHaveLength(0);
+  const [step] = rowButtons(f.container, /^pnpm test$/);
+  expect(step?.getAttribute('aria-label')).toBe('Details of Run command · pnpm test · Done');
   expect(step?.getAttribute('aria-expanded')).toBe('false');
   await act(async () => step?.click());
-  expect(load.mock.calls).toEqual([['result_edit_notes']]);
+  expect(load.mock.calls).toEqual([['result_run_tests']]);
   const row = step?.closest('.turn-process-row');
   expect(step?.getAttribute('aria-expanded')).toBe('true');
   const details = f.container.querySelector(
@@ -1927,9 +1920,9 @@ it('a tool row shows its kept output where it is, two clicks from the closed log
   );
   expect(details?.hasAttribute('inert')).toBe(false);
   expect(details?.querySelector('button[aria-expanded]')).toBeNull();
-  expect(details?.textContent).toContain('"bytes": 12');
-  expect(row?.textContent).toContain('"bytes": 12');
-  expect(row?.textContent).not.toContain('result_edit_notes');
+  expect(details?.textContent).toContain('12 passed');
+  expect(row?.textContent).not.toContain('bytes');
+  expect(row?.textContent).not.toContain('result_run_tests');
 });
 
 it('explains the request-wide investigation limit when no new investigation starts this round', async () => {

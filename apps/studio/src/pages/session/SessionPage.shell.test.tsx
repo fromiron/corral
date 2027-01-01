@@ -155,7 +155,6 @@ const W = {
   composerPause: messages.Activity.pause,
   cancelRunExplain: messages.RunCommands.cancelRunExplain,
   settings: messages.Desktop.settings,
-  byAgent: messages.RunMonitor.byAgent,
   toggle: messages.SessionPanel.toggle,
   maximize: messages.SessionPanel.maximize,
   add: messages.SessionPanel.add,
@@ -1603,13 +1602,9 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   const { world } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`);
   await openRunTab();
-  const openTrace = () =>
-    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
-  const timeline = () => buttons(W.byAgent, side()).find(operable);
-  await until(() => Boolean(openTrace()));
-  await press(openTrace());
-  await until(() => Boolean(buttons('Timeline', side()).find(operable)));
-  await press(buttons('Timeline', side()).find(operable));
+  await press(maximizeButton());
+  const summaryTab = () => side()?.querySelector('[data-testid="run-summary-tab"]');
+  const timeline = () => buttons('Timeline', side()).find(operable);
   await until(() => Boolean(timeline()));
   await press(timeline());
   expect(timeline()?.getAttribute('aria-selected')).toBe('true');
@@ -1618,22 +1613,19 @@ it('닫았다가 다시 연 실행 탭은 처음 연 것처럼 시작한다', as
   expect(tabNames()).toEqual([]);
   await openRunTab();
   await until(() => selectedName() === W.run);
-  await until(() => Boolean(openTrace()));
-  await press(openTrace());
-  await until(() => Boolean(side()?.querySelector('[data-testid="run-summary-tab"]')));
-  expect(timeline()).toBeUndefined();
-  expect(
-    side()?.querySelector('[data-testid="run-summary-tab"]')?.getAttribute('aria-selected'),
-  ).toBe('true');
+  await until(() => Boolean(maximizeButton()));
+  if (presentation() !== 'maximized') await press(maximizeButton());
+  await until(() => Boolean(summaryTab()));
+  expect(summaryTab()?.getAttribute('aria-selected')).toBe('true');
+  expect(timeline()?.getAttribute('aria-selected')).toBe('false');
 });
 
 it('follows the next request in one Trace tab, pins a selected request, and returns to live work', async () => {
   const { world, runId: first } = await quietRun();
   const shell = await open(world, `/sessions/${world.sessionId}`);
-  const trace = () =>
-    document.querySelector<HTMLButtonElement>('[data-session-trace-toggle]') ?? undefined;
-  await until(() => Boolean(trace()));
-  await press(trace());
+  await openRunTab();
+  await until(() => Boolean(maximizeButton()));
+  await press(maximizeButton());
   expect(search(shell)).toMatchObject({ run: first, trace: true });
 
   await world.releaseReplies();
@@ -1856,13 +1848,15 @@ it('대화의 기억은 실행 #1 탭이 있는 열린 패널이다 → 다른 �
   expect(window.localStorage.getItem(panelMemoryKey(world.sessionId))).toContain(runId);
 });
 
-it('자리가 없어 실행 #1 탭이 서랍으로 떠 있다 → 머리에 넓히기가 없다', async () => {
+it('자리가 없어 실행 #1 탭이 서랍으로 떠 있다 → 머리에 넓히기가 없고 전체 기록이 보인다', async () => {
   const { world } = await quietRun();
   await open(world, `/sessions/${world.sessionId}`, NARROW);
   await openRunTab();
 
   expect(presentation()).toBe('drawer');
   expect(maximizeButton()).toBeUndefined();
+  await until(() => Boolean(runRecord()));
+  expect(runRecord()).toBeTruthy();
 });
 
 it.each([

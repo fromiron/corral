@@ -2,11 +2,13 @@ import { fileURLToPath } from 'node:url';
 import { agentConfig, runRequest } from '@corral/testkit';
 import type { Page } from '@playwright/test';
 import {
+  chooseMoreView,
   closeSettings,
   modelSettingsGroup,
   newConversation,
   openCompareModels,
   requestBox,
+  unfoldCalls,
 } from '../workbench.ts';
 import { expect, test } from './harness.ts';
 
@@ -531,9 +533,7 @@ for (const language of ['en', 'ko'] as const) {
       if (!failure) {
         await expect(monitor).toBeVisible();
         const usage = monitor.getByTestId('trace-usage');
-        const rows = usage.locator('[data-trace-usage-agent]');
-        await expect(rows).toHaveCount(1);
-        await expect(rows.first()).toContainText('5');
+        await expect(usage).toContainText('5');
         const ledger = monitor.getByTestId('run-record');
         const reported = ko ? '에이전트 보고' : 'Agent-reported';
         const read = ko ? '읽기' : 'Read';
@@ -541,6 +541,8 @@ for (const language of ['en', 'ko'] as const) {
         const second = ledger.getByRole('button', {
           name: new RegExp(`${read} 2/2 · ${reported}`),
         });
+        await expect(ledger).toBeVisible();
+        await unfoldCalls(ledger);
         await expect(first).toHaveCount(1);
         await expect(second).toHaveCount(1);
         for (const button of [first, second]) {
@@ -623,8 +625,7 @@ for (const language of ['en', 'ko'] as const) {
         });
         await close.focus();
         await page.keyboard.press('Enter');
-        await tab.focus();
-        await page.keyboard.press('Enter');
+        await chooseMoreView(page, ko ? /^이벤트 \d+$/ : /^Events \d+$/);
         await expect(tab).toHaveAttribute('aria-selected', 'true');
         await expect(monitor.locator('[data-run-workspace-view="events"]')).toBeVisible();
         const trace = monitor.getByRole('tab', { name: ko ? '개요' : 'Overview', exact: true });

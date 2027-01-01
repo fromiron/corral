@@ -580,9 +580,7 @@ it('says the plan on the closed line as Plan done/total, resting, live with a st
       runFinished,
     };
   };
-  const old = [messages.Widgets.planCount, messages.Widgets.planRunning].map(
-    (words) => words.split('{total}')[1]?.trim() ?? '',
-  );
+  const old = [messages.Widgets.planCount].map((words) => words.split('{total}')[1]?.trim() ?? '');
   const sayNoOldWords = (text: string) => {
     for (const words of old) expect(words && text.includes(words)).toBe(false);
   };

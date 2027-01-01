@@ -84,7 +84,7 @@ The desktop app stores conversation and run history in local SQLite. Unsent draf
 
 A Git worktree separates working copies without providing an OS sandbox. External agents run under your account and may access files outside the worktree without asking Corral.
 
-Open **Trace → Request history** to inspect an earlier request. In **Events**, select a row and choose **View the run at this step**. Your draft and the work in progress stay as they are.
+Open **Trace → Request history** to inspect an earlier request. Choose **More → Events**, select a row and choose **View the run at this step**. Your draft and the work in progress stay as they are.
 
 ## Terms
 
