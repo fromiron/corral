@@ -399,8 +399,13 @@ function Chapter({
       className="grid min-w-0 gap-3 border-t border-border pt-3 first:border-t-0 first:pt-0 group-data-min-40/comparison:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] group-data-min-40/comparison:gap-5"
     >
       <div className="flex min-w-0 flex-col items-start gap-1">
-        <h3 className="m-0 text-subtitle wrap-anywhere" style={semibold}>
-          {title}
+        <h3 className="m-0 text-subtitle wrap-anywhere">
+          <bdi style={semibold}>{title}</bdi>{' '}
+          {standing.length ? (
+            <span className="ms-1 inline-block text-caption text-muted-foreground">
+              {t('pastDescription', { number })}
+            </span>
+          ) : null}
         </h3>
         {standing.length ? (
           <p className="m-0 text-caption text-muted-foreground">{standing.join(' ')}</p>

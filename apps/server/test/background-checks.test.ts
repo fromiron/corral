@@ -2921,10 +2921,12 @@ function proofDesktop() {
           png.data.fill(color);
           return PNG.sync.write(png).toString('base64');
         };
+        const variants = capture.screens?.flatMap(() => capture.variants) ?? capture.variants;
+        const selected = capture.variantIndices?.map((i) => variants[i]!) ?? variants;
         reply({
           ...browser,
           cleanupConfirmed: state.cleanupFailsAt !== state.captures.length,
-          images: capture.variants.map(({ viewport: { width, height } }) => ({
+          images: selected.map(({ viewport: { width, height } }) => ({
             width,
             height,
             ...(capture.screens ? { observation: {} } : {}),
@@ -3126,6 +3128,8 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   expect((await readBrief(s))?.uncovered).toEqual({ paths: ['templates/cart.html'], count: 1 });
   expect(JSON.stringify(await s.recordedProof(first))).not.toContain(title);
 
+  await s.ended(await s.start(() => rmSync(join(s.copy!, 'coupon.ts'))));
+  expect(await readBrief(s)).not.toHaveProperty('chapters');
   await s.finishRun({ 'coupon.ts': 'const max = 14;\nconst width = 30;\nconst limit = 3;\n' });
   const last = await reportedRun(
     s,
@@ -3144,6 +3148,122 @@ it('fills a composed brief with captures and values the host can confirm, and ma
     { runId: first, title, files: { total: 3, later: 0, gone: 1 } },
   ]);
   expect(combined?.chapters?.[1]).not.toHaveProperty('part');
+});
+
+it('keeps a still relevant chapter photo with the same later-edit warning as the combined comparison', async () => {
+  enableScreenProposals();
+  const { state, channel } = proofDesktop();
+  const path = 'src/coupon.ts';
+  const s = await setup(
+    { 'index.html': 'old', [path]: 'const max = 14;' },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(0, 255, 0, 255, 0, 255);
+  const title = 'Coupons now take up to 30% off';
+  const first = await reportedRun(
+    s,
+    { 'index.html': 'new', [path]: 'const max = 30;' },
+    {
+      screens: [
+        { ...openCoupon, files: ['index.html'] },
+        { route: '/index.html', focus: 'Home', reason: 'New home', files: [] },
+      ],
+      brief: {
+        title,
+        sections: [
+          {
+            grid: ['code rule', 'home dialog'],
+            blocks: [
+              { id: 'code', kind: 'code', path },
+              {
+                id: 'rule',
+                kind: 'values',
+                rows: [{ label: 'Discount', path, before: '14', after: '30' }],
+              },
+              { id: 'home', kind: 'screen', screen: 2 },
+              { id: 'dialog', kind: 'screen', screen: 1 },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  await approveCapture(s, first);
+  const { captures } = await captureEnded(s, first);
+  expect(captures.some(({ screen }) => screen?.files.length === 0)).toBe(true);
+  await captureEnded(s, await s.finishRun({ [path]: 'const max = 25;' }), 'skipped');
+  const whole = await s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true });
+  const expected = whole.visualCompare.pairs.filter(
+    ({ screen }) => screen?.focus === openCoupon.focus,
+  );
+  expect(expected[0]?.reusedFrom?.changes).toEqual({ kind: 'changed', path, count: 1 });
+  const presentation = whole.details?.presentation;
+  expect(presentation?.chapters).toMatchObject([
+    {
+      runId: first,
+      title,
+      files: { total: 2, later: 1, gone: 0 },
+      part: { id: 'dialog', kind: 'screen', pairs: expected },
+    },
+  ]);
+  expect(presentation?.uncovered).toEqual({ paths: [path], count: 1 });
+  await captureEnded(s, await s.finishRun({ 'index.html': 'changed again' }));
+  expect(await readBrief(s)).not.toHaveProperty('chapters');
+  expect((await readBrief(s, first))?.composition?.title).toBe(title);
+});
+
+it('keeps only confirmed chapter values that still match from the start of that run', async () => {
+  enableScreenProposals();
+  const path = 'coupon.ts';
+  const rule = (max: number, limit: number, days = 14) =>
+    `const max = ${max};\nconst limit = ${limit};\nconst days = ${days};\n`;
+  const s = await setup({ [path]: rule(10, 1) });
+  await s.finishRun({ [path]: rule(14, 3) });
+  const first = await reportedRun(
+    s,
+    { [path]: rule(30, 7) },
+    {
+      brief: {
+        title: 'Coupon limits',
+        sections: [
+          {
+            blocks: [
+              {
+                id: 'limits',
+                kind: 'values',
+                rows: [
+                  { label: 'Maximum', path, before: '14', after: '30' },
+                  { label: 'Uses', path, before: '3', after: '7' },
+                  { label: 'Unconfirmed', before: 'x', after: 'y' },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
+  await s.finishRun({ [path]: '// revised\n' + rule(25, 7, 30) });
+  expect((await readBrief(s))?.chapters).toMatchObject([
+    {
+      runId: first,
+      part: {
+        kind: 'values',
+        rows: [
+          {
+            label: 'Uses',
+            before: '3',
+            after: '7',
+            source: { path, line: 2, text: 'const limit = 7;' },
+          },
+        ],
+      },
+    },
+  ]);
+  await s.finishRun({ [path]: rule(25, 3) });
+  expect(await readBrief(s)).not.toHaveProperty('chapters');
 });
 
 it('confirms only unambiguous value replacements and shows the actual match on long lines', async () => {
@@ -3448,6 +3568,53 @@ it('does not photograph unrendered server templates or start an invalid suggesti
     ],
   });
   expect(s.db.prepare('SELECT * FROM proof_auto_attempts').all()).toEqual([]);
+});
+
+it('lists a rendered template as an unverified file and an uncaptured static page as a route', async () => {
+  enableScreenProposals();
+  const { state, channel } = proofDesktop();
+  const file = 'templates/orders.html';
+  const s = await setup(
+    {
+      'app.cjs': previewFiles['app.cjs'],
+      [file]: '<h1>{{ title }}</h1>',
+      'other.html': 'Other',
+    },
+    true,
+    undefined,
+    channel,
+  );
+  state.colors.push(0, 255);
+  const run = await declaredRun(
+    s,
+    { [file]: '<h2>{{ title }}</h2>', 'other.html': 'Updated' },
+    [{ route: '/orders', focus: 'Orders', reason: 'New title', files: [file] }],
+    { command: 'node app.cjs' },
+  );
+  await approveCapture(s, run);
+  const { captures, autoCapture } = await captureEnded(s, run);
+  expect(captures[0]?.route).toBe('/orders');
+  expect(autoCapture?.unselectedDetails).toEqual([
+    { name: '/other.html', reason: 'not_captured' },
+    { name: file, reason: 'not_verified', claimed: true },
+  ]);
+  const legacy = [
+    { name: '/other.html', reason: 'not_captured' },
+    { name: '/' + file, reason: 'not_captured', claimed: true },
+  ];
+  s.db
+    .prepare(
+      `UPDATE proof_auto_runs SET plan_json=json_set(json_remove(plan_json,'$.templatesChecked'),
+        '$.unselectedDetails',json(?),'$.unselectedScreens',json(?)) WHERE run_id=?`,
+    )
+    .run(JSON.stringify(legacy), JSON.stringify(legacy.map(({ name }) => name)), run);
+  const restored = await s.ws.proofBrief(s.sessionId, 'en', {
+    readOnly: true,
+    includeDetails: true,
+    runId: run,
+  });
+  expect(restored.autoCapture?.unselectedDetails).toEqual(autoCapture?.unselectedDetails);
+  expect(restored.autoCapture?.unselectedScreens).toEqual(['/other.html', file]);
 });
 
 it('keeps the approved package preview when a screen report suggests the same start command', async () => {

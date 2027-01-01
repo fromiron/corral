@@ -33,6 +33,7 @@ export type Plan = {
   unselectedScreens?: string[];
   relatedScreen?: true;
   inventory?: { file: string; name: string; route?: string; pattern?: string }[];
+  templatesChecked?: true;
   relatedFile?: string;
   screenReport?: ProofBriefAutoCapture['screenReport'];
   noVisibleChange?: string;

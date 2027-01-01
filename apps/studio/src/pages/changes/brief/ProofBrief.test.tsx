@@ -4049,6 +4049,10 @@ describe('a brief the agent composed', () => {
     const [recent, early] = [...container.querySelectorAll('[data-brief-chapter]')].map(textOf);
     expect(recent).toContain('The reason sits under the total.');
     expect(recent).not.toContain('edited again');
+    expect(recent).not.toContain('Description from Run');
+    expect(textOf(container.querySelector('[data-brief-chapter="run_1"] h3'))).toContain(
+      'Description from Run #1',
+    );
     expect(early).toContain('2 of 4 files edited again later.');
     expect(early).toContain('1 of 4 files back to the original.');
     // Runs without a composed brief stay reachable, each run once.

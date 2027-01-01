@@ -5,8 +5,14 @@ import { type DefaultTreeAdapterMap, parse } from 'parse5';
 import { git, readBlobBatch } from '../files/git.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 
-export async function regularFiles(directory: string, tree: string, runGit: typeof git) {
-  const { stdout } = await runGit(directory, ['ls-tree', '-rz', tree], {
+export async function regularFiles(
+  directory: string,
+  tree: string,
+  runGit: typeof git,
+  paths: string[] = [],
+) {
+  const literals = paths.map((path) => `:(literal)${path}`);
+  const { stdout } = await runGit(directory, ['ls-tree', '-rz', tree, '--', ...literals], {
     env: proofGitEnvironment,
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -126,6 +132,28 @@ export async function treeSources(
     if (bytes && !bytes.includes(0)) sources.set(path, bytes.toString());
   }
   return sources;
+}
+
+export async function templateFiles(
+  directory: string,
+  before: Files,
+  after: Files,
+  pages: string[],
+  runGit: typeof git,
+) {
+  const sources = await Promise.all([
+    treeSources(directory, after, pages, runGit),
+    treeSources(
+      directory,
+      before,
+      pages.filter((page) => before.get(page) !== after.get(page)),
+      runGit,
+    ),
+  ]);
+  const templates = new Set<string>();
+  for (const version of sources)
+    for (const [path, text] of version) if (serverTemplate(path, text)) templates.add(path);
+  return templates;
 }
 
 function resolveFrom(path: string) {
