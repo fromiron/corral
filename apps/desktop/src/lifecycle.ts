@@ -65,6 +65,15 @@ export class RunSleepBlocker {
   }
 }
 
+export function createRendererReloadGuard() {
+  let lastExit = -Infinity;
+  return (now: number) => {
+    const allowed = now - lastExit >= 60_000;
+    lastExit = now;
+    return allowed;
+  };
+}
+
 export const SERVER_START_LIMIT_MS = 4 * 60_000;
 const SLOW_START_MS = 15_000;
 

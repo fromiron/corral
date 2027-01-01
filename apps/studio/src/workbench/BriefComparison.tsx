@@ -9,6 +9,7 @@ import {
   DialogTitle,
   fontWeights,
   LazyAnswerBlocks,
+  widthBreakpoints,
 } from '@corral/react/components';
 import { Bot, CircleAlert, FileDiff, GitMerge, History } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
@@ -20,6 +21,7 @@ import { reviewSessionSearch } from './panels/routes.ts';
 import { reviewOpeningState } from './runReview.ts';
 import { visualFocus } from './visualPairs.ts';
 
+const comparisonWidth = widthBreakpoints(30, 40);
 const semibold = { fontVariationSettings: fontWeights.semibold };
 type Block = ProofBriefView['extraBlocks'][number];
 type Source = BriefPresentation['sources'][number];
@@ -371,8 +373,9 @@ export function BriefComparison({
       aria-label={t('heading')}
       data-testid="brief-comparison"
       data-primary={primary ?? 'files'}
-      className="@container/comparison flex min-w-0 flex-col gap-3"
+      className="group/comparison relative flex min-w-0 flex-col gap-3 [&_[data-slot=banner]]:[container:none]"
     >
+      {comparisonWidth}
       {previous || incomplete || presentation?.provisional ? (
         <p className="m-0 flex items-start gap-1.5 text-caption text-warning">
           {previous ? (
@@ -454,7 +457,7 @@ export function BriefComparison({
           </div>
           {heading ? (
             <h2
-              className="m-0 text-subtitle wrap-anywhere @min-[30rem]/comparison:text-title"
+              className="m-0 text-subtitle wrap-anywhere motion-reduce:transition-none group-data-min-30/comparison:text-title"
               style={semibold}
             >
               {heading}

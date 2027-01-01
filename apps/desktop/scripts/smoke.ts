@@ -452,14 +452,54 @@ try {
   // Both unfinished turns have a terminal status in their own conversation rows.
   await expect(recovery.locator(stoppedRunSelector)).toHaveCount(2);
   console.log('Checking renderer recovery');
-  const rendererPid = await application.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId(),
-  );
-  assert(rendererPid);
+  const route = recovery.url();
+  await requestBox(recovery).fill('Continue while the renderer recovers');
+  await recovery.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(runGoing(recovery)).toBeAttached();
+  const readRuns = async () => {
+    const { backendSessionId } = await (await fetch('/api/v1/health')).json();
+    const runs: { runId: string; status: string }[] = await (await fetch('/api/v1/runs')).json();
+    return { backendSessionId, runs: runs.map(({ runId, status }) => ({ runId, status })) };
+  };
+  const beforeCrash = await recovery.evaluate(readRuns);
+  assert(beforeCrash.backendSessionId);
+  assert.equal(beforeCrash.runs.filter((run) => run.status === 'running').length, 1);
+  const finished = {
+    ...beforeCrash,
+    runs: beforeCrash.runs.map((run) =>
+      run.status === 'running' ? { ...run, status: 'succeeded' } : run,
+    ),
+  };
+  const killRenderer = async () => {
+    const pid = await application?.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]?.webContents.getOSProcessId(),
+    );
+    assert(pid);
+    process.kill(pid, 'SIGKILL');
+  };
+  // Playwright marks a crashed target permanently. Inspect each replacement through Electron.
+  const expectConversation = () =>
+    expect
+      .poll(
+        () =>
+          application?.evaluate(
+            async ({ BrowserWindow }, { route, selector, read }) => {
+              const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+              if (!contents || contents.isLoading() || contents.getURL() !== route) return null;
+              return contents.executeJavaScript(
+                `document.querySelectorAll(${JSON.stringify(selector)}).length === 2 && (${read})()`,
+              );
+            },
+            { route, selector: stoppedRunSelector, read: readRuns.toString() },
+          ),
+        { timeout: 30000 },
+      )
+      .toEqual(finished);
   const crashed = recovery.waitForEvent('crash');
-  process.kill(rendererPid, 'SIGKILL');
+  await killRenderer();
   await crashed;
-  // Playwright marks the crashed target permanently; inspect the recovered renderer through Electron.
+  await expectConversation();
+  await killRenderer();
   await expect
     .poll(
       () =>
@@ -471,30 +511,13 @@ try {
         }),
       { timeout: 15000 },
     )
-    .toBe('Could not open this workspace');
+    .toBe('The screen closed unexpectedly');
   await application.evaluate(async ({ BrowserWindow }) => {
     await BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(
       'document.getElementById("retry").click()',
     );
   });
-  await expect
-    .poll(
-      () =>
-        application?.evaluate(async ({ BrowserWindow }, selector) => {
-          const contents = BrowserWindow.getAllWindows()[0]?.webContents;
-          if (
-            !contents ||
-            contents.isLoading() ||
-            !contents.getURL().includes('/sessions/session_')
-          )
-            return false;
-          return contents.executeJavaScript(
-            `document.querySelectorAll(${JSON.stringify(selector)}).length === 2`,
-          );
-        }, stoppedRunSelector),
-      { timeout: 30000 },
-    )
-    .toBe(true);
+  await expectConversation();
   const report = join(data, 'diagnostic-export.json');
   const incidents: DesktopDiagnosticEvent[] = await application.evaluate(
     async ({ BrowserWindow, dialog }, path) => {
@@ -510,10 +533,12 @@ try {
     },
     report,
   );
-  assert.equal(incidents.length, 2);
-  assert.equal(incidents[0]?.process, 'renderer');
-  assert(['killed', 'crashed', 'unexpected-exit'].includes(incidents[0].reason));
-  assert.deepEqual(incidents.slice(1), serverEvents);
+  assert.equal(incidents.length, 3);
+  for (const incident of incidents.slice(0, 2)) {
+    assert.equal(incident.process, 'renderer');
+    assert(['killed', 'crashed', 'unexpected-exit'].includes(incident.reason));
+  }
+  assert.deepEqual(incidents.slice(2), serverEvents);
   assert.deepEqual(JSON.parse(readFileSync(report, 'utf8')), incidents);
   for (const incident of incidents) {
     assert.deepEqual(Object.keys(incident).sort(), [
