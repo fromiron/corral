@@ -87,15 +87,23 @@ const observe = {
 afterEach(() => vi.useRealTimers());
 
 describe('pending host tool does not retain an exited Pi worker', () => {
-  it.each(['ask', 'await_tasks'])(
+  it.each(['ask', 'await_tasks', 'await_delegations'])(
     'an unexpected exit settles before a pending %s call completes',
     async (name) => {
-      const f = await fixture();
+      const join = deferred<void>();
+      const awaitDelegations = vi.fn(() => join.promise);
+      const f = await fixture({ awaitDelegations });
       try {
-        f.send({ type: 'authorize_tool', requestId: 'req_1', name, args: {} });
-        f.send({ type: 'execute_tool', requestId: 'req_2', toolCallId: 'tool_pending' });
-        await tick();
-        expect(f.execute).toHaveBeenCalledExactlyOnceWith('tool_pending');
+        if (name === 'await_delegations') {
+          f.send({ type: name, requestId: 'req_1', modelCallId: 'call_pending' });
+          await tick();
+          expect(awaitDelegations).toHaveBeenCalledExactlyOnceWith('call_pending');
+        } else {
+          f.send({ type: 'authorize_tool', requestId: 'req_1', name, args: {} });
+          f.send({ type: 'execute_tool', requestId: 'req_2', toolCallId: 'tool_pending' });
+          await tick();
+          expect(f.execute).toHaveBeenCalledExactlyOnceWith('tool_pending');
+        }
         let settlement: unknown;
         void f.handle.waitForSettlement().then((value) => {
           settlement = value;
@@ -108,6 +116,7 @@ describe('pending host tool does not retain an exited Pi worker', () => {
         });
         expect(f.results()).toEqual([]);
       } finally {
+        join.resolve();
         f.pending.resolve(outcome);
         f.worker.kill();
         await tick();

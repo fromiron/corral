@@ -174,11 +174,10 @@ export interface RequestPermit {
   maxOutputTokens: number;
   /** Directives fixed into this request's snapshot, in delivery order. */
   directives: DeliveredDirective[];
-  /**
-   * Open child questions for this execution that the request context does not hold yet; the
-   * worker appends exactly these.
-   */
+  /** The worker appends only these open child questions missing from the request context. */
   parentQuestions?: ParentQuestionMessage[];
+  /** A normal final reply must yield to the outstanding investigations first. */
+  pendingDelegations?: true;
 }
 
 /** Token counts as the provider reported them; null when it did not (never 0 by default). */
@@ -317,6 +316,7 @@ export interface AgentHost {
   recordProviderPayload?(record: ProviderPayloadRecord): Promise<void>;
   recordSentAttachments?(record: SentAttachments): Promise<void>;
   pendingDirectives?(): DeliveredDirective[];
+  awaitDelegations?(modelCallId: string): Promise<void>;
   beginNativeTool?(toolCallId: string, argsHash: string): Promise<void>;
   finishNativeTool?(toolCallId: string, outcome: 'succeeded' | 'failed'): Promise<void>;
   /** Reports local transport dispatch; a prepared request alone is never delivery. */

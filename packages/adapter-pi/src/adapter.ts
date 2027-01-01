@@ -320,6 +320,18 @@ class WorkerExecution {
     }
   }
 
+  private async awaitDelegations(requestId: string, modelCallId: string) {
+    try {
+      if (!this.host.awaitDelegations) throw new Error('delegation wait unavailable');
+      await this.host.awaitDelegations(modelCallId);
+      if (this.transportExited || this.state !== 'running' || this.pendingSettlement) return;
+      this.send({ type: 'ack', requestId });
+    } catch (error) {
+      if (this.transportExited || this.state !== 'running' || this.pendingSettlement) return;
+      this.send({ type: 'refused', requestId, reason: reasonOf(error) });
+    }
+  }
+
   private async receive(raw: unknown) {
     if (this.state === 'done' || this.pendingSettlement) return;
     const parsed = (this.resources ? SdkWorkerFrame : WorkerFrame).safeParse(raw);
@@ -675,6 +687,7 @@ class WorkerExecution {
             cacheRetention: this.input.model.cachePolicy?.retention ?? 'short',
             purpose: 'purpose' in frame ? frame.purpose : (frame.record?.purpose ?? 'turn'),
             directives: permit.directives,
+            ...(permit.pendingDelegations ? { pendingDelegations: true } : {}),
             ...(permit.parentQuestions ? { parentQuestions: permit.parentQuestions } : {}),
             ...(permit.reasoning ? { reasoning: permit.reasoning } : {}),
             apiKey,
@@ -719,6 +732,11 @@ class WorkerExecution {
         }
         return;
       }
+      case 'await_delegations':
+        void this.awaitDelegations(frame.requestId, frame.modelCallId).catch(() =>
+          this.violation(),
+        );
+        return;
       case 'execute_tool': {
         // Invoke after earlier observations/authorization, but let exit/settled frames pass
         // while ask or await_tasks is pending. The Coordinator owns effect cancellation.

@@ -89,6 +89,7 @@ export interface ToolGateView extends ModelGateView {
   reservedSpawns?: number;
   priorInvestigations?: number;
   pendingChildContinuation?: boolean;
+  waitPermission?: 'allow' | 'ask' | 'deny';
   /** the Coordinator itself publishes a plain-text answer for this execution. */
   hostAnswer?: boolean;
   externalClaims?: boolean;
@@ -712,9 +713,7 @@ const agentAllowlist: Gate<ToolGateView> = {
           return denied('agent may not submit results');
         }
         if (view.pendingChildContinuation)
-          return denied(
-            'answer pending child questions and finish the interrupted child wait before submitting',
-          );
+          return denied('answer child questions and collect delegated results before submitting');
         const ids = args.artifactVersionIds;
         const owned =
           Array.isArray(ids) &&
@@ -727,10 +726,19 @@ const agentAllowlist: Gate<ToolGateView> = {
       }
       case 'spawn_subagents': {
         const tasks = args.tasks;
-        if (args.mode !== undefined && args.mode !== 'items')
+        if (args.mode !== undefined && args.mode !== 'items' && args.mode !== 'wait')
           return refuse('SCHEMA_INVALID', 'unknown delegation mode');
         if (!input.canDelegate || input.purpose !== 'main' || input.item)
           return denied('investigation is disabled for this execution');
+        if (
+          args.mode !== 'items' &&
+          (!collaboration.includes('await_tasks') ||
+            (harness && !harness.allowedTools.includes('await_tasks')) ||
+            view.waitPermission === 'deny')
+        )
+          return denied('parallel investigations require await_tasks');
+        if (args.mode === 'wait' && view.waitPermission === 'ask')
+          return denied('omit mode and request permission for await_tasks separately');
         if (
           !Array.isArray(tasks) ||
           tasks.length === 0 ||

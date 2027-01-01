@@ -4,8 +4,10 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { LspQuery } from '@corral/contracts';
+import { fauxAssistantMessage, fauxToolCall } from '@corral/server/testing';
 import { lastRunSucceeded } from '../workbench.ts';
-import { expect, test } from './harness.ts';
+import { expect, loadTools, test } from './harness.ts';
 
 test.use({ live: true, codexLogin: true });
 test('reviews immutable LSP changes and applies them explicitly to the session copy', async ({
@@ -38,15 +40,18 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
     git('add', '.');
     git('commit', '-qm', 'fixture');
     await corral.open('/library/harness');
-    corral.fake?.answerWith('Rename proposed.', {
-      lspQuery: {
-        serverId: 'typescript',
-        operation: 'rename',
-        path: 'main.ts',
-        position: { line: 0, character: 0 },
-        newName: 'renamed',
-      },
-    });
+    const rename = {
+      serverId: 'typescript',
+      operation: 'rename',
+      path: 'main.ts',
+      position: { line: 0, character: 0 },
+      newName: 'renamed',
+    } satisfies LspQuery;
+    corral.fake?.setResponses([
+      loadTools('lsp_query'),
+      fauxAssistantMessage([fauxToolCall('lsp_query', rename)], { stopReason: 'toolUse' }),
+      fauxAssistantMessage('Rename proposed.'),
+    ]);
     const ids = await page.evaluate(async (source) => {
       const { csrfToken } = await (await fetch('/api/v1/session')).json();
       const call = async (path: string, body: unknown, method = 'POST') => {
@@ -114,8 +119,14 @@ test('reviews immutable LSP changes and applies them explicitly to the session c
     await page.goto(`${corral.server.url}/runs/${ids.runId}?view=run`);
     // The content review covers the language server's registered launch, so the query asks nothing.
     // Beside the conversation the record does not say the run's state; the conversation does.
-    // The language server starts with the run.
     await expect(lastRunSucceeded(page)).toBeVisible({ timeout: 20_000 });
+    const proposals = await page.evaluate(
+      async (id) => (await fetch(`/api/v1/sessions/${id}/lsp-proposals`)).json(),
+      ids.sessionId,
+    );
+    expect(proposals).toMatchObject([
+      { runId: ids.runId, state: 'pending', files: [{ path: 'main.ts' }] },
+    ]);
     const before = await page.evaluate(
       async (id) =>
         (await (await fetch(`/api/v1/sessions/${id}/worktree/file?path=main.ts`)).json()).content

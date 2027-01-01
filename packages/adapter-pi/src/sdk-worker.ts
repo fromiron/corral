@@ -108,6 +108,7 @@ import type { WorkerDeps } from './worker.ts';
 import {
   hasResourcePathParameters,
   isClaimReportReply,
+  isPlainStop,
   parametersOf,
   parentQuestionsText,
   promptSections,
@@ -273,6 +274,7 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
     };
     let completionAccepted = false;
     let finalReplyModelCallId: string | undefined;
+    let delegationWaitCallId: string | undefined;
     let claimReplyModelCallId: string | undefined;
     let compactionCalls: string[] | null = null;
     const sessionHistory = new SessionHistory(start.conversation);
@@ -655,6 +657,8 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               deferredSteers.delete(id);
             }
             modelCallId = permit.modelCallId;
+            if (requestPurpose === 'turn' || requestPurpose === 'retry')
+              delegationWaitCallId = permit.pendingDelegations ? modelCallId : undefined;
             attempts.modelCallId = modelCallId;
             if (requestPurpose === 'compaction') compactionCalls?.push(modelCallId);
             const delivery = modelDispatch(
@@ -782,13 +786,11 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
               start.assignment.kind !== 'question' &&
               (requestPurpose === 'turn' || requestPurpose === 'retry')
             ) {
-              finalReplyModelCallId =
-                answer.stopReason === 'stop' &&
-                !answer.content.some((part) => part.type === 'toolCall')
-                  ? textOf(answer).trim()
-                    ? modelCallId
-                    : claimReplyModelCallId
-                  : undefined;
+              finalReplyModelCallId = isPlainStop(answer)
+                ? textOf(answer).trim()
+                  ? modelCallId
+                  : claimReplyModelCallId
+                : undefined;
               claimReplyModelCallId = isClaimReportReply(answer) ? modelCallId : undefined;
             }
             if (!observed) {
@@ -1704,9 +1706,19 @@ export function runSdkWorker(port: Channel, deps: SdkWorkerDeps): void {
       const finishTurn = session.agent.finishTurn;
       session.agent.finishTurn = async (turn, signal) => {
         const decision = await finishTurn?.(turn, signal);
-        return completionAccepted || pendingCompaction
-          ? { action: 'end' }
-          : (decision ?? undefined);
+        if (completionAccepted || pendingCompaction) return { action: 'end' };
+        if (decision || cancelled || endedUnfinished || signal?.aborted)
+          return decision ?? undefined;
+        if (delegationWaitCallId && isPlainStop(turn.message)) {
+          finalReplyModelCallId = undefined;
+          try {
+            await ack({ type: 'await_delegations', modelCallId: delegationWaitCallId });
+          } catch (error) {
+            endUnfinished();
+            throw error;
+          }
+          return cancelled || pendingCompaction ? { action: 'end' } : { action: 'continue' };
+        }
       };
       const extensionRuntime = loader.getExtensions().runtime;
       const refreshTools = extensionRuntime.refreshTools;
