@@ -679,7 +679,7 @@ function MeetingRoom({
               {
                 id: `${round.roundId}:decided`,
                 order: end + 0.3,
-                content: <DecidedLines entries={decided} />,
+                content: <DecidedLines entries={decided} board={view.board} />,
               },
             ]
           : []),

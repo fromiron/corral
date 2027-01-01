@@ -1,6 +1,6 @@
 import type { MeetingBotFace, MeetingHandoffReceipt, MeetingView } from '@corral/contracts';
 import { AgentAvatar, AgentStatusIcon, cn, focusRing } from '@corral/react/components';
-import { Check, ChevronRight, CircleHelp, CornerDownRight } from '@corral/react/icons';
+import { Check, ChevronRight, CornerDownRight } from '@corral/react/icons';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { useTranslations } from 'use-intl';
@@ -15,12 +15,12 @@ import {
 } from '../../workbench/handoffOutcome.tsx';
 import {
   type BoardEntry,
-  conclusionOf,
-  deferred,
+  cardName,
+  filingsOf,
   NOTE_KINDS,
   type RoundNote,
 } from './board/boardModel.ts';
-import { semibold, useRulingWord } from './board/DecisionCards.tsx';
+import { FilingIcon, semibold, useRulingWord } from './board/DecisionCards.tsx';
 
 export function SecretaryLine({
   name,
@@ -103,32 +103,46 @@ export function NoteLine({
 
 const line = 'flex min-w-0 items-start gap-2 text-caption text-muted-foreground wrap-anywhere';
 
-export function DecidedLines({ entries }: { entries: readonly BoardEntry[] }) {
+export function DecidedLines({
+  entries,
+  board,
+}: {
+  entries: readonly BoardEntry[];
+  board: MeetingView['board'];
+}) {
+  const fields = useTranslations('MeetingsDecisions');
   const t = useTranslations('MeetingBoard');
   const word = useRulingWord();
   return (
     <ul className="m-0 mb-8 flex list-none flex-col gap-2 p-0 ps-[calc(var(--answer-face)+12px)]">
-      {entries.map((entry) => (
-        <li
-          key={entry.id}
-          data-chat-part={entry.id}
-          data-decided-line={entry.id}
-          tabIndex={-1}
-          className={cn(line, 'outline-none')}
-        >
-          {deferred(entry) ? (
-            <CircleHelp aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-          ) : (
-            <Check aria-hidden="true" className="mt-px size-3.5 shrink-0 text-success" />
-          )}
-          <span className="min-w-0">
-            {entry.kind === 'point' ? entry.topic : (entry.card.title ?? entry.card.text)}{' '}
-            <span className="text-foreground" style={semibold}>
-              {entry.kind === 'point' ? (conclusionOf(entry) ?? t('none')) : word(entry)}
+      {entries.map((entry) => {
+        const filings = filingsOf(entry, board);
+        const result =
+          entry.kind === 'point'
+            ? filings
+                .map(({ card, field }) =>
+                  field === 'risks' ? `${fields(field)}: ${cardName(card)}` : cardName(card),
+                )
+                .join(' · ') || t('none')
+            : word(entry);
+        return (
+          <li
+            key={entry.id}
+            data-chat-part={entry.id}
+            data-decided-line={entry.id}
+            tabIndex={-1}
+            className={cn(line, 'outline-none')}
+          >
+            <FilingIcon filings={filings} className="mt-px size-3.5" />
+            <span className="min-w-0">
+              {entry.kind === 'point' ? entry.topic : (entry.card.title ?? entry.card.text)}{' '}
+              <span className="text-foreground" style={semibold}>
+                {result}
+              </span>
             </span>
-          </span>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }

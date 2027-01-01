@@ -104,9 +104,14 @@ vi.mock('@corral/react/components', async (importOriginal) => ({
   CopyTextButton: ({ text }: any) => (
     <button type="button" aria-label="copyMessage" data-copy={text} />
   ),
-  Button: ({ children, variant: _v, size: _s, ...props }: any) => (
-    <button {...props}>{children}</button>
-  ),
+  Button: ({
+    children,
+    variant: _v,
+    size: _s,
+    leadingIcon: _leading,
+    trailingIcon: _trailing,
+    ...props
+  }: any) => <button {...props}>{children}</button>,
 }));
 
 const { ConversationOutline } = await import('../../workbench/ConversationOutline.tsx');
@@ -1900,6 +1905,29 @@ it('a choice is made in the panel, and the conversation says what it settled whe
   expect(document.querySelector('[data-chat-item="round_1:notes"]')?.textContent).toContain(
     'allDecided',
   );
+});
+
+it('marks a chosen alternative filed as a risk in the conversation and the panel', async () => {
+  const chosen = releaseDay();
+  const board = must(chosen.board, 'the fixture board');
+  board.cardDispositions = [
+    {
+      cardId: 'card_mon',
+      itemId: 'item_mon',
+      roundId: 'round_1',
+      disposition: 'adopted',
+      field: 'risks',
+    },
+    { cardId: 'card_fri', itemId: 'item_fri', roundId: 'round_1', disposition: 'rejected' },
+  ];
+  await mount(chosen, {}, { wide: true });
+  const line = must(document.querySelector('[data-decided-line="group_day"]'), 'decision line');
+  for (const shown of [must(decision(), 'decision card'), line]) {
+    expect(shown.querySelector('svg.text-warning')).not.toBeNull();
+    expect(shown.querySelector('svg.text-success')).toBeNull();
+    expect(shown.textContent).toContain('Monday');
+  }
+  expect(line.textContent).toContain('risks');
 });
 
 it('text carried to this meeting goes after what is written, and another meeting’s does not', async () => {

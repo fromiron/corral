@@ -3,13 +3,7 @@ import type {
   MeetingDecisionContent,
   MeetingView,
 } from '@corral/contracts';
-import type {
-  BoardCard,
-  BoardDisposition,
-  BoardEntry,
-  MeetingLanes,
-  PointEntry,
-} from '@corral/core';
+import type { BoardCard, BoardEntry, MeetingLanes, PointEntry } from '@corral/core';
 
 export {
   type BoardCard,
@@ -50,6 +44,27 @@ export const pinSource = (view: MeetingView, card: BoardCard) =>
     : (card.sourceRefs.find((ref) => answered(view, ref)?.text?.includes(card.text)) ?? null);
 
 export const conclusionOf = (point: PointEntry) => point.chosen.map(cardName).join(' · ') || null;
+
+export function filingsOf(entry: BoardEntry, board: MeetingView['board']) {
+  if (entry.kind === 'card')
+    return entry.ruling?.disposition === 'adopted'
+      ? [{ card: entry.card, field: entry.ruling.field }]
+      : [];
+  return entry.chosen.flatMap((card) => {
+    const ruling = board?.cardDispositions.find((item) => item.cardId === card.cardId);
+    return ruling?.disposition === 'adopted' ? [{ card, field: ruling.field }] : [];
+  });
+}
+
+export function filingTone(filings: ReturnType<typeof filingsOf>) {
+  if (filings.some(({ field }) => field === 'risks')) return 'risk';
+  return filings.some(
+    ({ card, field }) =>
+      field === 'remainingDissent' || (field === 'evidence' && card.kind === 'unverified'),
+  )
+    ? 'unresolved'
+    : 'decided';
+}
 
 export const contestedName = (view: MeetingView, card: BoardCard) => {
   const board = view.board;
@@ -128,12 +143,3 @@ export const deferred = (entry: BoardEntry) =>
   entry.kind === 'card' &&
   entry.ruling?.disposition === 'adopted' &&
   entry.ruling.field === 'risks';
-
-export type RulingWord = 'accepted' | 'passed' | 'dropped' | 'checked' | 'later' | AdoptField;
-export function rulingWord(card: BoardCard, ruling: BoardDisposition): RulingWord {
-  if (ruling.disposition === 'rejected') return card.kind === 'agreement' ? 'dropped' : 'passed';
-  if (card.kind === 'dissent' && ruling.field === 'scope') return 'accepted';
-  if (card.kind === 'unverified' && ruling.field === 'evidence') return 'checked';
-  if (card.kind === 'unverified' && ruling.field === 'risks') return 'later';
-  return ruling.field === 'rejectedAlternatives' ? 'passed' : ruling.field;
-}

@@ -993,8 +993,8 @@ test.describe('asking the original speaker after automatic checks', () => {
     await panel.getByText(/^Full minutes/).click();
     await panel.getByRole('listitem').filter({ hasText: criterion }).hover();
     await panel.getByRole('button', { name: `Actions for “${criterion}”` }).click();
-    await page.getByRole('menuitem', { name: 'Adopt as…' }).press('ArrowRight');
-    await page.getByRole('menuitem', { name: 'Completion criteria' }).click();
+    await page.getByRole('menuitem', { name: 'Record in decision' }).press('ArrowRight');
+    await page.getByRole('menuitem', { name: 'Set as a completion criterion' }).click();
     await expect(lane(page, 'settled')).toContainText(criterion);
 
     const sheet = await openHandoff(page);

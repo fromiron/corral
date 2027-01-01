@@ -685,6 +685,29 @@ const handedOff = (sheet: Awaited<ReturnType<typeof mount>>, versionId = 'v1') =
   return { ...adopted, versionId, createdAt: '2026-12-23T01:00:00.000Z' };
 };
 
+it.each([
+  ['evidence', 'evidence'],
+  ['risks', 'risks'],
+  ['actions', 'decided'],
+  ['acceptanceCriteria', 'criteria'],
+] as const)('hands the same fact off only as %s', async (field, section) => {
+  const sheet = await mount(deciding(ruled('unsure', field)));
+  expect(sheet.lines(section)).toEqual(['Clocks agree']);
+  expect(sheet.criteria()).toBe(field === 'acceptanceCriteria' ? 'Clocks agree' : '');
+  expect(sheet.field('goal').value).toBe(
+    field === 'actions' ? 'decidedGoal Clocks agree' : 'agreedGoal Safety',
+  );
+  await sheet.press('start');
+  expect(sheet.adopt).toHaveBeenCalledOnce();
+  const request = sheet.adopt.mock.calls[0]?.[1];
+  if (!request) throw Error('Missing adoption request');
+  const { content, itemMetadata } = request;
+  expect(content[field]).toEqual(['Clocks agree']);
+  expect(itemMetadata?.filter((item) => item.boardCardId === 'unsure')).toEqual([
+    { field, index: 0, itemId: 'iunsure', boardCardId: 'unsure', sourceRefs: [] },
+  ]);
+});
+
 it.each([['risks'], ['evidence'], ['remainingDissent'], ['excludedScope']])(
   'never asks for a card filed under %s as the work to do',
   async (field) => {

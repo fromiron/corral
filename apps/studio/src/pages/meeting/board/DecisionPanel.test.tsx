@@ -2,25 +2,30 @@
 import type { MeetingBoardAction, MeetingView } from '@corral/contracts';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { createTranslator } from 'use-intl/core';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import ko from '../../../../../../packages/react/src/messages/ko.json' with { type: 'json' };
 import type { MeetingHandoffs } from '../../../workbench/meetingHandoffs.ts';
 import { meetingLanes } from './boardModel.ts';
 import type { PanelFocus, PanelLayout } from './DecisionPanel.tsx';
 
 vi.mock('../../../services.tsx', () => ({ useServices: () => ({ mode: 'server' }) }));
+let korean = false;
 vi.mock('use-intl', async (original) => ({
   ...(await original<typeof import('use-intl')>()),
-  useLocale: () => 'en',
-  useTranslations: () =>
-    Object.assign(
-      (key: string, values?: Record<string, string | number>) =>
-        values
-          ? `${key}(${Object.values(values)
-              .filter((v) => v !== '')
-              .join(', ')})`
-          : key,
-      { has: () => true },
-    ),
+  useLocale: () => (korean ? 'ko' : 'en'),
+  useTranslations: (namespace: keyof typeof ko) =>
+    korean
+      ? createTranslator({ locale: 'ko', messages: ko, namespace })
+      : Object.assign(
+          (key: string, values?: Record<string, string | number>) =>
+            values
+              ? `${key}(${Object.values(values)
+                  .filter((v) => v !== '')
+                  .join(', ')})`
+              : key,
+          { has: () => true },
+        ),
 }));
 vi.mock('../../../workbench/useSessionAge.ts', () => ({ useSessionAge: () => () => 'now' }));
 const { DecisionPanel } = await import('./DecisionPanel.tsx');
@@ -118,6 +123,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   for (const done of cleanup.splice(0)) await done();
+  korean = false;
 });
 
 async function mount(first: MeetingView, options: { layout?: PanelLayout } = {}) {
@@ -264,24 +270,133 @@ it('an answer in the person’s own words settles the point, and Escape puts the
   expect(input()).toBeNull();
 });
 
-it('a dissent is accepted or passed over, a fact checked now or during the work', async () => {
+const destinations = [
+  '이번 작업에 포함',
+  '이번 작업에서 제외',
+  '완료 조건으로 지정',
+  '미해결 의견으로 남기기',
+  '근거로 기록',
+  '위험으로 남기기',
+  '할 일로 지정',
+];
+const menuItems = () =>
+  [...document.querySelectorAll('[role="menuitem"]')].map((item) => {
+    const copy = item.cloneNode(true) as HTMLElement;
+    for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+    return copy.textContent;
+  });
+
+it('groups only the three filing controls and asks for a challenge without filing', async () => {
+  korean = true;
   const panel = await mount(meeting());
-  const sent = async (id: string, label: string) => {
-    await panel.press(panel.entry(id), label);
-    const {
-      kind: _kind,
-      cardId: _card,
-      ...rest
-    } = (panel.send.mock.lastCall as [Action & { cardId: string }])[0];
-    return rest;
-  };
-  expect(await sent('against', 'accept')).toEqual({ disposition: 'adopted', field: 'scope' });
-  expect(await sent('against', 'pass')).toEqual({ disposition: 'rejected' });
-  expect(await sent('unsure', 'ruled.checked')).toEqual({
+  const fact = panel.entry('unsure');
+  const controls = fact.querySelectorAll('fieldset[aria-label="결정에 기록"] button');
+  expect([...controls].map((button) => button.textContent)).toEqual([
+    '근거로 기록',
+    '위험으로 남기기',
+    '다른 항목으로',
+  ]);
+  await panel.press(fact, 'AI에게 반론 요청');
+  expect(panel.send.mock.calls).toEqual([
+    [
+      {
+        kind: 'challenge_card',
+        cardId: 'unsure',
+        participantIds: ['p2'],
+        mode: 'mock',
+        prompt: '이 선택에 반론을 제시해 주세요.',
+      },
+    ],
+  ]);
+});
+
+it('files facts and dissent under the shortcut targets and still allows passing', async () => {
+  korean = true;
+  const panel = await mount(meeting());
+  await panel.press(panel.entry('against'), '이번 작업에 포함');
+  await panel.press(panel.entry('against'), '넘어가기');
+  await panel.press(panel.entry('unsure'), '근거로 기록');
+  await panel.press(panel.entry('unsure'), '위험으로 남기기');
+  expect(panel.send.mock.calls.map(([action]) => action)).toEqual([
+    { kind: 'set_card_disposition', cardId: 'against', disposition: 'adopted', field: 'scope' },
+    { kind: 'set_card_disposition', cardId: 'against', disposition: 'rejected' },
+    { kind: 'set_card_disposition', cardId: 'unsure', disposition: 'adopted', field: 'evidence' },
+    { kind: 'set_card_disposition', cardId: 'unsure', disposition: 'adopted', field: 'risks' },
+  ]);
+});
+
+it.each([
+  [
+    'unsure',
+    destinations.filter((_, i) => i !== 4 && i !== 5),
+    '완료 조건으로 지정',
+    'acceptanceCriteria',
+  ],
+  ['against', destinations.slice(1), '할 일로 지정', 'actions'],
+] as const)(
+  'offers only destinations without a shortcut on %s',
+  async (cardId, labels, choice, field) => {
+    korean = true;
+    const panel = await mount(meeting());
+    await panel.press(panel.entry(cardId), '다른 항목으로');
+    expect(menuItems()).toEqual(labels);
+    await panel.press(document, choice);
+    expect(panel.send).toHaveBeenCalledExactlyOnceWith({
+      kind: 'set_card_disposition',
+      cardId,
+      disposition: 'adopted',
+      field,
+    });
+  },
+);
+
+it('shows the saved location, replaces just that filing and undoes it', async () => {
+  korean = true;
+  const withField = (field: string) => meeting({ cardDispositions: [ruled('unsure', field)] });
+  const panel = await mount(withField('risks'));
+  const fact = () => panel.entry('unsure');
+  expect(fact().textContent).toContain('기록 위치: 위험');
+  expect(fact().textContent).toContain('Text of unsure');
+  expect(fact().querySelector('svg.text-warning')).not.toBeNull();
+  expect(fact().querySelector('svg.text-success')).toBeNull();
+  expect(panel.send).not.toHaveBeenCalled();
+  await panel.press(fact(), '기록 위치 변경');
+  expect(menuItems()).toEqual(destinations.filter((label) => label !== '위험으로 남기기'));
+  await panel.press(document, '근거로 기록');
+  expect(panel.send).toHaveBeenCalledExactlyOnceWith({
+    kind: 'set_card_disposition',
+    cardId: 'unsure',
     disposition: 'adopted',
     field: 'evidence',
   });
-  expect(await sent('unsure', 'ruled.later')).toEqual({ disposition: 'adopted', field: 'risks' });
+  await panel.show(withField('evidence'));
+  expect(fact().textContent).toContain('기록 위치: 선택한 근거');
+  expect(fact().textContent).not.toContain('위험');
+  expect(fact().querySelector('svg.text-success')).toBeNull();
+  expect(fact().textContent).toContain('되돌리기');
+  await panel.press(fact(), '되돌리기');
+  expect(panel.send).toHaveBeenLastCalledWith({
+    kind: 'clear_card_disposition',
+    cardIds: ['unsure'],
+  });
+  await panel.show(meeting());
+  expect(panel.lane('verify')).toEqual(['unsure']);
+});
+
+it('marks an unresolved opinion as open and a filed task as decided', async () => {
+  const filed = (field: string) => meeting({ cardDispositions: [ruled('against', field)] });
+  const panel = await mount(filed('remainingDissent'));
+  expect(panel.entry('against').querySelector('svg.text-success')).toBeNull();
+  await panel.show(filed('actions'));
+  expect(panel.entry('against').querySelector('svg.text-success')).not.toBeNull();
+});
+
+it('says that filing an option from the menu leaves the other options alone', async () => {
+  korean = true;
+  const panel = await mount(meeting());
+  await panel.press(panel.entry('g'), '“Which copy wins?” 작업');
+  await panel.press(document, 'A. Server first');
+  expect(menuItems()).toContain('이 안만 결정에 기록');
 });
 
 it('an agreement can be left out, and stands as left out without counting as decided', async () => {
@@ -425,7 +540,7 @@ it('over the conversation, Escape closes it; the three columns name what they ho
   );
 });
 
-it('copies a card put off for later under its own word, not as something decided', async () => {
+it('preserves the risk label when copying decisions', async () => {
   const writeText = vi.fn(async (_text: string) => {});
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
   cleanup.push(async () => void Reflect.deleteProperty(navigator, 'clipboard'));
@@ -437,5 +552,5 @@ it('copies a card put off for later under its own word, not as something decided
   const copied = writeText.mock.calls[0]?.[0].split('\n');
   expect(copied).toHaveLength(2);
   expect(copied).toContain(`- ${cards.find((c) => c.cardId === 'against')?.text}`);
-  expect(copied).toContain(`- ruled.later: ${cards.find((c) => c.cardId === 'unsure')?.text}`);
+  expect(copied).toContain(`- risks: ${cards.find((c) => c.cardId === 'unsure')?.text}`);
 });
