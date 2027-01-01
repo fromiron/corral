@@ -142,7 +142,8 @@ export function OfferApproval({
   );
 }
 
-const recipeRow = 'grid min-w-0 gap-x-3 @min-[24rem]/recipe:grid-cols-[9rem_minmax(0,1fr)]';
+const recipeRow =
+  'flex min-w-0 flex-wrap gap-x-3 [&>dt]:basis-36 [&>dd]:min-w-0 [&>dd]:grow [&>dd]:basis-[14.25rem]';
 
 export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) {
   const t = useCaptureText();
@@ -161,7 +162,7 @@ export function CaptureRecipe({ recipe }: { recipe: AutoCaptureRecipeSummary }) 
   ];
   if (install) fields.push([t('installCwd'), installCwd]);
   return (
-    <dl className="@container/recipe m-0 grid min-w-0 gap-2 rounded-lg bg-muted p-3 text-caption wrap-anywhere">
+    <dl className="m-0 grid min-w-0 gap-2 rounded-lg bg-muted p-3 text-caption wrap-anywhere">
       {fields.map(([label, value]) => (
         <div key={label} className={recipeRow}>
           <dt className="text-muted-foreground">{label}</dt>

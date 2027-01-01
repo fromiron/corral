@@ -9,6 +9,7 @@ import {
   type ProofBriefAutoCapture,
   type Scheduler,
   type ScreenProposal,
+  TreeHash,
   VisualScenarioConfig,
 } from '@corral/contracts';
 import { ToolRefusal } from '@corral/core';
@@ -68,7 +69,7 @@ import {
 } from './screen-plan.ts';
 import { canRetryScreens, mayOfferScreenRetry, type ScreenRetry } from './screen-retry.ts';
 import { type Exploration, findScreens, type MissedScreen } from './screen-search.ts';
-import { staticPath } from './static-tree.ts';
+import { regularFiles, staticPath, templateFiles } from './static-tree.ts';
 import {
   captureRecipes,
   checkedFrames,
@@ -294,6 +295,43 @@ export class AutomaticCapture {
     };
     return withUncapturedProposals(offered, current);
   }
+  async restoreTemplateLabels(sessionId: string, capture: ProofBriefAutoCapture) {
+    const { runId, unselectedDetails } = capture;
+    if (!runId || !unselectedDetails) return capture;
+    const pages = new Map<string, string>();
+    for (const { name, reason } of unselectedDetails) {
+      const path = reason === 'not_captured' && /\.html?$/i.test(name) && staticPath(name);
+      if (path) pages.set(name, path);
+    }
+    if (!pages.size) return capture;
+    const row = this.db
+      .prepare<[string, string], Pick<AutoRun, 'original_id' | 'run_start_tree' | 'run_end_tree'>>(
+        `SELECT original_id,run_start_tree,run_end_tree FROM proof_auto_runs
+         WHERE session_id=? AND run_id=? AND json_extract(plan_json,'$.templatesChecked') IS NULL`,
+      )
+      .get(sessionId, runId);
+    if (!row) return capture;
+    const directory = this.files.retainedDirectory(sessionId, row.original_id);
+    if (!directory) return capture;
+    const paths = [...pages.values()].slice(0, 64);
+    const [before, after] = await Promise.all([
+      regularFiles(directory, TreeHash.parse(row.run_start_tree), git, paths),
+      regularFiles(directory, TreeHash.parse(row.run_end_tree), git, paths),
+    ]);
+    const templates = await templateFiles(directory, before, after, paths, git);
+    if (!templates.size) return capture;
+    const details = unselectedDetails.map((item) => {
+      const path = pages.get(item.name);
+      return path && templates.has(path)
+        ? { ...item, name: path, reason: 'not_verified' as const }
+        : item;
+    });
+    return {
+      ...capture,
+      unselectedDetails: details,
+      unselectedScreens: details.slice(0, 32).map(({ name }) => name),
+    };
+  }
   private verify(row: AutoRun) {
     const scope = this.files.sharedConfig.sessionScope(row.session_id);
     const binding = this.files.sharedConfig.projectScope(row.project_id);
@@ -468,6 +506,7 @@ export class AutomaticCapture {
         };
         if (hints && report) {
           plan.inventory = screenInventory();
+          plan.templatesChecked = true;
           if (candidate.relatedPath && paths.has(candidate.relatedPath))
             plan.relatedFile = candidate.relatedPath;
           else if (changed.length === 1) plan.relatedFile = changed[0];

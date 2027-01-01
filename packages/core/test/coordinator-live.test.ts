@@ -123,6 +123,22 @@ describe('tool authorization and execution', () => {
     const suggest = (proposal: unknown) =>
       host.invokeTool({ name: 'show_screens', args: { screens: [screen], launch: proposal } });
     expect(await suggest(launch)).toMatchObject({ ok: true, result: { accepted: true } });
+    expect(
+      await suggest({
+        command: 'python3 app.py',
+        dependencyFiles: ['app.py', 'templates/orders.html'],
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: 'SCHEMA_INVALID',
+        message: expect.stringMatching(/dependencyFiles.*installCommand.*screens\[\]\.files/),
+      },
+    });
+    expect(await suggest({ command: 'python3 app.py' })).toMatchObject({
+      ok: true,
+      result: { accepted: true },
+    });
     for (const bad of [
       { ...launch, cwd: '../outside' },
       { ...launch, command: 'python3 app.py\nother' },

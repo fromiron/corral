@@ -29,6 +29,7 @@ import {
   preferredVisualPair,
   viewportLabel,
 } from '../../../workbench/visualPairs.ts';
+import { captureWidth } from './BriefBlock.tsx';
 import { CaptureImages } from './CaptureImages.tsx';
 
 const semibold = { fontVariationSettings: fontWeights.semibold };
@@ -162,7 +163,8 @@ function ScreenPart({ part, shared }: { part: Part<'screen'>; shared: Shared }) 
       : screenSequence(capture, actual);
   const details = [options.length === 1 ? name(pair) : null, route].filter(Boolean).join(' · ');
   return (
-    <div className="@container/block flex min-w-0 flex-col gap-2">
+    <div className="group/capture relative flex min-w-0 flex-col gap-2">
+      {captureWidth}
       {options.length > 1 ? (
         <Select
           variant="chip"
@@ -394,11 +396,16 @@ function Chapter({
   return (
     <li
       data-brief-chapter={runId}
-      className="grid min-w-0 gap-3 border-t border-border pt-3 first:border-t-0 first:pt-0 @min-[40rem]/comparison:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] @min-[40rem]/comparison:gap-5"
+      className="grid min-w-0 gap-3 border-t border-border pt-3 first:border-t-0 first:pt-0 group-data-min-40/comparison:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] group-data-min-40/comparison:gap-5"
     >
       <div className="flex min-w-0 flex-col items-start gap-1">
-        <h3 className="m-0 text-subtitle wrap-anywhere" style={semibold}>
-          {title}
+        <h3 className="m-0 text-subtitle wrap-anywhere">
+          <bdi style={semibold}>{title}</bdi>{' '}
+          {standing.length ? (
+            <span className="ms-1 inline-block text-caption text-muted-foreground">
+              {t('pastDescription', { number })}
+            </span>
+          ) : null}
         </h3>
         {standing.length ? (
           <p className="m-0 text-caption text-muted-foreground">{standing.join(' ')}</p>

@@ -29,10 +29,9 @@ import {
 import {
   regularFiles,
   safeTreePath,
-  serverTemplate,
   staticPath,
   staticTargets,
-  treeSources,
+  templateFiles,
 } from './static-tree.ts';
 import { proofGitEnvironment, treeText } from './tree-file.ts';
 
@@ -479,17 +478,10 @@ export async function discoverCaptures(
           ...routes.flatMap((item) => item.relatedPath ?? []).slice(0, 64),
         ]),
       ];
-      const sources = await Promise.all([
-        treeSources(directory, after, pages, runGit),
-        treeSources(
-          directory,
-          before,
-          pages.filter((page) => before.get(page) !== after.get(page)),
-          runGit,
-        ),
-      ]);
-      for (const version of sources)
-        for (const [path, text] of version) if (serverTemplate(path, text)) templates.add(path);
+      for (const path of await templateFiles(directory, before, after, pages, runGit))
+        templates.add(path);
+      if (templates.size)
+        routes = routes.filter((route) => !route.relatedPath || !templates.has(route.relatedPath));
     }
     if (automatic)
       for (const target of routes) {
@@ -498,8 +490,6 @@ export async function discoverCaptures(
         if (label && target.relatedPath)
           screens.set(screenPath(label), { label, file: target.relatedPath });
       }
-    if (source === 'static' && templates.size)
-      routes = routes.filter((route) => !route.relatedPath || !templates.has(route.relatedPath));
     for (const target of routes.slice(0, 4)) {
       const saved =
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??

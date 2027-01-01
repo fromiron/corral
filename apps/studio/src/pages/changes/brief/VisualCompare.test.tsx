@@ -442,7 +442,7 @@ it('shows both images by default and lets the reviewer switch to the curtain', a
     `Before · ${BASE.slice(0, 7)}`,
     `After · ${HEAD.slice(0, 7)}`,
   ]);
-  expect(side?.className).toContain('@min-[36rem]/block:grid-cols-2');
+  expect(side?.className).toContain('group-data-min-36/capture:grid-cols-2');
   await click(tab('Curtain'));
   expect(slider(container).closest('[hidden]')).toBeNull();
 });

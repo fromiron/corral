@@ -11,6 +11,7 @@ export { SizeProvider, useSize } from '../lib/size-context.tsx';
 export { resolvedThemeColors } from '../lib/theme-colors.ts';
 export { UIProvider as DesignKitProvider } from '../lib/ui-provider.tsx';
 export { cn } from '../lib/utils.ts';
+export { widthBreakpoints } from '../lib/width-breakpoints.tsx';
 export {
   ActivityBar,
   type ActivityBarLine,

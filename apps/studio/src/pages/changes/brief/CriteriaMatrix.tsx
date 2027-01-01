@@ -98,7 +98,7 @@ export function CriteriaMatrix({
         ),
     }));
   return (
-    <BriefBlock title={title ?? t('title')} provenance={block.provenance} testId="brief-criteria">
+    <BriefBlock title={title ?? t('title')} provenance={block.provenance} kind="criteria">
       {block.provenance.kind === 'unavailable' &&
       (!block.rows.length || block.provenance.reason !== 'not_run') ? (
         <UnavailableNotice provenance={block.provenance} block="criteria" />

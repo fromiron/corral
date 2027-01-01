@@ -21,6 +21,7 @@ import { type briefDiff, excerpt, priority } from './presentation.ts';
 import { sameState, screenState } from './screen-plan.ts';
 
 type ReadDiff = ReturnType<typeof briefDiff>;
+type LaterEdits = { files: ReadonlySet<string>; diff: ReadDiff };
 type Diff = NonNullable<Awaited<ReturnType<ReadDiff>>>;
 type Row = Extract<BriefPlanBlock, { kind: 'values' }>['rows'][number];
 export type BriefEvidence = {
@@ -298,10 +299,25 @@ async function resolvePart(
   }
 }
 
+async function stillVerified(part: BriefPart, later: LaterEdits): Promise<BriefPart> {
+  const shown = displayed(part);
+  if (shown.kind !== 'values') return shown;
+  const rows = await Promise.all(
+    shown.rows.map(async (row) => {
+      if (!row.source) return;
+      if (!later.files.has(row.source.path)) return row;
+      const current = await later.diff(row.source.path);
+      if (current && changedLine(current, row)?.text === row.source.text) return row;
+    }),
+  );
+  return { ...shown, rows: rows.filter((row) => row !== undefined) };
+}
+
 async function resolveSection(
   section: BriefPlan['sections'][number],
   evidence: BriefEvidence,
   mode: 'all' | 'lead',
+  later?: LaterEdits,
 ) {
   const { columns, cells } = briefGrid(section);
   const blocks = new Map(section.blocks.map((block) => [block.id, block]));
@@ -326,10 +342,11 @@ async function resolveSection(
     const block = blocks.get(id);
     if (!block) continue;
     const name = block.kind === 'screen' ? block.fallback : undefined;
-    const part =
+    const resolved =
       code.get(id) ?? (await resolvePart(block, name ? spare.get(name) : undefined, evidence));
-    if (!part) continue;
-    if (name && part.kind === 'screen' && part.fallback) spare.delete(name);
+    if (!resolved) continue;
+    if (name && resolved.kind === 'screen' && resolved.fallback) spare.delete(name);
+    const part = later ? await stillVerified(resolved, later) : resolved;
     if (mode === 'lead' && !hasBriefEvidence(part)) continue;
     parts.push({ column, row, part });
     if (mode === 'lead') break;
@@ -354,9 +371,26 @@ export async function resolveBrief(
   };
 }
 
-export async function leadPart({ sections }: BriefPlan, evidence: BriefEvidence) {
+export async function leadPart(
+  { sections }: BriefPlan,
+  evidence: BriefEvidence,
+  later?: LaterEdits,
+) {
+  const current = later
+    ? {
+        ...evidence,
+        pairs: evidence.pairs.filter(
+          ({ screen }) =>
+            screen?.files.length && screen.files.every((path) => !later.files.has(path)),
+        ),
+      }
+    : evidence;
   for (const section of sections) {
-    const { cells } = await resolveSection(section, evidence, 'lead');
+    const blocks = later
+      ? section.blocks.filter(({ kind }) => kind !== 'code' && kind !== 'diagram')
+      : section.blocks;
+    const shown = blocks.length === section.blocks.length ? section : { blocks };
+    const { cells } = await resolveSection(shown, current, 'lead', later);
     if (cells[0]) return cells[0].part;
   }
 }

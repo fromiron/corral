@@ -5687,6 +5687,7 @@
     "screenNeedsApproval": "This screen appears here once you approve automatic capture.",
     "valueUnverified": "Not confirmed in the code changes",
     "uncovered": "{count, plural, one {# changed file not covered above} other {# changed files not covered above}}",
+    "pastDescription": "Description from Run #{number}",
     "changedLater": "{later, number} of {total, plural, one {# file} other {# files}} edited again later.",
     "changeGone": "{gone, number} of {total, plural, one {# file} other {# files}} back to the original."
   },

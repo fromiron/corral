@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '../lib/utils.ts';
+import { widthBreakpoints } from '../lib/width-breakpoints.tsx';
 export type CompositionSize = 'compact' | 'regular' | 'wide';
 
 export interface CompositionItem {
@@ -15,25 +16,26 @@ const NEED: Record<CompositionSize, number> = { compact: 10.5, regular: 16, wide
 const STEPS = [
   {
     from: 34,
-    grid: '@min-[34rem]/composition:grid-cols-(--columns) @min-[34rem]/composition:grid-rows-(--rows)',
-    cell: '@min-[34rem]/composition:[grid-area:var(--area)]',
+    grid: 'group-data-min-34/composition:grid-cols-(--columns) group-data-min-34/composition:grid-rows-(--rows)',
+    cell: 'group-data-min-34/composition:[grid-area:var(--area)]',
   },
   {
     from: 41,
-    grid: '@min-[41rem]/composition:grid-cols-(--columns) @min-[41rem]/composition:grid-rows-(--rows)',
-    cell: '@min-[41rem]/composition:[grid-area:var(--area)]',
+    grid: 'group-data-min-41/composition:grid-cols-(--columns) group-data-min-41/composition:grid-rows-(--rows)',
+    cell: 'group-data-min-41/composition:[grid-area:var(--area)]',
   },
   {
     from: 50,
-    grid: '@min-[50rem]/composition:grid-cols-(--columns) @min-[50rem]/composition:grid-rows-(--rows)',
-    cell: '@min-[50rem]/composition:[grid-area:var(--area)]',
+    grid: 'group-data-min-50/composition:grid-cols-(--columns) group-data-min-50/composition:grid-rows-(--rows)',
+    cell: 'group-data-min-50/composition:[grid-area:var(--area)]',
   },
   {
     from: 60,
-    grid: '@min-[60rem]/composition:grid-cols-(--columns) @min-[60rem]/composition:grid-rows-(--rows)',
-    cell: '@min-[60rem]/composition:[grid-area:var(--area)]',
+    grid: 'group-data-min-60/composition:grid-cols-(--columns) group-data-min-60/composition:grid-rows-(--rows)',
+    cell: 'group-data-min-60/composition:[grid-area:var(--area)]',
   },
 ] as const;
+const gridWidth = widthBreakpoints(...STEPS.map(({ from }) => from));
 
 function neededWidth(columns: number, items: readonly CompositionItem[]) {
   const track = Math.max(
@@ -80,13 +82,14 @@ export function CompositionGrid({
     '--rows': `${rows > 1 ? `repeat(${rows - 1}, max-content) ` : ''}1fr`,
   } as CSSProperties;
   return (
-    <div className={cn('@container/composition min-w-0', className)}>
+    <div className={cn('group/composition relative min-w-0', className)}>
+      {gridWidth}
       <div
         data-composition={step?.from ?? 'flow'}
         style={tracks}
         className={cn(
           'grid min-w-0 grid-cols-1 items-start gap-5',
-          paired.size && '@min-[34rem]/composition:grid-cols-2',
+          paired.size && 'group-data-min-34/composition:grid-cols-2',
           step?.grid,
         )}
       >
@@ -101,7 +104,7 @@ export function CompositionGrid({
             }
             className={cn(
               'min-w-0',
-              paired.size && !paired.has(id) && '@min-[34rem]/composition:col-span-2',
+              paired.size && !paired.has(id) && 'group-data-min-34/composition:col-span-2',
               step?.cell,
             )}
           >

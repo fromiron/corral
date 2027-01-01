@@ -21,7 +21,6 @@ skills:
     - .claude/skills
 
 overrides:
-  '@earendil-works/pi-coding-agent@1.11.0>semver': 7.8.6
   # node-gyp 12 expects a writable stream from tar.extract(). Version 13 accepts tar 8.
   '@electron/rebuild@4.2.1>node-gyp': 13.2.0
   '@electron/universal@2.0.3>minimatch': 11.0.23
@@ -35,8 +34,8 @@ overrides:
 
 patchedDependencies:
   '@base-ui/react@1.10.0': patches/@base-ui__react@1.10.0.patch
-  '@earendil-works/pi-ai@1.11.0': patches/@earendil-works__pi-ai@1.11.0.patch
-  '@earendil-works/pi-coding-agent@1.11.0': patches/@earendil-works__pi-coding-agent@1.11.0.patch
+  '@earendil-works/pi-ai@1.12.0': patches/@earendil-works__pi-ai@1.12.0.patch
+  '@earendil-works/pi-coding-agent@1.12.0': patches/@earendil-works__pi-coding-agent@1.12.0.patch
   # Keep jsdom rendering on the host clock when tests replace only application timers.
   jsdom@31.3.0: patches/jsdom@31.3.0.patch
   monaco-editor@0.58.0: patches/monaco-editor@0.58.0.patch

@@ -37,7 +37,7 @@ async function pathsSinceBase(
   return paths;
 }
 
-async function changesSinceCapture(
+export async function changesSinceCapture(
   { directory, headTree }: ProofComparisonTrees,
   captured: string,
   runGit: typeof git,

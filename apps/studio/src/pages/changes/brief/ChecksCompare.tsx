@@ -171,7 +171,7 @@ export function ChecksCompare({
     <BriefBlock
       title={t(structuralOnly ? 'structural' : 'title')}
       provenance={block.provenance}
-      testId="brief-checks"
+      kind="checks"
     >
       {block.structural ? (
         <StructuralChecks pair={block.structural} heading={!structuralOnly} />

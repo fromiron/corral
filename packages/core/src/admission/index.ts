@@ -320,6 +320,12 @@ const agentAllowlist: Gate<ToolGateView> = {
         return denied('show_screens is unavailable for this execution');
       const parsed = parseScreenReport(args);
       if (typeof parsed === 'string') return refuse('SCHEMA_INVALID', parsed);
+      const { launch } = parsed.report;
+      if (launch?.dependencyFiles && !launch.installCommand)
+        return refuse(
+          'SCHEMA_INVALID',
+          'Omit launch.dependencyFiles when there is no installCommand. List changed source files in screens[].files. Resend the full show_screens report.',
+        );
       if (input.assignment.kind === 'main') return allow;
       return parsed.report.noVisibleChange !== undefined
         ? denied('only the main agent reports noVisibleChange')

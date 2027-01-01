@@ -261,7 +261,7 @@ function Comparison({
           setChosen((was) => (key === 'scenario' ? { scenario: next } : { ...was, [key]: next }));
         }}
         options={options}
-        className="max-w-full @max-[24rem]/block:w-full"
+        className="max-w-full group-not-data-min-24/capture:w-full"
       />
     ) : options[0] ? (
       <span className="min-w-0 text-caption text-muted-foreground wrap-anywhere">
@@ -326,7 +326,7 @@ function Comparison({
       framed={framed}
       title={pair?.provenance.kind === 'observed' ? change('observed') : t('title')}
       provenance={pair?.provenance ?? status ?? block.provenance}
-      testId="brief-visual"
+      kind="visual"
     >
       {choices.length || pair ? controls(false) : null}
       {pair ? (

@@ -84,7 +84,7 @@ import { routeHistory } from './route-discovery.ts';
 import type { ScreenRetry } from './screen-retry.ts';
 import { proofGitEnvironment } from './tree-file.ts';
 import { visualArtifacts } from './visual-artifacts.ts';
-import { visualHistory } from './visual-continuity.ts';
+import { changesSinceCapture, visualHistory } from './visual-continuity.ts';
 import { VisualSnapshots } from './visual-snapshots.ts';
 
 function changedPaths(files: readonly { path: string }[]) {
@@ -283,7 +283,7 @@ export class ProofBriefService {
   ) {
     const { copy, directory, headTree } = trees;
     if (!copy) return null;
-    const present = new Set(files.map(({ path }) => path));
+    const present = new Map(files.map(({ path, status }) => [path, status]));
     const changed = async (from: string, to: string) =>
       (
         await this.deps.files.recordedTreeChanges(null, null, directory, from, to, {
@@ -313,8 +313,17 @@ export class ProofBriefService {
           later: own.filter((path) => later.has(path) && present.has(path)).length,
           gone: own.filter((path) => !present.has(path)).length,
         };
-        const part =
-          count.later || count.gone ? undefined : await leadPart(found.brief, found.evidence);
+        const revised = count.later
+          ? { files: later, diff: briefDiff({ directory, baseTree: from, headTree }, runGit) }
+          : undefined;
+        const missing =
+          count.gone || own.some((path) => later.has(path) && present.get(path) === 'deleted');
+        const part = missing ? undefined : await leadPart(found.brief, found.evidence, revised);
+        if (part?.kind === 'screen' && to !== headTree) {
+          const changes = await changesSinceCapture(trees, to, runGit);
+          const reusedFrom = { runId, runNumber: number, forTree: headTree, changes };
+          part.pairs = part.pairs.map((pair) => ({ ...pair, reusedFrom }));
+        }
         const sources = part ? await briefSources(partDiagrams(part), found.evidence.diff) : [];
         const chapter: BriefChapter = {
           runId,
@@ -986,6 +995,9 @@ export class ProofBriefService {
         ...(scenarioStatuses ? { scenarioStatuses } : {}),
       };
     }
+    autoCapture = await this.automatic
+      .restoreTemplateLabels(sessionId, autoCapture)
+      .catch(() => autoCapture);
     if (autoCapture.failureStage) visual.failureStage = autoCapture.failureStage;
     const sources = [criteria.provenance, checks.provenance, visual.provenance];
     const overall =

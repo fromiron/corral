@@ -15,7 +15,6 @@ import {
   TabPanel,
   Tabs,
   TabsList,
-  tabStripItem,
   tabStripList,
 } from '@corral/react/components';
 import { Maximize2, Minus, Plus } from '@corral/react/icons';
@@ -27,6 +26,7 @@ import {
   useCaptureText,
 } from '../../../workbench/autoCaptureMessages.ts';
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
+import { captureWidth } from './BriefBlock.tsx';
 
 const PERCENT = Array.from({ length: 101 }, (_, n) => n);
 const MODES = ['detail', 'side', 'curtain', 'before', 'after', 'diff'] as const;
@@ -152,7 +152,10 @@ function ImageFrame({
         frame.scrollLeft = frame.scrollWidth * center.current.x - frame.clientWidth / 2;
         frame.scrollTop = frame.scrollHeight * center.current.y - frame.clientHeight / 2;
         restored.current = { left: frame.scrollLeft, top: frame.scrollTop };
-        if (curtain) frame.style.setProperty('--pan-x', `${frame.scrollLeft}px`);
+        if (curtain) {
+          frame.style.setProperty('--pan-x', `${frame.scrollLeft}px`);
+          frame.style.setProperty('--frame-width', `${frame.clientWidth}px`);
+        }
       };
       restore();
       const observer = new ResizeObserver(restore);
@@ -181,7 +184,7 @@ function ImageFrame({
       data-testid={curtain ? 'curtain' : undefined}
       tabIndex={zoom > 100 ? 0 : undefined}
       className={cn(
-        '@container box-content max-h-[70dvh] min-w-0 overflow-auto bg-muted',
+        'box-content max-h-[70dvh] min-w-0 overflow-auto bg-muted',
         !component && 'rounded-lg border border-border',
         hug && 'box-border',
       )}
@@ -290,7 +293,9 @@ export function CaptureImages({
     center: expanded === open ? center : null,
   });
   const divider =
-    zoom === 100 ? `${split}%` : `calc(var(--pan-x, 0px) + min(${split}%, ${split}cqw))`;
+    zoom === 100
+      ? `${split}%`
+      : `calc(var(--pan-x, 0px) + min(${split}%, var(--frame-width, 100%) * ${split / 100}))`;
   const clipped = zoom === 100 ? `${100 - split}%` : `calc(100% - ${divider})`;
   const tree = (side: (typeof SIDES)[number]) =>
     shortTree(side === 'base' ? pair.baseTree : pair.headTree);
@@ -357,7 +362,10 @@ export function CaptureImages({
     return (
       <figure
         key={side}
-        className={cn('m-0 flex min-w-0 flex-col gap-1', thumbnail && '@max-[36rem]/block:w-2/3')}
+        className={cn(
+          'm-0 flex min-w-0 flex-col gap-1',
+          thumbnail && 'group-not-data-min-36/capture:w-2/3',
+        )}
       >
         <figcaption className="text-caption text-muted-foreground wrap-anywhere">
           {label(side, expanded)}
@@ -416,8 +424,8 @@ export function CaptureImages({
     if (value !== 'side') return t(`modes.${value}`);
     return (
       <>
-        <span className="@min-[36rem]/block:hidden">{t('modes.both')}</span>
-        <span className="@max-[36rem]/block:hidden">{t('modes.side')}</span>
+        <span className="group-data-min-36/capture:hidden">{t('modes.both')}</span>
+        <span className="group-not-data-min-36/capture:hidden">{t('modes.side')}</span>
       </>
     );
   };
@@ -466,8 +474,9 @@ export function CaptureImages({
           const origin = imageTrigger.current;
           return origin?.isConnected && !origin.closest('[hidden]') ? origin : true;
         }}
-        className="@container/block top-4 flex min-w-0 origin-top flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
+        className="group/capture top-4 flex min-w-0 origin-top flex-col gap-3 overflow-y-auto max-sm:w-[calc(100%-0.5rem)] max-sm:px-2 max-sm:py-4"
       >
+        {captureWidth}
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pr-8">
           <DialogTitle>{t('title')}</DialogTitle>
           <Provenance provenance={pair.provenance} />
@@ -490,17 +499,22 @@ export function CaptureImages({
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <TabsList
           aria-label={t('views')}
-          className={cn(tabStripList, aligned && '@max-[17rem]/block:px-0.5')}
+          className={cn(
+            tabStripList,
+            'motion-reduce:transition-none motion-reduce:[&>[role=tab]]:transition-none',
+            aligned && 'group-not-data-min-17/capture:px-0.5',
+          )}
         >
           {modes.map((value) => (
             <TabItem
               key={value}
               value={value}
               label={modeLabel(value)}
-              className={cn(
-                tabStripItem,
-                aligned && '@max-[21rem]/block:px-1.5 @max-[17rem]/block:px-1',
-              )}
+              className={
+                aligned
+                  ? 'px-1 group-data-min-17/capture:px-1.5 group-data-min-21/capture:px-2 group-data-min-30/capture:px-3'
+                  : 'group-not-data-min-30/capture:px-2'
+              }
             />
           ))}
         </TabsList>
@@ -551,7 +565,7 @@ export function CaptureImages({
                 data-testid="changed-detail"
                 className={cn(
                   'grid min-w-0 gap-3',
-                  crop.width < crop.height * 1.6 && '@min-[36rem]/block:grid-cols-2',
+                  crop.width < crop.height * 1.6 && 'group-data-min-36/capture:grid-cols-2',
                 )}
               >
                 {SIDES.map((side) => cropped(side, crop, expanded))}
@@ -624,13 +638,13 @@ export function CaptureImages({
           className={cn(
             'grid min-w-0 gap-3',
             previousStateUnavailable
-              ? '@min-[36rem]/block:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
-              : '@min-[36rem]/block:grid-cols-2',
+              ? 'group-data-min-36/capture:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+              : 'group-data-min-36/capture:grid-cols-2',
             pair.componentState &&
               expandable &&
               !expanded &&
               zoom === 100 &&
-              'grid-cols-2 @max-[36rem]/block:gap-2',
+              'grid-cols-2 group-not-data-min-36/capture:gap-2',
           )}
         >
           {(previousStateUnavailable ? (['head', 'base'] as const) : SIDES).map((side) =>
@@ -700,10 +714,10 @@ export function CaptureImages({
             tall
               ? 'grid-cols-2'
               : placed.dense
-                ? '@min-[30rem]/block:grid-cols-2'
+                ? 'group-data-min-30/capture:grid-cols-2'
                 : placed.view === 'compare'
-                  ? '@min-[36rem]/block:grid-cols-2'
-                  : '@min-[52rem]/block:grid-cols-2',
+                  ? 'group-data-min-36/capture:grid-cols-2'
+                  : 'group-data-min-52/capture:grid-cols-2',
           )}
         >
           {(previousStateUnavailable ? (['head', 'base'] as const) : SIDES).map((side) =>
@@ -717,7 +731,7 @@ export function CaptureImages({
             data-testid="changed-detail"
             className={cn(
               'grid min-w-0 gap-3',
-              crop.width < crop.height * 1.6 && '@min-[26rem]/block:grid-cols-2',
+              crop.width < crop.height * 1.6 && 'group-data-min-26/capture:grid-cols-2',
             )}
           >
             {SIDES.map((side) => cropped(side, crop, false))}
