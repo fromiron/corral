@@ -124,15 +124,18 @@ function source(db: Db, runId: string, stage: 'offer' | 'dispatch' = 'dispatch')
       [string, string],
       Source
     >(`SELECT a.session_id,a.run_start_tree,a.run_end_tree,m.value AS profile,d.operation_id,
-      c.guided_screens,a.guide_started_at,d.guided,d.call_count
+      CASE WHEN a.once_approval_ref IS NOT NULL THEN a.once_guided ELSE c.guided_screens END AS guided_screens,a.guide_started_at,d.guided,d.call_count
     FROM proof_auto_runs a JOIN runs r ON r.id=a.run_id AND r.session_id=a.session_id
     LEFT JOIN project_auto_capture c ON c.project_id=a.project_id
     JOIN json_each(r.snapshot_json,'$.models') m ON m.key=json_extract(r.snapshot_json,'$.main.modelProfile')
     LEFT JOIN proof_screen_retries d ON d.run_id=r.id
     WHERE r.id=? AND r.status='succeeded' AND a.run_start_tree<>a.run_end_tree
       AND a.state IN ('pending_discovery','skipped','waiting','running') AND COALESCE(c.state,'ask') IN ('ask','approved')
-      AND (?='offer' OR (a.state='running' AND c.state='approved'
-        AND c.revision=a.approval_revision AND c.approval_ref=a.approval_ref))
+      AND (?='offer' OR (a.state='running' AND (
+        (a.once_approval_ref=a.approval_ref AND a.once_scope_hash=json_extract(a.plan_json,'$.scopeHash'))
+        OR (c.state='approved' AND (c.approval_ref=a.approval_ref OR EXISTS(
+          SELECT 1 FROM project_auto_capture_grants g WHERE g.project_id=a.project_id AND g.scope_hash=json_extract(a.plan_json,'$.scopeHash')
+          AND g.binding_id=a.binding_id AND g.original_id=a.original_id AND g.approval_ref=a.approval_ref))))))
       AND json_extract(r.snapshot_json,'$.aside') IS NOT 1 AND json_extract(r.snapshot_json,'$.mode')='live'
       AND json_extract(r.snapshot_json,'$.main.externalAgentId') IS NULL
       AND json_extract(m.value,'$.auth') IN ('api_key','oauth') AND json_extract(m.value,'$.profile')=m.key

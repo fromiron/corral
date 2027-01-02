@@ -706,7 +706,7 @@ it('shows unconfigured inline evidence without loading unrelated plans, reports 
 });
 
 it.each(['server', 'component', 'unsupported', 'unknown', 'saved', 'stale'])(
-  'puts the appropriate capture action first for a %s edit',
+  'keeps manual capture in settings and saved captures in reach for a %s edit',
   async (kind) => {
     const path = kind === 'server' ? 'settings.ts' : 'src/Checkout.tsx';
     const saved = kind === 'saved' || kind === 'stale';
@@ -757,11 +757,7 @@ it.each(['server', 'component', 'unsupported', 'unknown', 'saved', 'stale'])(
     } else if (!saved) {
       expect(visibleSettings).toHaveLength(0);
     }
-    if (kind === 'component') {
-      expect(manual?.closest('details:not([open])')).toBeNull();
-    } else {
-      expect(manual?.closest('details:not([open])')).toBeTruthy();
-    }
+    expect(manual?.closest('details:not([open])')).toBeTruthy();
     if (saved) {
       if (kind === 'stale') {
         const row = container.querySelector('[data-evidence="visual"] button[aria-expanded]');
@@ -837,7 +833,7 @@ it.each([
       return <BriefEvidence sessionId={session.sessionId} reading={reading} shown />;
     }
     const { container } = await render(<Inline />);
-    if (!promoted) await click(container.querySelector('[data-evidence="setup"] summary'));
+    await click(container.querySelector('[data-evidence="setup"] summary'));
     const button = (name: string) =>
       [...document.querySelectorAll('button')].find((node) => textOf(node) === name);
     await click(button('Capture screens'));
@@ -1647,7 +1643,7 @@ const withScreens = (brief: Partial<ProofBriefView>) => ({
   },
 });
 
-it('discloses the proposed steps and keeps a one-time comparison on the manual route', async () => {
+it('shows the proposed screens first and runs exactly that plan once', async () => {
   const offer: AutoCaptureOffer = {
     ...captureOffer,
     screens: [
@@ -1664,28 +1660,9 @@ it('discloses the proposed steps and keeps a one-time comparison on the manual r
       },
     ],
   };
-  const captureProofBriefOnce = vi.fn(async (_session: string, _request: unknown) =>
-    visualBlock({ pairs: [pair()], provenance: observed() }),
-  );
-  services({
-    decideProjectAutoCapture: async () => ({ state: 'declined', revision: 5 }),
-    captureProofBriefOnce,
-    proofCaptureOptions: async () => ({
-      baseTree: BASE,
-      headTree: HEAD,
-      fingerprint: 'c'.repeat(64),
-      candidates: [
-        {
-          id: offer.candidateId,
-          ...offer.recipe,
-          route: offer.route,
-          viewports: offer.viewports.map((label) => ({ ...pair().viewport, label })),
-          themes: ['light'],
-          readiness: { kind: 'selector', value: 'main', timeoutMs: 5000 },
-        },
-      ],
-    }),
-  });
+  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'ask', revision: 4 }));
+  const captureProofBriefOnce = vi.fn();
+  services({ decideProjectAutoCapture, captureProofBriefOnce });
   const draw = (mayRetryScreens: boolean) => (
     <ProofBrief
       brief={withScreens({
@@ -1703,23 +1680,27 @@ it('discloses the proposed steps and keeps a one-time comparison on the manual r
   const { container, rerender } = await render(draw(true), undefined, 'ko');
   const card = container.querySelector('section[aria-label="자동 화면 캡처"]');
   expect(textOf(card)).toContain('에이전트가 고른 화면');
-  expect(textOf(card)).toContain('모델을 1번 더 부를 수 있습니다');
-  expect(textOf(card)).toMatch(/화면에 보이는 글.*요소 이름.*스크린샷/);
-  expect(textOf(card)).toMatch(/6번.*90초.*8번.*비용/);
-  expect(textOf(card)).toMatch(/이번만 비교.*\/checkout.*수동.*제안한 동작/);
+  expect(textOf(card)).toMatch(/^변경 전후로 비교할 화면 2개/);
+  expect(textOf(card)).toMatch(/화면의 글과 스크린샷.*6번.*비용/);
   expect(textOf(card)).toMatch(/\/orders.*Filters.*클릭.*Status.*Pending.*선택.*Matching orders/);
   expect(textOf(card)).toMatch(
     /\/search.*Search.*마우스.*Query.*Notebook.*입력.*Enter.*누르기.*Results/,
   );
   await rerender(draw(false));
-  expect(textOf(card)).not.toContain('모델을 1번 더');
   expect(textOf(card)).not.toContain('6번');
   expect(card?.querySelector('[role="checkbox"]')).toBeNull();
-  await click(captureButton(container, '이번만 비교'));
-  const request = captureProofBriefOnce.mock.calls[0]?.[1];
-  expect(request).toMatchObject({ route: '/checkout', readiness: { value: 'main' } });
-  expect(request).not.toHaveProperty('screens');
-  expect(request).not.toHaveProperty('actions');
+  await click(captureButton(container, '이번만'));
+  expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith('project', {
+    action: 'allow_once',
+    operationId: expect.stringMatching(/^capture_/),
+    expectedRevision: 4,
+    expectedHash: offer.scopeHash,
+    sessionId: 'session',
+    runId: 'run_2',
+    candidateId: offer.candidateId,
+    guidedScreens: true,
+  });
+  expect(captureProofBriefOnce).not.toHaveBeenCalled();
 });
 
 it('reviews an agent launch and its install before an explicit automatic capture decision', async () => {
@@ -1752,8 +1733,8 @@ it('reviews an agent launch and its install before an explicit automatic capture
     />,
   );
   const card = container.querySelector('section[aria-label="Automatic screen capture"]');
-  expect(captureButton(container, 'Compare this time only')).toBeUndefined();
-  expect(textOf(card)).not.toMatch(/Compare this time only|Screen chosen by the agent/);
+  expect(captureButton(container, 'Only this time')?.disabled).toBe(false);
+  expect(textOf(card)).not.toContain('Screen chosen by the agent');
   expect(textOf(card)).toContain('Opened in preview during this run');
   expect(textOf(card)).toMatch(/suggested by the agent/i);
   for (const value of [
@@ -1776,7 +1757,7 @@ it('reviews an agent launch and its install before an explicit automatic capture
   await press(choice, ' ');
   expect(textOf(card?.querySelector('[role="status"]'))).toMatch(/1 extra.*text-only/i);
   expect(decideProjectAutoCapture).not.toHaveBeenCalled();
-  await click(captureButton(container, 'Allow and compare · auto next time'));
+  await click(captureButton(container, 'Always allow'));
   expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
     'project',
     expect.objectContaining({
@@ -1809,13 +1790,12 @@ it('keeps replayed actions distinct from agent suggestions and external capture 
   const card = container.querySelector('section[aria-label="자동 화면 캡처"]');
   expect(textOf(card)).toContain('이전 촬영의 동작을 다시 사용');
   expect(textOf(card)).toMatch(/에이전트가 제안한.*python app.py.*설치 단계 없음/);
-  expect(textOf(card)).toContain('모델 추가 호출 0회');
-  expect(textOf(card)).not.toMatch(/이번만 비교|에이전트가 고른 화면|모델로 화면 다시 찾기/);
+  expect(textOf(card)).not.toMatch(/에이전트가 고른 화면|모델로 화면 다시 찾기/);
   expect(decideProjectAutoCapture).not.toHaveBeenCalled();
   await click(captureButton(container, '자동 캡처 제안 닫기'));
   expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
     'project',
-    expect.objectContaining({ action: 'decline', expectedHash: offer.scopeHash }),
+    expect.objectContaining({ action: 'dismiss', runId: 'run_2' }),
   );
   await rerender(
     <ProofBrief
@@ -1834,7 +1814,7 @@ it('keeps replayed actions distinct from agent suggestions and external capture 
   );
 });
 
-it('only opts in to guided search for the offer the user checked', async () => {
+it('starts each new offer with guided search on and keeps an opt-out to that offer', async () => {
   const decideProjectAutoCapture = vi.fn(async () => ({ state: 'approved', revision: 6 }));
   services({ decideProjectAutoCapture });
   const draw = (revision: number) => (
@@ -1855,24 +1835,23 @@ it('only opts in to guided search for the offer the user checked', async () => {
   const { container, rerender } = await render(draw(4));
   const choice = () =>
     container.querySelector('[role="checkbox"][aria-label="Guided screen search"]');
-  expect(choice()?.getAttribute('aria-checked')).toBe('false');
-  const details = textOf(document.getElementById(choice()?.getAttribute('aria-describedby') ?? ''));
-  expect(details).toMatch(
-    /action fails.*identical.*same model.*visible text.*element names.*screenshot/i,
-  );
-  expect(details).toMatch(/6 extra calls.*90 seconds.*8 actions.*charges/i);
-  await click(choice());
   expect(choice()?.getAttribute('aria-checked')).toBe('true');
+  const details = () =>
+    textOf(document.getElementById(choice()?.getAttribute('aria-describedby') ?? ''));
+  expect(details()).toMatch(/identical.*text.*screenshot.*model.*6 extra calls.*cost/i);
+  await click(choice());
+  expect(choice()?.getAttribute('aria-checked')).toBe('false');
+  expect(details()).toMatch(/1 extra call.*text-only/);
   await rerender(draw(5));
   const fresh = choice();
   if (!fresh) throw new Error('Missing guided screen search choice');
-  expect(fresh.getAttribute('aria-checked')).toBe('false');
+  expect(fresh.getAttribute('aria-checked')).toBe('true');
   await press(fresh, ' ');
   expect(decideProjectAutoCapture).not.toHaveBeenCalled();
-  await click(captureButton(container, 'Allow and compare · auto next time'));
+  await click(captureButton(container, 'Always allow'));
   expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
     'project',
-    expect.objectContaining({ action: 'approve', expectedRevision: 5, guidedScreens: true }),
+    expect.objectContaining({ action: 'approve', expectedRevision: 5, guidedScreens: false }),
   );
 });
 
@@ -2480,9 +2459,10 @@ it.each([
 );
 
 it.each([
-  ['en', 'Allow automatic capture and enter path', 'Compare this time only'],
-  ['ko', '자동 캡처 허용 후 경로 입력', '이번만 비교'],
-] as const)('keeps the missing path behind approval in %s', async (locale, approve, once) => {
+  ['en', 'approve', 'Always allow'],
+  ['ko', 'approve', '항상 허용'],
+  ['ko', 'allow_once', '이번만'],
+] as const)('opens the missing path after consent (%s, %s)', async (locale, action, button) => {
   const unresolved = {
     ...auto,
     route: '/',
@@ -2491,7 +2471,8 @@ it.each([
   } as const;
   const offer = { ...captureOffer, route: '/', routeSource: unresolved.routeSource };
   const retryProofAutoCapture = vi.fn();
-  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'approved', revision: 5 }));
+  const state = action === 'approve' ? 'approved' : 'ask';
+  const decideProjectAutoCapture = vi.fn(async () => ({ state, revision: 5 }));
   const proofBrief = vi
     .fn()
     .mockResolvedValueOnce(
@@ -2500,17 +2481,16 @@ it.each([
       }),
     )
     .mockResolvedValue(
-      withScreens({ autoCapture: { ...unresolved, status: 'skipped', canRetry: true } }),
+      withScreens({ autoCapture: { ...unresolved, state, status: 'skipped', canRetry: true } }),
     );
   services({ proofBrief, decideProjectAutoCapture, retryProofAutoCapture });
   const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
   expect(container.querySelector('input[name="route"]')).toBeNull();
-  expect(captureButton(container, once)).toBeUndefined();
   expect(textOf(container)).not.toContain(locale === 'ko' ? '기본 홈 화면' : 'Default home screen');
-  await click(captureButton(container, approve));
+  await click(captureButton(container, button));
   expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith(
     'project',
-    expect.objectContaining({ action: 'approve', runId: 'run_2' }),
+    expect.objectContaining({ action, runId: 'run_2' }),
   );
   expect(container.querySelectorAll('input[name="route"]')).toHaveLength(1);
   expect(container.querySelector<HTMLInputElement>('input[name="route"]')?.value).toBe('');
@@ -2540,6 +2520,8 @@ it.each([
       .mockResolvedValue(withScreens({ autoCapture: { ...auto, status: 'queued' } }));
     services({ retryProofAutoCapture, proofBrief });
     const { container } = await render(<ProofBriefPanel session={session} />, undefined, locale);
+    expect(container.querySelector('input[name="route"]')).toBeNull();
+    await click(captureButton(container, locale === 'ko' ? '화면 지정' : 'Specify route'));
     expect(textOf(container)).toContain(prompt);
     expect(textOf(container)).toContain(remember);
     const fields = container.querySelectorAll<HTMLInputElement>('input[name="route"]');
@@ -2627,19 +2609,152 @@ it.each([
   },
 );
 
+it('leaves one quiet line after the user dismisses a capture', async () => {
+  services({ decideProjectAutoCapture: vi.fn(), retryProofAutoCapture: vi.fn() });
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: {
+          ...auto,
+          state: 'ask',
+          status: 'skipped',
+          skipCode: 'dismissed',
+          screenReport: 'present',
+          screenFailure: 'incompatible',
+          missedScreens: [{ ...orderScreen, reason: 'incompatible' }],
+          unselectedScreens: ['/orders'],
+        },
+      })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />,
+    undefined,
+    'ko',
+  );
+  expect(textOf(container)).toContain('이번 변경은 화면을 찍지 않았습니다');
+  expect(textOf(container)).not.toMatch(/확인하지 못한|\/orders|화면 지정|항상 허용/);
+});
+
+it('keeps a verified comparison in front of a new approval offer', async () => {
+  services({ decideProjectAutoCapture: vi.fn() });
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        autoCapture: { ...auto, state: 'ask', status: 'idle', offer: captureOffer },
+        visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+      })}
+      imageUrl={imageUrl}
+      captureProjectId="project"
+    />,
+  );
+  const primary = container.querySelector('[data-testid="brief-comparison"]');
+  expect(primary?.getAttribute('data-primary')).toBe('visual');
+  const photo = primary?.querySelector('[data-testid="brief-visual"]');
+  const card = primary?.querySelector('section[aria-label="Automatic screen capture"]');
+  assert(photo && card);
+  expect(photo.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
 it.each([
-  ['Allow and compare · auto next time', 'approve', false],
-  ['Compare this time only', 'decline', true],
-  ['Dismiss automatic capture', 'decline', false],
-] as const)('reviews the exact offer, then handles %s', async (button, action, once) => {
-  const offer = captureOffer;
+  ['ko', 'head_only', '변경 후', '변경 전 사진은 없습니다'],
+  ['en', 'head_only', 'After', 'No screenshot from before the change'],
+  ['ko', 'live_preview', '작업 중 확인한 화면', null],
+  ['en', 'live_preview', 'Checked during the work', null],
+] as const)(
+  'leads with a single current screen in %s (%s)',
+  async (locale, kind, label, missing) => {
+    const shot = {
+      kind,
+      evidenceId: 'current',
+      runId: 'run_2',
+      url: '/shots/current.png',
+      recordedAt: observed().recordedAt,
+      route: '/orders',
+      focus: 'Pending orders',
+      tree: HEAD,
+      width: 1280,
+      height: 800,
+      focusRegion: { x: 600, y: 300, width: 40, height: 24 },
+    };
+    const older = { ...shot, evidenceId: 'older', url: '/shots/older.png', tree: OLDER };
+    const brief = withScreens({ referenceImages: [shot, older] });
+    services({ proofBrief: async () => brief });
+    function Inline() {
+      const reading = useProofBrief({ session, inline: true });
+      return <BriefEvidence sessionId="session" shown reading={reading} />;
+    }
+    const { container, rerender } = await render(
+      <ProofBriefPanel session={session} />,
+      undefined,
+      locale,
+    );
+    const check = async () => {
+      const primary = container.querySelector('[data-testid="brief-comparison"]');
+      expect(primary?.getAttribute('data-primary')).toBe('screen');
+      const screen = primary?.querySelector(`section[aria-label="${label}"]`);
+      expect(textOf(screen)).toContain('Pending orders');
+      if (missing) expect(textOf(screen)).toContain(missing);
+      const button = screen?.querySelector('button[data-crop]');
+      expect(button?.getAttribute('data-crop')).toBe('300,76,640,360');
+      const disclosed = [...container.querySelectorAll('details img')].map((image) =>
+        image.getAttribute('src'),
+      );
+      expect(disclosed).toEqual(['/shots/older.png']);
+      await click(button);
+      const dialog = document.querySelector('[role="dialog"]');
+      expect(dialog?.querySelector('img')?.getAttribute('src')).toBe('/shots/current.png');
+      if (dialog) await press(dialog, 'Escape');
+    };
+    await check();
+    await rerender(<Inline />);
+    await check();
+    await rerender(
+      <HistoricalBrief
+        history={{ read: { state: 'ready', value: brief }, retry: vi.fn() }}
+        fileLink={() => <a href="/file">Code</a>}
+      />,
+    );
+    await check();
+  },
+);
+
+it('keeps single screens in the references once a verified comparison leads', async () => {
+  services();
+  const { container } = await render(
+    <ProofBrief
+      brief={withScreens({
+        visualCompare: visualBlock({ pairs: [pair()], provenance: observed() }),
+        referenceImages: [
+          {
+            kind: 'live_preview',
+            evidenceId: 'live',
+            runId: 'run_2',
+            url: '/shots/live.png',
+            recordedAt: observed().recordedAt,
+            tree: HEAD,
+          },
+        ],
+      })}
+      imageUrl={imageUrl}
+    />,
+  );
+  expect(container.querySelector('[data-primary="visual"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="single-screens"]')).toBeNull();
+  expect(container.querySelector('details img[src="/shots/live.png"]')).not.toBeNull();
+});
+
+it.each([
+  ['Always allow', 'approve', 'run_2'],
+  ['Only this time', 'allow_once', 'run_2'],
+  ['Dismiss automatic capture', 'dismiss', 'run_2'],
+  ['Dismiss automatic capture', 'decline', undefined],
+] as const)('reviews the exact offer, then handles %s as %s', async (button, action, runId) => {
+  const offer = { ...captureOffer, runId };
   const decideProjectAutoCapture = vi.fn(async () => ({
-    state: action === 'approve' ? 'approved' : 'declined',
+    state: action === 'approve' ? 'approved' : 'ask',
     revision: 5,
   }));
-  const captureProofBriefOnce = vi.fn(async () =>
-    visualBlock({ pairs: [pair()], provenance: observed() }),
-  );
+  const captureProofBriefOnce = vi.fn();
   const proofBrief = vi
     .fn()
     .mockResolvedValueOnce(
@@ -2650,23 +2765,7 @@ it.each([
     decideProjectAutoCapture,
     proofBrief,
     captureProofBriefOnce,
-    proofCaptureOptions: async () => ({
-      baseTree: BASE,
-      headTree: HEAD,
-      fingerprint: 'c'.repeat(64),
-      copyGeneration: 1,
-      candidates: [
-        { id: 'different' },
-        {
-          id: offer.candidateId,
-          ...offer.recipe,
-          route: offer.route,
-          viewports: offer.viewports.map((label) => ({ ...pair().viewport, label })),
-          themes: ['light'],
-          readiness: { kind: 'selector', value: 'main', timeoutMs: 5000 },
-        },
-      ],
-    }),
+    proofCaptureOptions: vi.fn(),
   });
   const { container } = await render(<ProofBriefPanel session={session} />);
   const slot = container.querySelector('[data-testid="brief-comparison"]');
@@ -2685,25 +2784,15 @@ it.each([
   expect(decideProjectAutoCapture).toHaveBeenCalledExactlyOnceWith('project', {
     operationId: expect.stringMatching(/^[A-Za-z]/),
     action,
-    ...(action === 'approve' ? { guidedScreens: false } : {}),
+    ...(action === 'approve' || action === 'allow_once' ? { guidedScreens: true } : {}),
+    ...(action === 'dismiss' ? {} : { candidateId: offer.candidateId }),
+    ...(runId ? { runId } : {}),
     expectedRevision: 4,
     expectedHash: offer.scopeHash,
     sessionId: 'session',
-    runId: 'run_2',
-    candidateId: offer.candidateId,
   });
-  expect(captureProofBriefOnce).toHaveBeenCalledTimes(once ? 1 : 0);
-  if (once)
-    expect(captureProofBriefOnce).toHaveBeenCalledWith(
-      'session',
-      expect.objectContaining({
-        candidateId: offer.candidateId,
-        fingerprint: 'c'.repeat(64),
-        route: '/checkout',
-        operationId: expect.stringMatching(/^[A-Za-z]/),
-      }),
-    );
-  expect(captureButton(container, 'Allow and compare · auto next time')).toBeUndefined();
+  expect(captureProofBriefOnce).not.toHaveBeenCalled();
+  expect(captureButton(container, 'Always allow')).toBeUndefined();
   expect(captureButton(container, 'Capture screens')).toBeDefined();
 });
 
@@ -2739,60 +2828,6 @@ it.each([
       );
   },
 );
-
-it.each([
-  ['missing candidate', []],
-  ['replaced command', [{ id: captureOffer.candidateId, command: 'pnpm different' }]],
-  [
-    'changed static serving mode',
-    [
-      {
-        ...captureOffer.recipe,
-        source: 'static',
-        id: captureOffer.candidateId,
-        route: captureOffer.route,
-        viewports: captureOffer.viewports.map((label) => ({ ...pair().viewport, label })),
-      },
-    ],
-  ],
-] as const)('keeps the offer undecided when a one-time capture has a %s', async (_, candidates) => {
-  const captureProofBriefOnce = vi.fn();
-  const decideProjectAutoCapture = vi.fn(async () => ({ state: 'declined', revision: 5 }));
-  services({
-    decideProjectAutoCapture,
-    proofBrief: async () =>
-      withScreens({
-        autoCapture: {
-          ...auto,
-          status: 'idle',
-          offer: {
-            ...captureOffer,
-            changedReasons: [
-              'command_changed',
-              'cwd_changed',
-              'install_changed',
-              'project_folder_changed',
-            ],
-          },
-        },
-      }),
-    proofCaptureOptions: async () => ({
-      baseTree: BASE,
-      headTree: HEAD,
-      candidates,
-    }),
-    captureProofBriefOnce,
-  });
-  const { container } = await render(<ProofBriefPanel session={session} />);
-  const notice = textOf(container.querySelector('[data-testid="brief-comparison"]'));
-  for (const reason of ['start command', 'working directory', 'install method', 'project folder'])
-    expect(notice).toContain(reason);
-  await click(captureButton(container, 'Compare this time only'));
-  expect(decideProjectAutoCapture).not.toHaveBeenCalled();
-  expect(captureProofBriefOnce).not.toHaveBeenCalled();
-  expect(textOf(container.querySelector('[role="alert"]'))).toContain('configuration changed');
-  expect(captureButton(container, 'Compare this time only')?.disabled).toBe(false);
-});
 
 it.each(['agent_proposal', 'agent_retry', 'saved_method', 'agent_navigation'] as const)(
   'retries the completed %s capture for the same run',
@@ -2897,7 +2932,7 @@ it.each(['home_fallback', 'saved_route'] as const)(
         }),
     });
     const { container } = await render(<ProofBriefPanel session={session} />);
-    if (!home) await click(captureButton(container, 'Specify route'));
+    await click(captureButton(container, 'Specify route'));
     const field = container.querySelector<HTMLInputElement>('input[name="route"]');
     if (!field?.form) throw new Error('Missing the route correction form');
     expect(textOf(container)).toContain(
@@ -3296,6 +3331,7 @@ it.each([
     });
     const { container } = await render(<ProofBriefPanel session={session} />);
     if (edit) {
+      await click(captureButton(container, 'Specify route'));
       const field = container.querySelector<HTMLInputElement>('input[name="route"]');
       if (!field) throw new Error('Missing route field');
       await enterRoute(field, edit);
@@ -3336,6 +3372,8 @@ it.each([
         }),
     });
     const { container } = await render(<ProofBriefPanel session={session} />);
+    expect(container.querySelector('input[name="route"]')).toBeNull();
+    await click(captureButton(container, 'Specify route'));
     const fields = container.querySelectorAll<HTMLInputElement>('input[name="route"]');
     expect(fields).toHaveLength(1);
     const field = fields.item(0);
@@ -3620,7 +3658,7 @@ it('restricts historical approval and retry to the recorded run and hides confli
   };
   const offered = { ...auto, state: 'ask', status: 'idle', offer: captureOffer } as const;
   const { container, rerender } = await render(draw(offered));
-  const approve = () => captureButton(container, 'Allow and compare · auto next time');
+  const approve = () => captureButton(container, 'Always allow');
   const fallback = 'A capture compares the entire conversation';
   expect(textOf(container)).not.toContain(fallback);
   await click(approve());
@@ -3727,67 +3765,6 @@ it.each([
     expect(textOf(container)).toContain(files);
   },
 );
-
-it('shows npm runtime guidance when compare-this-time-only fails with missing_npm', async () => {
-  const npmOffer = {
-    ...captureOffer,
-    recipe: {
-      ...captureOffer.recipe,
-      preparation: 'npm_ci' as const,
-      installCommand: 'npm ci --ignore-scripts',
-    },
-  };
-  const captureProofBriefOnce = vi.fn().mockRejectedValue(
-    new ApiError(
-      403,
-      'CAPABILITY_DENIED',
-      'Couldn’t verify the host npm executable (missing_npm).',
-      {
-        reason: 'runtime_unavailable',
-      },
-    ),
-  );
-  const brief = withScreens({
-    autoCapture: { state: 'ask', revision: 0, status: 'idle', offer: npmOffer },
-  });
-  services({
-    proofBrief: async () => brief,
-    proofCaptureOptions: vi.fn().mockResolvedValue({
-      baseTree: BASE,
-      headTree: HEAD,
-      copyGeneration: 1,
-      fingerprint: 'b'.repeat(64),
-      canSave: true,
-      candidates: [
-        {
-          id: npmOffer.candidateId,
-          source: 'package',
-          command: npmOffer.recipe.command,
-          cwd: npmOffer.recipe.cwd,
-          preparation: 'npm_ci',
-          route: npmOffer.route,
-          readiness: { kind: 'selector', value: 'body', timeoutMs: 15000 },
-          viewports: [
-            { label: 'Desktop', width: 1440, height: 900 },
-            { label: 'Mobile', width: 390, height: 844 },
-          ],
-          themes: ['light'],
-        },
-      ],
-    }),
-    decideProjectAutoCapture: vi.fn().mockResolvedValue({
-      projectId: 'project_1',
-      state: 'declined',
-      revision: 1,
-    }),
-    captureProofBriefOnce,
-  });
-  const { container } = await render(<ProofBriefPanel session={session} />);
-  await click(captureButton(container, 'Compare this time only'));
-  expect(captureProofBriefOnce).toHaveBeenCalledTimes(1);
-  expect(textOf(container)).toContain('npm executable on this computer');
-  expect(textOf(container)).not.toContain('Could not start capture');
-});
 
 describe('a brief the agent composed', () => {
   const { route, actions, ready, focus } = orderScreen;

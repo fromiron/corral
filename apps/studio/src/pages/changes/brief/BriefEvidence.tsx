@@ -125,6 +125,7 @@ export function BriefEvidence({
 function AbsentEvidence({
   brief,
   setupAction,
+  captureSetup,
   guideSetup,
   keepCapture,
   compact,
@@ -133,6 +134,7 @@ function AbsentEvidence({
 }: {
   brief: ProofBriefView;
   setupAction: ReactNode;
+  captureSetup: ReactNode;
   guideSetup?: ReactNode;
   keepCapture: boolean;
   compact: boolean;
@@ -147,13 +149,15 @@ function AbsentEvidence({
   const criteria = noCriteria(brief);
   const groups = [criteria && verdict('criteria'), visual && verdict('visual')].filter(Boolean);
   if (compact)
-    return guideSetup || ((current || keepCapture) && (setupAction || (checks && onOpenChecks))) ? (
+    return guideSetup ||
+      ((current || keepCapture) && (captureSetup || setupAction || (checks && onOpenChecks))) ? (
       <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
         <summary className="cursor-pointer">{t('setup')}</summary>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-foreground [&>a]:px-0 [&>button]:px-0">
           {current && (checks || criteria) ? (
             <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
           ) : null}
+          {captureSetup}
           {setupAction}
           {current && checks && !brief.checksCompare.structural && onOpenChecks ? (
             <Button variant="ghost" className="text-foreground" onClick={onOpenChecks}>
@@ -164,22 +168,36 @@ function AbsentEvidence({
         {guideSetup ? <div className="mt-3">{guideSetup}</div> : null}
       </details>
     ) : null;
-  return groups.length || (current && checks) ? (
-    <div
-      data-evidence="absent"
-      className="flex flex-col gap-1 px-3 py-1.5 text-caption text-muted-foreground has-[>div:only-child:empty]:hidden"
-    >
-      {groups.length ? (
-        <span>{verdict('unconfiguredGroups', { groups: groups.join(' · ') })}</span>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground empty:hidden">
-        {current && (checks || criteria) ? (
-          <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
+  const capture =
+    captureSetup && (current || keepCapture) ? (
+      <details data-evidence="setup" className="px-3 py-2 text-caption text-muted-foreground">
+        <summary className="cursor-pointer">{t('setup')}</summary>
+        <div className="pt-1 text-foreground [&_button]:px-0">{captureSetup}</div>
+      </details>
+    ) : null;
+  const absent =
+    groups.length || (current && checks) ? (
+      <div
+        data-evidence="absent"
+        className="flex flex-col gap-1 px-3 py-1.5 text-caption text-muted-foreground has-[>div:only-child:empty]:hidden"
+      >
+        {groups.length ? (
+          <span>{verdict('unconfiguredGroups', { groups: groups.join(' · ') })}</span>
         ) : null}
-        {visual && setupAction ? <span className="-ml-3">{setupAction}</span> : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-foreground empty:hidden">
+          {current && (checks || criteria) ? (
+            <BriefSetup sessionId={brief.sessionId} checks={checks} criteria={criteria} />
+          ) : null}
+          {visual && setupAction ? <span className="-ml-3">{setupAction}</span> : null}
+        </div>
       </div>
-    </div>
-  ) : null;
+    ) : null;
+  return (
+    <>
+      {absent}
+      {capture}
+    </>
+  );
 }
 
 export function CriteriaUnavailable({ current = false }: { current?: boolean }) {
@@ -305,7 +323,7 @@ function BriefRows({
   const presentation = reading.brief?.details?.presentation;
   const focus = briefFocus(brief, presentation);
   const placed = placedScreens(presentation);
-  const { loaded, guideActions, setupAction, captureInSettings: quietCapture } = reading;
+  const { loaded, guideActions, setupAction, captureSetup } = reading;
   const guideInSettings =
     focus.optionalGuide &&
     !!guideActions &&
@@ -434,6 +452,7 @@ function BriefRows({
               screens={focus.screens}
               placed={placed}
               projectId={reading.captureProjectId}
+              explained={!!focus.primary || !!focus.heading}
             />
           }
           uncaptured={
@@ -448,11 +467,9 @@ function BriefRows({
           fileLink={fileLink}
         />
       </div>
-      {quietCapture && !reading.needsPreview ? null : (
-        <div className="flex flex-wrap gap-2 px-3 pb-2 empty:hidden">
-          {reading.needsPreview ? setupAction : reading.captureSetup}
-        </div>
-      )}
+      {reading.needsPreview ? (
+        <div className="flex flex-wrap gap-2 px-3 pb-2">{setupAction}</div>
+      ) : null}
       {visualEmpty || focus.showVisual ? null : (
         <EvidenceRow
           name="visual"
@@ -480,7 +497,7 @@ function BriefRows({
           {visual}
         </EvidenceRow>
       )}
-      <ReferenceImages images={brief.referenceImages} className="px-3" />
+      <ReferenceImages images={focus.screens.references} className="px-3" />
       {guided && !guideInSettings && focus.supporting !== 'guide' ? (
         <EvidenceRow
           name="guide"
@@ -593,18 +610,10 @@ function BriefRows({
       {records}
       <AbsentEvidence
         brief={brief}
-        setupAction={
-          quietCapture && reading.captureSetup ? (
-            <>
-              {reading.captureSetup}
-              {reading.needsPreview ? null : setupAction}
-            </>
-          ) : (
-            setupAction
-          )
-        }
+        setupAction={captureSetup && reading.needsPreview ? null : setupAction}
+        captureSetup={captureSetup}
         guideSetup={guideInSettings ? guideBlock : null}
-        keepCapture={quietCapture && reading.keepCapture}
+        keepCapture={reading.keepCapture}
         onOpenChecks={onOpenChecks}
         current={!!reading.current && !selection.historical}
         compact={!!presentation}

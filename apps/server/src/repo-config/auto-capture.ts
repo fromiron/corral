@@ -191,6 +191,37 @@ export function captureContent(root: string, definition: CaptureDefinition, tree
     digest: suggestion ? hashValue([entry.digest, suggestion.digest]) : entry.digest,
   };
 }
+export function captureGrant(
+  db: Db,
+  runId: string,
+  scopeHash: string,
+  source: CaptureDefinition['source'],
+) {
+  const row = db
+    .prepare<
+      [string, string],
+      {
+        state: string | null;
+        once_approval_ref: string | null;
+        once_scope_hash: string | null;
+        once_recipe_json: string | null;
+        approval_ref: string | null;
+        approved_recipe_json: string | null;
+      }
+    >(`SELECT p.state,r.once_approval_ref,r.once_scope_hash,r.once_recipe_json,g.approval_ref,g.approved_recipe_json
+    FROM proof_auto_runs r LEFT JOIN project_auto_capture p ON p.project_id=r.project_id
+    LEFT JOIN project_auto_capture_grants g ON p.state='approved' AND g.project_id=r.project_id
+    AND g.binding_id=r.binding_id AND g.original_id=r.original_id AND g.scope_hash=?
+    WHERE r.run_id=?`)
+    .get(scopeHash, runId);
+  if (!row || row.state === 'off' || row.state === 'declined') return;
+  if (source === 'static') return { ref: 'static_' + runId, recipe: null };
+  if (row.once_scope_hash === scopeHash && row.once_approval_ref && row.once_recipe_json)
+    return { ref: row.once_approval_ref, recipe: row.once_recipe_json };
+  if (row.approval_ref && row.approved_recipe_json)
+    return { ref: row.approval_ref, recipe: row.approved_recipe_json };
+}
+
 export function automaticCaptureExecution(
   db: Db,
   scope: ContentScope,
@@ -218,15 +249,13 @@ export function automaticCaptureExecution(
     .prepare<
       unknown[],
       {
-        scope_hash: string;
         root_path: string;
         original_id: string;
         copy_identity: string;
         plan_json: string;
-        approved_recipe_json: string;
       }
     >(`
- SELECT p.scope_hash,b.root_path,p.original_id,r.copy_identity,r.plan_json,p.approved_recipe_json
+ SELECT b.root_path,r.original_id,r.copy_identity,r.plan_json
  FROM proof_auto_runs r JOIN proof_auto_attempts a ON a.run_id=r.run_id AND a.session_id=r.session_id
  AND a.binding_id=r.binding_id AND a.copy_generation=r.copy_generation AND a.state='running'
  JOIN result_run_targets t ON t.run_id=r.run_id AND t.session_id=r.session_id AND t.project_id=r.project_id
@@ -237,10 +266,8 @@ export function automaticCaptureExecution(
  JOIN work_sessions s ON s.id=r.session_id AND s.archived_at IS NULL AND s.project_id=r.project_id
  JOIN projects j ON j.id=r.project_id AND j.archived_at IS NULL AND j.deleted_at IS NULL
  JOIN workspace_bindings b ON b.id=r.binding_id AND b.project_id=r.project_id
- JOIN project_auto_capture p ON p.project_id=r.project_id AND p.binding_id=r.binding_id AND p.original_id=r.original_id
- AND p.state='approved' AND p.revision=r.approval_revision AND p.approval_ref=r.approval_ref
  WHERE r.state='running' AND r.run_id=? AND r.session_id=? AND r.binding_id=? AND r.copy_generation=? AND r.project_id=?
- AND p.revision=? AND p.approval_ref=? AND a.operation_id=? AND a.tree=? AND a.tree IN(r.session_base_tree,r.run_start_tree,r.run_end_tree)
+ AND r.approval_revision=? AND r.approval_ref=? AND a.operation_id=? AND a.tree=? AND a.tree IN(r.session_base_tree,r.run_start_tree,r.run_end_tree)
  AND r.session_base_tree=?`)
     .get(
       context.runId,
@@ -288,16 +315,19 @@ export function automaticCaptureExecution(
       active.shellId !== service.shellId ||
       active.cwd !== service.cwd ||
       (saved &&
-        (saved.serviceCommandId !== service.id || saved.preparation !== scenario.preparation))
+        (saved.serviceCommandId !== service.id ||
+          (saved.preparation && saved.preparation !== scenario.preparation)))
     )
       throw new ContentReviewRequired();
   }
   const { digest, recipe } = captureContent(root, plan.definition, readTree ? tree : undefined);
+  const hash = captureScope({ ...scope, originalId: row.original_id }, recipe);
+  const grant = captureGrant(db, context.runId, hash, source);
   if (
     digest !== context.digest ||
-    captureScope({ ...scope, originalId: row.original_id }, recipe) !== row.scope_hash ||
+    grant?.ref !== context.approvalRef ||
     (source === 'suggested' && hashValue(recipe) !== hashValue(plan.recipe)) ||
-    hashValue(recipe) !== hashValue(JSON.parse(row.approved_recipe_json))
+    (grant.recipe !== null && hashValue(recipe) !== hashValue(JSON.parse(grant.recipe)))
   )
     throw new ContentReviewRequired();
   return {

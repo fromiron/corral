@@ -1688,6 +1688,33 @@ export const V11_ADDITIONS = `
 ALTER TABLE proof_visual_diffs ADD COLUMN changed_regions_json TEXT CHECK(changed_regions_json IS NULL OR json_type(changed_regions_json)='array');
 `;
 
+export const V12_ADDITIONS = `
+CREATE TABLE project_auto_capture_grants (
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  scope_hash TEXT NOT NULL,
+  binding_id TEXT NOT NULL,
+  original_id TEXT NOT NULL,
+  approval_ref TEXT NOT NULL,
+  approved_recipe_json TEXT NOT NULL CHECK(json_type(approved_recipe_json)='object'),
+  approved_at TEXT NOT NULL,
+  PRIMARY KEY(project_id, scope_hash)
+) STRICT;
+INSERT INTO project_auto_capture_grants
+ SELECT project_id,scope_hash,binding_id,original_id,approval_ref,approved_recipe_json,updated_at
+ FROM project_auto_capture WHERE state='approved';
+ALTER TABLE proof_auto_runs ADD COLUMN once_approval_ref TEXT;
+ALTER TABLE proof_auto_runs ADD COLUMN once_scope_hash TEXT;
+ALTER TABLE proof_auto_runs ADD COLUMN once_recipe_json TEXT CHECK(once_recipe_json IS NULL OR json_type(once_recipe_json)='object');
+ALTER TABLE proof_auto_runs ADD COLUMN once_guided INTEGER NOT NULL DEFAULT 0 CHECK(once_guided IN (0,1));
+ALTER TABLE proof_visual_diffs ADD COLUMN focus_region_json TEXT CHECK(focus_region_json IS NULL OR json_type(focus_region_json)='object');
+ALTER TABLE proof_run_reference_images ADD COLUMN kind TEXT NOT NULL DEFAULT 'reference' CHECK(kind IN ('reference','live_preview','head_only'));
+ALTER TABLE proof_run_reference_images ADD COLUMN focus TEXT;
+ALTER TABLE proof_run_reference_images ADD COLUMN tree TEXT;
+ALTER TABLE proof_run_reference_images ADD COLUMN width INTEGER;
+ALTER TABLE proof_run_reference_images ADD COLUMN height INTEGER;
+ALTER TABLE proof_run_reference_images ADD COLUMN focus_region_json TEXT CHECK(focus_region_json IS NULL OR json_type(focus_region_json)='object');
+`;
+
 export const SCHEMA =
   V1_SCHEMA +
   V2_ADDITIONS +
@@ -1699,4 +1726,5 @@ export const SCHEMA =
   V8_ADDITIONS +
   V9_ADDITIONS +
   V10_ADDITIONS +
-  V11_ADDITIONS;
+  V11_ADDITIONS +
+  V12_ADDITIONS;

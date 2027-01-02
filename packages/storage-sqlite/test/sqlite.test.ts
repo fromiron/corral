@@ -184,7 +184,7 @@ describe('SQLite schema upgrades', () => {
       db.close();
 
       const upgraded = openDatabase(file);
-      expect(upgraded.pragma('user_version', { simple: true })).toBe(11);
+      expect(upgraded.pragma('user_version', { simple: true })).toBe(12);
       expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
       expect(await repository(upgraded).getSession(created.session.sessionId)).toEqual(session);
       expect(new SqliteRunStore(upgraded).readEvents(runId, 0)).toEqual(events);
@@ -206,10 +206,10 @@ describe('SQLite schema upgrades', () => {
     const upgraded = openDatabase(file);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(upgraded.prepare('SELECT id FROM review_comments').pluck().all()).toEqual(['draft']);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(11);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(12);
   });
 
-  it('preserves v3 proof captures and adds the same strict tables as a fresh v11 database', async () => {
+  it('preserves v3 proof captures and adds the same strict tables as a fresh v12 database', async () => {
     const file = tempFile();
     const db = legacyDatabase(file);
     db.exec(V2_ADDITIONS + V3_ADDITIONS);
@@ -222,7 +222,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(11);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(12);
     expect(upgraded.prepare('SELECT * FROM proof_captures').all()).toEqual(captures);
     expect(
       upgraded
@@ -254,7 +254,7 @@ describe('SQLite schema upgrades', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(11);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(12);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(await repository(upgraded).getSession(created.session.sessionId)).toMatchObject({
       sessionId: created.session.sessionId,
@@ -440,7 +440,7 @@ describe('SQLite automatic visual captures', () => {
     );
   }
 
-  it('preserves v4 snapshots and upgrades to the same schema as a fresh v11 database', async () => {
+  it('preserves v4 snapshots and upgrades to the same schema as a fresh v12 database', async () => {
     const file = tempFile();
     const db = legacyDatabase(file);
     db.exec(V2_ADDITIONS + V3_ADDITIONS + V4_ADDITIONS);
@@ -451,7 +451,7 @@ describe('SQLite automatic visual captures', () => {
     db.close();
 
     const upgraded = openDatabase(file);
-    expect(upgraded.pragma('user_version', { simple: true })).toBe(11);
+    expect(upgraded.pragma('user_version', { simple: true })).toBe(12);
     expect(upgraded.prepare('SELECT * FROM proof_visual_snapshots').all()).toEqual(snapshots);
     expect(catalog(upgraded)).toEqual(catalog(openDatabase(':memory:')));
     expect(
@@ -515,6 +515,17 @@ describe('SQLite automatic visual captures', () => {
     expect(
       next.prepare('SELECT guided_screens, approval_ref FROM project_auto_capture').get(),
     ).toEqual({ guided_screens: null, approval_ref: 'op' });
+    expect(next.prepare('SELECT * FROM project_auto_capture_grants').all()).toEqual([
+      {
+        project_id: 'default',
+        binding_id: 'binding',
+        original_id: 'root',
+        scope_hash: 'hash',
+        approval_ref: 'op',
+        approved_recipe_json: '{}',
+        approved_at: 't',
+      },
+    ]);
     expect(next.prepare('SELECT * FROM proof_screen_retries').get()).toMatchObject({
       operation_id: 'call',
       guided: 0,
@@ -874,7 +885,7 @@ describe('SQLite database', () => {
   it('initializes a new file with durable settings', () => {
     const db = openDatabase(tempFile());
     expect(db.pragma('application_id', { simple: true })).toBe(0x43524c50);
-    expect(db.pragma('user_version', { simple: true })).toBe(11);
+    expect(db.pragma('user_version', { simple: true })).toBe(12);
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
     expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
     expect(db.pragma('synchronous', { simple: true })).toBe(2);
@@ -934,7 +945,7 @@ describe('SQLite database', () => {
     ]);
   });
 
-  it.each(['application_id = 123', 'user_version = 0', 'user_version = 12', 'user_version = 999'])(
+  it.each(['application_id = 123', 'user_version = 0', 'user_version = 13', 'user_version = 999'])(
     'refuses %s for writing and read-only history without changes',
     (pragma) => {
       const file = tempFile();

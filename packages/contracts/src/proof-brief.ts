@@ -232,7 +232,13 @@ const ScreenFailure = z.enum([
   'unavailable',
   'replay',
 ]);
-const ScreenState = ScreenProposal.pick({ route: true, actions: true, ready: true, focus: true });
+const ScreenState = ScreenProposal.pick({
+  route: true,
+  actions: true,
+  ready: true,
+  focusTarget: true,
+  focus: true,
+});
 export const ProofBriefAutoCaptureSchema = z
   .strictObject({
     state: AutoCaptureStateSchema,
@@ -256,6 +262,7 @@ export const ProofBriefAutoCaptureSchema = z
         'disabled',
         'app_closed',
         'not_approved',
+        'dismissed',
         'no_visual_changes',
         'capacity_exceeded',
         'other',
@@ -370,6 +377,16 @@ export const ProjectAutoCaptureDecisionRequestSchema = z.discriminatedUnion('act
     action: z.literal('approve'),
     guidedScreens: z.boolean().optional(),
   }),
+  AutoCaptureDecision.extend({
+    action: z.literal('allow_once'),
+    runId: Identifier,
+    guidedScreens: z.boolean().optional(),
+  }),
+  AutoCaptureDecision.pick({ operationId: true, expectedRevision: true, sessionId: true }).extend({
+    action: z.literal('dismiss'),
+    runId: Identifier,
+    expectedHash: ContentHash.optional(),
+  }),
   AutoCaptureDecision.pick({
     operationId: true,
     expectedRevision: true,
@@ -421,6 +438,7 @@ export const VisualCapturePair = z.strictObject({
   base: Image,
   head: Image,
   pixelDiffRatio: z.number().min(0).max(1).optional(),
+  focusRegion: ChangedRegion.optional(),
   changedRegions: z.array(ChangedRegion).min(1).max(3).optional(),
   stability: z.enum(['stable', 'unstable']).optional(),
   relatedScreen: z.literal(true).optional(),
@@ -761,6 +779,12 @@ export const MeetingCriteriaSource = z.strictObject({
 });
 export type MeetingCriteriaSource = z.infer<typeof MeetingCriteriaSource>;
 export const ProofReferenceImageSchema = z.strictObject({
+  kind: z.enum(['reference', 'live_preview', 'head_only']).optional(),
+  focus: z.string().min(1).max(120).optional(),
+  tree: TreeHash.optional(),
+  width: Viewport.shape.width.optional(),
+  height: Viewport.shape.height.optional(),
+  focusRegion: ChangedRegion.optional(),
   evidenceId: z.union([ContentHash, Identifier]),
   url: z.string().min(1).max(512),
   route: CaptureSettings.shape.route.optional(),

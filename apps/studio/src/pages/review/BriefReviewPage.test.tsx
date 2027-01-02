@@ -475,7 +475,7 @@ it.each(['idle', 'failed', 'completed'] as const)(
     });
     const { container } = await show(true);
     expect(textOf(container)).not.toMatch(
-      /Allow and compare|Compare this time only|Retry capture|Specify route/,
+      /Always allow|Only this time|Retry capture|Specify route/,
     );
     expect(container.querySelector('[data-testid="brief-visual"]')?.closest('details')?.open).toBe(
       false,

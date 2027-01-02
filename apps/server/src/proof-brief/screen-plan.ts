@@ -12,9 +12,16 @@ import { matchesRoute } from './route-discovery.ts';
 import type { MissedScreen } from './screen-search.ts';
 import { checkedFrames, type Frame } from './visual-snapshots.ts';
 
-type State = { [K in 'route' | 'actions' | 'ready']?: ScreenProposal[K] | undefined };
-const screenKey = ({ route, actions, ready }: State) =>
-  canonicalJson({ route, actions: actions ?? [], ready: ready ?? null });
+type State = {
+  [K in 'route' | 'actions' | 'ready' | 'focusTarget']?: ScreenProposal[K] | undefined;
+};
+const screenKey = ({ route, actions, ready, focusTarget }: State) =>
+  canonicalJson({
+    route,
+    actions: actions ?? [],
+    ready: ready ?? null,
+    focusTarget: focusTarget ?? null,
+  });
 export const sameState = (a: State, b: State) => screenKey(a) === screenKey(b);
 export function sameProposals(a: ScreenProposal[] | undefined, b: ScreenProposal[]) {
   return a?.length === b.length && a.every((screen, i) => screenKey(screen) === screenKey(b[i]!));
@@ -23,7 +30,7 @@ export function sameProposals(a: ScreenProposal[] | undefined, b: ScreenProposal
 export function compatibleScreens(plan: Plan, proposals: ScreenProposal[]) {
   const unique = new Map<string, ScreenProposal>();
   for (const screen of proposals) {
-    if (Boolean(plan.storybook) !== isStorybookCaptureRoute(screen.route)) return;
+    if (Boolean(plan.storybook) !== isStorybookCaptureRoute(screen.route)) continue;
     unique.set(screenKey(screen), screen);
   }
   return unique.size ? [...unique.values()] : undefined;
@@ -32,8 +39,14 @@ export function compatibleScreens(plan: Plan, proposals: ScreenProposal[]) {
 type Missed = NonNullable<Plan['missedScreens']>[number];
 type Captured = { screen?: ScreenProposal | undefined; ordinal: number };
 
-export function screenState({ route, actions, ready, focus }: ScreenProposal) {
-  return { route, ...(actions?.length ? { actions } : {}), ...(ready ? { ready } : {}), focus };
+export function screenState({ route, actions, ready, focus, focusTarget }: ScreenProposal) {
+  return {
+    route,
+    ...(actions?.length ? { actions } : {}),
+    ...(ready ? { ready } : {}),
+    ...(focusTarget ? { focusTarget } : {}),
+    focus,
+  };
 }
 
 export function recovers(intended: ScreenProposal, replacement: ScreenProposal) {
@@ -145,6 +158,7 @@ export function observedFrames(
     );
     frames.push({
       ...frame!,
+      focusRegion: observations[i]!.focusBox,
       blockedWriteRequests,
       stopped: failure === 'missing',
       ...(previous && !failure && stability[i] === 'stable' && readyOnlyAfter

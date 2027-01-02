@@ -40,6 +40,7 @@ type Snapshot = {
 };
 export type Frame = {
   bytes: Buffer;
+  focusRegion?: ChangedRegion;
   stability: Stability;
   blockedExternalRequests?: number;
   blockedWriteRequests?: number;
@@ -61,7 +62,13 @@ export function captureRecipes(
         origin: PROOF_ORIGIN,
         stabilityVersion: PROOF_STABILITY_VERSION,
         route: screen?.route ?? route,
-        ...(screen ? { actions: screen.actions ?? [], ready: screen.ready ?? null } : {}),
+        ...(screen
+          ? {
+              actions: screen.actions ?? [],
+              ready: screen.ready ?? null,
+              ...(screen.focusTarget && { focusTarget: screen.focusTarget }),
+            }
+          : {}),
         readiness,
         component: component ?? null,
         viewport,
@@ -101,9 +108,17 @@ function pixels(base: Buffer, head: Buffer) {
   return { mismatch: 0, changed, ratio, regions };
 }
 type Diff = ReturnType<typeof pixels>;
-function cache(db: Db, condition: number, base: string, head: string, diff: Diff, now: string) {
-  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,changed_regions_json,created_at)
- SELECT ?,?,?,2,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
+function cache(
+  db: Db,
+  condition: number,
+  base: string,
+  head: string,
+  diff: Diff,
+  now: string,
+  focus?: ChangedRegion,
+) {
+  db.prepare(`INSERT OR IGNORE INTO proof_visual_diffs(condition_id,base_id,head_id,algorithm_version,dimension_mismatch,changed_pixels,pixel_diff_ratio,changed_regions_json,focus_region_json,created_at)
+ SELECT ?,?,?,2,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)
  AND EXISTS(SELECT 1 FROM proof_visual_snapshots WHERE id=? AND condition_id=?)`).run(
     condition,
     base,
@@ -112,6 +127,7 @@ function cache(db: Db, condition: number, base: string, head: string, diff: Diff
     diff.changed,
     diff.ratio,
     diff.regions && JSON.stringify(diff.regions),
+    focus ? JSON.stringify(focus) : null,
     now,
     base,
     condition,
@@ -267,8 +283,10 @@ export class VisualSnapshots {
     const { sessionId, bindingId, copyGeneration, browser, recipes } = scope;
     const find = this.db.prepare<
       unknown[],
-      Snapshot & { ready_missing: number }
-    >(`SELECT s.*,coalesce(b.ready_missing,0) ready_missing FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
+      Snapshot & { ready_missing: number; focus: string | null }
+    >(`SELECT s.*,coalesce(b.ready_missing,0) ready_missing,
+ coalesce((SELECT focus_region_json FROM proof_visual_diffs WHERE head_id=s.id AND focus_region_json IS NOT NULL LIMIT 1),
+ (SELECT focus_region_json FROM proof_run_reference_images WHERE evidence_id=s.id AND kind='head_only' LIMIT 1)) focus FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
  LEFT JOIN proof_visual_snapshot_signals b ON b.snapshot_id=s.id
  WHERE c.session_id=? AND c.binding_id=? AND c.copy_generation=? AND c.browser_kind=? AND c.browser_version=? AND c.recipe_json=? AND s.tree=? AND coalesce(b.stopped_before_action,0)=0`);
     const images = new Map<string, (Snapshot & Frame)[]>();
@@ -287,7 +305,12 @@ export class VisualSnapshots {
         if (!s || (tree === end && s.ready_missing)) break;
         const bytes = await this.bytes(sessionId, s);
         if (!bytes) break;
-        frames.push({ ...s, bytes, ...(s.ready_missing ? { readyOnlyAfter: true } : {}) });
+        frames.push({
+          ...s,
+          bytes,
+          ...(s.focus ? { focusRegion: JSON.parse(s.focus) } : {}),
+          ...(s.ready_missing ? { readyOnlyAfter: true } : {}),
+        });
       }
       if (frames.length === recipes.length) images.set(tree, frames);
     }
@@ -328,6 +351,7 @@ export class VisualSnapshots {
           result.push({
             bytes,
             blockedExternalRequests: frame.blockedExternalRequests,
+            focusRegion: frame.focusRegion,
             blockedWriteRequests: frame.blockedWriteRequests,
             readyOnlyAfter: frame.readyOnlyAfter,
             stopped: frame.stopped,
@@ -348,17 +372,12 @@ export class VisualSnapshots {
       const diffs = [...new Set([base, start])].flatMap((tree) => {
         const before = byTree.get(tree);
         if (!before || !heads || tree === end) return [];
-        return heads.flatMap((head, i) =>
-          before[i]!.stopped
-            ? []
-            : [
-                {
-                  head,
-                  prior: before[i]!,
-                  diff: pixels(before[i]!.bytes, head.bytes),
-                },
-              ],
-        );
+        return heads.flatMap((head, i) => {
+          const prior = before[i];
+          return prior && !prior.stopped
+            ? [{ head, prior, diff: pixels(prior.bytes, head.bytes) }]
+            : [];
+        });
       });
       db.transaction(() => {
         authorize();
@@ -441,6 +460,9 @@ export class VisualSnapshots {
               );
           }
         if (heads) {
+          db.prepare(
+            "DELETE FROM proof_run_reference_images WHERE run_id=? AND kind='head_only'",
+          ).run(runId);
           db.prepare('DELETE FROM proof_visual_run_variants WHERE run_id=?').run(runId);
           db.prepare('DELETE FROM proof_visual_run_route_sources WHERE run_id=?').run(runId);
           const sources = new Set<string>();
@@ -453,6 +475,7 @@ export class VisualSnapshots {
                     route: screen.route,
                     actions: screen.actions ?? [],
                     ready: screen.ready ?? null,
+                    ...(screen.focusTarget && { focusTarget: screen.focusTarget }),
                   }),
                 ).slice(0, 24)
               : scenario.scenarioId;
@@ -463,6 +486,27 @@ export class VisualSnapshots {
               ).run(runId, scenarioId, source, screen ? JSON.stringify(screen) : null);
             }
             const recipe: Recipe = JSON.parse(recipes[i]!);
+            if (
+              frame.stability === 'stable' &&
+              !frame.stopped &&
+              !frame.readyOnlyAfter &&
+              !frame.blockedWriteRequests &&
+              !diffs.some((pair) => pair.head === frame && pair.prior.stability === 'stable')
+            ) {
+              db.prepare(`INSERT INTO proof_run_reference_images(run_id,session_id,evidence_id,route,recorded_at,kind,focus,tree,width,height,focus_region_json)
+                VALUES(?,?,?,?,?,'head_only',?,?,?,?,?)`).run(
+                runId,
+                sessionId,
+                frame.id,
+                recipe.route,
+                frame.captured_at,
+                screen?.focus ?? scenario.name.slice(0, 120),
+                end,
+                frame.width,
+                frame.height,
+                frame.focusRegion ? JSON.stringify(frame.focusRegion) : null,
+              );
+            }
             db.prepare('INSERT INTO proof_visual_run_variants VALUES(?,?,?,?,?,?,?)').run(
               runId,
               scenarioId,
@@ -475,7 +519,7 @@ export class VisualSnapshots {
           }
         }
         for (const { head, prior, diff } of diffs)
-          cache(db, head.condition_id, prior.id, head.id, diff, at);
+          cache(db, head.condition_id, prior.id, head.id, diff, at, head.focusRegion);
         const removed = trim(db, sessionId);
         if (removed.some((id) => stored.includes(id))) throw new SnapshotCapacityExceeded();
         obsolete.push(...removed);
@@ -534,6 +578,7 @@ export class VisualSnapshots {
           pixel_diff_ratio: number | null;
           dimension_mismatch: number | null;
           changed_regions_json: string | null;
+          focus_region_json: string | null;
           route_source: RouteDiscoverySource | null;
           related: number | null;
           blocked: number;
@@ -548,7 +593,7 @@ export class VisualSnapshots {
    FROM runs WHERE session_id=? AND json_extract(snapshot_json,'$.aside') IS NOT 1
  )
  SELECT h.*,b.id base_id,v.run_id,n.run_number,coalesce(origin.run_number,n.run_number) captured_number,
- v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,d.changed_regions_json,r.route_source,
+ v.scenario_id,v.scenario_revision,c.recipe_json,d.pixel_diff_ratio,d.dimension_mismatch,d.changed_regions_json,d.focus_region_json,r.route_source,
  json_extract(a.plan_json,'$.relatedScreen') related, r.screen_json,
  coalesce(bs.stopped_before_action,0) stopped,
  coalesce(bs.ready_missing,0) ready_missing,
@@ -658,6 +703,7 @@ export class VisualSnapshots {
         stability:
           base.stability === 'unstable' || head.stability === 'unstable' ? 'unstable' : 'stable',
         ...(!head.stopped && ratio !== null ? { pixelDiffRatio: ratio } : {}),
+        ...(head.focus_region_json ? { focusRegion: JSON.parse(head.focus_region_json) } : {}),
         ...(!head.stopped && regions ? { changedRegions: regions } : {}),
       });
     }

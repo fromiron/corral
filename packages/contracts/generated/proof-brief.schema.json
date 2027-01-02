@@ -2680,6 +2680,38 @@
                 "minimum": 0,
                 "maximum": 1
               },
+              "focusRegion": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "width": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "height": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "additionalProperties": false
+              },
               "changedRegions": {
                 "minItems": 1,
                 "maxItems": 3,
@@ -2735,6 +2767,25 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2048
+                  },
+                  "focusTarget": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
                   },
                   "actions": {
                     "maxItems": 8,
@@ -3848,6 +3899,25 @@
                     "minLength": 1,
                     "maxLength": 2048
                   },
+                  "focusTarget": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
                   "actions": {
                     "maxItems": 8,
                     "type": "array",
@@ -4062,6 +4132,7 @@
             "disabled",
             "app_closed",
             "not_approved",
+            "dismissed",
             "no_visual_changes",
             "capacity_exceeded",
             "other"
@@ -4294,6 +4365,25 @@
                         "additionalProperties": false
                       }
                     ]
+                  },
+                  "focusTarget": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
                   },
                   "focus": {
                     "type": "string",
@@ -4540,6 +4630,25 @@
                   }
                 ]
               },
+              "focusTarget": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  }
+                },
+                "required": [
+                  "role",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
               "focus": {
                 "type": "string",
                 "minLength": 1,
@@ -4700,6 +4809,65 @@
       "items": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "reference",
+              "live_preview",
+              "head_only"
+            ]
+          },
+          "focus": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "tree": {
+            "type": "string",
+            "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3840
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2160
+          },
+          "focusRegion": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "width": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "height": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "x",
+              "y",
+              "width",
+              "height"
+            ],
+            "additionalProperties": false
+          },
           "evidenceId": {
             "anyOf": [
               {

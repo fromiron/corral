@@ -66,7 +66,7 @@ export function briefFeedback(value: unknown) {
 }
 
 export const SCREEN_REMINDER =
-  'Optional: before your final reply, help the person see what your edits changed by calling show_screens once. If a person can see the change, in any language or framework, choose the screens, steps and moment that show it best. If the tool takes a brief, use it to arrange those screens, exact before and after values, code or a diagram around the main point. A change without a screen can use a brief alone. If you expect no visible change, you may send noVisibleChange with a short reason. Combine the call with other tool calls when you can.';
+  'Optional: before your final reply, help the person see what your edits changed by calling show_screens. If a person can see the change, in any language or framework, choose the screens, steps and moment that show it best. Set focusTarget to the accessible role and name of the changed element. Inspect observed images and correct a missed target by resending the full report. Deferred screens are pending. If the tool takes a brief, use it to arrange those screens, exact before and after values, code or a diagram around the main point. A change without a screen can use a brief alone. If you expect no visible change, you may send noVisibleChange with a short reason. Combine the call with other tool calls when you can.';
 
 const editTools = new Set([
   'edit',

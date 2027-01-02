@@ -1089,3 +1089,34 @@ it('binds sign-in requests, referers, session cookies and redirects to the owned
   expect((await request('/outside')).status).toBe(403);
   expect((await request('/credentials')).status).toBe(403);
 });
+
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'observes only the owned active page and reports ambiguous accessible targets without acting',
+  async () => {
+    const { open, broker, base } = await methodPreview();
+    const action = await open('/orders');
+    await action('browser_snapshot');
+    const screen = {
+      route: '/orders',
+      focus: 'Filters',
+      reason: 'New filters',
+      files: [],
+      focusTarget: { role: 'button', name: 'Open filters' },
+    };
+    const signal = new AbortController().signal;
+    expect(broker.warmPreview({ ...base, attemptNo: 2 }, screen)).toBeUndefined();
+    const observe = broker.warmPreview(base, screen)!;
+    const result = await observe(signal);
+    expect(result?.bytes?.length).toBeGreaterThan(100);
+    expect(result?.focusRegion?.width).toBeGreaterThan(0);
+    const ambiguous = broker.warmPreview(base, {
+      ...screen,
+      focusTarget: { role: 'button', name: 'Duplicate' },
+    })!;
+    expect(await ambiguous(signal)).toMatchObject({
+      reason: 'ambiguous',
+      visibleElements: expect.arrayContaining([{ role: 'button', name: 'Open filters' }]),
+    });
+  },
+  45000,
+);

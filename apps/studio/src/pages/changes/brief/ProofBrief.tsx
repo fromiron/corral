@@ -117,7 +117,6 @@ export function useStaleEvidence(
 export function ProofBrief({
   brief,
   presentation,
-  captureInSettings,
   captureProjectId,
   needsPreview,
   captureSetup,
@@ -144,7 +143,6 @@ export function ProofBrief({
   staleSaidBelow?: boolean;
   brief: ProofBriefView;
   presentation?: BriefPresentation | undefined;
-  captureInSettings?: boolean;
   captureProjectId?: string | undefined;
   needsPreview?: boolean;
   captureSetup?: ReactNode;
@@ -170,6 +168,7 @@ export function ProofBrief({
   const change = useTranslations('BriefChange');
   const focus = briefFocus(brief, presentation);
   const placed = placedScreens(presentation);
+  const explained = !!focus.primary || !!focus.heading;
   const guideInSettings = focus.optionalGuide && !!guideActions && !(anchor && 'guide' in anchor);
   const t = useTranslations('ProofBrief');
   const te = useTranslations('ReviewEvidence');
@@ -197,7 +196,6 @@ export function ProofBrief({
   const visibleCriteria = shownCriteria(brief.criteriaMatrix.rows);
   const checksEmpty = noChecks(brief);
   const visualEmpty = noVisual(brief);
-  const quietCapture = captureSetup && captureInSettings;
   const remoteMoved = prComparisonDrift(brief) === 'prRemote';
   const staleEvidence = useStaleEvidence(brief.overallProvenance, remoteMoved);
   const nothing =
@@ -307,6 +305,7 @@ export function ProofBrief({
             screens={focus.screens}
             placed={placed}
             projectId={captureProjectId}
+            explained={explained}
           />
         }
         uncaptured={
@@ -327,8 +326,8 @@ export function ProofBrief({
           {visual}
         </SecondaryScreens>
       ) : null}
-      <ReferenceImages images={brief.referenceImages} />
-      {needsPreview ? setupAction : quietCapture ? null : captureSetup}
+      <ReferenceImages images={focus.screens.references} />
+      {needsPreview ? setupAction : null}
       {focus.remaining.length ? (
         <div data-testid="brief-extra" className="flex min-w-0 flex-col gap-3">
           <AdditionalComparisons
@@ -412,7 +411,7 @@ export function ProofBrief({
       ) : null}
       {!nothing &&
       (guideInSettings ||
-        quietCapture ||
+        captureSetup ||
         (suggest && (checksEmpty || criteriaEmpty)) ||
         (visualEmpty && !needsPreview && setupAction)) ? (
         <details className="min-w-0 text-caption text-muted-foreground">
@@ -425,8 +424,8 @@ export function ProofBrief({
                 criteria={criteriaEmpty}
               />
             ) : null}
-            {quietCapture ? captureSetup : null}
-            {!needsPreview && (visualEmpty || quietCapture) ? setupAction : null}
+            {captureSetup}
+            {!needsPreview && (visualEmpty || captureSetup) ? setupAction : null}
           </div>
           {guideInSettings ? <div className="mt-3">{guide}</div> : null}
         </details>
@@ -517,7 +516,6 @@ export function ProofBriefPanel({
         <ProofBrief
           brief={brief}
           presentation={brief.details?.presentation}
-          captureInSettings={reading.captureInSettings}
           captureProjectId={reading.captureProjectId}
           needsPreview={reading.needsPreview}
           captureSetup={reading.captureSetup}

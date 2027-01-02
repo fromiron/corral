@@ -48,23 +48,38 @@ export function captureHints(db: Db, row: AutoRun) {
     SELECT launch_json FROM proof_launch_methods WHERE project_id=? AND binding_id=? AND original_id=?`)
     .get(row.project_id, row.binding_id, row.original_id);
   const saved = previous && launchOf(parseJson(previous.launch_json));
+  const savedScreens = db
+    .prepare<
+      [string, string, string, string, string],
+      { scope_hash: string; screen_json: string }
+    >(`
+    SELECT m.scope_hash,m.screen_json FROM proof_screen_methods m
+    WHERE m.project_id=? AND (EXISTS(SELECT 1 FROM project_auto_capture_grants g
+      WHERE g.project_id=m.project_id AND g.scope_hash=m.scope_hash AND g.binding_id=? AND g.original_id=?)
+      OR EXISTS(SELECT 1 FROM proof_auto_runs r WHERE r.project_id=m.project_id AND r.binding_id=? AND r.original_id=?
+        AND json_extract(r.plan_json,'$.definition.source')='static' AND json_extract(r.plan_json,'$.scopeHash')=m.scope_hash))
+    ORDER BY m.rowid DESC LIMIT 32`)
+    .all(row.project_id, row.binding_id, row.original_id, row.binding_id, row.original_id);
+  const scopes = new Map<string, Set<string>>();
+  const state = ({ files: _files, ...screen }: ScreenProposal) => hashValue(screen);
   const methods =
-    current?.state === 'approved' &&
-    current.scope_hash &&
-    current.binding_id === row.binding_id &&
-    current.original_id === row.original_id
-      ? db
-          .prepare<[string, string], { screen_json: string }>(`
-        SELECT screen_json FROM proof_screen_methods WHERE project_id=? AND scope_hash=? ORDER BY rowid DESC LIMIT 32`)
-          .all(row.project_id, current.scope_hash)
-          .flatMap((r) => screenOf(parseJson(r.screen_json)) ?? [])
-      : [];
+    current?.state === 'declined' || current?.state === 'off'
+      ? []
+      : savedScreens.flatMap(({ scope_hash, screen_json }) => {
+          const screen = screenOf(parseJson(screen_json));
+          if (!screen) return [];
+          const hashes = scopes.get(state(screen)) ?? new Set<string>();
+          hashes.add(scope_hash);
+          scopes.set(state(screen), hashes);
+          return [screen];
+        });
   return {
     report,
     observed,
     saved,
     methods,
-    approvedHash: current?.scope_hash,
+    matches: (screen: ScreenProposal, scopeHash: string) =>
+      scopes.get(state(screen))?.has(scopeHash),
   };
 }
 

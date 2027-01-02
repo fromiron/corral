@@ -49,3 +49,13 @@ it('projects batch pages in order without hiding failures, search matches or con
     },
   ]);
 });
+
+it('delivers observed screen pixels separately from text and persistent details', () => {
+  const result = corralToolResultContent('show_screens', {
+    accepted: true,
+    screens: [{ route: '/', state: 'observed' }],
+    images: [image],
+  });
+  expect(result.content[1]).toEqual({ type: 'image', mimeType: 'image/png', data: image.data });
+  expect(JSON.stringify([result.content[0], result.details])).not.toContain(image.data);
+});

@@ -1188,7 +1188,7 @@ it('shows the approved recipe and cancellation notice, then reviews the next off
   assert(choice);
   expect(choice.getAttribute('aria-checked')).toBe('true');
   await act(async () => choice.click());
-  await clickNamed(container, 'Allow and compare · auto next time');
+  await clickNamed(container, 'Always allow');
   expect(decideProjectAutoCapture).toHaveBeenCalledWith('project', {
     action: 'approve',
     guidedScreens: false,
@@ -1257,7 +1257,7 @@ it('shows dependency changes and both installation policies before project reapp
   expect(previous[0]?.textContent).toMatch(/may run package code.*may use the network/i);
   expect(previous[0]?.textContent).toContain('env/requirements.txt');
   expect(buttonNamed(container, 'Turn off automatic capture')).toBeDefined();
-  expect(buttonNamed(container, 'Allow and compare · auto next time')).toBeDefined();
+  expect(buttonNamed(container, 'Always allow')).toBeDefined();
   expect(decideProjectAutoCapture).not.toHaveBeenCalled();
 });
 
@@ -1347,6 +1347,6 @@ it.each(['command_changed', 'project_folder_changed'])(
       operationId: expect.stringMatching(/^capture_/),
     });
     expect(buttonNamed(container, disable)).toBeUndefined();
-    expect(buttonNamed(container, 'Allow and compare · auto next time')).toBeDefined();
+    expect(buttonNamed(container, 'Always allow')).toBeDefined();
   },
 );

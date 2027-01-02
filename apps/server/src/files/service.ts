@@ -11994,6 +11994,37 @@ export class WorkspaceService implements FileTools {
     });
   }
 
+  async previewTreeForRun(runId: string, workspaceRef?: WorkspaceRef, staticFile?: string) {
+    const sessionId = this.sessionOfRun(runId);
+    if (!sessionId) return;
+    const direct = this.directRuns.get(runId);
+    if (direct) {
+      const binding = this.bindingOfSession(sessionId);
+      if (
+        workspaceRef ||
+        !binding ||
+        direct.bindingId !== binding.id ||
+        direct.key !== accessKey(binding.root_path) ||
+        this.sessionFiles(sessionId).mode !== 'direct'
+      )
+        return;
+      if (staticFile && (await assertPlainPath(binding.root_path, staticFile)) !== 'file') return;
+      const store = this.directStore(sessionId);
+      const { tree } = await store.capture(binding.root_path, binding.is_git === 1, boundedFile);
+      if (tree && this.directRuns.get(runId) === direct) return { root: store.directory, tree };
+      return;
+    }
+    const owner = this.ownedWorktree(runId, workspaceRef);
+    if (!owner) return;
+    const root = await this.resolvePreviewRoot(sessionId, runId, workspaceRef);
+    if (staticFile && (await assertPlainPath(root, staticFile)) !== 'file') return;
+    const tree =
+      this.runAccess.get(runId)?.writer === 0
+        ? await this.startBaseline(runId)
+        : await this.treeAsItStands(sessionId, 'linux-bwrap');
+    if (tree && this.ownedWorktree(runId, workspaceRef) === owner) return { root, tree };
+  }
+
   async currentTreeForRun(
     runId: string,
     isolation?: 'linux-bwrap',

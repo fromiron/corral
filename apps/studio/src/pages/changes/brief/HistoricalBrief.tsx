@@ -140,7 +140,7 @@ export function HistoricalBrief({
             screens={focus.screens}
             placed={placed}
             projectId={captureProjectId}
-            historicalRunId={runId}
+            explained={!!focus.primary || !!focus.heading}
           />
         }
         uncaptured={
@@ -162,9 +162,10 @@ export function HistoricalBrief({
           {visual}
         </SecondaryScreens>
       ) : null}
-      <ReferenceImages images={brief.referenceImages} />
+      <ReferenceImages images={focus.screens.references} />
       {previewProjectId &&
       !visual &&
+      !focus.screens.singles.length &&
       !captureActive &&
       !auto?.omitted &&
       hasVisualChanges(brief.details?.files ?? presentation?.excerpts ?? []) ? (

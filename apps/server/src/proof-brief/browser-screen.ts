@@ -1,10 +1,11 @@
 /// <reference lib="dom" />
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ScreenAction, ScreenProposal } from '@corral/contracts';
+import { redactCredentials } from '@corral/core/redact';
 import type { CDPSession } from 'playwright';
 import type { ScreenObservation, Stability } from './browser.ts';
 import type { GuideDecision, GuideView, ScreenGuide } from './screen-guide.ts';
-import { bounded } from './stability.ts';
+import { bounded, LONG_WAIT_MS } from './stability.ts';
 
 type Send = CDPSession['send'];
 type Failure = NonNullable<ScreenObservation['failure']>;
@@ -132,9 +133,9 @@ function visibleText(text?: string) {
   return value.includes(expected) ? 'ok' : 'missing';
 }
 
-type Step = Failure | 'ok' | { x: number; y: number };
+type Step = Failure | 'ok' | { x: number; y: number; width?: number; height?: number };
 
-type Inspection = ScreenAction | 'ready' | 'fields';
+type Inspection = ScreenAction | 'ready' | 'fields' | 'frame' | 'bounds';
 
 function inspectTarget(this: HTMLElement, action?: Inspection, guarded = false): Step {
   const editable = (node: Element): node is HTMLInputElement | HTMLTextAreaElement =>
@@ -167,7 +168,13 @@ function inspectTarget(this: HTMLElement, action?: Inspection, guarded = false):
     for (const root of roots) {
       for (const node of root.querySelectorAll('*')) {
         if (node.shadowRoot) roots.push(node.shadowRoot);
-        if (editable(node) && node.value && visible(node) && unsafe(node)) return 'unsafe';
+        if (
+          (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) &&
+          node.value &&
+          visible(node) &&
+          unsafe(node)
+        )
+          return 'unsafe';
       }
     }
     return 'ok';
@@ -176,6 +183,19 @@ function inspectTarget(this: HTMLElement, action?: Inspection, guarded = false):
   if (!action) return 'ok';
   if (unsafe(this)) return 'unsafe';
   if (action === 'ready') return 'ok';
+  if (action === 'frame' || action === 'bounds') {
+    if (action === 'frame')
+      this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    const box = this.getBoundingClientRect();
+    const x = Math.max(0, Math.floor(box.left)),
+      y = Math.max(0, Math.floor(box.top));
+    const width = Math.min(innerWidth, Math.ceil(box.right)) - x;
+    const height = Math.min(innerHeight, Math.ceil(box.bottom)) - y;
+    if (width <= 0 || height <= 0) return 'missing';
+    const root = this.getRootNode() as Document | ShadowRoot;
+    const hit = root.elementFromPoint(x + width / 2, y + height / 2);
+    return hit && this.contains(hit) ? { x, y, width, height } : 'missing';
+  }
   if (this.closest('[inert], [aria-disabled=true]') || this.matches(':disabled')) return 'action';
   this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
   if (action.kind === 'click' || action.kind === 'hover') {
@@ -250,8 +270,16 @@ async function inspect(
 }
 
 async function safeContext(send: Send) {
-  const id = await prepareProofFrame(send);
-  return (await inspect(send, id, 'fields', true)) === 'ok' ? id : undefined;
+  const executionContextId = await prepareProofFrame(send);
+  if ((await inspect(send, executionContextId, 'fields', true)) !== 'ok') return;
+  const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
+    executionContextId,
+    functionDeclaration: visibleText.toString(),
+    returnByValue: true,
+  });
+  if (exceptionDetails || typeof result.value !== 'string') throw new Error();
+  const text = result.value;
+  if (redactCredentials(text) === text) return { executionContextId, text };
 }
 
 function validText(value: string, max: number) {
@@ -259,14 +287,9 @@ function validText(value: string, max: number) {
 }
 
 async function observe(send: Send, firstId: number) {
-  const executionContextId = await safeContext(send);
-  if (executionContextId === undefined) return;
-  const { result, exceptionDetails } = await send('Runtime.callFunctionOn', {
-    executionContextId,
-    functionDeclaration: visibleText.toString(),
-    returnByValue: true,
-  });
-  if (exceptionDetails || typeof result.value !== 'string') throw new Error();
+  const context = await safeContext(send);
+  if (!context) return;
+  const { executionContextId, text } = context;
   const { root } = await send('DOM.getDocument', { depth: 0 });
   const { nodes } = await send('Accessibility.queryAXTree', { nodeId: root.nodeId });
   const elements: GuideView['elements'] = [];
@@ -291,7 +314,7 @@ async function observe(send: Send, firstId: number) {
     if (elements.length === 64) break;
   }
   await send('Runtime.releaseObjectGroup', { objectGroup: 'proof-screen' });
-  return { elements, text: result.value as string };
+  return { elements, text };
 }
 
 function resolveChoice(
@@ -339,6 +362,7 @@ async function locate(
   send: Send,
   target: ScreenAction | NonNullable<ScreenProposal['ready']>,
   guarded: boolean,
+  framing?: 'frame' | 'bounds',
 ): Promise<Step> {
   const executionContextId = await prepareProofFrame(send);
   if ('text' in target) {
@@ -354,24 +378,30 @@ async function locate(
   const { root } = await send('DOM.getDocument', { depth: 0 });
   const { nodes } = await send('Accessibility.queryAXTree', {
     nodeId: root.nodeId,
-    ...(guarded ? {} : { accessibleName: target.name }),
     role: target.role,
   });
+  const normalize = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
   let match: string | undefined;
-  for (const node of nodes) {
-    if (
-      node.ignored ||
-      !node.backendDOMNodeId ||
-      node.name?.value !== target.name ||
-      node.role?.value !== target.role
-    )
-      continue;
-    const objectId = await targetObject(send, executionContextId, node.backendDOMNodeId);
-    if ((await inspect(send, objectId)) !== 'ok') continue;
-    if (match) return 'ambiguous';
-    match = objectId;
+  for (const exact of [true, false]) {
+    for (const node of nodes) {
+      const name = node.name?.value;
+      if (
+        node.ignored ||
+        !node.backendDOMNodeId ||
+        node.role?.value !== target.role ||
+        typeof name !== 'string' ||
+        (exact ? name !== target.name : normalize(name) !== normalize(target.name))
+      )
+        continue;
+      const objectId = await targetObject(send, executionContextId, node.backendDOMNodeId);
+      if ((await inspect(send, objectId)) !== 'ok') continue;
+      if (match) return 'ambiguous';
+      match = objectId;
+    }
+    if (match) break;
   }
   if (!match) return 'missing';
+  if (framing) return inspect(send, match, framing, guarded);
   if ('kind' in target) return inspect(send, match, target, guarded);
   return guarded ? inspect(send, match, 'ready', true) : 'ok';
 }
@@ -439,9 +469,18 @@ export async function runScreen<T extends Frame>(
 ): Promise<{ frame?: T; observation: ScreenObservation }> {
   let stage: Failure = 'ready';
   let lastStable: T | undefined;
-  const stopped = (reason: Failure) => {
+  const stopped = async (reason: Failure) => {
     const observation = session.observation(reason);
     if (!previous && !guide && lastStable) observation.lastStablePng = encoded(lastStable);
+    if (session.guarded && !previous && !guide && reason !== 'unsafe' && !signal?.aborted) {
+      const view = await bounded(observe(send, 1), Math.min(timeoutMs, 1000), signal).catch(
+        () => undefined,
+      );
+      if (view)
+        observation.visibleElements = view.elements
+          .slice(0, 24)
+          .map(({ role, name }) => ({ role, name }));
+    }
     return { observation };
   };
   const check = async (frame: T): Promise<Failure | undefined> => {
@@ -463,6 +502,8 @@ export async function runScreen<T extends Frame>(
         session.guarded &&
           !guide &&
           !screen.ready &&
+          timeoutMs >= LONG_WAIT_MS &&
+          !screen.focusTarget &&
           actions.length === (screen.actions?.length ?? 0),
       );
     let frame = await settleStep();
@@ -507,7 +548,7 @@ export async function runScreen<T extends Frame>(
         session.interacting = true;
         const failure = await bounded(interact(send, action, session, signal), timeoutMs, signal);
         if (session.failure) return stopped(session.failure);
-        if (failure === 'missing' && !guide)
+        if (failure === 'missing' && !guide && (previous || !session.guarded))
           return { frame, observation: session.observation(failure) };
         if (failure) return stopped(failure);
         actions.push(action);
@@ -543,6 +584,31 @@ export async function runScreen<T extends Frame>(
       if (previous && match === 'missing')
         return { frame, observation: { ...session.observation(), readyOnlyAfter: true } };
       if (match !== 'ok') return stopped(match === 'ambiguous' ? match : 'ready');
+    }
+    const target =
+      screen.focusTarget ?? (screen.ready && 'role' in screen.ready ? screen.ready : undefined);
+    if (target) {
+      const framed = await bounded(
+        locate(send, target, session.guarded, 'frame'),
+        timeoutMs,
+        signal,
+      );
+      if (previous && framed === 'missing')
+        return { frame, observation: session.observation('missing') };
+      if (typeof framed === 'string') return stopped(framed === 'ok' ? 'ready' : framed);
+      frame = await settle();
+      const problem = await check(frame);
+      if (problem) return stopped(problem);
+      const box = await bounded(locate(send, target, session.guarded, 'bounds'), timeoutMs, signal);
+      if (typeof box === 'string' || !box.width || !box.height)
+        return stopped(box === 'ambiguous' ? 'ambiguous' : 'ready');
+      return {
+        frame,
+        observation: {
+          ...session.observation(),
+          focusBox: { x: box.x, y: box.y, width: box.width, height: box.height },
+        },
+      };
     }
     return { frame, observation: session.observation() };
   } catch {

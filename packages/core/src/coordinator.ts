@@ -117,6 +117,7 @@ import {
   RuntimeContext,
   type RuntimeFiles,
   type Scheduler,
+  type ScreenProposal,
   SecretCommandReport,
   SecretRequest,
   type SecretResponseRecord,
@@ -265,7 +266,7 @@ import {
 } from './restart-continuation.ts';
 import type { StepOutcome } from './retry-eligibility.ts';
 import * as retry from './retry-eligibility.ts';
-import { briefFeedback, editedFiles, SCREEN_REMINDER } from './screens.ts';
+import { briefFeedback, editedFiles, SCREEN_REMINDER, validatedScreenReport } from './screens.ts';
 import { isAsideRun } from './session-runs.ts';
 import {
   type ConversationGrantKey,
@@ -629,7 +630,17 @@ export class ToolTerminationUnconfirmed extends ToolRefusal {
 
 import { type CompletionDeps, checkFeedback, WorkCompletion } from './work-completion.ts';
 
+type ScreenBudget = { remaining: number; milliseconds: number; busy: boolean };
 export interface CoordinatorDeps {
+  observeScreens?(
+    input: Pick<
+      AgentStartInput,
+      'runId' | 'sessionId' | 'attemptNo' | 'executionId' | 'workspaceRef'
+    >,
+    screens: ScreenProposal[],
+    budget: ScreenBudget,
+    cancellation: ToolCancellation,
+  ): Promise<Record<string, unknown>>;
   screenProposals?: boolean;
   compareChecks?: CompletionDeps['compareChecks'];
   failedCheckOutput?(check: WorkCheck): string | undefined;
@@ -834,6 +845,7 @@ interface Subscriber {
 type CancelEvidence = Pick<EventPayload<'cancel.confirmed'>, 'settlementRefs' | 'forced'>;
 
 interface LiveRun {
+  screenBudget?: ScreenBudget;
   meetingAcp?: StartRunRequest['meetingAcp'];
   continuationInputs?: ResolvedInput[];
   interruptions?: Map<string, TransientInterruption>;
@@ -1099,6 +1111,7 @@ export class Coordinator {
   private readonly imageGeneration: CoordinatorDeps['imageGeneration'];
   private readonly previewTools: CoordinatorDeps['previewTools'];
   private readonly screenProposals: boolean;
+  private readonly observeScreens: CoordinatorDeps['observeScreens'];
   private readonly harnesses: HarnessResolver | undefined;
   private readonly runtimeRecovery: CoordinatorDeps['runtimeRecovery'];
   private readonly continuations: RestartContinuations | undefined;
@@ -1143,6 +1156,7 @@ export class Coordinator {
 
   constructor(deps: CoordinatorDeps) {
     this.screenProposals = deps.screenProposals === true;
+    this.observeScreens = deps.observeScreens;
     this.queueSteering = deps.queueSteering;
     this.admitExternalAgents = deps.admitExternalAgents;
     this.externalContinuationTarget = deps.externalContinuationTarget;
@@ -8328,6 +8342,49 @@ export class Coordinator {
     };
   }
 
+  private async observeScreenReport(
+    run: LiveRun,
+    input: AgentStartInput,
+    tool: ToolFrame,
+    screens: ScreenProposal[],
+    observe: NonNullable<CoordinatorDeps['observeScreens']>,
+  ) {
+    const id = input.executionId;
+    const listeners = run.cancelListeners.get(id) ?? new Set<() => void>();
+    run.cancelListeners.set(id, listeners);
+    const cancellation: ToolCancellation = {
+      get aborted() {
+        return (
+          run.cancelRequested.has(id) ||
+          run.closingExecutions.has(id) ||
+          !WORKING.has(run.projection.status) ||
+          !tool.stillAuthorized?.()
+        );
+      },
+      onCancel(fn) {
+        listeners.add(fn);
+        if (this.aborted) fn();
+        return () => {
+          listeners.delete(fn);
+        };
+      },
+    };
+    const deferred = { screens: screens.map(({ route }) => ({ route, state: 'deferred' })) };
+    run.screenBudget ??= { remaining: 2, milliseconds: 12000, busy: false };
+    const budget = run.screenBudget;
+    if (cancellation.aborted || budget.busy || !budget.remaining || budget.milliseconds <= 0)
+      return deferred;
+    budget.busy = true;
+    try {
+      const result = await observe(input, screens, budget, cancellation);
+      return cancellation.aborted ? deferred : result;
+    } catch {
+      return deferred;
+    } finally {
+      budget.busy = false;
+    }
+  }
+
   private hostFor(
     run: LiveRun,
     input: AgentStartInput,
@@ -9309,17 +9366,26 @@ export class Coordinator {
         case 'update_plan':
           return this.updateWorkPlan(run, input, call.proposal, tool);
         case 'report_claims':
-        case 'show_screens':
+        case 'show_screens': {
           this.commit(run, [...tool.opening, ...tool.closing(null)]);
           if (call.proposal.name === 'report_claims') claimReplyCall = lastCall;
+          const screens =
+            call.proposal.name === 'show_screens' &&
+            validatedScreenReport(call.proposal.args)?.screens;
+          const observed =
+            screens && this.observeScreens && !call.proposal.parentToolCallId
+              ? await this.observeScreenReport(run, input, tool, screens, this.observeScreens)
+              : {};
           return {
             ok: true,
             toolCallId,
             result: {
               accepted: true,
+              ...observed,
               ...(call.proposal.name === 'show_screens' ? briefFeedback(call.proposal.args) : {}),
             },
           };
+        }
         case 'ask_user':
           return this.askUserTool(run, input, call.proposal, tool);
         case 'ask':

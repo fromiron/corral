@@ -95,6 +95,32 @@ function collect(transport: InProcessTransport, runId: string) {
 }
 
 describe('tool authorization and execution', () => {
+  it('sends screen observations only to the active caller and bounds warm captures across reports', async () => {
+    const agent = new ManualAgent();
+    const transport = setup(agent, {
+      screenProposals: true,
+      observeScreens: async (_input, screens, budget) => {
+        budget.remaining--;
+        return {
+          screens: screens.map(({ route }) => ({ route, state: 'observed' })),
+          images: [{ data: 'private-image' }],
+        };
+      },
+    });
+    const { runId } = await runOnce(transport);
+    if (!runId) throw new Error('Expected a run');
+    const { events } = collect(transport, runId);
+    await agent.started.wait();
+    const screen = { route: '/test', files: [], focus: 'Heading', reason: 'New title' };
+    for (const state of ['observed', 'observed', 'deferred']) {
+      expect(
+        await agent.host?.invokeTool({ name: 'show_screens', args: { screens: [screen] } }),
+      ).toMatchObject({ ok: true, result: { screens: [{ state }] } });
+    }
+    expect(JSON.stringify(events)).not.toContain('private-image');
+    agent.finish();
+  });
+
   it('accepts only safe screen proposals on an enabled host and keeps their content private', async () => {
     const agent = new ManualAgent();
     const transport = setup(agent, { screenProposals: true });

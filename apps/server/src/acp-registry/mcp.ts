@@ -8,6 +8,7 @@ import {
   acpPermissionPolicy,
 } from '@corral/adapter-acp';
 import {
+  corralToolResultContent,
   createCorralMcpTransport,
   observeMcpDispatch,
   parametersOf,
@@ -79,6 +80,9 @@ function builtinTools(input: AgentStartInput, host: AgentHost): AcpMcpTool[] {
       const outcome = authorization.ok
         ? await host.executeTool(authorization.toolCallId)
         : authorization;
+      signal.throwIfAborted();
+      if (outcome.ok && name === 'show_screens')
+        return { content: corralToolResultContent(name, outcome.result).content };
       return outcome.ok
         ? result(JSON.stringify(outcome.result))
         : result(outcome.error.message, true);

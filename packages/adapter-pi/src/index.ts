@@ -23,6 +23,7 @@ export {
   WorkerFrame,
   WorkerTool,
 } from './protocol.ts';
+export { corralToolResultContent } from './tool-result-content.ts';
 export { normalizeUsage, type UsageObservation } from './usage.ts';
 export { runWorker, type WorkerDeps } from './worker.ts';
 export { recoverSdkWorkers } from './worker-leases.ts';

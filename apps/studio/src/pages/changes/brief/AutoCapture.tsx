@@ -1,6 +1,5 @@
 import { ApiError } from '@corral/client';
 import {
-  type AutoCaptureOffer,
   isStorybookCaptureRoute,
   ProofAutoCaptureRetryRequestSchema,
   type ProofBriefAutoCapture,
@@ -29,51 +28,10 @@ import type { visualFocus } from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain } from '../../../workbench/workspaceEvents.ts';
 import type { placedScreens } from './BriefComposition.tsx';
 
-type Client = NonNullable<StudioServices['workspaces']>;
 type Screens = ReturnType<typeof visualFocus>;
 type Placed = ReturnType<typeof placedScreens>;
-type Action = 'approve' | 'decline' | 'once' | 'retry' | 'guidance';
+type Action = 'approve' | 'allow_once' | 'dismiss' | 'retry' | 'guidance';
 const storyExample = '/iframe.html?id=button--primary';
-
-function canCompareOnce(offer: AutoCaptureOffer, needsRoutePrompt?: boolean) {
-  return !needsRoutePrompt && offer.recipe.source !== 'suggested';
-}
-
-async function prepareCaptureOnce(
-  client: Client,
-  brief: ProofBriefView,
-  offer: AutoCaptureOffer,
-  runId?: string,
-) {
-  if (!canCompareOnce(offer, brief.autoCapture?.needsRoutePrompt)) return;
-  const options = await client.proofCaptureOptions(brief.sessionId, undefined, runId);
-  const candidate = options.candidates.find((candidate) => candidate.id === offer.candidateId);
-  if (
-    !candidate ||
-    options.baseTree !== brief.baseTree ||
-    options.headTree !== brief.headTree ||
-    (brief.guideContext && options.copyGeneration !== brief.guideContext.copyGeneration) ||
-    (candidate.source === 'static') !== (offer.recipe.source === 'static') ||
-    candidate.command !== offer.recipe.command ||
-    (candidate.cwd ?? '.') !== offer.recipe.cwd ||
-    (candidate.preparation ?? null) !== offer.recipe.preparation ||
-    candidate.route !== offer.route ||
-    candidate.viewports.length !== offer.viewports.length ||
-    candidate.viewports.some((view, index) => view.label !== offer.viewports[index])
-  )
-    return;
-  const { route, readiness, viewports, themes } = candidate;
-  return {
-    operationId: `capture_${crypto.randomUUID()}`,
-    ...(runId ? { runId } : {}),
-    candidateId: candidate.id,
-    fingerprint: options.fingerprint,
-    route,
-    readiness,
-    viewports,
-    themes,
-  };
-}
 
 function routeRequest(
   { autoCapture: auto }: ProofBriefView,
@@ -97,36 +55,37 @@ function routeRequest(
   const prompt =
     canRetry &&
     !failedSearch &&
-    auto?.state === 'approved' &&
-    !!auto.needsRoutePrompt &&
+    (auto?.state === 'approved' || !!auto?.canRetry) &&
+    !!auto?.needsRoutePrompt &&
     !correctRoute &&
     !screens.related;
   return { canRetry, correctRoute, prompt, failedSearch };
 }
+
+const pictured = ({ singles }: Screens, { route, focus }: ProposedState) =>
+  singles.some((image) => image.route === route && image.focus === focus);
 
 export function AutoCaptureNotice({
   brief,
   projectId,
   screens,
   placed,
-  historicalRunId,
+  explained = false,
 }: {
   brief: ProofBriefView;
   placed?: Placed | undefined;
   projectId?: string | undefined;
   screens: Screens;
-  historicalRunId?: string | undefined;
+  explained?: boolean;
 }) {
   const t = useCaptureText();
   const { workspaces } = useServices();
   const { autoCapture: auto, sessionId } = brief;
   const offer = auto?.offer;
-  const manual = offer && canCompareOnce(offer, auto.needsRoutePrompt);
   const [busy, setBusy] = useState<Action>();
   const [error, setError] = useState('');
   const [route, setRoute] = useState<string>();
   const routeHint = useId();
-  const manualHint = useId();
   const guidanceHint = useId();
   const pending = useRef(false);
   const editable = !!projectId && !!workspaces;
@@ -146,7 +105,8 @@ export function AutoCaptureNotice({
   const running = capturePending(auto);
   const { screenCalls, screenFailure, missedScreens, lastScreen } = auto ?? {};
   const unresolved = !!missedScreens?.length;
-  const listed = missedScreens?.filter((screen) => !placed?.has(screen)) ?? [];
+  const listed =
+    missedScreens?.filter((screen) => !placed?.has(screen) && !pictured(screens, screen)) ?? [];
   const failedSearch = screenCalls !== undefined && !!screenFailure;
   const { canRetry, correctRoute, prompt } = routeRequest(brief, screens, projectId, workspaces);
   const showScreenResult = unresolved || failedSearch ? !running : screens.unchanged;
@@ -155,7 +115,9 @@ export function AutoCaptureNotice({
     (failedSearch ||
       (unresolved && !correctRoute && !prompt) ||
       (screens.unchanged && !screens.related && auto?.status !== 'failed' && !prompt));
-  const specifyRoute = prompt || correctRoute || (canSpecify && route !== undefined);
+  const asksRoute = prompt || correctRoute;
+  const specifyRoute =
+    (asksRoute && !explained) || ((asksRoute || canSpecify) && route !== undefined);
   const routeValue = route ?? (correctRoute ? auto?.route : undefined) ?? '';
   const storybook = auto?.storybook ?? auto?.route?.startsWith('/iframe.html?');
   async function submit(action: Action, guidedScreens = false) {
@@ -193,64 +155,22 @@ export function AutoCaptureNotice({
         );
       } else {
         if (!showOffer || !offer || !auto || !workspaces.decideProjectAutoCapture) return;
-        const once =
-          action === 'once'
-            ? await prepareCaptureOnce(workspaces, brief, offer, historicalRunId)
-            : null;
-        if (action === 'once' && !once) {
-          setError(t('stale'));
-          return;
-        }
-        const decision = offerDecision(
-          offer,
-          sessionId,
-          auto.revision,
-          action === 'once' ? 'decline' : action,
-          guidedScreens,
-        );
-        const result = await workspaces.decideProjectAutoCapture(projectId, decision);
-        if (once && result.state === 'declined') {
-          const block = await workspaces.captureProofBriefOnce(sessionId, once);
-          if (block.provenance.kind === 'unavailable' || !block.pairs.length)
-            setError(
-              offer.recipe.source !== 'static' &&
-                block.provenance.kind === 'unavailable' &&
-                missingNpm(block.provenance)
-                ? t('npmRefused.runtime_unavailable')
-                : t(`failure.${block.failureStage ?? 'other'}`),
-            );
-        }
+        const decision = offerDecision(offer, sessionId, auto.revision, action, guidedScreens);
+        if (!decision) return;
+        await workspaces.decideProjectAutoCapture(projectId, decision);
+        if (action !== 'dismiss' && auto.needsRoutePrompt) setRoute('');
       }
       readSessionReviewAgain(workspaces, sessionId, 'brief');
     } catch (cause) {
-      if (
-        action === 'once' &&
-        offer?.recipe.source !== 'static' &&
-        cause instanceof ApiError &&
-        cause.code === 'CAPABILITY_DENIED' &&
-        (missingNpm(cause) ||
-          (offer?.recipe.preparation === 'npm_ci' &&
-            (cause.reason === 'runtime_unavailable' ||
-              cause.reason === 'preparation_inputs_unsupported')))
-      ) {
-        setError(
-          t(
-            cause.reason === 'preparation_inputs_unsupported'
-              ? 'npmRefused.preparation_inputs_unsupported'
-              : 'npmRefused.runtime_unavailable',
-          ),
-        );
-      } else {
-        setError(
-          t(
-            cause instanceof ApiError && cause.code === 'REVISION_CONFLICT'
-              ? 'stale'
-              : action === 'retry' || action === 'once'
-                ? 'retryFailed'
-                : 'saveFailed',
-          ),
-        );
-      }
+      setError(
+        t(
+          cause instanceof ApiError && cause.code === 'REVISION_CONFLICT'
+            ? 'stale'
+            : action === 'retry' || action === 'allow_once'
+              ? 'retryFailed'
+              : 'saveFailed',
+        ),
+      );
       readSessionReviewAgain(workspaces, sessionId, 'brief');
     } finally {
       pending.current = false;
@@ -269,6 +189,22 @@ export function AutoCaptureNotice({
       {t(prompt ? 'captureScreen' : 'retry')}
     </Button>
   ) : null;
+  const specify =
+    canSpecify || (asksRoute && explained) ? (
+      <Button
+        variant="ghost"
+        size="compact"
+        className="text-foreground"
+        aria-expanded={route !== undefined}
+        disabled={!!busy}
+        onClick={() => {
+          setRoute(route === undefined ? (correctRoute && auto?.route) || '' : undefined);
+          setError('');
+        }}
+      >
+        {t('specify')}
+      </Button>
+    ) : null;
   const size = (label: string) => {
     const name = label.toLowerCase();
     return name === 'desktop' || name === 'mobile' ? t(name) : label;
@@ -304,6 +240,7 @@ export function AutoCaptureNotice({
     (!showOffer || (!offer.routeSource && !offer.screens?.length)) &&
     (!prompt || auto?.status !== 'skipped') &&
     ((!screens.featured && !reused) || screens.preferred?.routeSource !== routeSource);
+  if (auto?.skipCode === 'dismissed') return null;
   return (
     <>
       {guidanceHash ? (
@@ -347,37 +284,20 @@ export function AutoCaptureNotice({
             className="absolute end-2 top-2"
             aria-label={t('dismiss')}
             disabled={!!busy}
-            onClick={() => void submit('decline')}
+            onClick={() => void submit('dismiss')}
           >
             <X aria-hidden />
           </Button>
-          {offer.screens?.length && manual ? (
-            <p id={manualHint} className="m-0 text-caption text-muted-foreground wrap-anywhere">
-              {t('manualOnce', { route: offer.route })}
-            </p>
-          ) : null}
           <OfferApproval
             key={offerKey(offer, auto.revision)}
             offer={offer}
-            loading={busy === 'approve'}
+            loading={busy === 'approve' ? busy : busy === 'allow_once' ? 'once' : undefined}
             disabled={!!busy}
-            needsRoutePrompt={!!auto.needsRoutePrompt}
             onApprove={(guidedScreens) => void submit('approve', guidedScreens)}
-          >
-            {manual ? (
-              <Button
-                variant="secondary"
-                size="row"
-                className="justify-center px-3"
-                loading={busy === 'once'}
-                aria-describedby={offer.screens?.length ? manualHint : undefined}
-                disabled={!!busy}
-                onClick={() => void submit('once')}
-              >
-                {t('once')}
-              </Button>
-            ) : null}
-          </OfferApproval>
+            onOnce={
+              offer.runId ? (guidedScreens) => void submit('allow_once', guidedScreens) : undefined
+            }
+          />
         </section>
       ) : running ? (
         <p
@@ -395,6 +315,12 @@ export function AutoCaptureNotice({
             ? t('npmRefused.runtime_unavailable')
             : t(`failure.${auto.failureStage ?? brief.visualCompare.failureStage ?? 'other'}`)}
           {specifyRoute ? null : retry}
+          {correctRoute ? specify : null}
+        </div>
+      ) : prompt && explained && !showScreenResult ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption text-muted-foreground">
+          {t('notFound')}
+          {specify}
         </div>
       ) : null}
       {auto && !failedSearch && !unresolved ? (
@@ -481,21 +407,7 @@ export function AutoCaptureNotice({
               <span>{t('screenCalls', { count: screenCalls })}</span>
             ) : null
           ) : null}
-          {canSpecify ? (
-            <Button
-              variant="ghost"
-              size="compact"
-              className="text-foreground"
-              aria-expanded={route !== undefined}
-              disabled={!!busy}
-              onClick={() => {
-                setRoute(route === undefined ? '' : undefined);
-                setError('');
-              }}
-            >
-              {t('specify')}
-            </Button>
-          ) : null}
+          {correctRoute || (prompt && !explained) ? null : specify}
         </div>
       ) : null}
       {specifyRoute ? (
@@ -598,7 +510,15 @@ export function UncapturedScreens({
   const auto = brief.autoCapture;
   if (!auto) return null;
   const { omitted, unselectedDetails, unselectedScreens } = auto;
-  const proposals = auto.uncapturedProposals?.screens.filter((screen) => !placed?.has(screen));
+  if (auto.skipCode === 'dismissed')
+    return screens.preferred || screens.singles.length ? null : (
+      <p role="status" className="m-0 text-caption text-muted-foreground">
+        {t('skipped.dismissed')}
+      </p>
+    );
+  const proposals = auto.uncapturedProposals?.screens.filter(
+    (screen) => !placed?.has(screen) && !pictured(screens, screen),
+  );
   const { prompt, failedSearch } = routeRequest(brief, screens, projectId, workspaces);
   const skipped =
     auto.status === 'skipped' &&

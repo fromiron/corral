@@ -860,7 +860,12 @@ it('rejects a historical Brief approval when another run offers the same scenari
 });
 
 it('compares just the offered run once from its recorded Brief after a documentation edit', async () => {
-  const s = await setup(true, { 'index.html': 'before', 'README.md': 'initial' });
+  const s = await setup(true, {
+    'index.html': 'before',
+    'package.json': '{"scripts":{"dev":"node app.cjs"}}',
+    'app.cjs': 'console.log("fixture")',
+    'README.md': 'initial',
+  });
   fixtureScreenshots();
   const docs = await s.finishRun({ 'README.md': 'different' });
   const runId = await s.finishRun({ 'index.html': 'after' });

@@ -25,6 +25,7 @@ import {
   useCaptureRunText,
   useCaptureText,
 } from '../../../workbench/autoCaptureMessages.ts';
+import { type Crop, cropRegions } from '../../../workbench/captureCrop.ts';
 import { classifyVisualPair } from '../../../workbench/visualPairs.ts';
 import { captureWidth } from './BriefBlock.tsx';
 
@@ -33,57 +34,10 @@ const MODES = ['detail', 'side', 'curtain', 'before', 'after', 'diff'] as const;
 const SIDES = ['base', 'head'] as const;
 
 type Shot = VisualCapturePair['head'];
-type Crop = NonNullable<VisualCapturePair['changedRegions']>[number];
 
-function around({ x, y, width, height }: Crop, shot: Shot): Crop {
-  const span = (
-    start: number,
-    length: number,
-    least: number,
-    padding: number,
-    full: number,
-    anchor = 0.5,
-  ) => {
-    const size = Math.min(full, Math.max(least, length + padding * 2));
-    const offset = start - Math.round((size - length) * anchor);
-    return [Math.max(0, Math.min(full - size, offset)), size] as const;
-  };
-  const [left, wide] = span(x, width, 360, 120, shot.width);
-  const [top, tall] = span(y, height, 120, 36, shot.height, 2 / 3);
-  return { x: left, y: top, width: wide, height: tall };
-}
-
-function changedDetail({ changedRegions, head }: VisualCapturePair) {
-  const crops: Crop[] = [];
-  for (const region of changedRegions ?? []) {
-    let crop = around(region, head);
-    for (let i = crops.length - 1; i >= 0; i--) {
-      const other = crops[i];
-      if (
-        !other ||
-        other.x > crop.x + crop.width ||
-        crop.x > other.x + other.width ||
-        other.y > crop.y + crop.height ||
-        crop.y > other.y + other.height
-      )
-        continue;
-      crops.splice(i, 1);
-      const x = Math.min(crop.x, other.x);
-      const y = Math.min(crop.y, other.y);
-      crop = {
-        x,
-        y,
-        width: Math.max(crop.x + crop.width, other.x + other.width) - x,
-        height: Math.max(crop.y + crop.height, other.y + other.height) - y,
-      };
-    }
-    crops.push(crop);
-  }
-  return crops.every(
-    ({ width, height }) => width <= head.width * 0.6 && height <= head.height * 0.7,
-  )
-    ? crops
-    : [];
+function detailCrops({ changedRegions, focusRegion, pixelDiffRatio, head }: VisualCapturePair) {
+  if (changedRegions) return cropRegions(changedRegions, head, focusRegion);
+  return focusRegion && pixelDiffRatio !== 0 ? cropRegions([focusRegion], head) : [];
 }
 
 export function ReferenceImages({
@@ -244,7 +198,7 @@ export function CaptureImages({
     !previousStateUnavailable &&
     pair.head.width === pair.base.width &&
     pair.head.height === pair.base.height;
-  const crops = aligned && !moving ? changedDetail(pair) : [];
+  const crops = aligned && !moving ? detailCrops(pair) : [];
   const modes = MODES.filter((mode) =>
     mode === 'detail' ? crops.length : aligned || (mode !== 'curtain' && mode !== 'diff'),
   );
@@ -398,7 +352,7 @@ export function CaptureImages({
         >
           {fitted(
             <span
-              className="absolute"
+              className="absolute *:object-fill"
               style={{
                 width: `${(width / crop.width) * 100}%`,
                 height: `${(height / crop.height) * 100}%`,
@@ -420,7 +374,7 @@ export function CaptureImages({
     `${format.number(shot.width)}×${format.number(shot.height)}`;
   const modeLabel = (value: (typeof MODES)[number]) => {
     if (value === 'before' || value === 'after') return capture(value);
-    if (value === 'detail') return auto('changedArea');
+    if (value === 'detail') return auto(pair.changedRegions ? 'changedArea' : 'focusArea');
     if (value !== 'side') return t(`modes.${value}`);
     return (
       <>
@@ -590,7 +544,9 @@ export function CaptureImages({
                   />
                 ))}
               </div>
-              <p className="m-0 text-caption text-muted-foreground">{auto('restIdentical')}</p>
+              {pair.changedRegions ? (
+                <p className="m-0 text-caption text-muted-foreground">{auto('restIdentical')}</p>
+              ) : null}
             </div>
           </div>
         </TabPanel>

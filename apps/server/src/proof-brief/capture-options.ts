@@ -73,7 +73,10 @@ const launchers = [
     flags: '--hostname 127.0.0.1 --port ' + portVariable,
   },
   { pattern: /^vite preview\b/, framework: 'Vite', port: 4173, flags: hostPort + ' --strictPort' },
-  { pattern: /^vite\b/, framework: 'Vite', port: 5173, flags: hostPort + ' --strictPort' },
+  { pattern: /^react-router dev\b/, framework: 'React Router', port: 5173, flags: hostPort },
+  { pattern: /^remix vite:dev\b/, framework: 'Remix', port: 5173, flags: hostPort },
+  { pattern: /^svelte-kit dev\b/, framework: 'SvelteKit', port: 5173, flags: hostPort },
+  { pattern: /^vite(?: dev)?\b/, framework: 'Vite', port: 5173, flags: hostPort + ' --strictPort' },
   { pattern: /^astro dev\b/, framework: 'Astro', port: 4321, flags: hostPort },
   { pattern: /^nuxt dev\b/, framework: 'Nuxt', port: 3000, flags: hostPort },
   { pattern: /^react-scripts start\b/, framework: 'Create React App', port: 3000, flags: '' },
@@ -107,14 +110,20 @@ function scriptInfo(scripts: Manifest['scripts'], name: string, automatic = fals
     if (!match) continue;
     const args = match.input.slice(match[0].length);
     if (
-      !/^(?: +(?:(?:--port|-p)[= ]\d{1,5}|(?:--host(?:name)?|-H)(?:[= ](?:127\.0\.0\.1|localhost))?|--(?:ci|strictPort|no-open|turbo|turbopack|webpack)))*$/.test(
+      !/^(?: +(?:(?:--port|-p)[= ]\d{1,5}|(?:--host(?:name)?|-H)(?:[= ](?:127\.0\.0\.1|localhost))?|--mode[= ][\w-]+|--(?:ci|strictPort|open|no-open|turbo|turbopack|webpack)))*$/.test(
         args,
       )
     )
       return;
     const hint = Number(/(?:--port|-p)[= ](\d+)/.exec(args)?.[1]) || port;
     if (hint && hint > 65535) return;
-    return { framework, port: hint, flags, entry: match[0] };
+    const safe = args.match(/--(?:mode[= ][\w-]+|turbo(?:pack)?|webpack)\b/g) ?? [];
+    return {
+      framework,
+      port: hint,
+      flags: [flags, ...safe].filter(Boolean).join(' '),
+      entry: match[0],
+    };
   }
 }
 
@@ -494,9 +503,15 @@ export async function discoverCaptures(
       const saved =
         (target.relatedPath ? configured.find((s) => s.route === target.route) : configured[0]) ??
         (automatic ? configured[0] : undefined);
+      const inherited =
+        source === 'registered' &&
+        [before, after].every((files) => files.has(posix.join(cwd, 'package.json')))
+          ? (['pnpm_frozen', 'npm_ci'] as const).find(supported)
+          : undefined;
       const prepared =
         preparation ??
-        (saved ? saved.preparation : configured.find((s) => s.preparation)?.preparation);
+        (saved ? saved.preparation : configured.find((s) => s.preparation)?.preparation) ??
+        inherited;
       if (!supported(prepared)) continue;
       const route = saved?.route ?? target.route;
       if (

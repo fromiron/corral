@@ -42,8 +42,8 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
       ? () => void decide(guidanceDecision(status.revision, scopeHash, !status.guidedScreens))
       : undefined;
   const review = offer && (status?.state !== 'approved' || changedReasons?.length);
-  async function decide(request: ProjectAutoCaptureDecisionRequest) {
-    if (disabled || pending.current || !workspaces?.decideProjectAutoCapture) return;
+  async function decide(request: ProjectAutoCaptureDecisionRequest | undefined) {
+    if (!request || disabled || pending.current || !workspaces?.decideProjectAutoCapture) return;
     pending.current = true;
     setBusy(true);
     setError('');
@@ -135,7 +135,7 @@ export function AutoCaptureSettings({ projectId, locked }: { projectId: string; 
                 />
                 <OfferApproval
                   key={offerKey(offer, status.revision)}
-                  offer={offer}
+                  offer={{ ...offer, guidedScreens: status.guidedScreens ?? offer.guidedScreens }}
                   disabled={disabled}
                   onApprove={(guidedScreens) =>
                     void decide(

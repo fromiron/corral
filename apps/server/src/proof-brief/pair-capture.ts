@@ -19,7 +19,7 @@ import { comparePixels } from './changed-regions.ts';
 type Reason = Extract<ProofProvenance, { kind: 'unavailable' }>['reason'];
 export class CaptureFailure extends Error {
   readonly reason: Reason;
-  readonly detail?: 'missing_npm';
+  readonly detail?: string;
   readonly stage: NonNullable<ProofBriefAutoCapture['failureStage']>;
   constructor(
     reason: Reason,

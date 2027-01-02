@@ -264,6 +264,15 @@ describe('automatic visual capture', () => {
       ['over step budget', check([...screen.actions, step]), false],
       ['no selectors', check([{ ...step, selector: 'summary' }]), false],
     ]);
+    const focusTarget = { role: 'heading', name: 'Total' };
+    expect(
+      ShowScreensArgs.safeParse({ screens: [{ ...screen, actions: [], focusTarget }] }).success,
+    ).toBe(true);
+    expect(
+      ShowScreensArgs.safeParse({
+        screens: [{ ...screen, actions: [], focusTarget: { ...focusTarget, selector: 'h1' } }],
+      }).success,
+    ).toBe(false);
     for (const actions of [[step], Array(6).fill({ ...step, role: 'button' })])
       expect(ShowScreensArgs.safeParse({ screens: [{ ...screen, actions }] }).success).toBe(false);
   });
@@ -279,6 +288,10 @@ describe('automatic visual capture', () => {
     };
     expectParity(generatedDecision, ProjectAutoCaptureDecisionRequestSchema, [
       ['approval', approve, true],
+      ['run only', { ...approve, action: 'allow_once', runId: 'r1', guidedScreens: false }, true],
+      ['unbound once', { ...approve, action: 'allow_once' }, false],
+      ['dismiss', { ...decision, action: 'dismiss', sessionId: 's1', runId: 'r1' }, true],
+      ['unbound dismiss', { ...decision, action: 'dismiss', sessionId: 's1' }, false],
       ['explicit sharing', { ...approve, guidedScreens: true }, true],
       [
         'scoped setting',

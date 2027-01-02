@@ -1,6 +1,7 @@
 import type { WorkspacePreview } from '@corral/client';
 import {
   CaptureLaunch,
+  type ChangedRegion,
   type Clock,
   canonicalJson,
   type ScreenAction,
@@ -48,6 +49,97 @@ function header(result: Result, origin: string) {
   )
     return;
   return localRoute(url.slice(origin.length));
+}
+
+export type PreviewFrame = {
+  bytes?: Buffer;
+  reason?: string;
+  focusRegion?: ChangedRegion;
+  visibleElements?: { role: string; name: string }[];
+  current?: () => boolean;
+};
+
+export async function observeOwnedPage(
+  client: McpClient,
+  origin: string,
+  screen: ScreenProposal,
+  current: () => boolean,
+): Promise<PreviewFrame | undefined> {
+  if (!current()) return;
+  const snapshot = await client.callTool('browser_snapshot', { boxes: true });
+  const first = snapshot.content[0];
+  if (
+    !current() ||
+    header(snapshot, origin) !== screen.route ||
+    first?.type !== 'text' ||
+    typeof first.text !== 'string'
+  )
+    return;
+  const text = first.text;
+  if (text.length > 128 * 1024 || sensitive.test(text) || redactCredentials(text) !== text) return;
+  const elements = [
+    ...text.matchAll(/^ *- ([a-zA-Z][\w-]*) "([^"[\]\p{Cc}\p{Cf}]{1,160})"([^\n]*)/gmu),
+  ].flatMap(([, role, name, tail]) => {
+    if (!role || !name || redactPortableText(name) !== name) return [];
+    const box = /\[box=(-?[\d.]+),(-?[\d.]+),([\d.]+),([\d.]+)\]/.exec(tail ?? '');
+    return [{ role, name, box: box?.slice(1).map(Number) }];
+  });
+  const visibleElements = elements.slice(0, 24).map(({ role, name }) => ({ role, name }));
+  const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+  if (
+    screen.ready &&
+    'text' in screen.ready &&
+    !normalize(text).includes(normalize(screen.ready.text))
+  )
+    return { reason: 'ready', visibleElements };
+  let focusRegion: ChangedRegion | undefined;
+  for (const target of [screen.ready, screen.focusTarget]) {
+    if (!target || 'text' in target) continue;
+    const same = elements.filter((e) => e.role === target.role);
+    const exact = same.filter((e) => e.name === target.name);
+    const hits = exact.length
+      ? exact
+      : same.filter((e) => normalize(e.name) === normalize(target.name));
+    if (hits.length !== 1)
+      return { reason: hits.length ? 'ambiguous' : 'missing', visibleElements };
+    const box = hits[0]?.box;
+    if (box?.length === 4 && box.every(Number.isFinite)) {
+      const [x, y, width, height] = box.map(Math.round) as [number, number, number, number];
+      if (width <= 0 || height <= 0 || x + width <= 0 || y + height <= 0)
+        return { reason: 'offscreen', visibleElements };
+      focusRegion = {
+        x: Math.max(x, 0),
+        y: Math.max(y, 0),
+        width: width + Math.min(x, 0),
+        height: height + Math.min(y, 0),
+      };
+    }
+  }
+  if (!current()) return;
+  const shot = await client.callTool('browser_take_screenshot', { type: 'png' });
+  const image = shot.content.find((part) => part.type === 'image');
+  if (
+    !current() ||
+    shot.isError ||
+    image?.type !== 'image' ||
+    image.mimeType !== 'image/png' ||
+    typeof image.data !== 'string' ||
+    image.data.length > 4 * 1024 * 1024
+  )
+    return;
+  const confirmation = await client.callTool('browser_snapshot', { boxes: true });
+  if (!current() || header(confirmation, origin) !== screen.route) return;
+  const last = confirmation.content[0];
+  if (last?.type !== 'text' || last.text !== text) return { reason: 'unstable' };
+  const bytes = Buffer.from(image.data, 'base64');
+  if (focusRegion) {
+    if (bytes.length < 24) return;
+    focusRegion.width = Math.min(focusRegion.width, bytes.readUInt32BE(16) - focusRegion.x);
+    focusRegion.height = Math.min(focusRegion.height, bytes.readUInt32BE(20) - focusRegion.y);
+    if (focusRegion.width <= 0 || focusRegion.height <= 0)
+      return { reason: 'offscreen', visibleElements };
+  }
+  return { bytes, focusRegion, current };
 }
 
 const replayableControls = [

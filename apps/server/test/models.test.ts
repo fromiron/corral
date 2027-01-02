@@ -152,6 +152,27 @@ function guideStep({ deps, input, previous }: Awaited<ReturnType<typeof screenFi
   return { ...input, route: previous.route, view, startedAt };
 }
 
+it('checks the current run-only grant and opt-out before guiding a screen without a project grant', async () => {
+  const fixture = await screenFixture();
+  const { deps, fake, close } = fixture;
+  try {
+    const step = guideStep(fixture);
+    const retry = createScreenRetry(deps);
+    deps.db.exec(`DELETE FROM project_auto_capture;
+    UPDATE proof_auto_runs SET plan_json='{"scopeHash":"scope"}', once_scope_hash='scope', once_approval_ref='approval',once_guided=0`);
+    expect(await retry.guide(step)).toBeUndefined();
+    deps.db.exec("UPDATE proof_auto_runs SET once_guided=1,once_scope_hash='another'");
+    expect(await retry.guide(step)).toBeUndefined();
+    expect(fake.seen.hostRequests).toHaveLength(0);
+    deps.db.exec("UPDATE proof_auto_runs SET once_scope_hash='scope'");
+    const click = { kind: 'click', id: 7 };
+    fake.replyText(JSON.stringify(click));
+    expect(await retry.guide(step)).toEqual(click);
+  } finally {
+    close();
+  }
+});
+
 it('withholds guided screen observations without opt-in and keeps the text retry available', async () => {
   const fixture = await screenFixture();
   const { deps, input, fake, close } = fixture;

@@ -3,15 +3,18 @@ import { realpath } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { delimiter, dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
 import { assertOwnedBrowserOrigin } from '@corral/adapter-pi';
 import {
+  type ChangedRegion,
   PROOF_ORIGIN,
   type ProjectToolConfig,
   type Scheduler,
   type ScreenProposal,
+  VisualCapturePair,
   type VisualScenarioConfig,
 } from '@corral/contracts';
-import { redactCredentials, validatedReplayScreens } from '@corral/core';
+import { redactCredentials, redactPortableText, validatedReplayScreens } from '@corral/core';
 import type { BrowserServer, CDPSession, Locator, Page, Request } from 'playwright';
 import { PNG } from 'pngjs';
 import { killProcessGroup, processGroupGone } from '../files/process-group.ts';
@@ -111,6 +114,8 @@ const screenFailures = [
   'unstable',
 ] as const;
 export type ScreenObservation = {
+  focusBox?: ChangedRegion;
+  visibleElements?: { role: string; name: string }[];
   blockedWriteRequests?: number;
   readyOnlyAfter?: true;
   failure?: (typeof screenFailures)[number];
@@ -319,10 +324,21 @@ async function captureDesktop(
       const writes = observation?.blockedWriteRequests ?? 0;
       const index = automatic.variantIndices?.[i] ?? i;
       const screen = automatic.screens[Math.floor(index / variants.length)];
+      const box = observation?.focusBox;
+      const viewport = variants[index % variants.length]?.viewport;
       if (
         !observation ||
         typeof observation !== 'object' ||
         Array.isArray(observation) ||
+        (box !== undefined &&
+          (!viewport ||
+            !VisualCapturePair.shape.focusRegion.safeParse(box).success ||
+            box.x + box.width > viewport.width ||
+            box.y + box.height > viewport.height)) ||
+        (observation.visibleElements !== undefined &&
+          (!observation.failure ||
+            !Array.isArray(observation.visibleElements) ||
+            observation.visibleElements.length > 24)) ||
         !Number.isSafeInteger(writes) ||
         writes < 0 ||
         (observation.lastStablePng !== undefined &&
@@ -399,6 +415,8 @@ export function browserCapture(
     const env = commandEnvironment(home);
     let child: ReturnType<typeof spawnOwnedProcess> | undefined;
     let failed = false;
+    let startupTail = '';
+    let truncated = false;
     let readStatic: Awaited<ReturnType<typeof staticTree>> | undefined;
     if (isStatic) {
       if (
@@ -438,8 +456,15 @@ export function browserCapture(
         cwd,
         env: serviceEnv,
         detached: process.platform !== 'win32',
-        stdio: 'ignore',
+        stdio: ['ignore', 'pipe', 'pipe'],
       });
+      const tail = (data: Buffer) => {
+        const combined = startupTail + data.subarray(-4096).toString();
+        truncated ||= data.length > 4096 || combined.length > 4096;
+        startupTail = combined.slice(-4096);
+      };
+      child.stdout?.on('data', tail);
+      child.stderr?.on('data', tail);
       child.once('error', () => {
         failed = true;
       });
@@ -537,7 +562,18 @@ export function browserCapture(
           child.signalCode !== null ||
           Date.now() >= deadline
         )
-          throw new CaptureFailure('build_failed');
+          throw new CaptureFailure(
+            'build_failed',
+            'start',
+            redactPortableText(
+              stripVTControlCharacters(
+                truncated ? startupTail.replace(/^[^\n]*(?:\n|$)/, '') : startupTail,
+              ),
+            )
+              .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+              .trim()
+              .slice(-500) || undefined,
+          );
         const socket = await ownedConnection(secret, port, attest).catch(() => null);
         if (socket) {
           socket.destroy();
