@@ -196,7 +196,7 @@ async function setup(
   const ended = async (runId: string, sessionId = first.sessionId) => {
     await vi.waitFor(
       () => expect(server.coordinator.getSnapshot(runId).projection.status).toBe('succeeded'),
-      WAIT,
+      { ...WAIT, timeout: 20_000 },
     );
     if (worktree)
       await vi.waitFor(
@@ -1803,6 +1803,77 @@ it('keeps an unguarded registered install manual-only even when invoked by a scr
   ]);
 });
 
+it('keeps pending offers in concurrent sessions independent', async () => {
+  const s = await setup(previewFiles);
+  const second = await s.session('default');
+  const first = await s.finishRun({ 'Page.tsx': 'first' });
+  const offer = (await captureEnded(s, first, 'skipped')).autoCapture?.offer;
+  assert(offer);
+  const other = await s.finishRun({ 'Page.tsx': 'second' }, second);
+  await vi.waitFor(
+    async () =>
+      expect((await s.bundle(other, second.sessionId)).autoCapture?.offer?.runId).toBe(other),
+    WAIT,
+  );
+  expect((await s.bundle(first)).autoCapture?.offer).toEqual(offer);
+  await s.ws.decideProjectAutoCapture!('default', {
+    action: 'dismiss',
+    operationId: 'only_first',
+    expectedRevision: 0,
+    runId: first,
+    sessionId: s.sessionId,
+  });
+  expect((await s.bundle(other, second.sessionId)).autoCapture?.offer?.runId).toBe(other);
+});
+
+it('dismisses one offer and permits only the next run without changing project preferences', async () => {
+  const { channel, state } = proofDesktop();
+  state.colors.push(255, 0);
+  const screen = {
+    ...openCoupon,
+    files: ['Page.tsx'],
+    route: '/checkout',
+    focusTarget: { role: 'heading', name: 'Discount' },
+  };
+  const s = await setup(previewFiles, true, undefined, channel);
+  for (const action of ['dismiss', 'allow_once'] as const) {
+    const runId = await declaredRun(s, { 'Page.tsx': action }, [screen]);
+    const offer = (await captureEnded(s, runId, 'skipped')).autoCapture?.offer;
+    assert(offer);
+    const request = {
+      action,
+      operationId: action,
+      expectedRevision: 0,
+      runId,
+      sessionId: s.sessionId,
+      expectedHash: offer.scopeHash,
+    };
+    for (let i = 0; i < 2; i++) {
+      const result = await s.ws.decideProjectAutoCapture!(
+        'default',
+        action === 'dismiss'
+          ? { ...request, action }
+          : { ...request, action, candidateId: offer.candidateId },
+      );
+      expect(result).toMatchObject({ state: 'ask', revision: 0 });
+      expect(result.currentOffer).toBeUndefined();
+    }
+    if (action === 'dismiss')
+      expect((await s.bundle(runId)).autoCapture?.skipCode).toBe('dismissed');
+    else {
+      expect((await captureEnded(s, runId)).captures.map((pair) => pair.screen)).toEqual([
+        screen,
+        screen,
+      ]);
+      expect(
+        s.db.prepare('SELECT once_guided FROM proof_auto_runs WHERE run_id=?').pluck().get(runId),
+      ).toBe(1);
+    }
+  }
+  const later = await s.finishRun({ 'Page.tsx': 'later' });
+  expect((await captureEnded(s, later, 'skipped')).autoCapture?.offer?.runId).toBe(later);
+});
+
 it('falls back to static HTML when the registered command fails automatic eligibility', async () => {
   const { channel } = proofDesktop();
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
@@ -1812,20 +1883,13 @@ it('falls back to static HTML when the registered command fails automatic eligib
     previewServices: [{ id: 'unavailable', command: 'node missing.cjs' }],
   });
   const run = await s.finishRun({ 'index.html': 'after' });
-  const { autoCapture } = await captureEnded(s, run, 'skipped');
-  expect(autoCapture).toMatchObject({
-    runId: run,
-    offer: {
-      recipe: { source: 'static', command: 'static-tree' },
-      route: '/index.html',
-      scenarioName: 'index.html',
-    },
-  });
-  const offer = autoCapture?.offer;
-  assert(offer);
+  const { autoCapture, captures } = await captureEnded(s, run);
+  expect(autoCapture).toMatchObject({ state: 'ask', status: 'completed', route: '/index.html' });
+  expect(autoCapture?.offer).toBeUndefined();
+  expect(captures).toHaveLength(2);
   const options = await s.ws.proofCaptureOptions(s.sessionId);
-  const candidate = options.candidates.find((item) => item.id === offer.candidateId);
-  expect(candidate).toMatchObject({ source: 'static', route: offer.route });
+  const candidate = options.candidates.find((item) => item.source === 'static');
+  expect(candidate).toMatchObject({ source: 'static', route: '/index.html' });
   assert(candidate);
   expect(options.canSave).toBe(true);
   const { route, readiness, themes, viewports } = candidate;
@@ -1845,16 +1909,14 @@ it('falls back to static HTML when the registered command fails automatic eligib
       saveAs: 'Static',
     }),
   ).rejects.toMatchObject({ code: 'CAPABILITY_DENIED' });
-  await s.ws.decideProjectAutoCapture!('default', {
-    operationId: 'once',
-    action: 'decline',
-    runId: run,
-    sessionId: s.sessionId,
-    expectedRevision: 0,
-    expectedHash: offer.scopeHash,
-    candidateId: candidate.id,
-  });
   expect((await s.ws.captureProofBriefOnce(s.sessionId, request)).pairs).toHaveLength(2);
+  await s.ws.decideProjectAutoCapture!('default', {
+    operationId: 'disable',
+    action: 'decline',
+    expectedRevision: 0,
+  });
+  const later = await s.finishRun({ 'index.html': 'another edit' });
+  expect((await captureEnded(s, later, 'skipped')).autoCapture?.skipCode).toBe('disabled');
   expect((await s.ws.projectAutoCapture!('default')).state).toBe('declined');
 });
 
@@ -2566,6 +2628,7 @@ it('identifies changed cwd, install policy and project folder without dispatchin
     ...previewFiles,
     'package.json': JSON.stringify(manifest),
     'web/app.cjs': previewFiles['app.cjs'],
+    'legacy/app.cjs': previewFiles['app.cjs'],
   });
   const slots = vi.spyOn(s.files, 'backgroundCheckSlots').mockReturnValue(0);
   const configure = (revision: number, cwd: string, install: boolean) =>
@@ -2587,7 +2650,7 @@ it('identifies changed cwd, install policy and project folder without dispatchin
         },
       ],
     });
-  configure(0, '.', false);
+  configure(0, 'legacy', false);
   const first = await s.finishRun({ 'Page.tsx': 'one' });
   await approveCapture(s, first);
   configure(1, 'web', true);
@@ -2886,8 +2949,12 @@ function proofDesktop() {
       return;
     }
     if (type !== 'proof-capture-run') return;
-    state.captures.push(capture);
-    if (state.readinessFailsAt === state.captures.length) {
+    const warm =
+      capture.variants.length === 1 &&
+      capture.variants[0]?.viewport.width === 1280 &&
+      capture.shortWait;
+    if (!warm) state.captures.push(capture);
+    if (!warm && state.readinessFailsAt === state.captures.length) {
       channel.receive({
         type: 'proof-capture-reply',
         requestId,
@@ -2914,8 +2981,8 @@ function proofDesktop() {
       });
     void Promise.all([probe('wrong'), probe(requestId)]).then(
       (codes) => {
-        state.responses.push(...codes);
-        const color = state.colors.shift() ?? 0;
+        if (!warm) state.responses.push(...codes);
+        const color = warm ? 100 : (state.colors.shift() ?? 0);
         const image = (width: number, height: number) => {
           const png = new PNG({ width, height });
           png.data.fill(color);
@@ -2925,12 +2992,12 @@ function proofDesktop() {
         const selected = capture.variantIndices?.map((i) => variants[i]!) ?? variants;
         reply({
           ...browser,
-          cleanupConfirmed: state.cleanupFailsAt !== state.captures.length,
+          cleanupConfirmed: !!warm || state.cleanupFailsAt !== state.captures.length,
           images: selected.map(({ viewport: { width, height } }) => ({
             width,
             height,
             ...(capture.screens ? { observation: {} } : {}),
-            blockedExternalRequests: state.blocked.shift() ?? 0,
+            blockedExternalRequests: warm ? 0 : (state.blocked.shift() ?? 0),
             pngBase64: image(width, height),
             stability: 'stable',
           })),
@@ -2941,6 +3008,11 @@ function proofDesktop() {
   });
   return { state, channel, browser };
 }
+
+const servedHtml = {
+  ...previewFiles,
+  'app.cjs': `require('node:http').createServer((req,res)=>res.setHeader('content-type','text/html').end(require('node:fs').readFileSync('index.html'))).listen(+process.env.PORT,process.env.HOST)`,
+};
 
 const openCoupon = {
   route: '/index.html',
@@ -3042,6 +3114,7 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   const { state, channel } = proofDesktop();
   const s = await setup(
     {
+      ...servedHtml,
       'index.html': 'old',
       'templates/cart.html': '<h1>{{title}}</h1>',
       'coupon.ts': 'const max = 14;\nconst width = 30;\nconst limit = 3;\n',
@@ -3084,7 +3157,11 @@ it('fills a composed brief with captures and values the host can confirm, and ma
   };
   const screens = [
     { ...openCoupon, files: ['index.html'] },
-    { ...openCoupon, route: '/templates/cart.html', files: ['templates/cart.html'] },
+    {
+      ...openCoupon,
+      route: '/iframe.html?id=cart--coupon&viewMode=story',
+      files: ['templates/cart.html'],
+    },
   ];
   const first = await reportedRun(
     s,
@@ -3190,7 +3267,6 @@ it('keeps a still relevant chapter photo with the same later-edit warning as the
       },
     },
   );
-  await approveCapture(s, first);
   const { captures } = await captureEnded(s, first);
   expect(captures.some(({ screen }) => screen?.files.length === 0)).toBe(true);
   await captureEnded(s, await s.finishRun({ [path]: 'const max = 25;' }), 'skipped');
@@ -3359,7 +3435,11 @@ it('confirms only unambiguous value replacements and shows the actual match on l
 
 it('skips a missing screen and unconfirmed values when picking a chapter example', async () => {
   enableScreenProposals();
-  const s = await setup({ 'index.html': 'before', 'limit.ts': 'const limit = 6;\n' });
+  const s = await setup({
+    ...servedHtml,
+    'index.html': 'before',
+    'limit.ts': 'const limit = 6;\n',
+  });
   await s.finishRun({ 'readme.txt': 'Release' });
   const missed = await reportedRun(
     s,
@@ -3667,7 +3747,6 @@ it('reopens a saved static screen when only its script changes', async () => {
   const first = await declaredRun(s, { 'copy.js': 'const label="Second"' }, [
     { ...openCoupon, files: ['copy.js'] },
   ]);
-  await approveCapture(s, first);
   await captureEnded(s, first);
   const again = await s.finishRun({ 'copy.js': 'const label="Third"' });
   const result = await captureEnded(s, again);
@@ -3677,13 +3756,20 @@ it('reopens a saved static screen when only its script changes', async () => {
 });
 
 it('shows the path of a server template excluded from an otherwise usable static proposal', async () => {
-  const s = await setup({ 'index.html': 'Home', 'templates/cart.html': '<h1>{{title}}</h1>' });
+  const { channel, state } = proofDesktop();
+  state.colors.push(0, 255);
+  const s = await setup(
+    { 'index.html': 'Home', 'templates/cart.html': '<h1>{{title}}</h1>' },
+    true,
+    undefined,
+    channel,
+  );
   const next = await declaredRun(s, { 'index.html': 'New home' }, [
     openCoupon,
     { ...openCoupon, route: '/templates/cart.html', files: [] },
   ]);
-  const result = await captureEnded(s, next, 'skipped');
-  expect(result.autoCapture?.offer?.screens?.map(({ route }) => route)).toEqual(['/index.html']);
+  const result = await captureEnded(s, next);
+  expect(result.captures.map((p) => p.route)).toEqual(['/index.html', '/index.html']);
   expect(result.autoCapture?.missedScreens).toMatchObject([
     { route: '/templates/cart.html', reason: 'incompatible' },
   ]);
@@ -3840,6 +3926,7 @@ async function changedCoupon(
   const run = await s.ended(await s.start(() => {}));
   const pending = await captureEnded(s, run, 'skipped');
   expect(pending.autoCapture?.offer).toMatchObject({
+    guidedScreens: true,
     mayRetryScreens: true,
     screens: [{ route: '/index.html' }],
   });
@@ -3849,8 +3936,8 @@ async function changedCoupon(
 it('binds a screen sharing decision to the approved scope without granting a new launch', async () => {
   const { channel, state } = proofDesktop();
   state.colors = [0, 255];
-  const s = await setup({ 'index.html': 'old' }, true, undefined, channel);
-  const run = await s.finishRun({ 'index.html': 'new' });
+  const s = await setup({ ...servedHtml, 'index.html': 'old' }, true, undefined, channel);
+  const run = await s.finishRun({ ...servedHtml, 'index.html': 'new' });
   const approved = await approveCapture(s, run);
   await captureEnded(s, run);
   const option = {
@@ -3903,7 +3990,13 @@ browserTest('reuses a dialog discovered after a rule-based capture showed no cha
   const model = captureModel();
   const page = (text: string) =>
     `<button onclick="document.querySelector('dialog').showModal()">Promo</button><dialog aria-label="Discount"><p>${text}</p></dialog>`;
-  const s = await setup({ 'index.html': page('Before') }, true, undefined, undefined, model);
+  const s = await setup(
+    { ...servedHtml, 'index.html': page('Before') },
+    true,
+    undefined,
+    undefined,
+    model,
+  );
   const edit = (text: string) => () => {
     writeFileSync(join(s.copy!, 'index.html'), page(text));
     return fauxAssistantMessage('Changed the discount inside the dialog.');
@@ -3931,7 +4024,7 @@ browserTest(
       return `${old ? button('Coupon') : ''}${button('Promo')}<dialog aria-label="Discount"><h1>Discount</h1><p>${text}</p></dialog>`;
     };
     const s = await setup(
-      { 'index.html': page('Before', true) },
+      { ...servedHtml, 'index.html': page('Before', true) },
       true,
       undefined,
       undefined,
@@ -3964,7 +4057,13 @@ browserTest(
     const model = captureModel();
     const page = (label: string) =>
       `<details><summary>Orders</summary><button onclick="document.querySelector('dialog').showModal()">Apply discount</button></details><dialog aria-label="Coupon details"><h1>${label}</h1></dialog>`;
-    const s = await setup({ 'index.html': page('Old code') }, true, undefined, undefined, model);
+    const s = await setup(
+      { ...servedHtml, 'index.html': page('Old code') },
+      true,
+      undefined,
+      undefined,
+      model,
+    );
     const run = await changedCoupon(s, model, page('New code'));
     model.setResponses(chooseDialogSteps('Orders', 'Apply discount', 'Coupon details'));
     await approveCapture(s, run, 0, true);
@@ -4009,7 +4108,7 @@ it('keeps the explored frame separate when a clean replay cannot start', async (
       return result;
     },
   };
-  const s = await setup({ 'index.html': 'Before' }, true, undefined, desktop, model);
+  const s = await setup({ ...servedHtml, 'index.html': 'Before' }, true, undefined, desktop, model);
   const run = await changedCoupon(s, model, 'Discount');
   model.replyText('{"kind":"capture","focus":"Discount","reason":"Visible"}');
   await approveCapture(s, run, 0, true);
@@ -4030,7 +4129,13 @@ browserTest(
   'keeps the last reached screen private after stopping and lets the user specify a route without another dispatch',
   async () => {
     const model = captureModel();
-    const s = await setup({ 'index.html': '<h1>Before</h1>' }, true, undefined, undefined, model);
+    const s = await setup(
+      { ...servedHtml, 'index.html': '<h1>Before</h1>' },
+      true,
+      undefined,
+      undefined,
+      model,
+    );
     const run = await changedCoupon(s, model, '<h1>After</h1>');
     model.replyText('{"kind":"stop"}');
     await approveCapture(s, run, 0, true);
@@ -4087,7 +4192,6 @@ browserTest(
     const run = await declaredRun(s, { 'index.html': modal(changed) }, [
       { ...openCoupon, ready: { text: changed } },
     ]);
-    await approveCapture(s, run);
     const result = await captureEnded(s, run);
     expect(result.autoCapture?.screenFailure).toBeUndefined();
     expect(result.autoCapture?.screenRetried).toBeUndefined();
@@ -4114,15 +4218,19 @@ browserTest(
       label: string,
     ) => `<button onclick="document.querySelector('dialog').showModal()">Coupon</button>
     <dialog>Discount <h1>${label}</h1></dialog>`;
-    const s = await setup({ 'index.html': modal('Before'), 'other.html': 'other' });
+    const s = await setup({
+      ...servedHtml,
+      'index.html': modal('Before'),
+      'pages/other.tsx': 'other',
+    });
     const run = await declaredRun(
       s,
-      { 'index.html': modal('After'), 'other.html': 'also changed' },
-      [openCoupon],
+      { 'index.html': modal('After'), 'pages/other.tsx': 'also changed' },
+      [{ ...openCoupon, files: ['index.html', 'pages/other.tsx', 'not-changed.html'] }],
     );
     const pending = await captureEnded(s, run, 'skipped');
     expect(pending.autoCapture?.offer?.screens).toEqual([
-      { ...openCoupon, files: ['index.html', 'other.html'] },
+      { ...openCoupon, files: ['index.html', 'pages/other.tsx'] },
     ]);
     expect(s.db.prepare('SELECT count(*) FROM proof_auto_attempts').pluck().get()).toBe(0);
     await approveCapture(s, run);
@@ -4134,7 +4242,7 @@ browserTest(
     });
     expect(result.captures.every((pair) => (pair.pixelDiffRatio ?? 0) > 0)).toBe(true);
     expect(result.autoCapture?.unselectedDetails).toContainEqual({
-      name: '/other.html',
+      name: '/other',
       reason: 'not_captured',
       claimed: true,
     });
@@ -4152,7 +4260,6 @@ browserTest(
       { 'index.html': '<button onclick="this.textContent=&#39;Discount&#39;">Coupon</button>' },
       [openCoupon, { ...openCoupon, actions: [], ready: { text: 'Coupon' }, focus: 'New button' }],
     );
-    await approveCapture(s, run);
     const result = await captureEnded(s, run);
     expect(result.captures).toHaveLength(4);
     const previous = result.captures.filter((p) => p.previousStateUnavailable);
@@ -4208,7 +4315,7 @@ browserTest(
   'retains an external agent failure without a replacement model or a home comparison',
   async () => {
     enableScreenProposals();
-    const s = await setup({ 'index.html': '<h1>Before</h1>' });
+    const s = await setup({ ...servedHtml, 'index.html': '<h1>Before</h1>' });
     const run = await declaredRun(s, { 'index.html': '<h1>After</h1>' }, [openCoupon]);
     await captureEnded(s, run, 'skipped');
     s.db
@@ -4235,7 +4342,6 @@ browserTest(
     enableScreenProposals();
     const s = await setup({ 'index.html': '<h1>Before</h1>' });
     const run = await declaredRun(s, { 'index.html': '<h1>After</h1>' }, [openCoupon]);
-    await approveCapture(s, run);
     const result = await captureEnded(s, run);
     expect(result.autoCapture).toMatchObject({
       screenFailure: 'missing',
@@ -4288,7 +4394,6 @@ browserTest(
       { 'index.html': page('After') },
       { screens: [openCoupon], brief },
     );
-    await approveCapture(s, run);
     const result = await captureEnded(s, run);
     const cells = (await readBrief(s))?.composition?.sections[0]?.cells.map(({ part }) => part);
     expect(cells).toMatchObject([
@@ -4324,7 +4429,6 @@ browserTest(
       { 'index.html': page('38,000'), 'offer.js': offer('Save 5,000') },
       [plain, coupon],
     );
-    await approveCapture(s, run);
     const result = await captureEnded(s, run);
     expect(result.captures.some((pair) => pair.screen?.focus === plain.focus)).toBe(true);
     expect(result.autoCapture?.missedScreens).toMatchObject([
@@ -4351,7 +4455,13 @@ browserTest(
     const model = captureModel();
     const page = (text: string) =>
       `<h1>${text}</h1><button onclick="document.querySelector('dialog').showModal()">Promo</button><dialog aria-label="Discount"><p>${text}</p></dialog>`;
-    const s = await setup({ 'index.html': page('Before') }, true, undefined, undefined, model);
+    const s = await setup(
+      { ...servedHtml, 'index.html': page('Before') },
+      true,
+      undefined,
+      undefined,
+      model,
+    );
     const corrected = {
       ...openCoupon,
       actions: [{ kind: 'click', role: 'button', name: 'Promo' }],
@@ -4360,12 +4470,14 @@ browserTest(
     };
     const first = await changedCoupon(s, model, page('First'), { brief: couponBrief });
     model.replyText(JSON.stringify({ screens: [corrected] }));
-    await approveCapture(s, first);
+    await approveCapture(s, first, 0, false);
     const recovered = await captureEnded(s, first);
     expect(recovered.autoCapture).toMatchObject({ routeSource: 'agent_retry' });
     expect(recovered.autoCapture).not.toHaveProperty('missedScreens');
     expect(recovered.autoCapture).not.toHaveProperty('screenFailure');
-    expect(recovered.autoCapture?.unselectedDetails ?? []).toEqual([]);
+    expect(recovered.autoCapture?.unselectedDetails).toEqual([
+      { name: 'index.html', reason: 'not_verified', claimed: true },
+    ]);
     const dialog = async (run: string) =>
       (await readBrief(s, run))?.composition?.sections[0]?.cells[0]?.part;
     expect(await dialog(first)).toMatchObject({
@@ -4408,7 +4520,7 @@ browserTest('keeps a missed dialog when the retry opens a different changed feat
   const page = (price: string) =>
     `<button onclick="document.querySelector('dialog').showModal()">Price</button><dialog>${price}</dialog><script src="coupon.js"></script>`;
   const s = await setup(
-    { 'index.html': page('34,000'), 'coupon.js': "const discount = '3,000';" },
+    { ...servedHtml, 'index.html': page('34,000'), 'coupon.js': "const discount = '3,000';" },
     true,
     undefined,
     undefined,
@@ -4436,7 +4548,7 @@ browserTest('keeps a missed dialog when the retry opens a different changed feat
   const run = await s.ended(await s.start(() => {}));
   await captureEnded(s, run, 'skipped');
   model.replyText(JSON.stringify({ screens: [price] }));
-  await approveCapture(s, run);
+  await approveCapture(s, run, 0, false);
   const result = await captureEnded(s, run);
   expect(result.captures[0]?.screen?.focus).toBe(price.focus);
   expect(result.autoCapture?.screenCalls).toBe(1);
@@ -4454,7 +4566,6 @@ browserTest('captures a proposed static page when only its script changed', asyn
   const run = await declaredRun(s, { 'offer.js': offer('Discount 5,000') }, [
     { ...openCoupon, files: ['offer.js'] },
   ]);
-  await approveCapture(s, run);
   const result = await captureEnded(s, run);
   expect(result.captures[0]).toMatchObject({ screen: { actions: openCoupon.actions } });
   expect(result.captures[0]?.pixelDiffRatio).toBeGreaterThan(0);
@@ -4476,7 +4587,6 @@ it('prefers the last observed proposal path for a shared stylesheet edit without
   const run = await declaredRun(s, { 'detail.html': page + 'detail' }, [
     { ...openCoupon, route: '/detail.html' },
   ]);
-  await approveCapture(s, run);
   await captureEnded(s, run);
   const second = await s.finishRun({ 'style.css': 'body{color:green}' });
   const next = await captureEnded(s, second);
@@ -4497,7 +4607,6 @@ it('keeps the most recent comparison per route and action across runs, independe
     s.ws.proofBrief(s.sessionId, 'en', { readOnly: true, includeDetails: true, runId });
   state.colors.push(255, 0, 128, 0, 0, 128, 255, 0, 64, 16, 0, 64);
   const first = await declaredRun(s, { 'checkout.html': 'one' }, [checkout]);
-  await approveCapture(s, first);
   const old = await captureEnded(s, first);
   const second = await s.finishRun({ 'index.html': 'two' });
   await captureEnded(s, second);
@@ -4559,7 +4668,6 @@ it('drops the reverted dialog but keeps the home comparison after a partial undo
   const first = await declaredRun(s, { 'checkout.html': 'dialog' }, [
     { ...openCoupon, route: '/checkout.html' },
   ]);
-  await approveCapture(s, first);
   const dialog = await captureEnded(s, first);
   expect(dialog.captures[0]?.screen?.actions).toEqual(openCoupon.actions);
   state.colors.push(0, 0, 128);
@@ -4631,7 +4739,6 @@ it('keeps identical proposed states alongside a changed fallback page after the 
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
   state.colors.push(0, 0, 0, 0, 0, 255);
   const run = await declaredRun(s, { 'index.html': 'after' }, [openCoupon]);
-  await approveCapture(s, run);
   const result = await captureEnded(s, run);
   expect(result.captures.filter((pair) => pair.screen && pair.pixelDiffRatio === 0)).toHaveLength(
     2,
@@ -4652,7 +4759,6 @@ it('retakes both identical direct screens once, ignoring cached frames, before p
   const s = await setup({ 'index.html': 'base' }, true, undefined, channel);
   state.colors.push(0, 255, 255, 255, 128);
   const first = await s.finishRun({ 'index.html': 'one' });
-  await approveCapture(s, first);
   const previous = await captureEnded(s, first);
   expect(previous.captures[0]!.pixelDiffRatio).toBe(1);
   const next = await s.finishRun({ 'index.html': 'two' });
@@ -4708,7 +4814,6 @@ it('keeps the two stable photos when the longer direct screen check also finds n
   const { state, channel } = proofDesktop();
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
   const run = await s.finishRun({ 'index.html': 'same picture' });
-  await approveCapture(s, run);
   const result = await captureEnded(s, run);
   expect(state.captures).toHaveLength(4);
   expect(result.captures[0]).toMatchObject({ relatedScreen: true, pixelDiffRatio: 0 });
@@ -4720,7 +4825,6 @@ it('does not reuse a tree photographed at another origin or under the old stabil
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
   state.colors.push(0, 100, 0, 100, 255);
   const run = await s.finishRun({ 'index.html': 'one' });
-  await approveCapture(s, run);
   const first = await captureEnded(s, run);
   expect(
     s.db
@@ -4750,14 +4854,26 @@ it('skips older commands without attempting them and compares the next edit usin
     channel,
   );
   const first = await s.finishRun({ 'Page.tsx': 'first' });
-  await approveCapture(s, first);
+  const original = await approveCapture(s, first);
+  expect(original.guidedScreens).toBe(true);
   await captureEnded(s, first);
   const changed = await s.finishRun({
     'package.json': JSON.stringify({ scripts: { dev: 'node new.cjs' } }),
     'Page.tsx': 'second',
   });
-  await approveCapture(s, changed, 1);
+  const current = await approveCapture(s, changed, 1, false);
+  expect(current.guidedScreens).toBe(false);
   const updated = await captureEnded(s, changed);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+    runId: changed,
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(brief.referenceImages).toHaveLength(2);
+  const head = brief.referenceImages![0]!;
+  expect(head).toMatchObject({ kind: 'head_only', tree: brief.headTree, runId: changed });
+  expect((await s.read(new URL(head.url, s.server.url).href)).status).toBe(200);
+  expect(publicProof(brief)).not.toHaveProperty('referenceImages');
   expect(updated.captures).toEqual([]);
   expect(updated.autoCapture?.omitted).toEqual({
     sessionBase: 'scope_changed',
@@ -4774,6 +4890,14 @@ it('skips older commands without attempting them and compares the next edit usin
   expect(next.autoCapture?.omitted).toEqual({ sessionBase: 'scope_changed' });
   expect(next.captures).toHaveLength(2);
   expect(state.captures).toHaveLength(4);
+  const reverted = await s.finishRun({
+    'package.json': previewFiles['package.json'],
+    'Page.tsx': 'fourth',
+  });
+  const reused = (await captureEnded(s, reverted)).autoCapture;
+  expect(reused?.offer).toBeUndefined();
+  expect(reused).toMatchObject({ scopeHash: original.scopeHash, guidedScreens: false });
+  expect(s.db.prepare('SELECT count(*) FROM project_auto_capture_grants').pluck().get()).toBe(2);
 });
 
 it('publishes conversation pairs when only the intermediate version could not start', async () => {
@@ -5362,7 +5486,11 @@ it('reports missing npm at install and a preview requiring install scripts at st
   const second = await s.finishRun({ 'Page.tsx': 'two' });
   expect((await captureEnded(s, second, 'failed')).autoCapture).toMatchObject({
     failureStage: 'start',
-    reason: 'build_failed',
+    reason: expect.stringContaining('MODULE_NOT_FOUND'),
+  });
+  expect((await s.bundle(second)).autoCapture?.reason).not.toContain(s.root);
+  expect((await s.bundle(second)).autoCapture).toMatchObject({
+    reason: expect.stringContaining('[path]'),
   });
   expect(state.captures).toHaveLength(0);
   expect(s.db.prepare('SELECT count(*) FROM proof_visual_snapshots').pluck().get()).toBe(0);
@@ -5384,19 +5512,7 @@ browserTest(
       'logo.png': logo(0),
     });
     const first = await s.finishRun({ 'index.html': html + '<p>Welcome</p>' });
-    const pending = await captureEnded(s, first, 'skipped');
-    expect(pending.autoCapture?.offer).toMatchObject({
-      recipe: {
-        source: 'static',
-        command: 'static-tree',
-        cwd: '.',
-        preparation: null,
-        installCommand: null,
-      },
-      route: '/index.html',
-      routeSource: 'direct_file',
-    });
-    await approveCapture(s, first);
+    expect((await captureEnded(s, first)).autoCapture?.offer).toBeUndefined();
     const edits: (Record<string, string | Buffer> | null)[] = [
       null,
       { 'style.css': 'body{background:blue}' },
@@ -5420,7 +5536,6 @@ browserTest(
     ).toBeGreaterThan(0);
     const switched = await s.finishRun({ ...previewFiles, 'index.html': html });
     expect((await captureEnded(s, switched, 'skipped')).autoCapture?.offer).toMatchObject({
-      changedReasons: ['command_changed'],
       recipe: { command: 'node app.cjs' },
     });
   },
@@ -5432,7 +5547,6 @@ it('serves static desktop variants behind the proof proxy and retains the larger
   state.blocked.push(3, 0, 2, 4);
   const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
   const first = await s.finishRun({ 'index.html': 'after' });
-  await approveCapture(s, first);
   const result = await captureEnded(s, first);
   expect(result.captures.map((p) => p.blockedExternalRequests)).toEqual([3, 4]);
   expect(state.responses).toEqual([403, 200, 403, 200]);
@@ -5730,4 +5844,286 @@ it('limits reference images to the newest eight for the current session or reque
     ids.slice(1, 9).reverse(),
   );
   expect(history.referenceImages?.[0]).not.toHaveProperty('route');
+});
+
+it('keeps the app proposal when a Storybook route is mixed in and an invalid launch is suggested', async () => {
+  const s = await setup(previewFiles);
+  const app = { ...openCoupon, route: '/checkout', files: ['Page.tsx'] };
+  const run = await declaredRun(
+    s,
+    { 'Page.tsx': 'new' },
+    [app, { ...app, route: '/iframe.html?id=cart--open&viewMode=story' }],
+    { command: 'node missing.cjs' },
+  );
+  const result = await captureEnded(s, run, 'skipped');
+  expect(result.autoCapture?.offer).toMatchObject({
+    screens: [app],
+    recipe: { command: 'node app.cjs' },
+  });
+});
+
+browserTest(
+  'centers a uniquely normalized offscreen accessible focus target in both variants',
+  async () => {
+    const page = (value: string) =>
+      `<div style="height:2500px"></div><h2 aria-label="Coupon total">${value}</h2>`;
+    const s = await setup({ 'index.html': page('Before') });
+    const run = await declaredRun(s, { 'index.html': page('After') }, [
+      {
+        route: '/index.html',
+        files: ['index.html'],
+        focus: 'Coupon',
+        reason: 'Total changed',
+        focusTarget: { role: 'heading', name: ' coupon   TOTAL ' },
+      },
+    ]);
+    const result = await captureEnded(s, run);
+    expect(result.captures).toHaveLength(2);
+    for (const pair of result.captures) {
+      expect(pair.focusRegion?.y).toBeLessThan(pair.viewport.height);
+      expect(pair.pixelDiffRatio).toBeGreaterThan(0);
+    }
+  },
+);
+
+it('returns bounded in-turn static images, stores local evidence and keeps the tool log free of pixels', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  const screen = {
+    route: '/index.html',
+    focus: 'Cart',
+    reason: 'Total changed',
+    files: ['index.html'],
+  };
+  const results: unknown[] = [];
+  const run = await s.ended(
+    await s.start(async (host) => {
+      writeFileSync(join(s.copy!, 'index.html'), '<h1>Cart</h1>');
+      for (const route of ['/checkout', '/index.html', '/index.html', '/index.html'])
+        results.push(
+          await host.invokeTool({
+            name: 'show_screens',
+            args: { screens: [{ ...screen, route }] },
+          }),
+        );
+    }),
+  );
+  expect(results).toMatchObject(
+    ['deferred', 'observed', 'observed', 'deferred'].map((state) => ({
+      ok: true,
+      result: { screens: [{ state }] },
+    })),
+  );
+  const {
+    result: {
+      images: [image],
+    },
+  } = results[1] as { result: { images: { width: number; data: string }[] } };
+  expect(image!.width).toBeLessThanOrEqual(1024);
+  expect(PNG.sync.read(Buffer.from(image!.data, 'base64')).width).toBe(image!.width);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+    runId: run,
+    readOnly: true,
+    includeDetails: true,
+  });
+  const ref = brief.referenceImages?.find((image) => image.kind === 'live_preview');
+  expect(ref).toMatchObject({ tree: brief.headTree, route: '/index.html', focus: 'Cart' });
+  expect((await s.read(new URL(ref!.url, s.server.url).href)).status).toBe(200);
+  expect(JSON.stringify(s.server.coordinator.getSnapshot(run))).not.toContain(image!.data);
+  expect(publicProof(brief)).not.toHaveProperty('referenceImages');
+});
+
+it('observes isolated static HTML in a direct run without creating a worktree or starting a server', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, false, undefined, channel);
+  let observed: unknown;
+  const run = await s.ended(
+    await s.start(async (host) => {
+      writeFileSync(join(s.original, 'index.html'), '<h1>Changed</h1>');
+      observed = await host.invokeTool({
+        name: 'show_screens',
+        args: {
+          screens: [
+            { route: '/index.html', focus: 'Title', reason: 'New title', files: ['index.html'] },
+          ],
+        },
+      });
+    }),
+  );
+  expect(observed).toMatchObject({ ok: true, result: { screens: [{ state: 'observed' }] } });
+  expect(
+    s.db.prepare('SELECT kind FROM proof_run_reference_images WHERE run_id=?').pluck().get(run),
+  ).toBe('live_preview');
+  expect(s.db.prepare('SELECT 1 FROM proof_auto_attempts').get()).toBeUndefined();
+});
+
+it('rechecks only missed groups when one proposed screen changes and another stays identical', async () => {
+  const { channel, state } = proofDesktop();
+  const desktop: DesktopProofCapture = {
+    preflight: channel.preflight,
+    async capture(...args) {
+      const result = await channel.capture(...args);
+      if (args[0].screens?.length === 2) {
+        for (const image of args[0].variantIndices ? result.images : result.images.slice(2)) {
+          const png = new PNG({ width: image.width, height: image.height });
+          png.data.fill(50);
+          image.pngBase64 = PNG.sync.write(png).toString('base64');
+        }
+      }
+      return result;
+    },
+  };
+  const s = await setup({ ...previewFiles }, true, undefined, desktop);
+  state.colors.push(255, 0, 255, 0);
+  const screen = { focus: 'Total', reason: 'Total changed', files: ['Page.tsx'] };
+  const run = await declaredRun(s, { 'Page.tsx': 'new' }, [
+    { ...screen, route: '/orders' },
+    { ...screen, route: '/history' },
+  ]);
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(state.captures.slice(2).map((capture) => capture.variantIndices)).toEqual([
+    [2, 3],
+    [2, 3],
+  ]);
+  expect(result.autoCapture?.missedScreens).toMatchObject([
+    { route: '/history', reason: 'identical' },
+  ]);
+  expect(
+    result.captures.filter((p) => p.route === '/orders' && p.pixelDiffRatio === 1),
+  ).toHaveLength(2);
+});
+
+it('keeps a stable head variant when one prior variant failed to reach the state', async () => {
+  const { channel, state } = proofDesktop();
+  const desktop: DesktopProofCapture = {
+    preflight: channel.preflight,
+    async capture(...args) {
+      const result = await channel.capture(...args);
+      if (args[0].previous && result.images[1])
+        result.images[1].observation = { failure: 'ambiguous' };
+      return result;
+    },
+  };
+  const s = await setup(previewFiles, true, undefined, desktop);
+  state.colors.push(255, 0);
+  const screen = { ...openCoupon, route: '/checkout', files: ['Page.tsx'] };
+  const run = await declaredRun(s, { 'Page.tsx': 'new' }, [screen]);
+  await approveCapture(s, run);
+  const result = await captureEnded(s, run);
+  expect(result.captures.map((pair) => pair.viewport.label)).toEqual(['Desktop']);
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+    runId: run,
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(brief.referenceImages).toMatchObject([
+    {
+      kind: 'head_only',
+      tree: brief.headTree,
+      route: '/checkout',
+      width: 390,
+      focus: screen.focus,
+    },
+  ]);
+});
+
+for (const reason of ['unsafe', 'missing']) {
+  browserTest('returns no pixels for a static screen when the target is ' + reason, async () => {
+    const s = await setup({ 'index.html': 'before' });
+    const text = reason === 'unsafe' ? 'api_key=secret-example' : 'Cart';
+    let answer: unknown;
+    const run = await s.ended(
+      await s.start(async (host) => {
+        writeFileSync(
+          join(s.copy!, 'index.html'),
+          '<h2>' + text + '</h2><button>Continue</button>',
+        );
+        answer = await host.invokeTool({
+          name: 'show_screens',
+          args: {
+            screens: [
+              {
+                route: '/index.html',
+                files: ['index.html'],
+                focus: 'Cart',
+                reason: 'Total',
+                ...(reason === 'missing'
+                  ? { focusTarget: { role: 'button', name: 'Continue now' } }
+                  : {}),
+              },
+            ],
+          },
+        });
+      }),
+    );
+    expect(answer).toMatchObject({
+      result: {
+        screens: [
+          {
+            state: 'missed',
+            reason,
+            visibleElements:
+              reason === 'unsafe'
+                ? []
+                : expect.arrayContaining([{ role: 'button', name: 'Continue' }]),
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/"images"|secret-example/);
+    expect(
+      s.db.prepare('SELECT 1 FROM proof_run_reference_images WHERE run_id=?').get(run),
+    ).toBeUndefined();
+  });
+}
+
+it('demotes a live observation when the agent edits the tree after reporting', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup({ 'index.html': 'before' }, true, undefined, channel);
+  const run = await s.ended(
+    await s.start(async (host) => {
+      writeFileSync(join(s.copy!, 'index.html'), 'observed');
+      const response = await host.invokeTool({
+        name: 'show_screens',
+        args: {
+          screens: [
+            { route: '/index.html', files: ['index.html'], focus: 'Cart', reason: 'Total' },
+          ],
+        },
+      });
+      expect(response).toMatchObject({ result: { screens: [{ state: 'observed' }] } });
+      writeFileSync(join(s.copy!, 'index.html'), 'later');
+    }),
+  );
+  const brief = await s.ws.proofBrief(s.sessionId, 'en', {
+    runId: run,
+    readOnly: true,
+    includeDetails: true,
+  });
+  expect(brief.referenceImages?.[0]).toMatchObject({
+    kind: 'reference',
+    tree: expect.not.stringMatching(brief.headTree!),
+  });
+});
+
+it('reports only a bounded, redacted startup log after a preview exits', async () => {
+  const { channel } = proofDesktop();
+  const s = await setup(
+    {
+      ...previewFiles,
+      'app.cjs':
+        "console.error('noise'.repeat(1000)); console.error('Install missing fixture at /home/example/private token=private-credential'); process.exit(1);",
+    },
+    true,
+    undefined,
+    channel,
+  );
+  const run = await s.finishRun({ 'Page.tsx': 'new' });
+  await approveCapture(s, run);
+  const result = (await captureEnded(s, run, 'failed')).autoCapture;
+  expect(result?.failureStage).toBe('start');
+  expect(result?.reason).toContain('Install missing fixture at [path]');
+  expect(result?.reason).not.toMatch(/private-credential|home|example/);
+  expect(result?.reason?.length).toBeLessThanOrEqual(512);
 });

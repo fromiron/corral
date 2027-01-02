@@ -5683,7 +5683,7 @@
     "architecture": "Architecture changes",
     "code": "View code",
     "ago": "Showing earlier results.",
-    "screenNeedsApproval": "This screen appears here once you approve automatic capture.",
+    "screenNeedsApproval": "This screen appears here once you allow the capture.",
     "valueUnverified": "Not confirmed in the code changes",
     "uncovered": "{count, plural, one {# changed file not covered above} other {# changed files not covered above}}",
     "pastDescription": "Description from Run #{number}",

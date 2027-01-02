@@ -4,7 +4,7 @@ import type {
   ProjectAutoCaptureDecisionRequest,
 } from '@corral/contracts';
 import { Button, Checkbox, fontWeights, Switch } from '@corral/react/components';
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useLocale } from 'use-intl';
 import { captureInstallCommands, screenSequence, useCaptureText } from './autoCaptureMessages.ts';
 
@@ -12,18 +12,20 @@ export function offerDecision(
   offer: AutoCaptureOffer,
   sessionId: string,
   expectedRevision: number,
-  action: 'approve' | 'decline',
-  guidedScreens = false,
-): ProjectAutoCaptureDecisionRequest {
+  action: 'approve' | 'allow_once' | 'dismiss',
+  guidedScreens = true,
+): ProjectAutoCaptureDecisionRequest | undefined {
+  const { runId, candidateId } = offer;
   const request = {
     operationId: `capture_${crypto.randomUUID()}`,
     sessionId,
-    runId: offer.runId,
     expectedHash: offer.scopeHash,
     expectedRevision,
-    candidateId: offer.candidateId,
   };
-  return action === 'approve' ? { ...request, action, guidedScreens } : { ...request, action };
+  if (action === 'approve') return { ...request, action, runId, candidateId, guidedScreens };
+  if (action === 'allow_once')
+    return runId ? { ...request, action, runId, candidateId, guidedScreens } : undefined;
+  return runId ? { ...request, action, runId } : { ...request, action: 'decline', candidateId };
 }
 
 export function guidanceDecision(
@@ -40,15 +42,7 @@ export function guidanceDecision(
   };
 }
 
-export function GuidanceDetails({
-  id,
-  checked = false,
-  project = true,
-}: {
-  id: string;
-  checked?: boolean;
-  project?: boolean;
-}) {
+export function GuidanceDetails({ id, checked = false }: { id: string; checked?: boolean }) {
   const t = useCaptureText();
   return (
     <div id={id} className="grid min-w-0 gap-1 text-caption text-muted-foreground wrap-anywhere">
@@ -57,7 +51,7 @@ export function GuidanceDetails({
       </p>
       <p className="m-0">{t('guidanceData')}</p>
       <p className="m-0">
-        {t(checked ? 'mayRetry' : 'guidanceLimits')} {project ? t('external') : null}
+        {t(checked ? 'mayRetry' : 'guidanceLimits')} {t('external')}
       </p>
     </div>
   );
@@ -87,7 +81,13 @@ export function GuidanceOption({
         disabled={disabled}
         onToggle={onToggle}
       />
-      <GuidanceDetails id={hint} checked={checked} project={immediate} />
+      {immediate ? (
+        <GuidanceDetails id={hint} checked={checked} />
+      ) : (
+        <p id={hint} role="status" className="m-0 text-caption text-muted-foreground wrap-anywhere">
+          {t(checked ? 'guidanceBrief' : 'mayRetry')}
+        </p>
+      )}
     </div>
   );
 }
@@ -105,38 +105,45 @@ export function offerKey(offer: AutoCaptureOffer, revision: number) {
 export function OfferApproval({
   offer,
   disabled,
-  loading = false,
-  needsRoutePrompt = false,
+  loading,
   onApprove,
-  children,
+  onOnce,
 }: {
   offer: AutoCaptureOffer;
   disabled: boolean;
-  loading?: boolean;
-  needsRoutePrompt?: boolean;
+  loading?: 'approve' | 'once' | undefined;
   onApprove: (guidedScreens: boolean) => void;
-  children?: ReactNode;
+  onOnce?: ((guidedScreens: boolean) => void) | undefined;
 }) {
   const t = useCaptureText();
-  const [guided, setGuided] = useState(offer.guidedScreens ?? false);
+  const [guided, setGuided] = useState(offer.guidedScreens ?? true);
   return (
     <>
       {offer.mayRetryScreens ? (
         <GuidanceOption checked={guided} disabled={disabled} onToggle={() => setGuided(!guided)} />
-      ) : (
-        <p className="m-0 text-caption text-muted-foreground wrap-anywhere">{t('noRetry')}</p>
-      )}
+      ) : null}
       <div className="flex min-w-0 flex-wrap gap-2">
         <Button
           size="row"
           className="justify-center px-3"
-          loading={loading}
+          loading={loading === 'approve'}
           disabled={disabled}
-          onClick={() => onApprove(!!offer.mayRetryScreens && guided)}
+          onClick={() => onApprove(guided)}
         >
-          {t(needsRoutePrompt ? 'approveForRoute' : 'approve')}
+          {t('approve')}
         </Button>
-        {children}
+        {onOnce ? (
+          <Button
+            variant="secondary"
+            size="row"
+            className="justify-center px-3"
+            loading={loading === 'once'}
+            disabled={disabled}
+            onClick={() => onOnce(guided)}
+          >
+            {t('once')}
+          </Button>
+        ) : null}
       </div>
     </>
   );
@@ -245,7 +252,9 @@ export function OfferSummary({
     <>
       <div className="min-w-0 wrap-anywhere">
         <p className="m-0 text-body" style={{ fontVariationSettings: fontWeights.semibold }}>
-          {screens?.length ? t('proposed') : t('compare', { name: offer.scenarioName })}
+          {screens?.length
+            ? t('proposed', { count: screens.length })
+            : t('compare', { name: offer.scenarioName })}
         </p>
         <p className="m-0 text-caption text-muted-foreground">
           {screens?.length ? (
@@ -270,9 +279,12 @@ export function OfferSummary({
           {screens.map((screen) => (
             <li
               key={JSON.stringify([screen.route, screen.actions, screen.ready])}
-              className="min-w-0 whitespace-pre-wrap"
+              className="min-w-0"
             >
-              {screenSequence(t, screen, true)}
+              {screen.focus === screen.route ? null : <p className="m-0">{screen.focus}</p>}
+              <p className="m-0 text-caption whitespace-pre-wrap text-muted-foreground">
+                {screenSequence(t, screen, true)}
+              </p>
             </li>
           ))}
         </ol>
@@ -286,21 +298,18 @@ export function OfferSummary({
           })}
         </p>
       ) : null}
-      <p className="m-0 text-body">
+      <p className="m-0 text-caption text-muted-foreground wrap-anywhere">
         {direct
           ? `${t('staticFiles')} ${t('staticAutomatic')}`
           : `${t(offer.recipe.installCommand || offer.recipe.preparation ? 'explain' : 'runOnly')} ${t('automatic')}`}
       </p>
-      {expanded || suggested || offer.changedReasons?.length || offer.previousRecipe ? (
-        recipe
-      ) : (
-        <details className="min-w-0 text-caption">
-          <summary className="cursor-pointer py-1">
-            {t(direct ? 'staticDetails' : 'details')}
-          </summary>
-          {recipe}
-        </details>
-      )}
+      <details
+        className="min-w-0 text-caption"
+        open={expanded || suggested || !!offer.changedReasons?.length || !!offer.previousRecipe}
+      >
+        <summary className="cursor-pointer py-1">{t(direct ? 'staticDetails' : 'details')}</summary>
+        <div className="grid min-w-0 gap-3">{recipe}</div>
+      </details>
     </>
   );
 }

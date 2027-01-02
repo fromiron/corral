@@ -11,6 +11,7 @@ import { readScreenReport } from '../evidence/screens.ts';
 import {
   type CaptureDefinition,
   type CaptureRecipe,
+  captureGrant,
   changedReasons,
   recipeSummary,
 } from '../repo-config/auto-capture.ts';
@@ -61,6 +62,8 @@ export type AutoRun = {
   session_base_tree: string;
   run_start_tree: string;
   run_end_tree: string;
+  once_approval_ref: string | null;
+  once_guided: number;
   approval_revision: number;
   approval_ref: string;
   guide_started_at: string | null;
@@ -143,7 +146,7 @@ export function projectStatus(
   };
   if (!run?.plan_json) return current;
   const {
-    definition: { scenario },
+    definition: { scenario, source },
     candidateId,
     scopeHash,
     routeSource,
@@ -152,7 +155,8 @@ export function projectStatus(
     mayRetryScreens,
     recipe,
   } = JSON.parse(run.plan_json) as Plan;
-  if (scopeHash === row?.scope_hash) return current;
+  if (run.skip_code === 'dismissed' || captureGrant(db, run.run_id, scopeHash, source))
+    return current;
   const offer: AutoCaptureOffer = {
     runId: run.run_id,
     sessionId: run.session_id,
@@ -163,7 +167,7 @@ export function projectStatus(
     screens,
     mayRetryScreens,
     routeSource: replayMethod ?? (screens ? 'agent_proposal' : routeSource),
-    ...(mayRetryScreens ? { guidedScreens: false } : {}),
+    ...(mayRetryScreens ? { guidedScreens: row?.guided_screens !== 0 } : {}),
     scenarioName: scenario.name,
     viewports: scenario.viewports.map((v) => v.label),
   };
@@ -238,6 +242,7 @@ export function captureStatus(
       : { state, revision, status: 'idle' };
   }
   const plan: Plan | null = row.plan_json ? JSON.parse(row.plan_json) : null;
+  const grant = plan && captureGrant(db, row.run_id, plan.scopeHash, plan.definition.source);
   const retry = db
     .prepare<[string], { guided: number; call_count: number }>(
       'SELECT guided,call_count FROM proof_screen_retries WHERE run_id=?',
@@ -275,9 +280,14 @@ export function captureStatus(
     revision,
     runId: row.run_id,
     status,
-    ...(state === 'approved' && decision?.scope_hash && decision.scope_hash === plan?.scopeHash
+    ...(state === 'approved' &&
+    decision?.scope_hash &&
+    plan &&
+    grant &&
+    !row.once_approval_ref &&
+    plan.definition.source !== 'static'
       ? {
-          scopeHash: decision.scope_hash,
+          scopeHash: plan.scopeHash,
           guidedScreens: decision.guided_screens === 1,
           ...(decision.guided_screens === null && plan.mayRetryScreens
             ? { guidanceNotice: true }
@@ -319,14 +329,11 @@ export function captureStatus(
     ...(row.reason ? { reason: row.reason } : {}),
     ...(row.failure_stage ? { failureStage: row.failure_stage } : {}),
     canRetry:
-      state === 'approved' &&
+      !!grant &&
       !!plan &&
       (status === 'failed' ||
         status === 'completed' ||
         row.state === 'cancelled' ||
-        (row.state === 'skipped' &&
-          !row.skip_code &&
-          !!plan.needsRoutePrompt &&
-          decision?.scope_hash === plan.scopeHash)),
+        (row.state === 'skipped' && !row.skip_code && !!plan.needsRoutePrompt)),
   };
 }

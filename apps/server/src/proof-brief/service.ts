@@ -1031,15 +1031,29 @@ export class ProofBriefService {
         });
     const referenceRun = completion?.runId ?? null;
     const referenceImages = db
-      .prepare<unknown[], Omit<ProofReferenceImage, 'url' | 'route'> & { route: string | null }>(
-        `SELECT evidence_id evidenceId,run_id runId,route,recorded_at recordedAt
-       FROM proof_run_reference_images WHERE session_id=? AND (? IS NULL OR run_id=?) ORDER BY id DESC LIMIT 8`,
+      .prepare<
+        unknown[],
+        Omit<ProofReferenceImage, 'url' | 'route' | 'focusRegion'> & {
+          route: string | null;
+          region: string | null;
+        }
+      >(
+        `SELECT evidence_id evidenceId,run_id runId,route,recorded_at recordedAt,kind,focus,tree,width,height,focus_region_json region
+         FROM proof_run_reference_images r WHERE session_id=? AND (? IS NULL OR run_id=?)
+         AND (kind!='head_only' OR EXISTS(SELECT 1 FROM proof_visual_snapshots s JOIN proof_visual_conditions c ON s.condition_id=c.id
+          WHERE s.id=r.evidence_id AND c.session_id=r.session_id AND s.tree=r.tree))
+         ORDER BY (tree=? AND kind!='reference') DESC,id DESC LIMIT 8`,
       )
-      .all(sessionId, referenceRun, referenceRun)
-      .map(({ route, ...image }) => ({
+      .all(sessionId, referenceRun, referenceRun, headTree)
+      .map(({ route, region, kind, tree, focus, width, height, ...image }) => ({
         ...image,
+        ...(kind === 'reference' ? {} : { kind: tree === headTree ? kind : 'reference' }),
+        ...(tree ? { tree } : {}),
+        ...(focus ? { focus } : {}),
+        ...(width && height ? { width, height } : {}),
+        ...(region ? { focusRegion: JSON.parse(region) } : {}),
         ...(route ? { route } : {}),
-        url: `/api/v1/sessions/${encodeURIComponent(sessionId)}/preview-evidence/${image.evidenceId}`,
+        url: `/api/v1/sessions/${encodeURIComponent(sessionId)}/${kind === 'head_only' ? `proof-brief/captures/${image.evidenceId}/image` : `preview-evidence/${image.evidenceId}`}`,
       }));
     const view = ProofBriefView.parse({
       ...(referenceImages.length ? { referenceImages } : {}),

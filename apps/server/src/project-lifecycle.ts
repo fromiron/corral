@@ -74,6 +74,7 @@ export function changeProject(
     if (cmd.type === 'remove_project') {
       clearDeletedProjectRoutes(db, id);
       db.prepare('DELETE FROM proof_auto_runs WHERE project_id=?').run(id);
+      db.prepare('DELETE FROM project_auto_capture_grants WHERE project_id=?').run(id);
       db.prepare('DELETE FROM project_auto_capture WHERE project_id=?').run(id);
       db.prepare(
         'DELETE FROM proof_session_capture_clock WHERE session_id IN (SELECT id FROM work_sessions WHERE project_id=?)',

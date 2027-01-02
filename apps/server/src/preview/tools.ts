@@ -14,6 +14,7 @@ import {
   PROOF_ORIGIN,
   PreviewControlRequest,
   PreviewControlViewer,
+  type ScreenProposal,
 } from '@corral/contracts';
 import type { ToolCancellation } from '@corral/core';
 import { redactCredentials, ToolExecutionError, ToolRefusal } from '@corral/core';
@@ -22,6 +23,7 @@ import { McpClient, McpTimeoutError, type McpTransport } from '@earendil-works/p
 import { z } from 'zod';
 import {
   initialTrace,
+  observeOwnedPage,
   observePreviewAction,
   type PreviewTrace,
   recordPreviewMethod,
@@ -160,6 +162,78 @@ export class PreviewToolsBroker {
       ...(shared && leaseKey ? { sharedLeaseId: leaseKey } : {}),
     });
     return result;
+  }
+
+  warmPreview(
+    input: Pick<Execution, 'runId' | 'executionId' | 'attemptNo' | 'workspaceRef'>,
+    screen: ScreenProposal,
+  ) {
+    const sessionId = this.options.sessionOfRun(input.runId);
+    if (!sessionId) return;
+    const leases = this.previews.list(sessionId);
+    const matches = (lease: (typeof leases)[number]) =>
+      (this.navigated.get(lease.leaseId) ?? lease.path) === screen.route;
+    for (const lease of leases.toSorted((a, b) => Number(matches(b)) - Number(matches(a)))) {
+      const { leaseId } = lease;
+      const owner = this.owners.get(leaseId);
+      if (
+        !owner ||
+        lease.runId !== input.runId ||
+        lease.state !== 'ready' ||
+        owner.sessionId !== sessionId ||
+        owner.runId !== input.runId ||
+        owner.attemptNo !== input.attemptNo ||
+        owner.executionId !== input.executionId ||
+        canonicalJson(owner.workspaceRef ?? null) !== canonicalJson(input.workspaceRef ?? null)
+      )
+        continue;
+      const shared = this.previews.sharedControl(sessionId, leaseId, input.runId);
+      const active = () =>
+        this.owners.get(leaseId) === owner &&
+        this.options.sessionOfRun(input.runId) === sessionId &&
+        (!shared || (shared.state.phase === 'agent' && shared.state.epoch === 0));
+      if (!active()) continue;
+      const path = this.navigated.get(leaseId) ?? lease.path;
+      if (path && path !== screen.route && !this.browsers.has(leaseId)) continue;
+      return (signal: AbortSignal) => {
+        const current = () => !signal.aborted && active();
+        const read = async () => {
+          if (!current()) return;
+          const target = await this.previews.desktopTarget(sessionId, leaseId);
+          if (!target || !!target.shared !== !!shared || !current()) return;
+          const browser = await this.browser(sessionId, leaseId, target);
+          const frame = await observeOwnedPage(browser.client, target.origin, screen, current);
+          const latest = await this.previews.desktopTarget(sessionId, leaseId);
+          if (current() && latest && canonicalJson(latest) === canonicalJson(target)) return frame;
+        };
+        if (shared) return shared.agent(read, { expectedEpoch: 0 });
+        const job = (this.actionTails.get(leaseId) ?? Promise.resolve()).then(read);
+        this.actionTails.set(
+          leaseId,
+          job.then(
+            () => {},
+            () => {},
+          ),
+        );
+        return job;
+      };
+    }
+  }
+
+  async saveScreen(sessionId: string, bytes: Buffer) {
+    const id = hash(Buffer.concat([Buffer.from('private:'), bytes]));
+    await this.saveEvidence(
+      sessionId,
+      id,
+      JSON.stringify({
+        sessionId,
+        private: true,
+        mimeType: 'image/png',
+        data: bytes.toString('base64'),
+      }),
+      true,
+    );
+    return id;
   }
 
   async desktopControl(message: unknown) {

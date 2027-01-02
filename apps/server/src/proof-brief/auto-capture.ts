@@ -22,6 +22,7 @@ import { clearDeletedProjectRoutes } from '../project-lifecycle.ts';
 import {
   type CaptureDefinition,
   captureContent,
+  captureGrant,
   captureScope,
 } from '../repo-config/auto-capture.ts';
 import { digest, hashValue } from '../repo-config/content.ts';
@@ -220,7 +221,7 @@ export class AutomaticCapture {
     head: string,
     candidateId?: string,
   ) {
-    const row = latestCandidate(this.db, projectId);
+    const row = latestCandidate(this.db, projectId, sessionId);
     if (
       !row?.plan_json ||
       row.run_id !== runId ||
@@ -273,7 +274,7 @@ export class AutomaticCapture {
       !offer ||
       state === 'off' ||
       state === 'declined' ||
-      latestCandidate(this.db, projectId)?.run_id !== pending.run_id
+      latestCandidate(this.db, projectId, sessionId)?.run_id !== pending.run_id
     )
       return captureStatus(this.db, projectId, sessionId, runId);
     const offered: ProofBriefAutoCapture = {
@@ -420,7 +421,6 @@ export class AutomaticCapture {
         try {
           yield suggestedCapture(launch, route);
         } catch {}
-        if (report?.launch) return;
       }
       yield* withStaticFallback();
     };
@@ -434,7 +434,7 @@ export class AutomaticCapture {
       relatedScreen: related,
       launch: proposed,
     } of suggestions()) {
-      if (candidate.source === 'static' && (observed || report?.launch)) continue;
+      if (candidate.source === 'static' && observed && !report?.launch) continue;
       const usable = ({ route }: ScreenProposal) =>
         candidate.source !== 'static' || !templates.has(staticPath(route) ?? '');
       const proposals = declared.filter(usable);
@@ -528,8 +528,11 @@ export class AutomaticCapture {
             if (!declared.length && observed) {
               plan.screens = compatibleScreens(plan, [{ ...observed, files: changed.slice(0, 8) }]);
               if (plan.screens) plan.replayMethod = 'agent_navigation';
-            } else if (!declared.length && scopeHash === hints.approvedHash) {
-              plan.screens = compatibleScreens(plan, savedMethods.filter(usable));
+            } else if (!declared.length) {
+              plan.screens = compatibleScreens(
+                plan,
+                savedMethods.filter((s) => usable(s) && hints.matches(s, scopeHash)),
+              );
               if (plan.screens) plan.replayMethod = 'saved_method';
             }
             if (plan.screens && plan.needsRoutePrompt) {
@@ -579,7 +582,11 @@ export class AutomaticCapture {
             !binding ||
             current?.state !== 'approved' ||
             current.revision !== expectedRevision ||
-            current.scope_hash !== expectedHash ||
+            !this.db
+              .prepare(
+                'SELECT 1 FROM project_auto_capture_grants WHERE project_id=? AND scope_hash=? AND binding_id=? AND original_id=?',
+              )
+              .get(projectId, expectedHash, binding.bindingId, current.original_id) ||
             current.binding_id !== binding.bindingId ||
             current.original_id !== this.files.folderIdentity(binding.root)
           )
@@ -588,27 +595,17 @@ export class AutomaticCapture {
             .prepare(`UPDATE project_auto_capture
           SET guided_screens=?, revision=revision+1, updated_at=? WHERE project_id=?`)
             .run(Number(request.guidedScreens), this.now(), projectId);
-          this.db
-            .prepare(`UPDATE proof_auto_runs SET approval_revision=approval_revision+1
-          WHERE project_id=? AND approval_revision=? AND approval_ref=? AND state IN ('waiting','running')`)
-            .run(projectId, expectedRevision, current.approval_ref);
           return true;
         })
         .immediate();
-      if (
-        updated &&
-        this.batch?.row.project_id === projectId &&
-        this.batch.row.approval_revision === expectedRevision
-      ) {
-        this.batch.row.approval_revision++;
-        if (!request.guidedScreens) this.search?.abort();
-      }
+      if (updated && this.batch?.row.project_id === projectId && !request.guidedScreens)
+        this.search?.abort();
       return this.settings(projectId);
     }
     const { sessionId } = request;
-    const row = latestCandidate(this.db, projectId);
+    const row = latestCandidate(this.db, projectId, sessionId);
     const selection =
-      row && (expectedHash || action === 'approve')
+      row && (expectedHash || action === 'approve' || action === 'dismiss')
         ? await this.select(row).catch(() => null)
         : null;
     const changed = this.db
@@ -622,27 +619,56 @@ export class AutomaticCapture {
         if (current.revision !== expectedRevision) conflict();
         if (
           action === 'approve' ||
+          action === 'allow_once' ||
+          action === 'dismiss' ||
           (expectedHash && !(action === 'off' && expectedHash === current.scopeHash))
         ) {
           if (
             !plan ||
             !row ||
             !current.currentOffer ||
-            latestCandidate(this.db, projectId)?.run_id !== row.run_id ||
-            plan.scopeHash !== expectedHash ||
-            expectedHash !== current.currentOffer.scopeHash ||
+            latestCandidate(this.db, projectId, sessionId)?.run_id !== row.run_id ||
+            (expectedHash && plan.scopeHash !== expectedHash) ||
+            plan.scopeHash !== current.currentOffer.scopeHash ||
             plan.candidateId !== current.currentOffer.candidateId ||
-            (request.candidateId && plan.candidateId !== request.candidateId) ||
+            ('candidateId' in request &&
+              request.candidateId &&
+              plan.candidateId !== request.candidateId) ||
             (request.runId && request.runId !== row.run_id) ||
             (sessionId && sessionId !== row.session_id)
           )
             conflict();
           this.verify(row);
         }
+        const at = this.now();
+        if (action === 'allow_once' || action === 'dismiss') {
+          if (!row || !plan || current.state === 'off' || current.state === 'declined') conflict();
+          const once = action === 'allow_once';
+          const result = this.db
+            .prepare(`UPDATE proof_auto_runs SET state=?,skip_code=?,plan_json=?,
+            once_approval_ref=?,once_scope_hash=?,once_recipe_json=?,once_guided=?,approval_revision=?,approval_ref=?,
+            finished_at=?,updated_at=? WHERE run_id=? AND session_id=? AND state='skipped' AND skip_code='not_approved'`)
+            .run(
+              once && !plan.needsRoutePrompt ? 'waiting' : 'skipped',
+              once ? null : 'dismissed',
+              JSON.stringify(plan),
+              once ? operationId : null,
+              once ? plan.scopeHash : null,
+              once ? JSON.stringify(plan.recipe) : null,
+              Number(request.action === 'allow_once' && (request.guidedScreens ?? true)),
+              once ? expectedRevision : null,
+              once ? operationId : null,
+              once && !plan.needsRoutePrompt ? null : at,
+              at,
+              request.runId,
+              sessionId,
+            );
+          if (!result.changes) conflict();
+          return true;
+        }
         const approved = action === 'approve' && !!plan && !!row;
         const state = approved ? 'approved' : action === 'off' ? 'off' : 'declined';
         const revision = expectedRevision + 1;
-        const at = this.now();
         this.db
           .prepare(
             `INSERT OR REPLACE INTO project_auto_capture(project_id,binding_id,original_id,state,scope_hash,approval_ref,approved_recipe_json,revision,updated_at,guided_screens) VALUES(?,?,?,?,?,?,?,?,?,?)`,
@@ -657,8 +683,32 @@ export class AutomaticCapture {
             approved ? JSON.stringify(plan.recipe) : null,
             revision,
             at,
-            Number(request.action === 'approve' && !!request.guidedScreens),
+            Number(request.action === 'approve' && (request.guidedScreens ?? true)),
           );
+        if (approved) {
+          this.db
+            .prepare(`INSERT OR REPLACE INTO project_auto_capture_grants
+            (project_id,scope_hash,binding_id,original_id,approval_ref,approved_recipe_json,approved_at)
+            VALUES(?,?,?,?,?,?,?)`)
+            .run(
+              projectId,
+              plan.scopeHash,
+              row.binding_id,
+              row.original_id,
+              operationId,
+              JSON.stringify(plan.recipe),
+              at,
+            );
+        } else {
+          this.db
+            .prepare('DELETE FROM project_auto_capture_grants WHERE project_id=?')
+            .run(projectId);
+          this.db
+            .prepare(
+              'UPDATE proof_auto_runs SET once_approval_ref=NULL,once_scope_hash=NULL,once_recipe_json=NULL,once_guided=0 WHERE project_id=? AND once_approval_ref IS NOT NULL',
+            )
+            .run(projectId);
+        }
         if (approved && ['skipped', 'cancelled', 'superseded', 'failed'].includes(row.state)) {
           const updated = this.db
             .prepare(
@@ -668,7 +718,7 @@ export class AutomaticCapture {
               plan.needsRoutePrompt ? 'skipped' : 'waiting',
               JSON.stringify(plan),
               revision,
-              operationId,
+              plan.definition.source === 'static' ? 'static_' + row.run_id : operationId,
               plan.needsRoutePrompt ? at : null,
               at,
               row.run_id,
@@ -679,9 +729,9 @@ export class AutomaticCapture {
         return true;
       })
       .immediate();
-    if (changed && action !== 'approve') await this.cancel({ projectId });
+    if (changed && (action === 'off' || action === 'decline')) await this.cancel({ projectId });
     this.wake();
-    return this.status(projectId, latestCandidate(this.db, projectId) ?? null);
+    return this.status(projectId, latestCandidate(this.db, projectId, sessionId) ?? null);
   }
   retry(sessionId: string, projectId: string, request: ProofAutoCaptureRetryRequest) {
     const status = this.db
@@ -719,7 +769,8 @@ export class AutomaticCapture {
       const at = this.now();
       const auth = approval(db, row.project_id);
       const plan = 'plan' in selected ? selected.plan : null;
-      const permitted = auth?.state === 'approved' && auth.scope_hash === plan?.scopeHash;
+      const permitted =
+        plan && captureGrant(db, row.run_id, plan.scopeHash, plan.definition.source);
       const skip =
         auth?.state === 'declined' || auth?.state === 'off'
           ? 'disabled'
@@ -730,7 +781,7 @@ export class AutomaticCapture {
               : 'not_approved';
       if (plan && !plan.manual) {
         db.prepare(
-          `UPDATE proof_auto_runs SET state='superseded',skip_code='superseded',finished_at=?,updated_at=? WHERE project_id=? AND rowid<(SELECT rowid FROM proof_auto_runs WHERE run_id=?) AND ((state='waiting' AND session_id=?) OR (state='skipped' AND skip_code='not_approved'))`,
+          `UPDATE proof_auto_runs SET state='superseded',skip_code='superseded',finished_at=?,updated_at=? WHERE project_id=? AND rowid<(SELECT rowid FROM proof_auto_runs WHERE run_id=?) AND session_id=? AND (state='waiting' OR (state='skipped' AND skip_code='not_approved'))`,
         ).run(at, at, row.project_id, row.run_id, row.session_id);
       }
       db.prepare(
@@ -739,8 +790,8 @@ export class AutomaticCapture {
         skip || plan?.needsRoutePrompt ? 'skipped' : 'waiting',
         skip,
         plan ? JSON.stringify(plan) : null,
-        permitted ? auth.revision : null,
-        permitted ? auth.approval_ref : null,
+        permitted ? (auth?.revision ?? 0) : null,
+        permitted?.ref ?? null,
         at,
         skip || plan?.needsRoutePrompt ? at : null,
         row.run_id,
@@ -857,12 +908,8 @@ export class AutomaticCapture {
     const live = () => {
       if (signal.aborted) throw new CaptureFailure('not_run');
       const scope = this.verify(row);
-      const auth = approval(db, row.project_id);
       if (
-        auth?.state !== 'approved' ||
-        auth.scope_hash !== scopeHash ||
-        auth.approval_ref !== row.approval_ref ||
-        auth.revision !== row.approval_revision ||
+        captureGrant(db, runId, scopeHash, definition.source)?.ref !== row.approval_ref ||
         !db.prepare("SELECT 1 FROM proof_auto_runs WHERE run_id=? AND state='running'").get(runId)
       )
         conflict();
@@ -969,6 +1016,7 @@ export class AutomaticCapture {
           : new Map<string, Frame[]>();
       if (existing.size < trees.length) await preflight();
       const images = new Map<string, Frame[]>(existing);
+      const unpaired = new Map<number, Frame>();
       const omissions = { ...omitted };
       let rejected: ScreenObservation['failure'];
       let rejectedHead = false;
@@ -1166,6 +1214,13 @@ export class AutomaticCapture {
               rejectedHead ||= tree === end;
             }
             if (result.failed.size) {
+              const heads = tree !== end && images.get(end);
+              if (heads)
+                for (const index of result.failed.keys()) {
+                  const head = heads[indices.indexOf(index)];
+                  if (head?.stability === 'stable' && !head.blockedWriteRequests)
+                    unpaired.set(index, head);
+                }
               for (const [key, frames] of images)
                 images.set(
                   key,
@@ -1175,6 +1230,7 @@ export class AutomaticCapture {
             }
             if (!indices.length) {
               images.clear();
+              if (unpaired.size) images.set(end, []);
               db.prepare(
                 "UPDATE proof_auto_attempts SET state='failed',failure_stage='readiness',reason=?,finished_at=? WHERE operation_id=? AND state='running'",
               ).run(rejected, this.now(), operationId);
@@ -1229,30 +1285,69 @@ export class AutomaticCapture {
       await shoot(exploration ? [end] : trees);
       const same = () => {
         const after = images.get(end);
-        return !after
-          ? []
-          : trees.filter((tree) => {
-              const before = images.get(tree);
-              return tree !== end && before && identicalScreens(before, after);
-            });
+        const groups = new Map<number, string[]>();
+        if (!after || exploration) return groups;
+        for (const group of new Set(indices.map((index) => Math.floor(index / variantCount)))) {
+          if (missed.has(group)) continue;
+          const frames = (items: Frame[]) =>
+            items.filter((_, i) => Math.floor(indices[i]! / variantCount) === group);
+          const prior = trees.filter((tree) => {
+            const before = images.get(tree);
+            return tree !== end && before && identicalScreens(frames(before), frames(after));
+          });
+          if (prior.length) groups.set(group, prior);
+        }
+        return groups;
       };
-      const identical =
-        !rejected &&
-        (screens || plan.mayRetryScreens || plan.relatedScreen || relatedScreen(plan.routeSource))
+      const recheck =
+        screens || plan.mayRetryScreens || plan.relatedScreen || relatedScreen(plan.routeSource)
           ? same()
-          : [];
+          : new Map<number, string[]>();
+      const identical = [...new Set([...recheck.values()].flat())];
       if (identical.length) {
         if (existing.size === trees.length) await preflight();
         longWait = true;
         moving = false;
+        const original = indices;
+        const previous = new Map(images);
+        const selected = (index: number) => recheck.has(Math.floor(index / variantCount));
+        indices = original.filter(selected);
+        const subset = indices.length < original.length;
+        for (const [tree, frames] of previous)
+          images.set(
+            tree,
+            frames.filter((_, i) => selected(original[i]!)),
+          );
         await shoot([...identical, end], true);
+        if (subset) {
+          const keep = original.filter((index) => !selected(index) || indices.includes(index));
+          for (const [tree, frames] of previous) {
+            const updated = images.get(tree);
+            if (!updated && indices.length) continue;
+            images.set(
+              tree,
+              keep.map((index) =>
+                selected(index)
+                  ? updated![indices.indexOf(index)]!
+                  : frames[original.indexOf(index)]!,
+              ),
+            );
+          }
+          indices = keep;
+        }
       }
+      const unchangedGroups =
+        identical.length && !failure
+          ? [...same()]
+              .filter(([, prior]) => prior.length === trees.length - 1)
+              .map(([group]) => group)
+          : [];
       const unchanged =
-        !!identical.length &&
-        !failure &&
+        !!unchangedGroups.length &&
         !rejected &&
         !moving &&
-        same().length === trees.length - 1;
+        unchangedGroups.length === (screens?.length ?? 1);
+      const partial = (!!unchangedGroups.length && !unchanged) || unpaired.size > 0;
       if (images.has(end) && [base, start].some((tree) => tree !== end && images.has(tree))) {
         failure = undefined;
       } else if (
@@ -1261,7 +1356,7 @@ export class AutomaticCapture {
       ) {
         failure ??= new CaptureFailure('source_drift');
       }
-      if (unchanged) {
+      if (unchangedGroups.length) {
         const targets = screens ?? [
           {
             route: render.route,
@@ -1271,17 +1366,24 @@ export class AutomaticCapture {
           },
         ];
         for (const [i, screen] of targets.entries()) {
+          if (!unchangedGroups.includes(i)) continue;
           missed.set(i, {
             screen,
             variant: 0,
             reason: 'identical',
-            bytes: images.get(end)?.[i * variantCount]?.bytes,
+            bytes: images.get(end)?.[indices.indexOf(i * variantCount)]?.bytes,
           });
         }
       }
       return {
         observation,
         missed: [...missed.values()],
+        unpaired: [...unpaired].map(([index, frame]) => ({
+          frame,
+          recipe: recipes[index]!,
+          screen: screens?.[Math.floor(index / variantCount)],
+          ordinal: index % variantCount,
+        })),
         conditions: { ...conditions, recipes: indices.map((index) => recipes[index]!) },
         variants: indices.map((index) => ({
           screen: screens?.[Math.floor(index / variantCount)],
@@ -1293,6 +1395,7 @@ export class AutomaticCapture {
         longWait,
         rejected,
         rejectedHead,
+        partial,
         unchanged,
         failure,
         screens,
@@ -1375,9 +1478,13 @@ export class AutomaticCapture {
     const fallbackSource = plan.routeSource;
     const failed: string[] = [];
     const proposals = [...(declared ?? [])];
-    const reason = first.rejected ?? (first.unchanged ? 'identical' : undefined);
+    const reason = first.rejected ?? (first.unchanged || first.partial ? 'identical' : undefined);
     if (declared) plan.routeSource = plan.replayMethod ?? 'agent_proposal';
-    const guided = approval(db, row.project_id)?.guided_screens === 1;
+    const guided =
+      !!plan.mayRetryScreens &&
+      (row.once_approval_ref
+        ? row.once_guided === 1
+        : definition.source !== 'static' && approval(db, row.project_id)?.guided_screens === 1);
     const external =
       reason &&
       declared &&
@@ -1392,7 +1499,7 @@ export class AutomaticCapture {
       if (
         guided &&
         this.screenRetry?.guide &&
-        (first.rejectedHead || first.unchanged) &&
+        (first.rejectedHead || first.unchanged || first.partial) &&
         reason !== 'unstable' &&
         canRetryScreens(db, runId)
       ) {
@@ -1463,7 +1570,7 @@ export class AutomaticCapture {
       if (
         this.screenRetry &&
         !row.route_override &&
-        (first.rejectedHead || first.unchanged) &&
+        (first.rejectedHead || first.unchanged || first.partial) &&
         reason !== 'unstable' &&
         canRetryScreens(db, runId)
       ) {
@@ -1511,7 +1618,7 @@ export class AutomaticCapture {
             this.finish(row, 'skipped', null, null);
             return;
           }
-        } else if (declared) {
+        } else if (declared && !first.partial) {
           const fallback = await captureBatch();
           if (!first.images.has(end) || !fallback.failure) {
             chosen = fallback;
@@ -1545,6 +1652,19 @@ export class AutomaticCapture {
       }
     }
     await recordMissed(images.has(end) ? groups : []);
+    const heads = images.get(end);
+    if (heads)
+      for (const batch of new Set([chosen, ...batches]))
+        for (const { frame, recipe, screen, ordinal } of batch.unpaired) {
+          if (conditions.recipes.includes(recipe)) continue;
+          heads.push(frame);
+          conditions.recipes.push(recipe);
+          groups.push({
+            screen,
+            ordinal,
+            source: batch === first ? (plan.replayMethod ?? 'agent_proposal') : 'agent_retry',
+          });
+        }
     const observed = images.has(end)
       ? groups.map(({ screen }) => screen?.route ?? scenario.route)
       : [];

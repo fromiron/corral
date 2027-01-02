@@ -825,3 +825,27 @@ it('finds the importing Storybook story from a component without relying on a ma
     },
   ]);
 });
+
+it.each([
+  'vite dev --open --mode demo',
+  'react-router dev -p 5010',
+  'remix vite:dev',
+  'svelte-kit dev',
+])('recognizes %s and prepares matching registered packages', async (command) => {
+  await using folder = await mkdtempDisposable(join(tmpdir(), 'launchers-'));
+  const discover = await routeFixture(
+    folder.path,
+    {
+      'package.json': JSON.stringify({ packageManager: 'pnpm@12.31.0', scripts: { dev: command } }),
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+    },
+    [{ id: 'registered', command: 'pnpm run dev' }],
+  );
+  const { selected } = await discover({ 'Page.tsx': 'changed' });
+  expect(selected.map((s) => s.candidate)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ source: 'registered', preparation: 'pnpm_frozen' }),
+      expect.objectContaining({ source: 'package', preparation: 'pnpm_frozen' }),
+    ]),
+  );
+});

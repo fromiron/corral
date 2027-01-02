@@ -23,7 +23,11 @@ import { useSettingsNavigation } from '../../../workbench/navigation.ts';
 import { useReading } from '../../../workbench/reading.ts';
 import { shownCriteria } from '../../../workbench/runResult.ts';
 import { useReviewSettlement } from '../../../workbench/runResultData.ts';
-import { briefVisualBlock, currentVisualPair } from '../../../workbench/visualPairs.ts';
+import {
+  briefVisualBlock,
+  currentVisualPair,
+  visualFocus,
+} from '../../../workbench/visualPairs.ts';
 import { readSessionReviewAgain, readWorkspaceAgain } from '../../../workbench/workspaceEvents.ts';
 import { CaptureSetup } from './CaptureSetup.tsx';
 import type { GuideActions } from './ReviewGuideSection.tsx';
@@ -243,7 +247,7 @@ export function useProofBrief({
 }) {
   const services = useServices();
   const [attempt, setAttempt] = useState(0);
-  const [captureOrigin, setCaptureOrigin] = useState<{ key: string; inSettings: boolean }>();
+  const [openedCapture, setOpenedCapture] = useState<string>();
   const [generatedGuide, setGeneratedGuide] = useState<{
     workspaces: StudioServices['workspaces'];
     tick: number;
@@ -254,7 +258,7 @@ export function useProofBrief({
   const [seen, setSeen] = useState(shown);
   if (seen !== shown) {
     if (shown) setAttempt((value) => value + 1);
-    if (!shown) setCaptureOrigin(undefined);
+    if (!shown) setOpenedCapture(undefined);
     setSeen(shown);
   }
   const workspaces = services.workspaces;
@@ -435,14 +439,13 @@ export function useProofBrief({
     brief?.baseTree,
     brief?.headTree,
   ]);
-  const keepCaptureMounted = captureOrigin?.key === captureKey;
   const hasCaptures = !!brief && briefVisualBlock(brief).pairs.length > 0;
-  const captureInSettings = keepCaptureMounted
-    ? captureOrigin.inSettings
-    : !!brief?.details?.presentation &&
-      (!brief.details.captureCandidateAvailable || !!loaded?.scenarios.length || hasCaptures);
   const settings = actionable ? <PreviewSettings projectId={session.projectId} /> : undefined;
-  const needsPreview = canConfigure && read.state !== 'failed' && needsPreviewService(brief);
+  const needsPreview =
+    canConfigure &&
+    read.state !== 'failed' &&
+    needsPreviewService(brief) &&
+    !(brief && visualFocus(brief).singles.length);
   return {
     read,
     again,
@@ -510,15 +513,14 @@ export function useProofBrief({
       settings
     ),
     needsPreview,
-    captureInSettings,
     captureProjectId,
-    keepCapture: keepCaptureMounted,
+    keepCapture: openedCapture === captureKey,
     captureSetup:
       canConfigure && brief && brief.baseTree !== brief.headTree ? (
         <CaptureSetup
           sessionId={session.sessionId}
           hasCaptures={hasCaptures}
-          onDiscover={() => setCaptureOrigin({ key: captureKey, inSettings: captureInSettings })}
+          onDiscover={() => setOpenedCapture(captureKey)}
           baseTree={brief.baseTree}
           headTree={brief.headTree}
           reload={again}

@@ -286,6 +286,7 @@ import { comparedRun } from './proof-brief/presentation.ts';
 import { type ReviewGuideModel, ReviewGuideService } from './proof-brief/review-guide.ts';
 import { createScreenRetry } from './proof-brief/screen-retry.ts';
 import { ProofBriefService } from './proof-brief/service.ts';
+import { warmCapture } from './proof-brief/warm-capture.ts';
 import { PrBlockInputs } from './pull-requests/block-inputs.ts';
 import { type PrBlockFunctions, PrBodyWriter } from './pull-requests/body.ts';
 import { registerPrBodyRoutes } from './pull-requests/body-routes.ts';
@@ -963,6 +964,17 @@ async function createCorralServer(
   evidence.start();
   const coordinator = new Coordinator({
     screenProposals,
+    observeScreens: screenProposals
+      ? warmCapture({
+          db,
+          files,
+          clock,
+          previews: previewTools,
+          timers: options.timers ?? systemTimers,
+          desktop: options.desktopProofCapture,
+          directory: join(privateProofRoot, 'warm-captures'),
+        })
+      : undefined,
     recall: recall.search.bind(recall),
     workspaceStatus: (request) =>
       statusForModel(workStatus(request), openProjects.all(ASSISTANT_PROJECT_ID), bots.list().bots),

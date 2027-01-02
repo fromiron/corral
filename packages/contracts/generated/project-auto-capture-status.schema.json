@@ -439,6 +439,25 @@
                     "minLength": 1,
                     "maxLength": 2048
                   },
+                  "focusTarget": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 160
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
                   "actions": {
                     "maxItems": 8,
                     "type": "array",

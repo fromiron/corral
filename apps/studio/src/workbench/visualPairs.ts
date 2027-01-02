@@ -118,6 +118,22 @@ function showsProposedState(pair: VisualCapturePair, missed: MissedScreens) {
   );
 }
 
+type ReferenceImage = NonNullable<ProofBriefView['referenceImages']>[number];
+
+function singleScreens({ referenceImages = [], headTree }: ProofBriefView) {
+  const current = referenceImages.filter(({ tree }) => !tree || tree === headTree);
+  const kind = (['head_only', 'live_preview'] as const).find((value) =>
+    current.some((image) => image.kind === value),
+  );
+  if (!kind) return [];
+  const newest = new Map<string, ReferenceImage>();
+  for (const image of current) {
+    const key = JSON.stringify([image.route, image.focus, image.width, image.height]);
+    if (image.kind === kind && !newest.has(key)) newest.set(key, image);
+  }
+  return [...newest.values()];
+}
+
 export function visualFocus(brief: ProofBriefView) {
   const block = briefVisualBlock(brief);
   const source = brief.autoCapture?.routeSource;
@@ -136,10 +152,14 @@ export function visualFocus(brief: ProofBriefView) {
   const difference = lead && classifyVisualPair(lead);
   const secondary =
     difference === 'unchanged' || difference === 'uncertain' || (!lead && !!preferred);
+  const featured = difference === 'changed' || difference === 'unknown';
+  const singles = featured ? [] : singleScreens(brief);
   return {
     block,
     preferred,
-    featured: difference === 'changed' || difference === 'unknown',
+    featured,
+    singles,
+    references: brief.referenceImages?.filter((image) => !singles.includes(image)),
     secondary,
     otherState: !lead && !!preferred,
     unchanged:

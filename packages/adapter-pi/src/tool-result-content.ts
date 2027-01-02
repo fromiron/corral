@@ -30,7 +30,8 @@ export function corralToolResultContent(
   const content: (TextContent | ImageContent)[] = [];
   if (
     name === 'ask_user' ||
-    ((name === 'read_artifact' || name === 'generate_image') && result.images !== undefined)
+    ((name === 'read_artifact' || name === 'generate_image' || name === 'show_screens') &&
+      result.images !== undefined)
   ) {
     const { images: rawImages, textAttachments: rawTextFiles, ...body } = result;
     const images = ImageInput.array()

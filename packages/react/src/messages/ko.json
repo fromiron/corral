@@ -5683,7 +5683,7 @@
     "architecture": "구조 변경",
     "code": "코드 보기",
     "ago": "앞선 자료를 표시하고 있습니다.",
-    "screenNeedsApproval": "자동 캡처를 허용하면 이 자리에 화면이 나타납니다.",
+    "screenNeedsApproval": "캡처를 허용하면 이 자리에 화면이 나타납니다.",
     "valueUnverified": "코드 변경에서 확인하지 못했습니다",
     "uncovered": "위에서 다루지 않은 변경 파일 {count, number}개",
     "pastDescription": "실행 #{number} 당시의 설명",

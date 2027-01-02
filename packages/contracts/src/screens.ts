@@ -86,6 +86,7 @@ export type ScreenAction = z.infer<typeof ScreenAction>;
 
 export const ScreenProposal = z.strictObject({
   route: z.string().min(1).max(2048).refine(localRoute),
+  focusTarget: z.strictObject(observedTarget).optional(),
   actions: z.array(ScreenAction).max(8).optional(),
   ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(observedTarget)]).optional(),
   focus: text(120),
@@ -96,6 +97,7 @@ export type ScreenProposal = z.infer<typeof ScreenProposal>;
 
 export const ReplayScreensArgs = z.strictObject({ screens: z.array(ScreenProposal).min(1).max(3) });
 const proposed = ScreenProposal.extend({
+  focusTarget: z.strictObject(proposalTarget).optional(),
   actions: z.array(actions(proposalTarget)).max(5).optional(),
   ready: z.union([z.strictObject({ text: text(160) }), z.strictObject(proposalTarget)]).optional(),
 });

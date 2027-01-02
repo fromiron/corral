@@ -19,6 +19,7 @@ import { BriefExcerpt, type BriefFileLink } from './BriefExcerpt.tsx';
 import { capturePending } from './backgroundChecks.ts';
 import { reviewSessionSearch } from './panels/routes.ts';
 import { reviewOpeningState } from './runReview.ts';
+import { SingleScreens } from './SingleScreens.tsx';
 import { visualFocus } from './visualPairs.ts';
 
 const comparisonWidth = widthBreakpoints(30, 40);
@@ -40,8 +41,7 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
       ? reviewGuide
       : null;
   const screens = visualFocus(brief);
-  const captured =
-    screens.featured && !brief.autoCapture?.offer && !capturePending(brief.autoCapture);
+  const captured = screens.featured && !capturePending(brief.autoCapture);
   const flow = extraBlocks.find(
     (b) =>
       b.kind === 'diagram_diff' &&
@@ -67,7 +67,13 @@ export function briefFocus(brief: ProofBriefView, presentation?: BriefPresentati
         : null;
   const composition = presentation?.composition;
   const composed = !!(composition || presentation?.chapters);
-  const primary = composed ? 'composition' : captured ? 'visual' : comparison;
+  const primary = composed
+    ? 'composition'
+    : captured
+      ? 'visual'
+      : screens.singles.length
+        ? 'screen'
+        : comparison;
   const illustrated = composition
     ? composition.sections.some(({ cells }) => cells.some(({ part }) => hasBriefEvidence(part)))
     : presentation?.chapters?.some(({ part }) => part && hasBriefEvidence(part));
@@ -493,6 +499,7 @@ export function BriefComparison({
         </div>
       ) : null}
       {primary === 'composition' ? composed : null}
+      {focus.screens.singles.length ? <SingleScreens images={focus.screens.singles} /> : null}
       {focus.showVisual ? (
         <>
           {visual}

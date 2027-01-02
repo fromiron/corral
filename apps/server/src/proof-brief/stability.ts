@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 export const PROOF_STABILITY_VERSION = 3;
 const QUIET_MS = 1000;
 const LONG_POLL_MS = 5000;
+export const LONG_WAIT_MS = 4000;
 const SAMPLE_MS = 150;
 
 export class ProofRequests<Key> {
@@ -62,7 +63,7 @@ export async function settleProofFrame<T>(
 ) {
   const start = performance.now();
   const deadline = start + (shortWait ? 2000 : 8000);
-  const earliest = start + (longWait && !shortWait ? 4000 : 0);
+  const earliest = start + (longWait && !shortWait ? LONG_WAIT_MS : 0);
   let last: Sample<T> | undefined;
   let unchangedSince = start;
   for (;;) {

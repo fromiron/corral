@@ -36,16 +36,14 @@ const en = {
   anonymous: 'Anonymous',
   signedIn: 'Signed in',
   explain:
-    'If you approve, Corral will install dependencies and run both versions of the app in temporary folders on this computer.',
-  runOnly:
-    'If you approve, Corral will run both versions of the app in temporary folders on this computer.',
+    'Corral will install dependencies and run both versions of the app in temporary folders on this computer.',
+  runOnly: 'Corral will run both versions of the app in temporary folders on this computer.',
   automatic:
-    'For future captures in this project, Corral will automatically run the app with the agent’s changes.',
+    'With Always allow, Corral will also automatically run the app after later agent changes.',
   suggested: 'Launch method suggested by the agent',
   staticFiles:
     'Corral serves the pinned static HTML files directly without running repository commands. Page scripts still run in an isolated browser.',
-  staticAutomatic:
-    'If you allow automatic capture, scripts an agent edits later will also run automatically.',
+  staticAutomatic: 'With Always allow, scripts an agent edits later will also run automatically.',
   pathAfterApproval: 'Enter the screen path after approval',
   staticMethod: 'Serve static files directly',
   noInstall: 'No install',
@@ -56,8 +54,10 @@ const en = {
     'Blocked {count, plural, one {# external request} other {# external requests}}. External CDN assets may be missing.',
   blockedWrites:
     'Corral blocked {count, plural, one {# write request} other {# write requests}} during capture.',
-  proposed: 'Screens and actions for automatic capture',
+  proposed: '{count, plural, one {# screen} other {# screens}} to compare before and after',
   guidedSearch: 'Guided screen search',
+  guidanceBrief:
+    'If a screen won’t open or looks identical, Corral sends its text and a screenshot to the model used for this run. Up to 6 extra calls, which may cost more.',
   guidanceData:
     'If an action fails or the captures are identical, guided search can send the same model the page’s visible text and element names, plus a screenshot if the model accepts images.',
   guidanceLimits:
@@ -65,16 +65,12 @@ const en = {
   mayRetry:
     'With guided search off, Pi can make up to 1 extra call per run for a text-only retry to choose screens.',
   external: 'Automatic capture uses 0 extra model calls for external agents.',
-  noRetry:
-    '0 extra model calls for this capture. Corral won’t call a substitute model for external agents.',
   guidanceNotice: 'New option for automatic capture',
   guidanceOff:
     'Guided screen search is off for this project. You can change it later in project settings.',
   enableGuidance: 'Enable guided search',
   disableGuidance: 'Turn off guided search for the approved preview',
   keepOff: 'Keep off',
-  manualOnce:
-    '“Compare this time only” runs a manual comparison of {route} without the proposed actions.',
   action: {
     click: 'Click {target}',
     hover: 'Hover over {target}',
@@ -94,6 +90,7 @@ const en = {
   notCaptured: 'Not captured.',
   otherStates: 'Captures of other screens',
   changedArea: 'Changed area',
+  focusArea: 'Area to check',
   restIdentical: 'Every pixel outside the marked area is identical.',
   sameScreen: 'The search kept returning to the same screen.',
   fallback: 'Corral used its route selection rules.',
@@ -136,6 +133,10 @@ const en = {
     home_fallback: 'Default home screen',
     configured: 'Saved scenario',
   },
+  afterOnly: 'After',
+  noBefore: 'No screenshot from before the change',
+  duringWork: 'Checked during the work',
+  openFull: 'View full size',
   references: 'Reference images (captured during work · unverified version)',
   referenceAlt: 'Reference image {number}',
   changed: 'The {items} changed. Review the new settings before approving.',
@@ -167,9 +168,8 @@ const en = {
     preparation_inputs_unsupported:
       'Check the dependencies in package.json and the .npmrc settings in both versions. Each version must track package-lock.json or npm-shrinkwrap.json at the project root.',
   },
-  approve: 'Allow and compare · auto next time',
-  approveForRoute: 'Allow automatic capture and enter path',
-  once: 'Compare this time only',
+  approve: 'Always allow',
+  once: 'Only this time',
   dismiss: 'Dismiss automatic capture',
   state: {
     ask: 'Waiting for approval',
@@ -189,6 +189,7 @@ const en = {
   capturing: 'Capturing screens',
   retry: 'Retry capture',
   specify: 'Specify route',
+  notFound: 'Corral couldn’t find the changed screen.',
   prompt:
     'Couldn’t find the changed screen. Enter one path to capture it now and use it next time.',
   remember: 'Corral will use this path next time.',
@@ -241,6 +242,7 @@ const en = {
     superseded: 'A newer change replaced this capture',
     disabled: 'Automatic capture is off',
     not_approved: 'Automatic capture has not been approved',
+    dismissed: 'No screens were captured for this change',
     no_visual_changes:
       'No screens were captured for this change. No changed files were identified as screen files.',
     capacity_exceeded: 'The capture queue was full',
@@ -257,13 +259,13 @@ const ko: typeof en = {
   mobile: '모바일',
   anonymous: '익명',
   signedIn: '로그인 상태',
-  explain: '허용하면 이 컴퓨터의 임시 폴더에 두 버전의 의존성을 설치하고 앱을 실행합니다.',
-  runOnly: '허용하면 이 컴퓨터의 임시 폴더에서 두 버전의 앱을 실행합니다.',
-  automatic: '이후 이 프로젝트를 캡처할 때도 에이전트가 수정한 앱을 자동으로 실행합니다.',
+  explain: '이 컴퓨터의 임시 폴더에 의존성을 설치하고 변경 전후의 앱을 실행합니다.',
+  runOnly: '이 컴퓨터의 임시 폴더에서 변경 전후의 앱을 실행합니다.',
+  automatic: '항상 허용하면 이후 에이전트가 수정한 앱도 자동으로 실행합니다.',
   suggested: '에이전트가 제안한 실행 방법',
   staticFiles:
     '저장소 명령을 실행하지 않고 고정된 정적 HTML 파일을 직접 제공합니다. 페이지 안의 스크립트는 격리된 브라우저에서 실행됩니다.',
-  staticAutomatic: '자동 캡처를 허용하면 이후 에이전트가 수정한 스크립트도 자동으로 실행됩니다.',
+  staticAutomatic: '항상 허용하면 이후 에이전트가 수정한 스크립트도 자동으로 실행됩니다.',
   pathAfterApproval: '허용 후 화면 경로 입력',
   staticMethod: '정적 파일 직접 제공',
   noInstall: '설치 없음',
@@ -272,8 +274,10 @@ const ko: typeof en = {
   staticDetails: '정적 파일 미리보기 정보',
   blocked: '외부 요청 {count, number}건을 차단했습니다. 외부 CDN 자원이 빠졌을 수 있습니다.',
   blockedWrites: '보내는 요청 {count, number}건을 막고 찍었습니다.',
-  proposed: '자동 캡처할 화면과 동작',
+  proposed: '변경 전후로 비교할 화면 {count, number}개',
   guidedSearch: '모델로 화면 다시 찾기',
+  guidanceBrief:
+    '화면을 열지 못했거나 차이가 없으면 화면의 글과 스크린샷을 이번 실행에 쓴 모델에 보냅니다. 최대 6번 더 호출하며 추가 비용이 들 수 있습니다.',
   guidanceData:
     '이 기능을 켜면 동작에 실패하거나 두 캡처가 같을 때만 이번 실행에 쓴 모델에 화면에 보이는 글과 요소 이름을 보낼 수 있습니다. 이미지 입력을 지원하면 스크린샷도 보낼 수 있습니다.',
   guidanceLimits:
@@ -281,15 +285,12 @@ const ko: typeof en = {
   mayRetry:
     '꺼 두어도 Pi는 화면을 다시 고르려고 텍스트만 보내 실행당 모델을 1번 더 부를 수 있습니다.',
   external: '외부 에이전트 사용 시 모델 추가 호출은 0회입니다.',
-  noRetry: '이번 캡처의 모델 추가 호출 0회. 외부 에이전트 대신 다른 모델을 호출하지 않습니다.',
   guidanceNotice: '자동 캡처에 새 옵션이 생겼습니다',
   guidanceOff:
     '이 프로젝트에서는 ‘모델로 화면 다시 찾기’가 꺼져 있습니다. 나중에 프로젝트 설정에서 바꿀 수 있습니다.',
   enableGuidance: '모델로 화면 다시 찾기 켜기',
   disableGuidance: '기존 미리보기에서 모델로 화면 다시 찾기 끄기',
   keepOff: '꺼 두기',
-  manualOnce:
-    '‘이번만 비교’를 누르면 {route} 경로를 수동으로 비교합니다. 제안한 동작은 실행하지 않습니다.',
   action: {
     click: '{target} 클릭',
     hover: '{target} 위에 마우스 올리기',
@@ -309,6 +310,7 @@ const ko: typeof en = {
   notCaptured: '촬영하지 못했습니다.',
   otherStates: '다른 화면을 찍은 사진',
   changedArea: '달라진 부분',
+  focusArea: '살펴볼 부분',
   restIdentical: '표시한 부분 밖은 픽셀이 모두 같습니다.',
   sameScreen: '화면을 찾는 동안 같은 화면이 반복됐습니다.',
   fallback: '경로 선택 규칙에 따라 화면을 골랐습니다.',
@@ -351,6 +353,10 @@ const ko: typeof en = {
     home_fallback: '기본 홈 화면',
     configured: '저장된 시나리오',
   },
+  afterOnly: '변경 후',
+  noBefore: '변경 전 사진은 없습니다',
+  duringWork: '작업 중 확인한 화면',
+  openFull: '크게 보기',
   references: '참고 이미지 (작업 중 촬영 · 버전 미확인)',
   referenceAlt: '참고 이미지 {number}',
   changed: '다시 허용하기 전에 바뀐 항목({items})을 확인해 주세요.',
@@ -382,9 +388,8 @@ const ko: typeof en = {
     preparation_inputs_unsupported:
       '변경 전후 두 버전의 package.json 의존성과 .npmrc 설정을 확인하세요. 두 버전 모두 프로젝트 루트의 package-lock.json 또는 npm-shrinkwrap.json을 Git으로 관리해야 합니다.',
   },
-  approve: '허용하고 비교 · 이후 자동',
-  approveForRoute: '자동 캡처 허용 후 경로 입력',
-  once: '이번만 비교',
+  approve: '항상 허용',
+  once: '이번만',
   dismiss: '자동 캡처 제안 닫기',
   state: {
     ask: '허용 대기 중',
@@ -405,6 +410,7 @@ const ko: typeof en = {
   capturing: '화면을 찍고 있습니다',
   retry: '다시 찍기',
   specify: '화면 지정',
+  notFound: '바뀐 화면을 찾지 못했습니다.',
   prompt:
     '바뀐 화면의 경로를 찾지 못했습니다. 경로 하나만 입력하면 바로 찍고 다음부터 이 경로를 씁니다.',
   remember: '다음부터 이 경로를 씁니다.',
@@ -455,6 +461,7 @@ const ko: typeof en = {
     superseded: '더 최근의 변경이 있어 이번 캡처를 건너뛰었습니다',
     disabled: '자동 캡처가 꺼져 있습니다',
     not_approved: '자동 캡처를 허용하지 않았습니다',
+    dismissed: '이번 변경은 화면을 찍지 않았습니다',
     no_visual_changes: '이번 변경에서 촬영한 화면이 없습니다. 화면 파일로 확인된 변경이 없습니다.',
     capacity_exceeded: '대기 중인 캡처가 많아 이번 캡처를 건너뛰었습니다',
     app_closed: '앱을 종료해 촬영을 멈췄습니다.',

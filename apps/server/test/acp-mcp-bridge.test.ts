@@ -94,6 +94,7 @@ const agentProgram = String.raw`
         const latest = await submit([screen, {...screen, route: '/second', files: ['unknown.txt']}]);
         const refused = await submit([{...screen, route: '//outside.invalid'}]);
         return JSON.stringify({
+          observed: latest.result?.content?.some(item=>item.type==='image' && item.mimeType==='image/png' && item.data.startsWith('iVBOR')) && !latest.result?.content?.[0].text.includes('iVBOR'),
           guidance: prompt.includes('show_screens') && prompt.includes('noVisibleChange'),
           declined: !!declined.result && !declined.result.isError,
           accepted: !!latest.result && !latest.result.isError, refused: !!refused.result?.isError });
@@ -150,7 +151,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-async function fixture(screenEdit = false) {
+async function fixture(screenEdit = false, staticPage = false) {
   const root = mkdtempSync(join(tmpdir(), 'corral-acp-mcp-'));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, 'source');
@@ -159,7 +160,15 @@ async function fixture(screenEdit = false) {
   execFileSync('git', ['init', '-q', '-b', 'main', source]);
   writeFileSync(join(source, mcpExecutable), `(async () => {${stdioMcpProgram}})();\n`);
   writeFileSync(acpExecutable, `const screenEdit=${screenEdit};\n${agentProgram}`);
-  execFileSync('git', ['-C', source, 'add', '--', mcpExecutable]);
+  if (staticPage) writeFileSync(join(source, 'index.html'), '<h1>Updated title</h1>');
+  execFileSync('git', [
+    '-C',
+    source,
+    'add',
+    '--',
+    mcpExecutable,
+    ...(staticPage ? ['index.html'] : []),
+  ]);
   execFileSync('git', [
     '-C',
     source,
@@ -388,6 +397,18 @@ function expectClaims(
   });
 }
 
+it.skipIf(!process.env.CORRAL_BROWSER_EXECUTABLE)(
+  'delivers an observed PNG through the external ACP MCP bridge without base64 in JSON text',
+  async () => {
+    const current = await fixture(true, true);
+    const { final, answer } = await current.run(false);
+    expect(final.status).toBe('succeeded');
+    expect(JSON.parse(answer ?? '{}')).toMatchObject({ accepted: true, observed: true });
+    expect(JSON.stringify(final)).not.toContain('iVBOR');
+  },
+  45000,
+);
+
 it('bridges optional ACP screen proposals and reads only the last successful private report after restart', async () => {
   vi.stubEnv('CORRAL_SCREEN_PROPOSALS', undefined);
   cleanups.push(() => {
@@ -399,6 +420,7 @@ it('bridges optional ACP screen proposals and reads only the last successful pri
   expect(final.screenReportOffered).toBe(true);
   expect(JSON.parse(answer ?? '{}')).toEqual({
     guidance: true,
+    observed: false,
     declined: true,
     accepted: true,
     refused: true,

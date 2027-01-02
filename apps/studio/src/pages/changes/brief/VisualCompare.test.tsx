@@ -70,6 +70,55 @@ it('opens on an enlarged pair of a small changed area and keeps the full capture
   }
 });
 
+it('crops a narrow screen vertically and keeps its full width', async () => {
+  const size = { width: 390, height: 844 };
+  const shot = pair({ changedRegions: [{ x: 20, y: 400, width: 100, height: 30 }] });
+  const draw = (region: { x: number; y: number; width: number; height: number }) => (
+    <VisualCompare
+      block={visualBlock({
+        pairs: [
+          {
+            ...shot,
+            changedRegions: [region],
+            base: { ...shot.base, ...size },
+            head: { ...shot.head, ...size, captureId: `mobile_${region.height}` },
+          },
+        ],
+        provenance: observed(),
+      })}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw({ x: 20, y: 400, width: 100, height: 30 }));
+  const frame = container.querySelector<HTMLElement>('[data-testid="changed-detail"] figure > div');
+  expect(frame?.style.aspectRatio).toBe('390 / 120');
+  expect(tab('Changed area')?.getAttribute('aria-selected')).toBe('true');
+  await rerender(draw({ x: 0, y: 40, width: 390, height: 700 }));
+  expect(tab('Changed area')).toBeUndefined();
+});
+
+it('frames the focused element when the changed pixels have no small region', async () => {
+  const focusRegion = { x: 600, y: 300, width: 40, height: 24 };
+  const draw = (shot: Partial<ReturnType<typeof pair>>) => (
+    <VisualCompare
+      block={visualBlock({ pairs: [pair({ focusRegion, ...shot })], provenance: observed() })}
+      imageUrl={imageUrl}
+    />
+  );
+  const { container, rerender } = await render(draw({}));
+  expect(tab('Area to check')?.getAttribute('aria-selected')).toBe('true');
+  expect(textOf(container)).not.toContain('Every pixel outside the marked area is identical.');
+  const ratio = () =>
+    container.querySelector<HTMLElement>('[data-testid="changed-detail"] figure > div')?.style
+      .aspectRatio;
+  expect(ratio()).toBe('360 / 120');
+  await rerender(draw({ changedRegions: [{ x: 600, y: 400, width: 40, height: 24 }] }));
+  expect(tab('Changed area')).toBeDefined();
+  expect(ratio()).toBe('360 / 220');
+  await rerender(draw({ changedRegions: [{ x: 20, y: 700, width: 40, height: 24 }] }));
+  expect(ratio()).toBe('360 / 120');
+});
+
 it('keeps the current route first and switches older sizes and themes inside the expanded view', async () => {
   const current = pair({ route: '/cart', capturedRunNumber: 3, pixelDiffRatio: 0 });
   const earlier = pair({
